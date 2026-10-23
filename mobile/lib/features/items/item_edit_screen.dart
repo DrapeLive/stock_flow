@@ -505,14 +505,15 @@ const Text('ITEM DETAILS',
             onChanged: (v) => setState(() => _description = v),
           ),
           const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
+          DropdownButtonFormField<String?>(
             value: _category.isNotEmpty ? _category : null,
-            decoration: const InputDecoration(labelText: 'Category', border: OutlineInputBorder()),
+            decoration: const InputDecoration(labelText: 'Category (optional)', border: OutlineInputBorder()),
             items: [
+              const DropdownMenuItem<String?>(value: null, child: Text('No category')),
               if (_category.isNotEmpty && !_categories.any((c) => c.name == _category))
-                DropdownMenuItem(value: _category, child: Text(_category)),
+                DropdownMenuItem<String?>(value: _category, child: Text(_category)),
               for (final category in _categories)
-                DropdownMenuItem(value: category.name, child: Text(category.name)),
+                DropdownMenuItem<String?>(value: category.name, child: Text(category.name)),
             ],
             onChanged: (value) => setState(() => _category = value ?? ''),
           ),

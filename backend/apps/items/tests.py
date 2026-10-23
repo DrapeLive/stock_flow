@@ -1274,6 +1274,28 @@ class ItemEditMatrixAPITests(TestCase):
         self.assertEqual(self.item.name, "Renamed")
         self.assertEqual(str(self.item.price), "399.50")
 
+    def test_edit_omitting_category_and_fabric_keeps_existing_values(self):
+        self.item.category = "Shirts"
+        self.item.fabric = "Cotton"
+        self.item.save(update_fields=["category", "fabric"])
+
+        resp = self._put([self._variant_payload()])
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.category, "Shirts")
+        self.assertEqual(self.item.fabric, "Cotton")
+
+    def test_edit_explicit_empty_category_and_fabric_clears_them(self):
+        self.item.category = "Shirts"
+        self.item.fabric = "Cotton"
+        self.item.save(update_fields=["category", "fabric"])
+
+        resp = self._put([self._variant_payload()], category="", fabric="")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.category, "")
+        self.assertEqual(self.item.fabric, "")
+
     # ── variant add / remove ─────────────────────────────────────────────────
     def test_edit_add_variant_creates_variant_and_sizes(self):
         variants = [
@@ -1451,8 +1473,27 @@ class ItemCreateMultipartAPITests(TestCase):
 
         item = Item.objects.get(name="Web Created")
         self.assertEqual(item.variants.count(), 2)
+        self.assertEqual(item.category, "")
+        self.assertEqual(item.fabric, "")
         for variant in item.variants.all():
             self.assertTrue(bool(variant.image))
             with Image.open(variant.image.path) as stored:
                 self.assertLessEqual(max(stored.size), 1024)
                 self.assertGreater(min(stored.size), 0)
+
+    def test_multipart_create_with_category_and_fabric(self):
+        data = {
+            "name": "Categorised",
+            "category": "Shirts",
+            "fabric": "Cotton",
+            "price": "299.00",
+            "type": "kids",
+            "variants[0]sizes[0]size": "20-24",
+            "variants[0]sizes[0]stock": "3",
+        }
+        resp = self.client.post("/api/items/", data, format="multipart")
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+
+        item = Item.objects.get(name="Categorised")
+        self.assertEqual(item.category, "Shirts")
+        self.assertEqual(item.fabric, "Cotton")

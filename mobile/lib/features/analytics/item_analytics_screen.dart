@@ -8,6 +8,7 @@ import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../shared/admin_shell.dart';
 import '../../shared/widgets.dart';
+import 'analytics_date_range_bar.dart';
 
 enum _SortBy { sales, pieces }
 
@@ -25,14 +26,12 @@ class ItemAnalyticsScreen extends ConsumerStatefulWidget {
 class _ItemAnalyticsScreenState extends ConsumerState<ItemAnalyticsScreen> {
   late String _from;
   late String _to;
-  late String _draftFrom;
-  late String _draftTo;
 
   ItemAnalyticsData? _data;
   String? _error;
   bool _loading = true;
   bool _fetching = false;
-  bool _expanded = true;
+  bool _salesUnlocked = false;
   _SortBy _sortBy = _SortBy.sales;
 
   @override
@@ -43,8 +42,6 @@ class _ItemAnalyticsScreenState extends ConsumerState<ItemAnalyticsScreen> {
     _from = widget.from.isNotEmpty
         ? widget.from
         : DateFormat('y-MM-dd').format(now.subtract(const Duration(days: 30)));
-    _draftFrom = _from;
-    _draftTo = _to;
     _fetch();
   }
 
@@ -83,168 +80,33 @@ class _ItemAnalyticsScreenState extends ConsumerState<ItemAnalyticsScreen> {
     }
   }
 
-  void _toggleDateFilter() {
-    setState(() {
-      _expanded = !_expanded;
-      _draftFrom = _from;
-      _draftTo = _to;
-    });
-  }
-
-  void _applyRange() {
-    if (_loading || _draftFrom.isEmpty || _draftTo.isEmpty) return;
-    setState(() {
-      _from = _draftFrom;
-      _to = _draftTo;
-      _data = null;
-      _expanded = false;
-    });
-    _fetch();
-  }
-
-  Future<void> _pickDate({required bool isFrom}) async {
-    final now = DateTime.now();
-    final current = isFrom ? _draftFrom : _draftTo;
-    final initial = DateTime.tryParse(current);
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initial ?? now,
-      firstDate: DateTime(now.year - 3),
-      lastDate: now,
+  Future<void> _unlockSales() async {
+    if (_salesUnlocked) return;
+    final pin = await PinDialog.show(
+      context,
+      title: 'Unlock Item Sales',
+      message: 'Enter your 6-digit PIN to view item sales',
     );
-    if (picked == null || !mounted) return;
-    final value = DateFormat('y-MM-dd').format(picked);
-    setState(() {
-      if (isFrom) {
-        _draftFrom = value;
-      } else {
-        _draftTo = value;
+    if (pin == null || !mounted) return;
+    try {
+      await repos.auth.verifyPin(pin.trim());
+      if (!mounted) return;
+      setState(() => _salesUnlocked = true);
+    } catch (e) {
+      if (mounted) {
+        AppToast.error(context, e.toString().replaceFirst('Exception: ', ''));
       }
+    }
+  }
+
+  Future<bool> _applyRange(String from, String to) async {
+    setState(() {
+      _from = from;
+      _to = to;
+      _data = null;
     });
-  }
-
-  Widget _dateField({
-    required String label,
-    required String value,
-    required VoidCallback onPick,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: onPick,
-      child: Container(
-        height: 42,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          border: Border.all(color: const Color(0xFFE5E7EB)),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          children: [
-            Text(
-              value.isEmpty ? label : value,
-              style: TextStyle(
-                fontSize: 12,
-                color: value.isEmpty
-                    ? const Color(0xFF9CA3AF)
-                    : const Color(0xFF111827),
-              ),
-            ),
-            const Spacer(),
-            const Icon(
-              Icons.calendar_today_outlined,
-              size: 14,
-              color: Color(0xFF9CA3AF),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _dateFilterBar() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-      child: Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: AppColors.cardBorder),
-        ),
-        child: Column(
-          children: [
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: _toggleDateFilter,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.calendar_today_outlined,
-                      size: 18,
-                      color: AppColors.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _expanded ? 'Date range' : '$_from – $_to',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: _expanded ? 11 : 13,
-                          fontWeight:
-                              _expanded ? FontWeight.w600 : FontWeight.w700,
-                          color: _expanded
-                              ? const Color(0xFF9CA3AF)
-                              : const Color(0xFF111827),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (_expanded) ...[
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: _dateField(
-                      label: 'From',
-                      value: _draftFrom,
-                      onPick: () => _pickDate(isFrom: true),
-                    ),
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 6),
-                    child: Text(
-                      'to',
-                      style:
-                          TextStyle(fontSize: 12, color: Color(0xFF9CA3AF)),
-                    ),
-                  ),
-                  Expanded(
-                    child: _dateField(
-                      label: 'To',
-                      value: _draftTo,
-                      onPick: () => _pickDate(isFrom: false),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              StockFlowButton(
-                label: 'Apply',
-                loading: _loading,
-                onPressed: _applyRange,
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
+    await _fetch();
+    return mounted && _data != null && _error == null;
   }
 
   @override
@@ -254,7 +116,12 @@ class _ItemAnalyticsScreenState extends ConsumerState<ItemAnalyticsScreen> {
       body: Column(
         children: [
           const BackHeader(title: 'Item-wise Analytics'),
-          _dateFilterBar(),
+          AnalyticsDateRangeBar(
+            from: _from,
+            to: _to,
+            busy: _loading,
+            onApply: _applyRange,
+          ),
           if (_loading && _data != null)
             const LinearProgressIndicator(minHeight: 2),
           Expanded(child: _body()),
@@ -348,8 +215,12 @@ class _ItemAnalyticsScreenState extends ConsumerState<ItemAnalyticsScreen> {
           ),
           Expanded(
             child: _summaryTile(
-              value: formatInrInt(summary.totalSales ?? 0),
+              value: _salesUnlocked
+                  ? formatInrInt(summary.totalSales ?? 0)
+                  : '••••',
               label: 'Total Sales',
+              locked: !_salesUnlocked,
+              onUnlock: _unlockSales,
             ),
           ),
           Expanded(
@@ -363,14 +234,21 @@ class _ItemAnalyticsScreenState extends ConsumerState<ItemAnalyticsScreen> {
     );
   }
 
-  Widget _summaryTile({required String value, required String label}) {
-    return Container(
+  Widget _summaryTile({
+    required String value,
+    required String label,
+    bool locked = false,
+    VoidCallback? onUnlock,
+  }) {
+    final tile = Container(
       margin: const EdgeInsets.symmetric(horizontal: 2),
       padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.cardBorder),
+        border: Border.all(
+          color: locked ? const Color(0xFFFEF3C7) : AppColors.cardBorder,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -380,10 +258,12 @@ class _ItemAnalyticsScreenState extends ConsumerState<ItemAnalyticsScreen> {
             child: Text(
               value,
               maxLines: 1,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.w800,
-                color: Color(0xFF2563EB),
+                color: locked
+                    ? const Color(0xFF9CA3AF)
+                    : const Color(0xFF2563EB),
               ),
             ),
           ),
@@ -399,9 +279,50 @@ class _ItemAnalyticsScreenState extends ConsumerState<ItemAnalyticsScreen> {
               color: Color(0xFF9CA3AF),
             ),
           ),
+          if (locked) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF3C7),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.lock_outline, size: 12, color: Color(0xFFB45309)),
+                  SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      'Tap to unlock',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFB45309),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
+    if (locked && onUnlock != null) {
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onUnlock,
+          child: tile,
+        ),
+      );
+    }
+    return tile;
   }
 
   Widget _sortBar() {
@@ -531,15 +452,17 @@ class _ItemAnalyticsScreenState extends ConsumerState<ItemAnalyticsScreen> {
               style: style,
             ),
           ),
-          const SizedBox(width: 6),
-          Expanded(
-            flex: 4,
-            child: Text(
-              'SALES',
-              textAlign: TextAlign.right,
-              style: style,
+          if (_salesUnlocked) ...[
+            const SizedBox(width: 6),
+            Expanded(
+              flex: 4,
+              child: Text(
+                'SALES',
+                textAlign: TextAlign.right,
+                style: style,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -582,15 +505,17 @@ class _ItemAnalyticsScreenState extends ConsumerState<ItemAnalyticsScreen> {
               ),
             ),
           ),
-          const SizedBox(width: 6),
-          Expanded(
-            flex: 4,
-            child: FittedBox(
-              alignment: Alignment.centerRight,
-              fit: BoxFit.scaleDown,
-              child: Text(formatInrInt(sales), style: style),
+          if (_salesUnlocked) ...[
+            const SizedBox(width: 6),
+            Expanded(
+              flex: 4,
+              child: FittedBox(
+                alignment: Alignment.centerRight,
+                fit: BoxFit.scaleDown,
+                child: Text(formatInrInt(sales), style: style),
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

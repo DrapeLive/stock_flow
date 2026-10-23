@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http_mock_adapter/http_mock_adapter.dart';
 
 import 'package:stock_flow_admin/features/analytics/item_analytics_screen.dart';
 import 'package:stock_flow_admin/models/models.dart';
@@ -68,6 +69,14 @@ Map<String, dynamic> _analyticsPayload({bool includeItems = true}) {
   return payload;
 }
 
+Future<void> _unlockSales(WidgetTester tester) async {
+  await tester.tap(find.text('TOTAL SALES'));
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byType(TextField), '1234');
+  await tester.tap(find.text('Confirm'));
+  await tester.pumpAndSettle();
+}
+
 Future<void> _pickDate(
   WidgetTester tester,
   String currentValue,
@@ -119,6 +128,7 @@ void main() {
   group('ItemAnalyticsScreen', () {
     testWidgets('renders summary, category and fabric reports', (tester) async {
       useTallSurface(tester);
+      mockPost('/api/auth/verify-pin/');
       mockGet(
         '/api/dashboard/analytics/',
         query: {'from': '2026-09-01', 'to': '2026-09-30'},
@@ -131,6 +141,7 @@ void main() {
         container,
       );
       await tester.pumpAndSettle();
+      await _unlockSales(tester);
 
       expect(find.text('Item-wise Analytics'), findsOneWidget);
       expect(find.text('TOTAL PIECES'), findsOneWidget);
@@ -145,6 +156,64 @@ void main() {
       expect(find.text('Cotton'), findsOneWidget);
       expect(find.text('Denim'), findsOneWidget);
       expect(find.text('Total'), findsNWidgets(2));
+    });
+
+    testWidgets('hides sales figures until the PIN is verified',
+        (tester) async {
+      useTallSurface(tester);
+      mockGet(
+        '/api/dashboard/analytics/',
+        query: {'from': '2026-09-01', 'to': '2026-09-30'},
+        body: _analyticsPayload(),
+      );
+
+      await pumpScreen(
+        tester,
+        const ItemAnalyticsScreen(from: '2026-09-01', to: '2026-09-30'),
+        container,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('TOTAL SALES'), findsOneWidget);
+      expect(find.text('Tap to unlock'), findsOneWidget);
+      expect(find.textContaining('1,500'), findsNothing);
+      expect(find.textContaining('1,000'), findsNothing);
+      expect(find.text('SALES'), findsNothing);
+
+      await tester.tap(find.text('TOTAL SALES'));
+      await tester.pumpAndSettle();
+      expect(find.text('Unlock Item Sales'), findsOneWidget);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('1,500'), findsNothing);
+      expect(find.text('Tap to unlock'), findsOneWidget);
+    });
+
+    testWidgets('keeps sales hidden after a failed PIN', (tester) async {
+      useTallSurface(tester);
+      dioAdapter.onPost(
+        '/api/auth/verify-pin/',
+        (server) => server.reply(400, {'detail': 'Invalid PIN'}),
+        data: Matchers.any,
+      );
+      mockGet(
+        '/api/dashboard/analytics/',
+        query: {'from': '2026-09-01', 'to': '2026-09-30'},
+        body: _analyticsPayload(),
+      );
+
+      await pumpScreen(
+        tester,
+        const ItemAnalyticsScreen(from: '2026-09-01', to: '2026-09-30'),
+        container,
+      );
+      await tester.pumpAndSettle();
+      await _unlockSales(tester);
+
+      expect(find.textContaining('1,500'), findsNothing);
+      expect(find.text('Tap to unlock'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
     });
 
     testWidgets('sorts both reports by sales amount or pieces sold',

@@ -144,9 +144,10 @@ String routeForPush(Map<String, dynamic> data) {
   final orderId = int.tryParse('${data['order_id'] ?? data['orderId'] ?? ''}');
   final itemId = int.tryParse('${data['item_id'] ?? data['itemId'] ?? ''}');
 
-  if (screen == 'order' && orderId != null) {
+  if ((screen == 'order' || screen == 'order_status') && orderId != null) {
     return '/admin/order/status/$orderId';
   }
+  if (screen == 'item_assignment') return '/admin/items';
   if (screen == 'item' && itemId != null) {
     return '/admin/items/edit/$itemId';
   }

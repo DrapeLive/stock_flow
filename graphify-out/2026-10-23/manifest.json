@@ -2628,9 +2628,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/analytics/analytics_screen.dart": {
-    "mtime": 1792755706.6826677,
-    "seen": 1792756088.8984694,
-    "ast_hash": "d0a44d9b6d1154359e0af5efecedf48d",
+    "mtime": 1792760207.7863667,
+    "seen": 1792760449.8275425,
+    "ast_hash": "dc59bdc3f4e89858be02b51067dbe409",
     "semantic_hash": ""
   },
   "mobile/lib/features/auth/forgot_screen.dart": {
@@ -2874,10 +2874,10 @@
     "semantic_hash": "dbade447e016b0794c9771abd6c0987a"
   },
   "mobile/test/analytics_trend_test.dart": {
-    "mtime": 1790329321.6101868,
-    "seen": 1792683374.1158068,
-    "ast_hash": "25e4cc8f6b58a327889cfe3f90a66051",
-    "semantic_hash": "25e4cc8f6b58a327889cfe3f90a66051"
+    "mtime": 1792758795.247388,
+    "seen": 1792760449.8275425,
+    "ast_hash": "8ac2a9619e4119285a49acdd8999828b",
+    "semantic_hash": ""
   },
   "mobile/test/app_image_decode_test.dart": {
     "mtime": 1790329321.6101868,
@@ -3582,9 +3582,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/analytics/agent_analytics_screen.dart": {
-    "mtime": 1792728593.1240232,
-    "seen": 1792728733.6594431,
-    "ast_hash": "88b36316f7b4b92db7e0351e35ed15f4",
+    "mtime": 1792758095.9469416,
+    "seen": 1792760449.8275425,
+    "ast_hash": "335d29b4a7e1041eddac2f47ec35d64c",
     "semantic_hash": ""
   },
   "mobile/test/agent_analytics_screen_test.dart": {
@@ -3603,6 +3603,12 @@
     "mtime": 1792757060.741646,
     "seen": 1792757116.5791,
     "ast_hash": "94c79a370ef95651f2b526cc84b68ef4",
+    "semantic_hash": ""
+  },
+  "mobile/lib/features/analytics/analytics_date_range_bar.dart": {
+    "mtime": 1792757394.1664932,
+    "seen": 1792760449.8275425,
+    "ast_hash": "67259f070596dad5957007a8eeec7500",
     "semantic_hash": ""
   }
 }

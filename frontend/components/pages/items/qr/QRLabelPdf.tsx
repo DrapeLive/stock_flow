@@ -49,7 +49,8 @@ const styles = StyleSheet.create({
     fontSize: 6.5,
     lineHeight: 1.05,
     textAlign: "center",
-    maxLines: 2,
+    maxLines: 1,
+    textOverflow: "ellipsis",
   },
   variant: {
     fontFamily: "Helvetica",
@@ -76,8 +77,11 @@ export const QRLabelPdf = ({ item, qrImages, id }: QRLabelPdfProps) => (
       return (
         <Page key={variant.id} size={[70.87, 141.73]} style={styles.page}>
           <Text style={styles.name}>{item.name}</Text>
-          {(item.category || item.fabric) ? (
-            <Text style={styles.details}>{[item.category, item.fabric].filter(Boolean).join("\n")}</Text>
+          {item.category ? (
+            <Text style={styles.details}>{item.category}</Text>
+          ) : null}
+          {item.fabric ? (
+            <Text style={styles.details}>{item.fabric}</Text>
           ) : null}
           {variant.display_order ? (
             <Text style={styles.variant}>Color #{variant.display_order}</Text>

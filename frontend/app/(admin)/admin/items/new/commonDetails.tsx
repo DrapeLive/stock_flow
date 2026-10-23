@@ -64,7 +64,6 @@ export default function Step1CommonDetails({
   const isValid =
     value.name.trim() !== "" &&
     value.price.trim() !== "" &&
-    value.category.trim() !== "" &&
     (!isSuperuser || value.brand_id);
 
   return (
@@ -103,16 +102,20 @@ export default function Step1CommonDetails({
 
         <Field>
           <div className="flex items-center justify-between">
-            <FieldLabel>Category *</FieldLabel>
+            <FieldLabel>Category</FieldLabel>
             <a href="/admin/profile?tab=settings" target="_blank" rel="noreferrer" className="text-xs text-primary underline">
               Manage categories
             </a>
           </div>
-          <Select value={value.category} onValueChange={(v) => set("category", v)}>
+          <Select
+            value={value.category || "__none__"}
+            onValueChange={(v) => set("category", v === "__none__" ? "" : v)}
+          >
             <SelectTrigger>
-              <SelectValue placeholder={categories.length ? "Select category" : "Add a category in Profile settings"} />
+              <SelectValue placeholder={categories.length ? "Select category (optional)" : "No categories yet (optional)"} />
             </SelectTrigger>
             <SelectContent>
+              <SelectItem value="__none__">No category</SelectItem>
               {categories.map((category) => (
                 <SelectItem key={category.id} value={category.name}>{category.name}</SelectItem>
               ))}

@@ -181,7 +181,6 @@ String _name = '';
     if (_name.trim().isEmpty) return false;
     final price = parseItemPrice(_price.trim());
     if (price == null || price <= 0) return false;
-    if (_categories.isEmpty || _category.isEmpty) return false;
     return _hasBusiness || _type == 'gents' || _type == 'kids';
   }
 
@@ -342,17 +341,18 @@ Expanded(
           border: Border.all(color: const Color(0xFFFDE68A)),
         ),
         child: Row(children: [
-          const Expanded(child: Text('Add a category in Profile > Settings before creating items.', style: TextStyle(fontSize: 12))),
+          const Expanded(child: Text('No categories yet. Add one in Profile > Settings to label items (optional).', style: TextStyle(fontSize: 12))),
           TextButton(onPressed: () => context.push('/admin/profile?tab=settings'), child: const Text('Settings')),
         ]),
       );
     }
-    return DropdownButtonFormField<String>(
+    return DropdownButtonFormField<String?>(
       value: _categories.any((c) => c.name == _category) ? _category : null,
-      decoration: const InputDecoration(labelText: 'Category *', border: OutlineInputBorder()),
+      decoration: const InputDecoration(labelText: 'Category (optional)', border: OutlineInputBorder()),
       items: [
+        const DropdownMenuItem<String?>(value: null, child: Text('No category')),
         for (final category in _categories)
-          DropdownMenuItem(value: category.name, child: Text(category.name)),
+          DropdownMenuItem<String?>(value: category.name, child: Text(category.name)),
       ],
       onChanged: (value) => setState(() => _category = value ?? ''),
     );

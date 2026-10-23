@@ -89,6 +89,21 @@ const QRPage: React.FC = () => {
           {item.name}
         </p>
 
+        {/* Category / fabric */}
+        {(item.category || item.fabric) && (
+          <p
+            style={{
+              fontSize: "6.5px",
+              textAlign: "center",
+              margin: 0,
+              lineHeight: 1.05,
+              whiteSpace: "pre-line",
+            }}
+          >
+            {[item.category, item.fabric].filter(Boolean).join("\n")}
+          </p>
+        )}
+
         {/* QR code */}
         <div style={{ padding: "4px", background: "white" }}>
           <QRCode value={id} size={130} />

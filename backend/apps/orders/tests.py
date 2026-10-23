@@ -1545,6 +1545,32 @@ class NotifyFailureResilienceTests(DraftTestBase):
         self.assertEqual(self.order.status, "DISPATCHED")
 
 
+class PartialDispatchNotificationTests(DraftTestBase):
+    def test_notification_targets_dispatched_order_and_keeps_remainder(self):
+        order_item = self.make_order_item(self.order, quantity=4)
+        order_item.packed_quantity = 3
+        order_item.save(update_fields=["packed_quantity"])
+
+        self.client.credentials(**get_auth_header(self.admin_user))
+        with mock.patch(
+            "apps.notification.utils.send_push_to_user"
+        ) as web_push, mock.patch("apps.notification.utils.send_fcm_to_user"):
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(
+                    f"/api/orders/{self.order.id}/dispatch/",
+                    {"dispatch_type": "partial"},
+                    format="json",
+                )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        remaining_id = response.data["remaining_order_id"]
+        self.assertNotEqual(remaining_id, self.order.id)
+
+        data = web_push.apply_async.call_args.kwargs["kwargs"]["data"]
+        self.assertEqual(data["order_id"], str(self.order.id))
+        self.assertEqual(data["remaining_order_id"], str(remaining_id))
+
+
 class StockDepletionNotifyTests(DraftTestBase):
     """Placing an order that drains a size to 0 must notify admins."""
 

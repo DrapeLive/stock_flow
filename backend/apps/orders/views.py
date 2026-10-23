@@ -1257,8 +1257,14 @@ class OrderViewSet(ModelViewSet):
                             notify_user_safely,
                             agent_user_id,
                             "Order Partially Dispatched",
-                            f"Packed items from {order.customer.name if order.customer else 'Customer'}'s order have been dispatched",
-                            data={"type": "order_status", "order_id": str(pending_order.id), "customer_name": order.customer.name if order.customer else "Customer"},
+                            f"Packed items from {order.customer.name if order.customer else 'Customer'}'s order have been dispatched. "
+                            f"The remaining items are on order #{pending_order.id}.",
+                            data={
+                                "type": "order_status",
+                                "order_id": str(order.id),
+                                "remaining_order_id": str(pending_order.id),
+                                "customer_name": order.customer.name if order.customer else "Customer",
+                            },
                         ),
                         robust=True,
                     )

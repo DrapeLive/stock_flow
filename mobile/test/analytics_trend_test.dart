@@ -151,7 +151,13 @@ void main() {
       expect(trendPaintFinder, findsOneWidget);
       expect(tester.getSize(trendPaintFinder).width, greaterThan(0));
 
-      expect(find.text('Today'), findsWidgets);
+      final todayChip =
+          find.ancestor(of: find.text('Today'), matching: find.byType(InkWell));
+      expect(todayChip, findsOneWidget);
+      await tester.tap(todayChip);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
       expect(trendPaintFinder, findsOneWidget);
       expect(tester.getSize(trendPaintFinder).width, greaterThan(0));
     });

@@ -125,8 +125,8 @@ class ItemVariantRequestSerializer(serializers.Serializer):
 class CreateItemSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=100)
     description = serializers.CharField(required=False, default="")
-    category = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
-    fabric = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    category = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    fabric = serializers.CharField(max_length=150, required=False, allow_blank=True)
     price = serializers.DecimalField(max_digits=10, decimal_places=2)
     type = serializers.ChoiceField(choices=Item.TYPE_CHOICES)
     brand_id = serializers.IntegerField(required=False)

@@ -239,6 +239,11 @@ export default function QRPrintPageContent() {
                                 <p className="text-[20px] leading-tight font-bold text-center">
                                     {item.name}
                                 </p>
+                                {(item.category || item.fabric) && (
+                                    <p className="text-[11px] leading-tight text-center text-gray-500 whitespace-pre-line">
+                                        {[item.category, item.fabric].filter(Boolean).join("\n")}
+                                    </p>
+                                )}
                                 <p className="text-[15px] leading-tight bg-gray-100 px-2 py-0.5 rounded">
                                     {variantColorLabel(variant.display_order, index + 1)}
                                 </p>
