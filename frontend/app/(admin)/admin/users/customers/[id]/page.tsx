@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
 import { useParams, useRouter } from "next/navigation";
 import { customerApi } from "@/lib/api/customer";
 import { agentApi } from "@/lib/api/agents";
@@ -53,6 +54,7 @@ export default function CustomerDetailPage() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isEditing, setIsEditing] = useState(false);
+  const [workspace] = useState(captureCommercialWorkspace);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize] = useState(50);
   const [totalOrders, setTotalOrders] = useState(0);
@@ -134,7 +136,7 @@ export default function CustomerDetailPage() {
         agent: parseInt(formData.agent),
         gst: formData.gst,
       };
-      await customerApi.update(numericId, payload);
+      await customerApi.update(numericId, payload, workspace);
       toastSuccess("Customer updated successfully");
       setIsEditing(false);
       router.push("/admin/users/");
@@ -275,6 +277,9 @@ export default function CustomerDetailPage() {
         </div>
         <h2 className="text-2xl font-black text-gray-900">{customer.name}</h2>
         <span className="text-xs font-bold text-gray-400 mt-1">ID: #{id}</span>
+        {customer.ledger_status_label && (
+          <p className="mt-1 text-sm text-gray-600">{customer.ledger_status_label}</p>
+        )}
       </div>
 
       {/* User Details Section */}

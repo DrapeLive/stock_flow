@@ -107,6 +107,7 @@ abstract final class ItemSyncData {
           id: asInt(item['id']) ?? 0,
           name: s(item['name']),
           type: item['type'] as String?,
+          category: s(item['category']),
           price: s(item['price']),
           image: item['thumb'] as String?,
           variants: asList(

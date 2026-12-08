@@ -1,5 +1,6 @@
 "use client";
 import AgentOrderList from "@/components/pages/agent/orderList/OrderList";
+import FinancialPanel from "@/components/pages/agent/FinancialPanel";
 import { Modal, ModalButton } from "@/components/ui/custom/Modals";
 import { useBackButton } from "@/util/useBackButton";
 import { AlertTriangle } from "lucide-react";
@@ -15,6 +16,7 @@ export default function Home() {
   });
   return (
     <div className="min-h-screen min-w-full">
+      <div className="px-4"><FinancialPanel /></div>
       <AgentOrderList />
 
       {showLeaveConfirm && (

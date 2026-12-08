@@ -1,0 +1,311 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:stock_flow_admin/features/tally/tally_imported_masters_screen.dart';
+import 'package:stock_flow_admin/features/tally/tally_ledger_detail_screen.dart';
+import 'package:stock_flow_admin/features/tally/tally_voucher_detail_screen.dart';
+
+import 'helpers.dart';
+
+void main() {
+  setUp(() async {
+    await resetTestInfra();
+    seedAdminSession();
+    mockGet('/api/tally/connections/', body: [
+      {'id': 41, 'name': 'Tally A'}
+    ]);
+    mockGet('/api/tally/customer-groups/', query: {
+      'connection': 41
+    }, body: {
+      'results': [
+        {
+          'id': 5,
+          'name': 'Kerala',
+          'customers': [
+            {
+              'id': 7,
+              'name': 'ABC Textiles',
+              'gst': '',
+              'import_status': 'ACTIVE',
+              'ledger': 19,
+              'group': 5,
+            }
+          ]
+        },
+        {
+          'id': 4,
+          'name': 'Sundry Debtors',
+          'customers': [
+            {'id': 7, 'name': 'ABC Textiles', 'ledger': 19, 'group': 5}
+          ],
+        },
+      ]
+    });
+    mockGet('/api/tally/stock-masters/', query: {
+      'connection': 41,
+      'page_size': 500
+    }, body: {
+      'count': 2,
+      'results': [
+        {'id': 1, 'name': 'Shirt', 'hsn': '6109', 'unit': 'pcs'},
+        {'id': 2, 'name': 'Trouser', 'hsn': '6203', 'unit': 'pcs'}
+      ]
+    });
+    mockGet('/api/tally/groups/', query: {
+      'connection': 41,
+      'page': 1,
+      'page_size': 500
+    }, body: {
+      'count': 1,
+      'results': [
+        {
+          'id': 5,
+          'name': 'Kerala',
+          'path': 'Sundry/Kerala',
+          'customer_count': 1,
+          'assigned_agents': <dynamic>[]
+        }
+      ]
+    });
+    mockGet('/api/tally/units/', query: {
+      'connection': 41,
+      'page_size': 500,
+    }, body: {
+      'results': [
+        {'id': 1, 'name': 'pcs', 'formal_name': 'Pieces'},
+        {'id': 2, 'name': 'box', 'formal_name': 'Box'},
+      ],
+    });
+  });
+
+  testWidgets('imported masters shows customers, stock, groups and units',
+      (tester) async {
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallyImportedMastersScreen(), container);
+    await tester.pumpAndSettle();
+
+    expect(find.text('ABC Textiles'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(Tab, 'Stock Items'));
+    await tester.pumpAndSettle();
+    expect(find.text('Shirt'), findsOneWidget);
+    expect(find.textContaining('Unit pcs'), findsNWidgets(2));
+
+    await tester.tap(find.widgetWithText(Tab, 'Groups'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sundry/Kerala'), findsOneWidget);
+    expect(find.text('1 customers'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(Tab, 'Units'));
+    await tester.pumpAndSettle();
+    expect(find.text('pcs'), findsOneWidget);
+    expect(find.text('Pieces'), findsOneWidget);
+    expect(find.text('box'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('search filters imported stock', (tester) async {
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallyImportedMastersScreen(), container);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(Tab, 'Stock Items'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'shirt');
+    await tester.pumpAndSettle();
+    expect(find.text('Shirt'), findsOneWidget);
+    expect(find.text('Trouser'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final linked in [true, false]) {
+    testWidgets(
+        'opens the exact customer ledger when the link is current ($linked)',
+        (tester) async {
+      useTallSurface(tester);
+      mockGet('/api/tally/ledgers/19/', body: {
+        'id': 19,
+        'name': 'ABC Ledger',
+        'customer': linked ? 7 : 8,
+        'customer_name': linked ? 'ABC Textiles' : 'A different customer',
+        'ledger_balance': {'currency': 'INR', 'as_of': '2026-11-01'},
+        'signed_closing_balance': '-420.00',
+      });
+      mockGet('/api/tally/ledgers/19/', query: {
+        'part': 'vouchers',
+        'page': 1,
+        'customer': 7
+      }, body: {
+        'count': 1,
+        'source': {
+          'capture_id': 'fixture',
+          'period_start': '2026-04-01',
+          'period_end': '2026-11-01'
+        },
+        'period': {'from': '2026-04-01', 'to': '2026-11-01'},
+        'results': [
+          {
+            'id': 23,
+            'version': 31,
+            'voucher_date': '2026-09-01',
+            'voucher_type': 'Journal',
+            'voucher_number': 'JV-214',
+            'currency': 'INR',
+            'debit': '420.00',
+            'credit': '0.00',
+            'counterparties': ['Sales ledger'],
+          }
+        ],
+      });
+      mockGet('/api/tally/vouchers/23/', query: {
+        'part': 'postings',
+        'version': 31
+      }, body: {
+        'voucher_number': 'JV-214',
+        'voucher_date': '2026-09-01',
+        'postings': [
+          {
+            'ledger_name': 'ABC Ledger',
+            'currency': 'INR',
+            'debit': '420.00',
+            'credit': '0.00'
+          },
+          {
+            'ledger_name': 'Sales ledger',
+            'currency': 'INR',
+            'debit': '0.00',
+            'credit': '420.00'
+          },
+        ],
+      });
+      final container = makeTestContainer();
+      addTearDown(container.dispose);
+      final router = GoRouter(routes: [
+        GoRoute(
+            path: '/', builder: (_, __) => const TallyImportedMastersScreen()),
+        GoRoute(
+            path: '/admin/tally/ledger',
+            builder: (_, state) {
+              final extra = state.extra! as Map<String, dynamic>;
+              return TallyLedgerDetailScreen(
+                  ledger: extra['ledger'] as Map<String, dynamic>);
+            }),
+        GoRoute(
+            path: '/admin/tally/voucher/:id',
+            builder: (_, state) {
+              return TallyVoucherDetailScreen(
+                voucherId: int.parse(state.pathParameters['id']!),
+                postedVersion:
+                    int.parse(state.uri.queryParameters['postedVersion']!),
+              );
+            }),
+      ]);
+      addTearDown(router.dispose);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(routerConfig: router),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('ABC Textiles'), findsOneWidget);
+      expect(find.textContaining('Kerala'), findsOneWidget);
+      await tester.tap(find.text('ABC Textiles'));
+      await tester.pumpAndSettle();
+      if (linked) {
+        expect(find.text('Debit INR 420.00'), findsOneWidget);
+        await tester.tap(find.text('Journal · JV-214'));
+        await tester.pumpAndSettle();
+        expect(find.text('Voucher postings'), findsOneWidget);
+        expect(find.text('Credit INR 420.00'), findsOneWidget);
+        await tester.tap(find.byIcon(Icons.arrow_back));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(Tab, 'Details'));
+        await tester.pumpAndSettle();
+        expect(find.text('ABC Ledger'), findsOneWidget);
+        expect(find.text('-420.00'), findsOneWidget);
+        expect(find.text('Customer finances'), findsOneWidget);
+      } else {
+        expect(find.textContaining('The ledger link changed'), findsOneWidget);
+        expect(find.text('-420.00'), findsNothing);
+        expect(find.text('A different customer'), findsNothing);
+      }
+    });
+  }
+
+  testWidgets('explains empty stock and units in ledger-only qualification',
+      (tester) async {
+    mockGet('/api/tally/connections/', body: [
+      {'id': 41, 'name': 'Tally A', 'master_profile': 'TALLY_XML_CUSTOMERS_V1'}
+    ]);
+    mockGet('/api/tally/stock-masters/', query: {
+      'connection': 41,
+      'page_size': 500,
+    }, body: {
+      'count': 0,
+      'results': []
+    });
+    mockGet('/api/tally/units/', query: {
+      'connection': 41,
+      'page_size': 500,
+    }, body: {
+      'count': 0,
+      'results': []
+    });
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallyImportedMastersScreen(), container);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(Tab, 'Stock Items'));
+    await tester.pumpAndSettle();
+    expect(
+        find.textContaining(
+            'Stock items require a verified full master import'),
+        findsOneWidget);
+    await tester.tap(find.widgetWithText(Tab, 'Units'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Units require a verified full master import'),
+        findsOneWidget);
+  });
+
+  testWidgets('shows the verified catalog without stock tax fields',
+      (tester) async {
+    mockGet('/api/tally/connections/', body: [
+      {
+        'id': 41,
+        'name': 'Tally A',
+        'master_profile': 'TALLY_XML_CUSTOMER_CATALOG_V1'
+      }
+    ]);
+    const params = {'connection': 41, 'page_size': 500, 'catalog': 'true'};
+    mockGet('/api/tally/stock-masters/', query: params, body: {
+      'count': 1,
+      'results': [
+        {
+          'name': 'Catalog shirt',
+          'unit': 'pcs',
+          'parent_group': 'Shirts',
+          'catalog_only': true
+        }
+      ],
+    });
+    mockGet('/api/tally/units/', query: params, body: {
+      'results': [
+        {'name': 'pcs', 'formal_name': 'Pieces', 'catalog_only': true}
+      ],
+    });
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallyImportedMastersScreen(), container);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(Tab, 'Stock Items'));
+    await tester.pumpAndSettle();
+    expect(find.text('Catalog shirt'), findsOneWidget);
+    expect(find.textContaining('Catalog only'), findsOneWidget);
+    expect(find.textContaining('GST'), findsNothing);
+    await tester.tap(find.widgetWithText(Tab, 'Units'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pieces'), findsOneWidget);
+  });
+}

@@ -11,8 +11,9 @@ import '../../models/models.dart';
 ///
 /// Contract:
 /// - Bootstrap download of `/api/items/sync/` pages, rendered as they land.
-/// - Delta syncs keyed by the server cursor, with a 30s overlap so overlaps
-///   are idempotently replayed and no change is missed between rounds.
+/// - Delta syncs keyed by the server cursor (a commit-ordered sequence), with a
+///   30s overlap kept only for legacy ISO cursors so overlaps are idempotently
+///   replayed and no change is missed between rounds.
 /// - The server's `check` fingerprint is compared to the local store; on
 ///   mismatch a full reconcile is scheduled, rate-limited to once/60s.
 /// - Single-flight: only one network round runs at a time; a `force` request
@@ -204,6 +205,8 @@ class ItemSyncService with WidgetsBindingObserver {
   }
 
   String _overlap(String cursor) {
+    // The durable sequence cursor needs no time overlap; legacy ISO cursors do.
+    if (int.tryParse(cursor) != null) return cursor;
     final t = DateTime.tryParse(cursor);
     final base = t?.toUtc() ?? DateTime.now().toUtc();
     return base.subtract(overlapWindow).toIso8601String();

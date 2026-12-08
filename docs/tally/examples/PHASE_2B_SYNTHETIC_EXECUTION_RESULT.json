@@ -1,0 +1,81 @@
+{
+  "environment": {
+    "database": "test_stockflow_phase0",
+    "kind": "disposable_synthetic_test",
+    "live_tally_used": false,
+    "postgresql": "18.6"
+  },
+  "rejected_execution": {
+    "approval_id": "40fb1157-c4a3-43a4-a9a7-76944cf54af8",
+    "approved_root_count": 5,
+    "assigned_root_count": 0,
+    "outcome": "REJECTED_SOURCE_DRIFT",
+    "ownership_unchanged": true
+  },
+  "successful_execution": {
+    "after_preservation_digest": "bff2c560f24c32528f4676fab56250e10befd12ac3549b743757b8ac47c410e4",
+    "approval_id": "f8e9a443-6441-4599-93d1-2cd8e5484a1d",
+    "assignments": [
+      {
+        "component": "97e883889eda1465a951719af3bb458e514a383eb95a0253b018d4b22125072e",
+        "dataset_id": 11,
+        "evidence_ids": [],
+        "guid": "abcdef01-2345-4678-9abc-def012345678",
+        "id": 13,
+        "mode": "TALLY",
+        "model": "customers.Customer"
+      },
+      {
+        "component": "97e883889eda1465a951719af3bb458e514a383eb95a0253b018d4b22125072e",
+        "dataset_id": 11,
+        "evidence_ids": [],
+        "guid": "abcdef01-2345-4678-9abc-def012345678",
+        "id": 8,
+        "mode": "TALLY",
+        "model": "orders.DispatchInvoice"
+      },
+      {
+        "component": "97e883889eda1465a951719af3bb458e514a383eb95a0253b018d4b22125072e",
+        "dataset_id": 11,
+        "evidence_ids": [],
+        "guid": "abcdef01-2345-4678-9abc-def012345678",
+        "id": 12,
+        "mode": "TALLY",
+        "model": "orders.Order"
+      },
+      {
+        "component": "97e883889eda1465a951719af3bb458e514a383eb95a0253b018d4b22125072e",
+        "dataset_id": 11,
+        "evidence_ids": [],
+        "guid": "abcdef01-2345-4678-9abc-def012345678",
+        "id": 13,
+        "mode": "TALLY",
+        "model": "orders.Order"
+      },
+      {
+        "component": "7dcf11b9d4312d63d399ce86ef400f5253fd04f369847b11ac17d9d20b7ee770",
+        "dataset_id": 11,
+        "evidence_ids": [
+          5
+        ],
+        "guid": "abcdef01-2345-4678-9abc-def012345678",
+        "id": 12,
+        "mode": "TALLY",
+        "model": "tally.TallyCompanyConnection"
+      }
+    ],
+    "before_preservation_digest": "bff2c560f24c32528f4676fab56250e10befd12ac3549b743757b8ac47c410e4",
+    "brand_id": 12,
+    "completed_at": "2026-11-28T15:59:00.685163+00:00",
+    "database_login": "phase2b_executor",
+    "execution_id": "1a45e2ff-6cc1-4ed3-81d3-d55192810ea6",
+    "first_reviewer": "phase2b_reviewer_a",
+    "manifest_digest": "e14b80ea4f67ce674c272e8dc6eba096b5a27f07829025143255b385c1b4c538",
+    "outcome": "SYNTHETIC_COMMITTED",
+    "preservation_checkpoint_digest": "f5cca2d05c56ac2bbd34f9a7e3ef7b4c1b99554296bb8ce0650372c726e59ee3",
+    "second_reviewer": "phase2b_reviewer_b",
+    "started_at": "2026-11-28T15:59:00.335116+00:00",
+    "transaction": "18468",
+    "workspace_revision": 0
+  }
+}

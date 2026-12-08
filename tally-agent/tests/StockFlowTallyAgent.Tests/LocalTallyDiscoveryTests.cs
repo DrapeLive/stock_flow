@@ -1,0 +1,76 @@
+using System.Net;
+using System.Net.Http;
+using StockFlowTallyAgent.Infrastructure.Http;
+
+namespace StockFlowTallyAgent.Tests;
+
+public class LocalTallyDiscoveryTests
+{
+    [Fact]
+    public async Task MissingTallyDoesNotProbeThePreviousPort()
+    {
+        var result = await LocalTallyDiscovery.ProbeAsync(new([], [], [], [], []), "http://127.0.0.1:9000", null, null,
+            _ => throw new InvalidOperationException("No Tally-owned port can be probed."), default);
+        Assert.Empty(result.Companies);
+    }
+
+    [Fact]
+    public async Task RediscoveryFindsTheExactCompanyOnAChangedPortAndRejectsUnavailableListener()
+    {
+        var company = Guid.NewGuid();
+        var sameName = Guid.NewGuid();
+        var opened = new List<string>();
+        var inventory = new LocalTallyInventory(["Fixture32", "Fixture64"], ["tally (x86)", "tally (x64)"],
+            ["http://127.0.0.1:9301", "http://127.0.0.1:9302", "http://127.0.0.1:9303"], [], []);
+        var result = await LocalTallyDiscovery.ProbeAsync(inventory, "http://127.0.0.1:9000", company, "Fixture",
+            endpoint =>
+            {
+                opened.Add(endpoint);
+                return new HttpClient(new DiscoveryHandler(endpoint.EndsWith(":9301", StringComparison.Ordinal) ? null
+                    : CompanyXml(endpoint.EndsWith(":9302", StringComparison.Ordinal) ? sameName : company)));
+            }, default);
+
+        Assert.Equal(inventory.Endpoints, opened);
+        Assert.Equal(2, result.Companies.Count);
+        Assert.Equal("http://127.0.0.1:9303", Assert.Single(result.Companies.Where(row => row.Id == company)).Endpoint);
+        Assert.Equal(2, result.Companies.Select(row => row.Label).Distinct().Count());
+    }
+
+    [Fact]
+    public async Task RediscoveryUsesOneRequestWhenTheApprovedCompanyIsOpen()
+    {
+        var expected = Guid.NewGuid();
+        var requestCount = 0;
+        var inventory = new LocalTallyInventory([], ["tally (x64)"], ["http://127.0.0.1:9000"], [], []);
+        var result = await LocalTallyDiscovery.ProbeAsync(inventory, "http://127.0.0.1:9000", expected, "Fixture",
+            _ => new HttpClient(new DiscoveryHandler(CompanyXml(expected), () => requestCount++)), default);
+
+        Assert.Equal(expected, Assert.Single(result.Companies).Id);
+        Assert.Equal(1, requestCount);
+    }
+
+    [Fact]
+    public async Task AnotherOpenCompanyCannotReplaceAClosedCompany()
+    {
+        var expected = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var inventory = new LocalTallyInventory([], ["tally (x64)"], ["http://127.0.0.1:9000"], [], []);
+        var observed = await LocalTallyDiscovery.ProbeAsync(inventory, "http://127.0.0.1:9000", expected, "Fixture",
+            _ => new HttpClient(new DiscoveryHandler(CompanyXml(other))), default);
+        Assert.DoesNotContain(observed.Companies, row => row.Id == expected);
+        Assert.Equal(other, Assert.Single(observed.Companies).Id);
+    }
+
+    private static string CompanyXml(Guid identity) =>
+        $"<ENVELOPE><COMPANY><NAME>Fixture</NAME><GUID>{identity:D}</GUID></COMPANY></ENVELOPE>";
+
+    private sealed class DiscoveryHandler(string? xml, Action? requested = null) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            requested?.Invoke();
+            if (xml is null) throw new HttpRequestException("Fixture listener unavailable");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(xml) });
+        }
+    }
+}

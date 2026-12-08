@@ -1,6 +1,8 @@
 from django.shortcuts import get_object_or_404
+from rest_framework.exceptions import PermissionDenied
 from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
@@ -15,31 +17,64 @@ from apps.accounts.permissions import (
 from apps.items.models import ItemVariant
 from apps.notification.utils import notify_user_safely
 from apps.orders.models import Order
+from apps.business.commercial_views import CommercialWriteMixin
+from apps.business.datasets import operating_context
+from apps.tally.customer_workflow import company_customers
+from apps.tally.permissions import admin_company
 
 from .models import Agent, AgentItem
 from .serializers import AgentItemListSerializer, AgentSerializer
 
 
-class AgentViewSet(ModelViewSet):
+def _catalog_agent(request, agent_id, *, write=False):
+    user = request.user
+    if user.role == "ADMIN":
+        queryset = Agent.objects.filter(user__brand=admin_company(request))
+    elif not write and user.role == "AGENT" and user.brand_id:
+        queryset = Agent.objects.filter(user=user)
+    else:
+        raise PermissionDenied("Only a tenant admin can manage item assignments.")
+    return get_object_or_404(queryset.filter(is_active=True, user__is_active=True), pk=agent_id)
+
+
+def _catalog_assignments(agent, user):
+    queryset = agent.assigned_items.filter(variant__item__brand_id=agent.user.brand_id)
+    business = admin_business(user)
+    return queryset.filter(variant__item__type=business) if business else queryset
+
+
+class AgentViewSet(CommercialWriteMixin, ModelViewSet):
     serializer_class = AgentSerializer
     permission_classes = [IsAdminOrSelfAgent]
+
+    def commercial_brand(self, request):
+        return admin_company(request).pk if request.user.role == "ADMIN" else request.user.brand_id
+
+    def commercial_write(self, request):
+        return request.method == "DELETE"
 
     def get_queryset(self):
         user = self.request.user
 
         if user.role == "ADMIN":
-            return Agent.objects.filter(is_active=True).order_by('-id')
+            return Agent.objects.filter(user__brand=admin_company(self.request), is_active=True).order_by("-id")
 
         return Agent.objects.filter(user=user, is_active=True).order_by('-id')
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        serializer.save(brand=admin_company(self.request))
 
     @action(detail=True, methods=["get"])
     def delete_info(self, request, pk=None):
         agent = self.get_object()
-        customers_count = agent.customers.count()
+        context = operating_context(agent.user.brand_id)
+        customers = context.scope(company_customers(agent.user.brand_id))
+        customers_count = customers.filter(agent=agent).count()
         orders_count = (
-            Order.objects.filter(agent=agent).exclude(status="DRAFT").count()
+            context.scope(Order.objects.filter(agent=agent, customer__in=customers)).exclude(status="DRAFT").count()
         )
-        other_agents = Agent.objects.filter(is_active=True).exclude(id=agent.id)
+        other_agents = self.get_queryset().exclude(id=agent.id) if request.user.role == "ADMIN" else Agent.objects.none()
         transferable_agents = [
             {"id": a.id, "name": a.user.username} for a in other_agents
         ]
@@ -51,7 +86,9 @@ class AgentViewSet(ModelViewSet):
             }
         )
 
+    @transaction.atomic
     def destroy(self, request, *args, **kwargs):
+        company = admin_company(request)
         pin_error = check_admin_pin(request)
         if pin_error:
             return pin_error
@@ -67,14 +104,21 @@ class AgentViewSet(ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             try:
-                target_agent = Agent.objects.get(id=transfer_to_id, is_active=True)
+                target_agent = Agent.objects.get(
+                    id=transfer_to_id, user__brand=company, is_active=True, user__is_active=True,
+                )
             except Agent.DoesNotExist:
                 return Response(
                     {"error": "Target agent not found."},
                     status=status.HTTP_404_NOT_FOUND,
                 )
 
-            agent.customers.all().update(agent=target_agent)
+            customers = operating_context(company.pk).require().scope(company_customers(company.pk)).filter(
+                agent=agent, source="LEGACY",
+            )
+            if target_agent.pk == agent.pk or agent.customers.exclude(pk__in=customers).exists():
+                return Response({"error": "Customer ownership or Tally assignment requires review."}, status=409)
+            customers.update(agent=target_agent, company=company)
             agent.hard_delete()
             return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -83,8 +127,14 @@ class AgentViewSet(ModelViewSet):
 
 
 class AgentDetail(APIView):
+    permission_classes = [IsAuthenticated]
+
     def get(self, request, user_id):
-        agent = get_object_or_404(Agent, user_id=user_id)
+        if request.user.role == "ADMIN":
+            agents = Agent.objects.filter(user__brand=admin_company(request))
+        else:
+            agents = Agent.objects.filter(user=request.user)
+        agent = get_object_or_404(agents, user_id=user_id)
         serializer = AgentSerializer(agent, context={"request": request})
         return Response(serializer.data)
 
@@ -93,10 +143,10 @@ class AgentItemsView(APIView):
     permission_classes = [IsAdminOrSelfAgent]
 
     def get(self, request, agent_id):
-        agent = get_object_or_404(Agent, id=agent_id)
+        agent = _catalog_agent(request, agent_id)
         biz = admin_business(request.user)
         qs = (
-            agent.assigned_items
+            _catalog_assignments(agent, request.user)
             .select_related("variant__item")
             .prefetch_related("variant__sizes")
         )
@@ -118,8 +168,9 @@ class AgentItemsView(APIView):
             )
         return Response(result)
 
+    @transaction.atomic
     def post(self, request, agent_id):
-        agent = get_object_or_404(Agent, id=agent_id)
+        agent = _catalog_agent(request, agent_id, write=True)
         variant_ids = request.data.get("variant_ids", [])
 
         if not isinstance(variant_ids, list):
@@ -129,7 +180,7 @@ class AgentItemsView(APIView):
             )
 
         biz = admin_business(request.user)
-        existing_qs = agent.assigned_items.all()
+        existing_qs = _catalog_assignments(agent, request.user)
         existing_variant_ids = set(
             existing_qs.values_list("variant_id", flat=True)
         )
@@ -137,23 +188,23 @@ class AgentItemsView(APIView):
 
         ids_to_remove = existing_variant_ids - incoming_variant_ids
         if ids_to_remove:
-            agent.assigned_items.filter(variant_id__in=ids_to_remove).delete()
+            existing_qs.filter(variant_id__in=ids_to_remove).delete()
 
         ids_to_add = incoming_variant_ids - existing_variant_ids
         assigned_count = 0
         for variant_id in ids_to_add:
             try:
+                candidates = ItemVariant.objects.filter(item__brand_id=agent.user.brand_id)
                 if biz:
-                    variant = ItemVariant.objects.get(id=variant_id, item__type=biz)
-                else:
-                    variant = ItemVariant.objects.get(id=variant_id)
+                    candidates = candidates.filter(item__type=biz)
+                variant = candidates.get(id=variant_id)
                 AgentItem.objects.create(agent=agent, variant=variant)
                 assigned_count += 1
             except ItemVariant.DoesNotExist:
                 pass
 
         qs = (
-            agent.assigned_items
+            _catalog_assignments(agent, request.user)
             .select_related("variant__item")
             .prefetch_related("variant__sizes")
             .all()
@@ -182,23 +233,17 @@ class AgentItemsView(APIView):
         return Response(result)
 
     def delete(self, request, agent_id):
-        agent = get_object_or_404(Agent, id=agent_id)
-        biz = admin_business(request.user)
-        
-        qs = agent.assigned_items.all()
-        if biz:
-            qs = qs.filter(variant__item__type=biz)
-            
-        qs.delete()
+        agent = _catalog_agent(request, agent_id, write=True)
+        _catalog_assignments(agent, request.user).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 class AgentItemDetailView(APIView):
     permission_classes = [IsAdminOrSelfAgent]
 
     def delete(self, request, agent_id, variant_id):
-        agent = get_object_or_404(Agent, id=agent_id)
+        agent = _catalog_agent(request, agent_id, write=True)
         agent_item = get_object_or_404(
-            AgentItem, agent=agent, variant_id=variant_id
+            _catalog_assignments(agent, request.user), variant_id=variant_id
         )
 
         biz = admin_business(request.user)
@@ -213,7 +258,7 @@ class AgentItemTransferView(APIView):
     permission_classes = [IsAdminOrSelfAgent]
 
     def post(self, request, agent_id):
-        source_agent = get_object_or_404(Agent, id=agent_id)
+        source_agent = _catalog_agent(request, agent_id, write=True)
         target_agent_id = request.data.get("target_agent_id")
         
         if not target_agent_id:
@@ -222,7 +267,7 @@ class AgentItemTransferView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
             
-        target_agent = get_object_or_404(Agent, id=target_agent_id, is_active=True)
+        target_agent = _catalog_agent(request, target_agent_id, write=True)
         
         if source_agent.id == target_agent.id:
             return Response(
@@ -231,7 +276,7 @@ class AgentItemTransferView(APIView):
             )
 
         biz = admin_business(request.user)
-        source_items = source_agent.assigned_items.all()
+        source_items = _catalog_assignments(source_agent, request.user)
         
         if biz:
             source_items = source_items.filter(variant__item__type=biz)
@@ -273,7 +318,7 @@ class AgentItemCopyView(APIView):
     permission_classes = [IsAdminOrSelfAgent]
 
     def post(self, request, agent_id):
-        source_agent = get_object_or_404(Agent, id=agent_id)
+        source_agent = _catalog_agent(request, agent_id, write=True)
         target_agent_id = request.data.get("target_agent_id")
         
         if not target_agent_id:
@@ -282,7 +327,7 @@ class AgentItemCopyView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
             
-        target_agent = get_object_or_404(Agent, id=target_agent_id, is_active=True)
+        target_agent = _catalog_agent(request, target_agent_id, write=True)
         
         if source_agent.id == target_agent.id:
             return Response(
@@ -291,7 +336,7 @@ class AgentItemCopyView(APIView):
             )
 
         biz = admin_business(request.user)
-        source_items = source_agent.assigned_items.all()
+        source_items = _catalog_assignments(source_agent, request.user)
         
         if biz:
             source_items = source_items.filter(variant__item__type=biz)

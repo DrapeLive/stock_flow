@@ -8,6 +8,7 @@ import type {
   BulkImportRequest,
 } from "@/types/customer";
 import { api } from "./axios";
+import { commercialRequest } from "./commercialWorkspace";
 import type { PaginatedResponse } from "@/types/global";
 
 export interface CustomerFilters {
@@ -39,15 +40,15 @@ export const customerApi = {
       .then((r) => r.data);
   },
 
-  create(data: CustomerCreateRequest): Promise<CustomerResponse> {
+  create(data: CustomerCreateRequest, workspace?: string | null): Promise<CustomerResponse> {
     return api
-      .post<CustomerResponse>("/api/customers/", data)
+      .post<CustomerResponse>("/api/customers/", data, workspace === undefined ? undefined : commercialRequest(workspace))
       .then((r) => r.data);
   },
 
-  update(id: number, data: CustomerUpdateRequest): Promise<CustomerResponse> {
+  update(id: number, data: CustomerUpdateRequest, workspace?: string | null): Promise<CustomerResponse> {
     return api
-      .patch<CustomerResponse>(`/api/customers/${id}/`, data)
+      .patch<CustomerResponse>(`/api/customers/${id}/`, data, workspace === undefined ? undefined : commercialRequest(workspace))
       .then((r) => r.data);
   },
 
@@ -65,9 +66,9 @@ export const customerApi = {
     return api.delete(`/api/customers/${id}/`).then((r) => r.data);
   },
 
-  bulkImport(data: BulkImportRequest): Promise<BulkImportResponse> {
+  bulkImport(data: BulkImportRequest, workspace?: string | null): Promise<BulkImportResponse> {
     return api
-      .post<BulkImportResponse>("/api/customers/bulk-import/", data)
+      .post<BulkImportResponse>("/api/customers/bulk-import/", data, workspace === undefined ? undefined : commercialRequest(workspace))
       .then((r) => r.data);
   },
 };

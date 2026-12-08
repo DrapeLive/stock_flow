@@ -1,0 +1,22 @@
+{
+  "preview_only": true,
+  "source_dispatch_invoice_id": null,
+  "approved_invoice_date": null,
+  "external_reference": null,
+  "company": "Stock_flow",
+  "voucher_type": "Sales",
+  "invoice_tax_mode": "NO_GST_TEST",
+  "customer_ledger": "Shalu",
+  "sales_ledger": "Local Sale",
+  "unit": "pcs",
+  "lines": [
+    { "stock_item": "Juniour Shirt", "quantity_pieces": 55, "rate": "330.00", "amount": "18150.00" },
+    { "stock_item": "Juniour Shirt", "quantity_pieces": 20, "rate": "350.00", "amount": "7000.00" }
+  ],
+  "subtotal": "25150.00",
+  "tax_allocations": [],
+  "gst": "0.00",
+  "total": "25150.00",
+  "tally_voucher_number": null,
+  "possible_tally_stock_reduction_pieces": 75
+}

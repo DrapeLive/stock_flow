@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/cache/app_cache.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/order_packing.dart';
@@ -91,6 +92,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   String _to = '';
   int? _agentFilter;
   int? _customerFilter;
+  String _draftFrom = '';
+  String _draftTo = '';
+  int? _draftAgentFilter;
+  int? _draftCustomerFilter;
+  bool _applyingFilters = false;
   List<SimpleCustomer> _customers = [];
   Timer? _searchDebounce;
 
@@ -142,7 +148,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     }
     _search = AppCache.prefs.get('admin_search') as String? ?? '';
     _debouncedSearch = _search;
-    _showUnreadOnly = AppCache.prefs.get('admin_showUnreadOnly') as bool? ?? false;
+    _showUnreadOnly =
+        AppCache.prefs.get('admin_showUnreadOnly') as bool? ?? false;
+    _draftFrom = _from;
+    _draftTo = _to;
+    _draftAgentFilter = _agentFilter;
+    _draftCustomerFilter = _customerFilter;
     Perf.start('dash:counts');
     Perf.start('dash:orders');
     _loadAgents();
@@ -150,10 +161,26 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     _loadCustomers();
     _loadOrders();
     _loadDrafts();
+    SyncSignals.instance.orders.addListener(_onOrdersChanged);
+    SyncSignals.instance.customers.addListener(_onCustomersChanged);
+  }
+
+  /// A local write or a realtime sync event touched orders: reload just the
+  /// order list and the tab counts, not agents/customers/drafts.
+  void _onOrdersChanged() {
+    if (!mounted) return;
+    _loadOrders();
+    _loadCounts();
+  }
+
+  void _onCustomersChanged() {
+    if (mounted) _loadCustomers();
   }
 
   @override
   void dispose() {
+    SyncSignals.instance.orders.removeListener(_onOrdersChanged);
+    SyncSignals.instance.customers.removeListener(_onCustomersChanged);
     _searchDebounce?.cancel();
     _pulse.dispose();
     super.dispose();
@@ -200,8 +227,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     try {
       final customers = await repos.customer.list(pageSize: 50);
       final mapped = customers.results
-          .map((c) => SimpleCustomer(
-              id: c.id, name: c.name, contact: c.contact))
+          .map(
+              (c) => SimpleCustomer(id: c.id, name: c.name, contact: c.contact))
           .toList();
       if (mounted) setState(() => _customers = mapped);
     } catch (_) {}
@@ -252,10 +279,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   String? get _statusParam => orderStatusForTab(_tab);
 
-  Future<void> _loadOrders() async {
+  Future<bool> _loadOrders({bool force = false}) async {
     // Drafts are loaded separately because they combine admin-owned drafts
     // with the dedicated recent-agent-drafts endpoint.
-    if (_tab == AdminTab.drafts) return _loadDrafts();
+    if (_tab == AdminTab.drafts) {
+      await _loadDrafts();
+      return _error == null;
+    }
     final gen = ++_loadOrdersGen;
     setState(() {
       _loading = true;
@@ -272,17 +302,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         toDate: _to.isEmpty ? null : _to,
         agent: _agentFilter,
         customer: _customerFilter,
-      ));
+      ), forceRefresh: force);
       if (mounted && gen == _loadOrdersGen) {
         setState(() {
-          _orders =
-              res.results.where((o) => o.status != 'DRAFT').toList();
+          _orders = res.results.where((o) => o.status != 'DRAFT').toList();
           _totalPages = (res.count / _pageSize).ceil();
           if (_totalPages < 1) _totalPages = 1;
           _loading = false;
         });
         Perf.end('dash:orders', 'TTC');
         _syncPulse();
+        return true;
       }
     } catch (e) {
       if (mounted && gen == _loadOrdersGen) {
@@ -292,6 +322,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         });
       }
     }
+    return false;
   }
 
   /// Loads recent agent drafts and the admin's own drafts. Runs on startup and
@@ -331,7 +362,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           _ownDrafts = loadedOwnDrafts.results;
           _ownDraftCount = loadedOwnDrafts.count;
         }
-        if (loadedAgentDrafts == null && loadedOwnDrafts == null &&
+        if (loadedAgentDrafts == null &&
+            loadedOwnDrafts == null &&
             _tab == AdminTab.drafts) {
           _error = loadError.toString();
         } else {
@@ -366,7 +398,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       if (!mounted) return;
       setState(() {
         _actingDrafts.remove(draft.id);
-        _drafts = [for (final d in _drafts) if (d.id != draft.id) d];
+        _drafts = [
+          for (final d in _drafts)
+            if (d.id != draft.id) d
+        ];
         if (_draftCount > 0) _draftCount--;
       });
       AppToast.success(context, 'Order placed for ${draft.customer.name}');
@@ -398,7 +433,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       if (!mounted) return;
       setState(() {
         _actingDrafts.remove(draft.id);
-        _drafts = [for (final d in _drafts) if (d.id != draft.id) d];
+        _drafts = [
+          for (final d in _drafts)
+            if (d.id != draft.id) d
+        ];
         if (_draftCount > 0) _draftCount--;
       });
       AppToast.success(context, 'Draft #${draft.id} discarded');
@@ -428,13 +466,30 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     });
   }
 
+  void _toggleFilters() {
+    setState(() {
+      _showFilters = !_showFilters;
+      if (_showFilters) {
+        _draftFrom = _from;
+        _draftTo = _to;
+        _draftAgentFilter = _agentFilter;
+        _draftCustomerFilter = _customerFilter;
+      }
+    });
+  }
+
   void _clearFilters() {
     setState(() {
       _showFilters = false;
+      _applyingFilters = false;
       _from = '';
       _to = '';
       _agentFilter = null;
       _customerFilter = null;
+      _draftFrom = '';
+      _draftTo = '';
+      _draftAgentFilter = null;
+      _draftCustomerFilter = null;
       _search = '';
       _debouncedSearch = '';
     });
@@ -443,27 +498,61 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     _saveSearch('');
     _saveFilters();
     _loadOrders();
+    _loadCounts();
+  }
+
+  Future<void> _applyFilters() async {
+    if (_applyingFilters) return;
+    if (_draftFrom.isNotEmpty &&
+        _draftTo.isNotEmpty &&
+        _draftFrom.compareTo(_draftTo) > 0) {
+      AppToast.error(context, 'From date must be on or before To date');
+      return;
+    }
+    setState(() {
+      _applyingFilters = true;
+      _from = _draftFrom;
+      _to = _draftTo;
+      _agentFilter = _draftAgentFilter;
+      _customerFilter = _draftCustomerFilter;
+    });
+    _saveFilters();
+    _pageByTab[_tab] = 1;
+    final ok = await _loadOrders();
+    if (!mounted || !_applyingFilters) return;
+    setState(() {
+      _applyingFilters = false;
+      if (ok) _showFilters = false;
+    });
+    if (ok) {
+      _loadCounts();
+    } else {
+      AppToast.error(context, 'Could not apply filters. Please try again.');
+    }
   }
 
   Future<void> _pickDate(bool isFrom) async {
     final now = DateTime.now();
+    final draft = DateTime.tryParse(isFrom ? _draftFrom : _draftTo);
+    final initial = draft != null &&
+            !draft.isBefore(DateTime(2020)) &&
+            !draft.isAfter(DateTime(2030))
+        ? draft
+        : now;
     final picked = await showDatePicker(
       context: context,
-      initialDate: now,
+      initialDate: initial,
       firstDate: DateTime(2020),
       lastDate: DateTime(2030),
     );
     if (picked == null) return;
     setState(() {
       if (isFrom) {
-        _from = DateFormat('yyyy-MM-dd').format(picked);
+        _draftFrom = DateFormat('yyyy-MM-dd').format(picked);
       } else {
-        _to = DateFormat('yyyy-MM-dd').format(picked);
+        _draftTo = DateFormat('yyyy-MM-dd').format(picked);
       }
     });
-    _saveFilters();
-    _pageByTab[_tab] = 1;
-    _loadOrders();
   }
 
   Future<void> _pickCustomer() async {
@@ -489,10 +578,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       ),
     );
     if (selected == null) return;
-    setState(() => _customerFilter = selected.id);
-    _saveFilters();
-    _pageByTab[_tab] = 1;
-    _loadOrders();
+    setState(() => _draftCustomerFilter = selected.id);
   }
 
   void _markViewed(Order o) {
@@ -508,8 +594,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final unread = _countFor(_tab);
     final filteredOrders = _showUnreadOnly
         ? _orders
-            .where((o) =>
-                o.status != 'DISPATCHED' && !_viewedIds.contains(o.id))
+            .where(
+                (o) => o.status != 'DISPATCHED' && !_viewedIds.contains(o.id))
             .toList()
         : _orders;
     final activeTabName = switch (_tab) {
@@ -599,15 +685,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                       agent: _agentFilter,
                       customer: _customerFilter,
                     ),
-                    onTap: () {
-                      setState(() {
-                        if (_showFilters) {
-                          _clearFilters();
-                        } else {
-                          _showFilters = true;
-                        }
-                      });
-                    },
+                    onTap: _toggleFilters,
                   ),
                 ],
               ),
@@ -625,7 +703,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 ? _draftsBody(bottomPad)
                 : _loading && _orders.isEmpty
                     ? PageLoading(
-                        label: 'Loading ${activeTabName.toLowerCase()} orders...')
+                        label:
+                            'Loading ${activeTabName.toLowerCase()} orders...')
                     : _error != null && _orders.isEmpty
                         ? SingleChildScrollView(
                             child: EmptyState(
@@ -661,7 +740,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                           },
                               )
                             : RefreshIndicator(
-                                onRefresh: () async => _loadOrders(),
+                                onRefresh: () async =>
+                                    _loadOrders(force: true),
                                 child: ListView.builder(
                                   padding:
                                       EdgeInsets.fromLTRB(8, 8, 8, bottomPad),
@@ -772,9 +852,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   /// when the oldest one expires (the server list is oldest-first, so the
   /// first row is the closest to expiring). Tapping it opens the Drafts tab.
   Widget _draftBanner() {
-    final remaining = _drafts.isEmpty
-        ? null
-        : draftRemainingLabel(_drafts.first.expiresAt);
+    final remaining =
+        _drafts.isEmpty ? null : draftRemainingLabel(_drafts.first.expiresAt);
     return Container(
       margin: const EdgeInsets.fromLTRB(8, 8, 8, 0),
       decoration: BoxDecoration(
@@ -789,8 +868,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
           child: Row(
             children: [
-              const Icon(Icons.edit_note,
-                  size: 20, color: Color(0xFFB45309)),
+              const Icon(Icons.edit_note, size: 20, color: Color(0xFFB45309)),
               const SizedBox(width: 8),
               Expanded(
                 child: Column(
@@ -819,8 +897,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.close,
-                    size: 18, color: Color(0xFFB45309)),
+                icon:
+                    const Icon(Icons.close, size: 18, color: Color(0xFFB45309)),
                 tooltip: 'Dismiss',
                 onPressed: () => setState(() => _bannerDismissed = true),
               ),
@@ -872,9 +950,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     duration: const Duration(milliseconds: 200),
                     padding: const EdgeInsets.symmetric(vertical: 9),
                     decoration: BoxDecoration(
-                      color: _tab == t
-                          ? AppColors.primary
-                          : Colors.transparent,
+                      color: _tab == t ? AppColors.primary : Colors.transparent,
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Center(
@@ -909,54 +985,128 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   Widget _filterPanel() {
     final hasFilters = activeFilterCount(
-          from: _from,
-          to: _to,
-          agent: _agentFilter,
-          customer: _customerFilter,
-        ) >
-        0;
+              from: _from,
+              to: _to,
+              agent: _agentFilter,
+              customer: _customerFilter,
+            ) >
+            0 ||
+        activeFilterCount(
+              from: _draftFrom,
+              to: _draftTo,
+              agent: _draftAgentFilter,
+              customer: _draftCustomerFilter,
+            ) >
+            0;
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 8),
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
       decoration: BoxDecoration(
-        color: const Color(0xFFF9FAFB),
-        borderRadius: BorderRadius.circular(8),
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+        borderRadius: BorderRadius.circular(12),
       ),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _dateChip(
-              label: _from, hint: 'From date', onTap: () => _pickDate(true)),
-          const Text('to',
-              style: TextStyle(fontSize: 12, color: Color(0xFF9CA3AF))),
-          _dateChip(label: _to, hint: 'To date', onTap: () => _pickDate(false)),
-          const Text('Agent',
-              style: TextStyle(fontSize: 12, color: Color(0xFF9CA3AF))),
-          _agentDropdown(),
-          const Text('Customer',
-              style: TextStyle(fontSize: 12, color: Color(0xFF9CA3AF))),
-          _customerChip(),
-          if (hasFilters)
-            TextButton(
-              onPressed: _clearFilters,
-              child: const Text('Clear',
-                  style: TextStyle(fontSize: 12, color: Color(0xFFEF4444))),
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _filterField(
+                  'From Date',
+                  _dateChip(
+                    label: _draftFrom,
+                    hint: 'From date',
+                    onTap: () => _pickDate(true),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _filterField(
+                  'To Date',
+                  _dateChip(
+                    label: _draftTo,
+                    hint: 'To date',
+                    onTap: () => _pickDate(false),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _filterField('Agent', _agentDropdown()),
+          const SizedBox(height: 10),
+          _filterField('Customer', _customerChip()),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: OutlinedButton(
+                    onPressed:
+                        hasFilters && !_applyingFilters ? _clearFilters : null,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF374151),
+                      side: const BorderSide(color: Color(0xFFE5E7EB)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    child: const Text('Clear'),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: StockFlowButton(
+                    label: 'Apply',
+                    loading: _applyingFilters,
+                    enabled: !_applyingFilters,
+                    onPressed: _applyFilters,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
   }
 
+  Widget _filterField(String label, Widget child) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF6B7280),
+          ),
+        ),
+        const SizedBox(height: 4),
+        child,
+      ],
+    );
+  }
+
   Widget _dateChip(
-      {required String label, required String hint, required VoidCallback onTap}) {
+      {required String label,
+      required String hint,
+      required VoidCallback onTap}) {
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
       child: Container(
-        constraints: const BoxConstraints(minWidth: 140),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        height: 44,
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           border: Border.all(color: const Color(0xFFE5E7EB)),
           borderRadius: BorderRadius.circular(10),
@@ -964,10 +1114,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         ),
         child: Text(
           label.isEmpty ? hint : label,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 13,
-            color:
-                label.isEmpty ? const Color(0xFF9CA3AF) : const Color(0xFF374151),
+            color: label.isEmpty
+                ? const Color(0xFF9CA3AF)
+                : const Color(0xFF374151),
           ),
         ),
       ),
@@ -976,7 +1128,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   Widget _agentDropdown() {
     return Container(
-      constraints: const BoxConstraints(minWidth: 140),
+      height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
         border: Border.all(color: const Color(0xFFE5E7EB)),
@@ -985,22 +1137,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<int?>(
-          value: _agentFilter,
+          value: _draftAgentFilter,
           isExpanded: true,
           hint: const Text('All Agents',
               style: TextStyle(fontSize: 13, color: Color(0xFF9CA3AF))),
           items: [
-            const DropdownMenuItem<int?>(value: null, child: Text('All Agents')),
+            const DropdownMenuItem<int?>(
+                value: null, child: Text('All Agents')),
             for (final a in _agents)
               DropdownMenuItem<int?>(
                   value: a.id, child: Text(a.user.username ?? 'Agent ${a.id}')),
           ],
-          onChanged: (v) {
-            setState(() => _agentFilter = v);
-            _saveFilters();
-            _pageByTab[_tab] = 1;
-            _loadOrders();
-          },
+          onChanged: (v) => setState(() => _draftAgentFilter = v),
         ),
       ),
     );
@@ -1008,18 +1156,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   Widget _customerChip() {
     final selected = _customers.firstWhere(
-      (c) => c.id == _customerFilter,
+      (c) => c.id == _draftCustomerFilter,
       orElse: () => const SimpleCustomer(id: 0, name: ''),
     );
-    final label = _customerFilter == null
+    final label = _draftCustomerFilter == null
         ? 'All Customers'
-        : (selected.id == 0 ? '#$_customerFilter' : selected.name);
+        : (selected.id == 0 ? '#$_draftCustomerFilter' : selected.name);
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: _pickCustomer,
       child: Container(
-        constraints: const BoxConstraints(minWidth: 140),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        height: 44,
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
           border: Border.all(color: const Color(0xFFE5E7EB)),
           borderRadius: BorderRadius.circular(10),
@@ -1030,7 +1179,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: 13,
-            color: _customerFilter == null
+            color: _draftCustomerFilter == null
                 ? const Color(0xFF9CA3AF)
                 : const Color(0xFF374151),
           ),
@@ -1089,12 +1238,13 @@ class _SearchFieldState extends State<_SearchField> {
       decoration: InputDecoration(
         hintText: widget.hint,
         hintStyle: const TextStyle(fontSize: 13, color: Color(0xFF9CA3AF)),
-        prefixIcon: const Icon(Icons.search, size: 17, color: Color(0xFF9CA3AF)),
+        prefixIcon:
+            const Icon(Icons.search, size: 17, color: Color(0xFF9CA3AF)),
         suffixIcon: widget.value.isEmpty
             ? null
             : IconButton(
-                icon: const Icon(Icons.close,
-                    size: 16, color: Color(0xFF9CA3AF)),
+                icon:
+                    const Icon(Icons.close, size: 16, color: Color(0xFF9CA3AF)),
                 onPressed: () {
                   _controller.clear();
                   widget.onChanged('');
@@ -1113,8 +1263,8 @@ class _SearchFieldState extends State<_SearchField> {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(
-              color: AppColors.primary.withValues(alpha: 0.5)),
+          borderSide:
+              BorderSide(color: AppColors.primary.withValues(alpha: 0.5)),
         ),
       ),
     );
@@ -1423,6 +1573,22 @@ class _OrderCardView extends StatelessWidget {
   final AnimationController pulse;
   final VoidCallback onTap;
 
+  void _showFullCustomerName(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Customer name'),
+        content: Text(order.customer.name),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final status = OrderStatus.from(order.status);
@@ -1488,16 +1654,19 @@ class _OrderCardView extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                order.customer.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: viewed
-                                      ? const Color(0xFF374151)
-                                      : const Color(0xFF111827),
+                              GestureDetector(
+                                onTap: () => _showFullCustomerName(context),
+                                child: Text(
+                                  order.customer.name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: viewed
+                                        ? const Color(0xFF374151)
+                                        : const Color(0xFF111827),
+                                  ),
                                 ),
                               ),
                               Row(
@@ -1634,8 +1803,7 @@ class _OrderCardView extends StatelessWidget {
                                 ),
                               ),
                               const Text(' • ',
-                                  style:
-                                      TextStyle(color: Color(0xFFD1D5DB))),
+                                  style: TextStyle(color: Color(0xFFD1D5DB))),
                               Text(
                                 formatPieces(order.totalPieces),
                                 style: const TextStyle(
@@ -1742,9 +1910,8 @@ class _DraftCardViewState extends State<_DraftCardView> {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: expired
-                  ? const Color(0xFFFCA5A5)
-                  : const Color(0xFFFDE68A),
+              color:
+                  expired ? const Color(0xFFFCA5A5) : const Color(0xFFFDE68A),
             ),
           ),
           child: Column(

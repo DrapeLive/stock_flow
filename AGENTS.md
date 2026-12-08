@@ -11,3 +11,27 @@ Rules:
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 - A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.
+
+## Phase Progress
+
+### R1.3 — Tally Invoice Sync Safety Fixes ✅ COMPLETE
+
+**Phase report:** `docs/tally/PHASE_R1_3L_FINAL_SAFETY_FIXES.md`
+
+| Task | Status |
+|------|--------|
+| SSL redirect fix | ✅ |
+| Stock freshness (`is_stale` property) | ✅ |
+| Poll query stale-master guard | ✅ |
+| Snapshot staleness in enqueue (in-place refresh) | ✅ |
+| Actor type safety for agent credentials | ✅ |
+| Stock deduction config acceptance | ✅ |
+| Admin overview GST-rate fixture | ✅ |
+| DispatchInvoice + DispatchInvoiceAudit models restored | ✅ |
+| 4 new regression tests added | ✅ |
+| All 415 tally tests pass | ✅ |
+
+**Known constraints:**
+- `backend-web-1` has no source-code mount — changes are ephemeral until rebuilt via Dockerfile.
+- `.NET test runner` unavailable inside container (not required for R1.3 scope).
+- No production deploy was made; all changes are local/source-level only.

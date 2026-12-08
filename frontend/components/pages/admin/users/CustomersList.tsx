@@ -11,6 +11,8 @@ import StockFlowButton from "@/components/ui/custom/stockFlowButton";
 import StockflowAvatar from "@/components/ui/custom/stockflowAvatar";
 import Pagination from "@/components/ui/Pagination";
 import { Spinner } from "@/components/ui/spinner";
+import { syncClient } from "@/lib/sync/syncClient";
+import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
 
 const CustomerList: React.FC = () => {
     const { isAuthenticated, business } = useAuth();
@@ -23,6 +25,7 @@ const CustomerList: React.FC = () => {
     const [totalCount, setTotalCount] = useState(0);
     const [totalPages, setTotalPages] = useState(1);
     const [pageSize, setPageSize] = useState(50);
+    const [revision, setRevision] = useState(0);
 
     const router = useRouter();
 
@@ -35,6 +38,19 @@ const CustomerList: React.FC = () => {
     }, [search]);
 
     useEffect(() => {
+        let refresh: ReturnType<typeof setTimeout>;
+        const reload = () => {
+            clearTimeout(refresh);
+            refresh = setTimeout(() => setRevision((value) => value + 1), 200);
+        };
+        const unsubscribe = syncClient.subscribe((event) => { if (event.entity === "customer") reload(); });
+        const unsubscribeResync = syncClient.onResync(reload);
+        return () => { clearTimeout(refresh); unsubscribe(); unsubscribeResync(); };
+    }, []);
+
+    useEffect(() => {
+        let current = true;
+        const workspace = captureCommercialWorkspace();
         // eslint-disable-next-line
         setLoading(true);
         customerApi
@@ -45,14 +61,16 @@ const CustomerList: React.FC = () => {
             })
             .then(
                 (response: PaginatedResponse<CustomerAllResponse[number]>) => {
+                    if (!current || workspace !== captureCommercialWorkspace()) return;
                     setData(response.results);
                     setTotalCount(response.count);
                     setTotalPages(Math.ceil(response.count / pageSize));
                 },
             )
             .catch(console.error)
-            .finally(() => setLoading(false));
-    }, [isAuthenticated, currentPage, pageSize, debouncedSearch]);
+            .finally(() => { if (current) setLoading(false); });
+        return () => { current = false; };
+    }, [isAuthenticated, business, currentPage, pageSize, debouncedSearch, revision]);
 
     const handlePageChange = (page: number) => {
         setCurrentPage(page);
@@ -115,6 +133,7 @@ const CustomerList: React.FC = () => {
                                 <p className="text-xs text-gray-400 truncate mt-1 leading-tight font-medium">
                                     {customer.address || "No address provided"}
                                 </p>
+                                {customer.ledger_status_label && <p className="mt-1 text-xs text-gray-600">{customer.ledger_status_label}</p>}
 
                                 <div className="flex items-center gap-2 mt-2">
                                     <span className="text-[9px] bg-gray-50 text-gray-500 px-1.5 py-0.5 rounded-md uppercase font-bold tracking-tighter border border-gray-100">

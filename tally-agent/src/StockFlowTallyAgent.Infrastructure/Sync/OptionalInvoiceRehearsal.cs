@@ -1,0 +1,254 @@
+using System.Globalization;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
+using StockFlowTallyAgent.Core.Interfaces;
+using StockFlowTallyAgent.Core.Models;
+using StockFlowTallyAgent.Infrastructure.Data;
+using StockFlowTallyAgent.Infrastructure.Http;
+
+namespace StockFlowTallyAgent.Infrastructure.Sync;
+
+internal interface IOptionalInvoiceBackend
+{
+    Task<OptionalInvoiceClaim?> ClaimAsync(ConnectionSettings settings, Guid installationId, CancellationToken ct);
+    Task<bool> RecheckAsync(ConnectionSettings settings, OptionalInvoiceScope scope, CancellationToken ct);
+    Task<bool> ReportAsync(ConnectionSettings settings, JsonElement report, CancellationToken ct);
+}
+
+internal interface IOptionalInvoiceRehearsalBackend : IOptionalInvoiceBackend, ITallyInvoiceSyncClient;
+
+internal sealed record OptionalInvoiceScope(long JobId, long InvoiceId, long ShipmentId, long BrandId, long DatasetId,
+    long ConnectionId, long WorkspaceRevision, string Workspace, string ConnectorId, string InstallationId,
+    string CompanyGuid, string ApprovalSha256, int ClaimAttempt, string ClaimExpiresAt, string Operation,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? ProviderWindow = null);
+
+internal sealed record OptionalInvoiceClaim(OptionalInvoiceScope Scope, string ApprovedPayload);
+
+public sealed partial class TallyInvoiceSyncService
+{
+    internal static readonly JsonSerializerOptions RehearsalJson =
+        new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+
+    private readonly IOptionalInvoiceRehearsalBackend? _rehearsal;
+    private readonly Func<string, CancellationToken, Task<XDocument>>? _mockedExchange;
+    private readonly Action<LedgerStage>? _rehearsalCheckpoint;
+    private readonly string? _rehearsalWorkspace;
+
+    internal TallyInvoiceSyncService(IOptionalInvoiceRehearsalBackend mockedBackend, SqliteSettingsRepository settings,
+        IFileLogger logger, string workspace, Func<string, CancellationToken, Task<XDocument>> mockedExchange,
+        Action<LedgerStage>? checkpoint = null) : this(mockedBackend, settings, logger)
+    {
+        _rehearsal = mockedBackend;
+        _mockedExchange = mockedExchange;
+        _rehearsalWorkspace = workspace;
+        _rehearsalCheckpoint = checkpoint;
+    }
+
+    private async Task<bool> ProcessRehearsalAsync(CancellationToken ct)
+        => await ProcessOptionalAsync((await _settings.GetAsync(ct)).WithCommercialWorkspace(_rehearsalWorkspace!),
+            _rehearsal!, ct);
+
+    private async Task<bool> ProcessOptionalAsync(ConnectionSettings settings, IOptionalInvoiceBackend backend,
+        CancellationToken ct, InstalledOptionalInvoiceBackend? installed = null)
+    {
+        var journal = (SqliteSettingsRepository)_settings;
+        using var worker = journal.TryEnterLedgerWorker();
+        if (worker is null) return false;
+        var scopeKey = SqliteSettingsRepository.InvoiceScope(settings);
+        var pending = journal.OpenLedgerAttempt(scopeKey);
+        if (pending?.Stage == LedgerStage.Review) return false;
+        if (pending is not null)
+        {
+            await ReportOptionalAsync(journal, settings, pending, backend, ct);
+            return true;
+        }
+        if (settings.InvoiceClaimsPaused) return false;
+
+        var installation = journal.GetAccountingInstallation();
+        var claim = await backend.ClaimAsync(settings, installation, ct);
+        if (claim is null) return false;
+        var scope = claim.Scope;
+        var company = ValidateRehearsalScope(claim, settings, installation, "OPTIONAL_SALES");
+        var attempt = journal.StartAccountingAttempt(new LedgerAttempt(scopeKey, installation, scope.Workspace,
+            scope.BrandId, scope.ConnectionId, scope.WorkspaceRevision, scope.JobId, scope.ClaimAttempt, scope.ApprovalSha256,
+            InvoiceScopeJson: JsonSerializer.Serialize(scope, RehearsalJson)));
+        if (attempt is null) return false;
+        _rehearsalCheckpoint?.Invoke(LedgerStage.Claimed);
+
+        void RequireLease()
+        {
+            if (!DateTimeOffset.TryParse(scope.ClaimExpiresAt, CultureInfo.InvariantCulture, DateTimeStyles.None,
+                out var expires) || expires <= DateTimeOffset.UtcNow)
+                throw new InvalidOperationException("The original invoice lease expired.");
+        }
+
+        try
+        {
+            RequireLease();
+            using var payload = JsonDocument.Parse(claim.ApprovedPayload);
+            var approved = payload.RootElement;
+            var invoice = ApprovedRehearsalInvoice(approved, scope, settings);
+            var xml = _voucherBuilder.BuildOptionalCreate(invoice, invoice.TallyCompanyName);
+            using var http = installed is null ? null : XmlTallyDataSource.LocalOptionalInvoiceClient(installed.Endpoint!, () => xml);
+            var source = http is null ? null : new XmlTallyDataSource(http) { QualificationLog = _logger };
+            var exchange = source is null ? _mockedExchange! : (request, token) =>
+                source.ExchangeInstalledOptionalAsync(installed!.Endpoint!, installed.Directory!, installed.Version!,
+                    invoice.TallyCompanyName, company, request, token);
+            await XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, exchange, ct, installed is not null);
+            var stockBefore = XmlTallyDataSource.UsesVerifiedGstProfile(approved, installed is not null)
+                ? await XmlTallyDataSource.ReadOptionalClosingStockAsync(invoice, approved, company, exchange, ct)
+                : null;
+            attempt = MoveInvoice(journal, attempt, attempt with { Stage = LedgerStage.Preflight });
+            RequireLease();
+            if (!await backend.RecheckAsync(settings, scope, ct))
+                throw new InvalidOperationException("The original invoice claim is no longer authorized.");
+            ct.ThrowIfCancellationRequested();
+            RequireLease();
+            attempt = MoveInvoice(journal, attempt, attempt with { Stage = LedgerStage.PossibleSend, MayHaveSent = true });
+            var receipt = await XmlTallyDataSource.RehearseOptionalImportAsync(invoice, xml, company, exchange, ct, installed is not null);
+            attempt = MoveInvoice(journal, attempt, attempt with {
+                Stage = LedgerStage.Receipt, MasterId = receipt.MasterId,
+                InvoiceReceiptJson = JsonSerializer.Serialize(receipt, RehearsalJson),
+            });
+            var readback = await XmlTallyDataSource.ReadRehearsedOptionalInvoiceAsync(invoice, approved,
+                xml, company, receipt.MasterId, exchange, ct, installed is not null);
+            if (stockBefore is not null && stockBefore !=
+                await XmlTallyDataSource.ReadOptionalClosingStockAsync(invoice, approved, company, exchange, ct))
+                throw new InvalidOperationException("The Optional invoice changed closing stock. Check the original voucher.");
+            var report = JsonSerializer.Serialize(new { scope, status = "OPTIONAL_PENDING", receipt, readback }, RehearsalJson);
+            attempt = MoveInvoice(journal, attempt, attempt with {
+                Stage = LedgerStage.Verified, LedgerGuid = readback.VoucherGuid, InvoiceReportJson = report,
+            });
+        }
+        catch (OptionalBillReferenceRequiredException error) when (installed is not null && attempt.Stage == LedgerStage.Claimed)
+        {
+            var report = JsonSerializer.Serialize(new { scope, status = "NEEDS_REVIEW", party_bill_wise = error.Proof }, RehearsalJson);
+            attempt = MoveInvoice(journal, attempt, attempt with {
+                Stage = LedgerStage.ReportPending, ReportStatus = "NEEDS_REVIEW", InvoiceReportJson = report,
+            });
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // A transport timeout leaves the last persisted stage intact for recovery.
+        }
+        catch (Exception error) when (error is InvalidOperationException or FormatException or HttpRequestException
+            or XmlException or JsonException or KeyNotFoundException or InvalidDataException or UnauthorizedAccessException
+            or FileNotFoundException or DirectoryNotFoundException or System.ComponentModel.Win32Exception)
+        {
+            // Review is durable even when the provider could not identify what it did.
+            if (installed is not null)
+                _logger.Info($"Optional Sales job {scope.JobId} held at {attempt.Stage} ({error.GetType().Name}).");
+        }
+        await ReportOptionalAsync(journal, settings, attempt, backend, ct);
+        return true;
+    }
+
+    internal async Task<JsonElement> ObserveOptionalInvoiceAsync(JsonElement ticket, CancellationToken ct = default)
+    {
+        if (_mockedExchange is null || _settings is not SqliteSettingsRepository journal)
+            throw new InvalidOperationException("Invoice observation requires the isolated mocked exchange.");
+        var settings = (await journal.GetAsync(ct)).WithCommercialWorkspace(_rehearsalWorkspace!);
+        var claim = ticket.Deserialize<OptionalInvoiceClaim>(RehearsalJson)
+            ?? throw new InvalidOperationException("The observation is missing its scoped approval.");
+        var recovery = claim.Scope.Operation == "RECOVER_OPTIONAL_SALES";
+        var company = ValidateRehearsalScope(claim, settings, journal.GetAccountingInstallation(),
+            recovery ? "RECOVER_OPTIONAL_SALES" : "OBSERVE_OPTIONAL_SALES");
+        var scope = ticket.GetProperty("scope");
+        var started = DateTimeOffset.UtcNow;
+        var voucherId = scope.GetProperty("voucher_guid").GetGuid();
+        var masterId = scope.GetProperty("master_id").GetInt32();
+        if (scope.GetProperty("observation_id").GetGuid() == Guid.Empty || voucherId == Guid.Empty || masterId <= 0
+            || started < scope.GetProperty("issued_at").GetDateTimeOffset() || started >= scope.GetProperty("expires_at").GetDateTimeOffset())
+            throw new InvalidOperationException("The read-only observation window is invalid or expired.");
+        using var payload = JsonDocument.Parse(claim.ApprovedPayload);
+        var invoice = ApprovedRehearsalInvoice(payload.RootElement, claim.Scope, settings);
+        if (recovery && (scope.GetProperty("recovery_id").GetGuid() == Guid.Empty
+            || invoice.ExternalReference != FormattableString.Invariant($"stockflow-invoice-{claim.Scope.InvoiceId}")))
+            throw new InvalidOperationException("Recovery requires the exact original voucher reference and issued scope.");
+        var expected = _voucherBuilder.BuildOptionalCreate(invoice, invoice.TallyCompanyName);
+        var capture = await XmlTallyDataSource.ObserveRehearsedInvoiceAsync(invoice, payload.RootElement,
+            expected, company, voucherId, masterId, _mockedExchange, ct, recovery: recovery);
+        return JsonSerializer.SerializeToElement(new { scope, observed_at = DateTimeOffset.UtcNow, capture }, RehearsalJson);
+    }
+
+    private static Guid ValidateRehearsalScope(OptionalInvoiceClaim claim, ConnectionSettings settings, Guid installation, string operation)
+    {
+        var scope = claim.Scope;
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(claim.ApprovedPayload))).ToLowerInvariant();
+        if (scope.Operation != operation || scope.ProviderWindow != settings.ProviderWindow || scope.ClaimAttempt != 1 || scope.JobId <= 0 ||
+            scope.InvoiceId <= 0 || scope.ShipmentId <= 0 || scope.BrandId <= 0 || scope.DatasetId <= 0 ||
+            scope.ConnectionId <= 0 || scope.WorkspaceRevision <= 0 || scope.ApprovalSha256 != digest ||
+            scope.Workspace != $"{scope.BrandId}:dataset:{scope.DatasetId}@{scope.WorkspaceRevision}" ||
+            scope.Workspace != settings.CommercialWorkspace || !Guid.TryParse(scope.InstallationId, out var boundInstallation)
+            || boundInstallation != installation || !Guid.TryParse(scope.ConnectorId, out var connector)
+            || connector == Guid.Empty || !Guid.TryParse(settings.AgentIdentifier, out var enrolled) || connector != enrolled
+            || !Guid.TryParse(scope.CompanyGuid, out var company) || company == Guid.Empty
+            || !Guid.TryParse(settings.TallyCompanyIdentifier, out var selected) || company != selected)
+            throw new InvalidOperationException("The operation does not match the immutable approval and local workspace.");
+        return company;
+    }
+
+    private static OutboundInvoice ApprovedRehearsalInvoice(JsonElement approved, OptionalInvoiceScope scope, ConnectionSettings settings)
+    {
+        if (approved.GetProperty("operation").GetString() != "OPTIONAL_SALES"
+            || approved.GetProperty("sync_intent").GetString() != "OPTIONAL"
+            || approved.GetProperty("company_id").GetInt64() != scope.BrandId
+            || approved.GetProperty("dataset_id").GetInt64() != scope.DatasetId
+            || approved.GetProperty("connection_id").GetInt64() != scope.ConnectionId
+            || approved.GetProperty("workspace_revision").GetInt64() != scope.WorkspaceRevision
+            || approved.GetProperty("invoice_id").GetInt64() != scope.InvoiceId
+            || approved.GetProperty("dispatch_order_id").GetInt64() != scope.ShipmentId
+            || approved.GetProperty("tally_company_guid").GetString() != scope.CompanyGuid)
+            throw new InvalidOperationException("The approved invoice is outside the original scope.");
+        var wrapper = JsonSerializer.SerializeToElement(new { invoice_snapshot = approved, sync_intent = "OPTIONAL" });
+        var invoice = TallyBackendClient.ParseOutboundInvoice(wrapper)
+            ?? throw new InvalidOperationException("The approved invoice is missing.");
+        decimal Money(string field) => decimal.Parse(approved.GetProperty(field).GetString()!, CultureInfo.InvariantCulture);
+        if (Money("discount") != 0 || Money("subtotal") != invoice.Lines.Sum(line => line.Amount)
+            || Money("tax") != invoice.TaxAllocations.Sum(tax => tax.Amount))
+            throw new InvalidOperationException("The approved accounting amounts cannot be represented exactly.");
+        if (string.IsNullOrWhiteSpace(settings.CompanyName) || invoice.TallyCompanyName != settings.CompanyName
+            || invoice.TallyCompanyIdentifier != settings.TallyCompanyIdentifier)
+            throw new InvalidOperationException("The configured company differs from the immutable approval.");
+        if (invoice.InvoiceRepresentation == "INVENTORY")
+        {
+            var authorization = approved.GetProperty("approval_facts").GetProperty("stock_effect_authorization");
+            invoice.TallyStockDeductionAllowed = authorization.ValueKind == JsonValueKind.Object &&
+                authorization.GetProperty("risk_acknowledged").GetBoolean() && authorization.GetProperty("id").GetInt64() > 0;
+        }
+        return invoice;
+    }
+
+    private LedgerAttempt MoveInvoice(SqliteSettingsRepository journal, LedgerAttempt current, LedgerAttempt next)
+    {
+        var persisted = journal.MoveLedgerAttempt(current, next);
+        _rehearsalCheckpoint?.Invoke(persisted.Stage);
+        return persisted;
+    }
+
+    private async Task ReportOptionalAsync(SqliteSettingsRepository journal, ConnectionSettings settings,
+        LedgerAttempt attempt, IOptionalInvoiceBackend backend, CancellationToken ct)
+    {
+        if (attempt.Stage != LedgerStage.ReportPending)
+        {
+            var verified = attempt.Stage == LedgerStage.Verified;
+            var scope = JsonSerializer.Deserialize<OptionalInvoiceScope>(attempt.InvoiceScopeJson!, RehearsalJson);
+            attempt = MoveInvoice(journal, attempt, attempt with {
+                Stage = LedgerStage.ReportPending, ReportStatus = verified ? "OPTIONAL_PENDING" : "NEEDS_REVIEW",
+                InvoiceReportJson = attempt.InvoiceReportJson ??
+                    JsonSerializer.Serialize(new { scope, status = "NEEDS_REVIEW" }, RehearsalJson),
+            });
+        }
+        using var report = JsonDocument.Parse(attempt.InvoiceReportJson!);
+        if (!await backend.ReportAsync(settings.WithClaimAttempt(attempt.Attempt), report.RootElement, ct)) return;
+        MoveInvoice(journal, attempt, attempt with {
+            BackendAcknowledged = true,
+            Stage = attempt.MayHaveSent && attempt.ReportStatus != "OPTIONAL_PENDING" ? LedgerStage.Review : LedgerStage.Acknowledged,
+        });
+    }
+}

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:hive_ce/hive.dart';
@@ -23,11 +24,30 @@ class AppCache {
   static const String prefsBoxName = 'prefs';
   static const String cacheBoxName = 'cache';
   static const String itemSyncBoxName = 'itemSync';
+  static const String syncBoxName = 'sync';
 
   static late Box<dynamic> sessionBox;
   static late Box<dynamic> prefsBox;
   static late Box<dynamic> cacheBox;
   static late Box<dynamic> itemSyncBox;
+  static late Box<dynamic> syncBox;
+  static int _commercialGeneration = 0;
+  static bool commercialWorkspaceConfirmed = true;
+  static const commercialNamespaces = {
+    'customers', 'customer', 'orders', 'order', 'logs', 'unpacked',
+    'dashboard', 'dash', 'dash-v4', 'outstanding', 'invoice', 'invoices',
+  };
+
+  static bool isNetworkFailure(Object error) => error is DioException &&
+      error.response == null &&
+      error.type != DioExceptionType.cancel;
+
+  static Future<void> invalidateCommercial() async {
+    _commercialGeneration++;
+    for (final namespace in commercialNamespaces) {
+      await invalidate(namespace);
+    }
+  }
 
   /// On-disk image cache used by every [CachedNetworkImage] in the app.
   ///
@@ -44,12 +64,14 @@ class AppCache {
   );
 
   static Future<void> init() async {
+    commercialWorkspaceConfirmed = false;
     final dir = await getApplicationDocumentsDirectory();
     Hive.init(dir.path);
     sessionBox = await Hive.openBox(sessionBoxName);
     prefsBox = await Hive.openBox(prefsBoxName);
     cacheBox = await Hive.openBox(cacheBoxName);
     itemSyncBox = await Hive.openBox(itemSyncBoxName);
+    syncBox = await Hive.openBox(syncBoxName);
   }
 
   // -- session ------------------------------------------------------------
@@ -73,6 +95,8 @@ class AppCache {
       {'schema': 0, 'cursor': null, 'lastFullSync': null, 'archiveAfterDays': 30},
     );
   }
+
+  static Future<void> clearSync() => syncBox.clear();
 
   // -- prefs --------------------------------------------------------------
 
@@ -152,6 +176,9 @@ class AppCache {
     Future<dynamic> Function() fetch, {
     required Duration ttl,
   }) async {
+    if (commercialNamespaces.contains(namespace)) {
+      return networkFirst(namespace, key, fetch);
+    }
     final ts = savedAt(namespace, key);
     final fresh = ts != null &&
         DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ts)) < ttl;
@@ -185,11 +212,22 @@ class AppCache {
     String key,
     Future<dynamic> Function() fetch,
   ) async {
+    final generation = _commercialGeneration;
+    final commercial = commercialNamespaces.contains(namespace);
     try {
       final data = await fetch();
+      if (commercial && generation != _commercialGeneration) {
+        throw StateError('Commercial workspace changed.');
+      }
       await write(namespace, key, data);
       return data;
-    } catch (_) {
+    } catch (error) {
+      if (commercial &&
+          (generation != _commercialGeneration || !isNetworkFailure(error) ||
+           !commercialWorkspaceConfirmed ||
+           (syncBox.get('meta') as Map?)?['refreshing'] == true)) {
+        rethrow;
+      }
       final cached = await read(namespace, key);
       if (cached != null) {
         _cacheLog('FALLBACK-ON-ERROR', namespace, key);
@@ -215,6 +253,8 @@ class AppCache {
   }
 
   static Future<void> clearAll() async {
+    _commercialGeneration++;
+    commercialWorkspaceConfirmed = false;
     await cacheBox.clear();
     await prefsBox.clear();
   }

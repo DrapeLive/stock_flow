@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/cache/app_cache.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/perf.dart';
 import '../../core/utils/text_symbols.dart';
@@ -112,6 +113,8 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
   bool _loading = true;
   String _search = '';
   Timer? _debounce;
+  Timer? _publicationRefresh;
+  int _request = 0;
   int _page = 1;
   int _total = 0;
 
@@ -121,20 +124,29 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
   void initState() {
     super.initState();
     Perf.start('users:customers');
+    SyncSignals.instance.customers.addListener(_onCustomersPublished);
     _fetch();
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
+    _publicationRefresh?.cancel();
+    SyncSignals.instance.customers.removeListener(_onCustomersPublished);
     super.dispose();
   }
 
+  void _onCustomersPublished() {
+    _publicationRefresh?.cancel();
+    _publicationRefresh = Timer(const Duration(milliseconds: 200), _fetch);
+  }
+
   Future<void> _fetch() async {
+    final request = ++_request;
     try {
       final page = await repos.customer.list(
           page: _page, pageSize: _pageSize, search: _search);
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _customers = page.results;
         _total = page.count;
@@ -142,7 +154,7 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
       });
       Perf.end('users:customers', 'TTC');
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && request == _request) setState(() => _loading = false);
     }
   }
 
@@ -287,6 +299,10 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
                         style: const TextStyle(
                             fontSize: 12, color: Color(0xFF9CA3AF)),
                       ),
+                      if (c.ledgerStatusLabel case final String status)
+                        Text(status,
+                            style: const TextStyle(fontSize: 11,
+                                color: AppColors.textMuted)),
                       const SizedBox(height: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -309,8 +325,17 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
                     ],
                   ),
                 ),
-                const Icon(Icons.info_outline,
-                    size: 18, color: Color(0xFFE5E7EB)),
+                if (c.tallyLedgerId case final int id)
+                  IconButton(
+                    tooltip: 'Open Tally ledger',
+                    icon: const Icon(Icons.receipt_long_outlined),
+                    onPressed: () => context.push('/admin/tally/ledger', extra: {
+                      'ledger': {'id': id, 'name': c.name, 'expected_customer_id': c.id},
+                    }),
+                  )
+                else
+                  const Icon(Icons.info_outline,
+                      size: 18, color: Color(0xFFE5E7EB)),
               ],
             ),
           ),
@@ -335,25 +360,35 @@ class _AgentsTabState extends ConsumerState<_AgentsTab> {
   List<Agent> _agents = const [];
   bool _loading = true;
   String _search = '';
+  int _request = 0;
 
   @override
   void initState() {
     super.initState();
     Perf.start('users:agents');
+    SyncSignals.instance.agents.addListener(_fetch);
     _fetch();
   }
 
+  @override
+  void dispose() {
+    SyncSignals.instance.agents.removeListener(_fetch);
+    super.dispose();
+  }
+
   Future<void> _fetch() async {
+    final request = ++_request;
+    if (!_loading) setState(() => _loading = true);
     try {
       final agents = await repos.agent.list();
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _agents = agents;
         _loading = false;
       });
       Perf.end('users:agents', 'TTC');
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && request == _request) setState(() => _loading = false);
     }
   }
 
@@ -383,10 +418,7 @@ class _AgentsTabState extends ConsumerState<_AgentsTab> {
       );
     }
     return RefreshIndicator(
-      onRefresh: () async {
-        setState(() => _loading = true);
-        await _fetch();
-      },
+      onRefresh: _fetch,
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(bottom: 40),

@@ -1,0 +1,162 @@
+from datetime import timedelta
+
+from django.conf import settings
+from django.db.models import Q
+from django.utils import timezone
+from rest_framework import serializers
+from rest_framework.exceptions import APIException
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.business.commercial_views import CommercialWriteMixin, check_workspace
+from apps.business.datasets import commercial_operation, operating_context
+
+from .authentication import TallyApiKeyAuthentication, TallyObservationAuthentication
+from .company_observations import consume_challenge, issue_challenge, next_challenge
+from .permissions import IsTallyAdmin, IsTallyAgent, IsTallyConnector, admin_company
+from .models import TallyAgent, TallyCompanyConnection
+from .scheduling import configured_intervals
+from . import fleet
+
+
+class IssueCompanyIdentityChallengeView(CommercialWriteMixin, APIView):
+    permission_classes = [IsAuthenticated, IsTallyAdmin]
+
+    def commercial_brand(self, request):
+        return admin_company(request).pk
+
+    def post(self, request, connection_id):
+        challenge = issue_challenge(company=admin_company(request), connection_id=connection_id, actor=request.user)
+        return Response({"challenge_id": challenge.pk, "expires_at": challenge.expires_at}, status=201)
+
+
+class IdentityChallengeResponse(serializers.Serializer):
+    observed_guid = serializers.UUIDField()
+    observed_company = serializers.CharField(max_length=255)
+    payload_sha256 = serializers.RegexField(r"\A[0-9a-f]{64}\Z")
+
+
+class ConnectorIdentityChallengeView(APIView):
+    authentication_classes = [TallyObservationAuthentication]
+    permission_classes = [IsTallyAgent]
+
+    def get(self, request):
+        agent = request.auth
+        if not agent.is_preparation_only and fleet.monitor_exists(agent.company.pk):
+            with commercial_operation(agent.company.pk) as context:
+                check_workspace(request, context)
+                state, owner = fleet.connector_access(request)
+                fleet.require_window(state, owner, request)
+                pending = next_challenge(agent)
+                if pending:
+                    state.installations[owner]["window"]["identity"] = str(pending.pk)
+                    state.save(update_fields=["installations"])
+                return self._result(pending)
+        pending = next_challenge(request.auth)
+        return self._result(pending)
+
+    @staticmethod
+    def _result(pending):
+        return Response({"challenge": None if pending is None else {
+            "id": pending.pk,
+            "company_selector": pending.company_selector,
+        }})
+
+    def post(self, request, challenge_id):
+        serializer = IdentityChallengeResponse(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        agent = request.auth
+        if not agent.is_preparation_only and fleet.monitor_exists(agent.company.pk):
+            with commercial_operation(agent.company.pk) as context:
+                check_workspace(request, context)
+                state, owner = fleet.connector_access(request)
+                fleet.require_window(state, owner, request, admitted=True)
+                if state.installations[owner]["window"].get("identity") != str(challenge_id):
+                    raise serializers.ValidationError("This installation did not admit the identity observation.")
+                evidence = consume_challenge(agent, challenge_id, **serializer.validated_data)
+                return Response({"challenge_id": challenge_id, "decision": evidence.decision}, status=201)
+        evidence = consume_challenge(request.auth, challenge_id, **serializer.validated_data)
+        return Response({"challenge_id": challenge_id, "decision": evidence.decision}, status=201)
+
+
+class ConnectorWorkspaceView(APIView):
+    authentication_classes = [TallyObservationAuthentication, TallyApiKeyAuthentication]
+    permission_classes = [IsTallyConnector]
+
+    def get(self, request):
+        context = operating_context(request.auth.company.pk)
+        body = context.metadata()
+        if isinstance(request.auth, TallyAgent) and not request.auth.is_preparation_only:
+            body["poll_intervals"] = {operation: seconds for operation, seconds in configured_intervals(context).items()
+                                      if operation in ("ledger_poll", "invoice_poll")}
+            body["business"] = request.auth.company.name
+            body["connector_id"] = str(request.auth.identifier)
+            body["company_guid"] = str(request.auth.connection.dataset_observed_guid or "")
+        if request.query_params.get("sync_status") == "true" and isinstance(request.auth, TallyAgent):
+            from .financial_capture import _registered_connector
+            from .operating_scope import require_operational_connection
+            from .scheduling import claimed_work, master_diagnostics, synchronization_status
+
+            with commercial_operation(context.brand_id) as locked:
+                check_workspace(request, locked)
+                connection = require_operational_connection(request.auth.connection)
+                _registered_connector(connection, request.auth)
+                fleet.connector_access(request)
+                master = master_diagnostics(connection, None, timezone.now(), lease=claimed_work(connection))
+                return Response({**locked.metadata(), "synchronization_status": synchronization_status(connection, master)},
+                                headers={"Cache-Control": "private, no-store"})
+        if fleet.monitor_exists(context.brand_id):
+            body["managed_fleet"] = True
+            state = fleet.state_for(request.auth.connection) if isinstance(request.auth, TallyAgent) else None
+            body["fleet_pause"] = state.pause.get("id") if state else None
+            if state and getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None):
+                from .master_sync import PARTIAL_ACTUAL, require_actual
+
+                try:
+                    approval = require_actual(request.auth.connection, request.auth)
+                except APIException:
+                    pass
+                else:
+                    body["approved_xml_master"] = True
+                    body["master_profile"] = approval.get("profile", "TALLY_XML_FULL_V1")
+                    from .services import installed_optional_profile, installed_optional_requests, installed_optional_runtime
+
+                    optional = installed_optional_profile(request.auth.connection)
+                    optional_installation = optional.get("installation") if optional else None
+                    if (optional_installation and optional_installation in state.installations
+                            and optional_installation == request.headers.get("X-Tally-Installation")
+                            and optional.get("job_id") and optional.get("approval_sha256")
+                            and optional.get("data_directory") and optional.get("provider_version")):
+                        _, owner = fleet.connector_access(request)
+                        body["installed_optional_sales"] = owner == optional_installation
+                    invoice_runtime = installed_optional_runtime(request.auth.connection)
+                    if invoice_runtime and invoice_runtime["installation"] == request.headers.get("X-Tally-Installation"):
+                        _, owner = fleet.connector_access(request)
+                        if owner == invoice_runtime["installation"]:
+                            body["installed_optional_sales"] = True
+                            body["installed_optional_requested"] = not state.pause and installed_optional_requests(
+                                request.auth.connection, state.workspace_revision,
+                            ).filter(status__in=("QUEUED", "CLAIMED", "PROCESSING")).exists()
+                    runtime = approval.get("manual_customer_refresh")
+                    if (body["master_profile"] in PARTIAL_ACTUAL and isinstance(runtime, dict)
+                            and getattr(settings, "TALLY_ACTUAL_HTTPS_HOST", "") and not state.pause
+                            and runtime.get("installation") and runtime["installation"] == request.headers.get("X-Tally-Installation")
+                            and runtime.get("data_directory") and runtime.get("provider_version")):
+                        from .scheduling import request_rows
+
+                        _, owner = fleet.connector_access(request)
+                        if owner == runtime["installation"]:
+                            evidence = {key: runtime[key] for key in ("data_directory", "provider_version")}
+                            if type(runtime.get("desktop_requested_by")) is int:
+                                body["manual_desktop_refresh"] = evidence
+                            now = timezone.now()
+                            TallyCompanyConnection.objects.filter(pk=state.connection_id).filter(
+                                Q(connector_last_seen_at__isnull=True)
+                                | Q(connector_last_seen_at__lt=now - timedelta(seconds=30)),
+                            ).update(connector_last_seen_at=now)
+                            if request_rows(state.connection).filter(
+                                Q(scheduling__origin="manual") | ~Q(scheduling__has_key="origin"), status="QUEUED",
+                            ).exists():
+                                body["queued_customer_refresh"] = evidence
+        return Response(body)

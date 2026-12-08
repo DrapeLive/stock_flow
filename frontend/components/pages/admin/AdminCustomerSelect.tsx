@@ -6,6 +6,7 @@ import { AxiosError } from "axios";
 import { ArrowLeft, ArrowRight, MapPin, Plus, Search, User } from "lucide-react";
 import { customerApi } from "@/lib/api/customer";
 import { orderApi } from "@/lib/api/order";
+import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
 import { buildOrderCreatePayload, extractErrorMessage } from "@/lib/orderFlow";
 import { toastError } from "@/lib/toast";
 import type { CustomerAllResponse } from "@/types/customer";
@@ -15,6 +16,7 @@ import StockflowAvatar from "@/components/ui/custom/stockflowAvatar";
 const PAGE_SIZE = 20;
 
 export default function AdminCustomerSelect() {
+  const [workspace] = useState(captureCommercialWorkspace);
   const router = useRouter();
   const searchParams = useSearchParams();
   const presetCustomerId = searchParams.get("customer");
@@ -91,6 +93,7 @@ export default function AdminCustomerSelect() {
     try {
       const res = await orderApi.create(
         buildOrderCreatePayload(customerId, agentId),
+        workspace,
       );
       if (res.id) localStorage.setItem("orderKey", String(res.id));
       router.push(`/admin/order/new/${customerId}`);

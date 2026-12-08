@@ -34,6 +34,8 @@ urlpatterns = [
     path("api/dashboard/", include("apps.dashboard.urls")),
     path("api/business/", include("apps.business.urls")),
     path("api/notification/", include("apps.notification.urls")),
+    path("api/tally/", include("apps.tally.urls")),
+    path("api/sync/", include("apps.sync.urls")),
     path("api/", include("transports.urls")),
 ]
 

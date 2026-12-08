@@ -1,16 +1,17 @@
+from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from functools import partial
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import OperationalError, connection, transaction
 from django.db.models import Exists, F, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import ValidationError, PermissionDenied
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -24,21 +25,65 @@ from apps.accounts.permissions import (
     admin_business,
     check_admin_pin,
 )
+from apps.tally.permissions import admin_company
+from apps.tally.operating_scope import operational_connections
+from apps.tally.customer_workflow import company_customers
+from apps.business.commercial_views import CommercialWriteMixin
+from apps.business.datasets import (
+    CommercialMaintenance, actor_context, commercial_operation, operating_context, platform_legacy,
+)
 from apps.agents.models import Agent, AgentItem
 from apps.items.models import ItemVariantSize
 from apps.notification.utils import notify_user_safely
-from apps.orders.models import Order, OrderItem, OrderLog, UserViewedOrder
+from apps.sync.events import defer_publication_changes
+from apps.tally.dispatch_readiness import (
+    dispatch_accounting_readiness, dispatch_freshness_policy, dispatch_sales_ledger_options,
+    master_publication_id, remembered_dispatch_masters, stockflow_only_dispatch_available,
+)
+from apps.orders.models import DispatchInvoice, DispatchInvoiceAudit, Order, OrderItem, OrderLog, UserViewedOrder
 from apps.orders.serializers import (
     AddOrderItemSerializer,
     AdminDraftOrderSerializer,
     InvoiceSerializer,
+    DispatchInvoiceSerializer,
     OrderItemSerializer,
     OrderSerializer,
     UnpackedOrderItemSerializer,
 )
 from apps.orders.utils import SIZE_MAPPING, get_piece_count
+from apps.tally.services import (
+    approve_dispatch_invoice, create_dispatch_invoice, refresh_unapproved_dispatch_accounting,
+    review_unsent_optional_bill_wise,
+)
+from apps.tally.models import TallyCompanyConnection, TallyCustomerSalesLedger, TallyLedger
+from apps.customers.models import Customer
 
 User = get_user_model()
+
+
+def _maybe_auto_approve(invoice, readiness):
+    accounting = TallyCompanyConnection.objects.filter(
+        pk=readiness.get("connection_id"), is_enabled=True
+    ).first()
+    if accounting is None or str(
+        (accounting.accounting_config or {}).get("invoice_approval_policy") or "MANUAL"
+    ).upper() != "AUTO":
+        return
+    try:
+        approve_dispatch_invoice(invoice, None, company=accounting.company, source="AUTO")
+    except OperationalError as error:
+        sqlstate = getattr(error.__cause__, "sqlstate", None) or getattr(error.__cause__, "pgcode", None)
+        if sqlstate != "55P03":
+            raise
+        blocking = {"code": "accounting_evidence_busy"}
+    except ValidationError as error:
+        blocking = error.detail
+    else:
+        return
+    DispatchInvoiceAudit.objects.create(
+        invoice=invoice, action="AUTO_APPROVAL_HELD", new_status=invoice.review_status,
+        details={"blocking": blocking},
+    )
 
 
 class OrderPagination(PageNumberPagination):
@@ -66,6 +111,74 @@ def _build_snapshot(order):
     ]
 
 
+def tenant_orders(user, queryset=None):
+    if queryset is None:
+        queryset = Order.objects.all()
+    if not user.is_authenticated or not user.is_active:
+        return queryset.none()
+    if user.role == "ADMIN" and user.is_superuser and user.brand_id is None:
+        return platform_legacy(queryset, ("customer__company_id", "customer__agent__user__brand_id", "agent__user__brand_id"))
+    context = actor_context(user)
+    queryset = context.scope(queryset).filter(customer__in=context.scope(company_customers(user.brand_id))).filter(
+        Q(agent__isnull=True) | Q(agent__user__brand_id=user.brand_id)
+    )
+    if context.managed:
+        queryset = queryset.filter(~Q(status="DRAFT") | Q(draft_workspace_revision=context.revision))
+    return queryset
+
+
+class OrderCommercialWriteMixin(CommercialWriteMixin):
+    concurrent_order_actions = ()
+
+    @contextmanager
+    def commercial_scope(self, request):
+        brand_id = self.commercial_brand(request)
+        lane = "orders" if request.user.brand_id else None
+        concurrent = bool(lane and connection.vendor == "postgresql"
+                          and getattr(self, "action", request.method) in self.concurrent_order_actions)
+        with commercial_operation(brand_id, lane=lane, shared_lane=concurrent) as context:
+            if lane and context.available and connection.vendor == "postgresql":
+                order_id = self.kwargs.get("order_id") or self.kwargs.get("pk")
+                if isinstance(self, OrderItemViewSet) and order_id:
+                    order_id = OrderItem.objects.filter(pk=order_id).values_list("order_id", flat=True).first()
+                customer_ids = []
+                if order_id:
+                    customer_ids.extend(tenant_orders(request.user).filter(pk=order_id).values_list("customer_id", flat=True))
+                try:
+                    requested_customer = int(getattr(request.data, "get", lambda key: None)("customer"))
+                except (TypeError, ValueError, OverflowError):
+                    pass  # The endpoint's serializer reports malformed input.
+                else:
+                    if 0 < requested_customer < 2**63:
+                        customer_ids.append(requested_customer)
+                if customer_ids:
+                    customers = context.scope(company_customers(brand_id)).filter(pk__in=customer_ids).order_by("pk")
+                    sql, params = customers.values_list("pk", flat=True).query.sql_with_params()
+                    with connection.cursor() as cursor:
+                        cursor.execute(f'{sql} FOR SHARE OF "customers_customer"', params)
+            # Allocate feed cursors after the order and stock locks are released.
+            with defer_publication_changes(brand_id) if concurrent else nullcontext():
+                yield context
+
+    def commercial_brand(self, request):
+        user = request.user
+        if user.brand_id is not None or user.role != "ADMIN" or not user.is_superuser:
+            return user.brand_id
+        customer_id = request.data.get("customer") if getattr(self, "action", None) == "create" else None
+        order_id = self.kwargs.get("order_id") or self.kwargs.get("pk")
+        if isinstance(self, OrderItemViewSet) and order_id:
+            order_id = OrderItem.objects.filter(pk=order_id).values_list("order_id", flat=True).first()
+        if not customer_id and order_id:
+            customer_id = tenant_orders(user).filter(pk=order_id).values_list("customer_id", flat=True).first()
+        if not customer_id:
+            return None
+        try:
+            owner = Customer.objects.filter(pk=customer_id).values_list("company_id", "agent__user__brand_id").first()
+        except (TypeError, ValueError):
+            return None
+        return (owner[0] or owner[1]) if owner else None
+
+
 def _is_creator(user, order):
     """Whether ``user`` is the creator/owner of a draft order.
 
@@ -76,6 +189,41 @@ def _is_creator(user, order):
     if order.created_by_id is not None:
         return order.created_by_id == user.id
     return bool(order.agent_id) and order.agent.user_id == user.id
+
+
+def _order_notice(order, *, removed=False):
+    customer = order.customer
+    brand_id = customer.company_id or (customer.agent.user.brand_id if customer.agent_id else None)
+    return {
+        "brand_id": brand_id, "workspace_revision": operating_context(brand_id).provenance,
+        "dataset_id": order.dataset_id, "order_id": order.pk, "agent_id": order.agent_id, "removed": removed,
+    }
+
+
+def _readiness_blocker_response(readiness):
+    blockers = []
+    for issue in readiness.get("blocking", []):
+        blocker = {
+            "code": issue.get("code"),
+            "message": issue.get("message"),
+            "action": issue.get("action"),
+        }
+        for key in ("evidence", "order_item_id", "fields", "gst"):
+            if key in issue:
+                blocker[key] = issue[key]
+        blockers.append(blocker)
+    code = "accounting_readiness_blocked"
+    is_quantity_error = {row["code"] for row in blockers} == {"invalid_dispatch_quantities"}
+    return Response({
+        "error": blockers[0]["message"] if blockers else "Dispatch is not ready.",
+        "code": code,
+        "blocking": blockers,
+        "workspace": {
+            key: readiness.get(key) for key in (
+                "company_id", "dataset_id", "workspace", "workspace_revision", "operating_mode",
+            )
+        },
+    }, status=status.HTTP_400_BAD_REQUEST if is_quantity_error else status.HTTP_409_CONFLICT)
 
 
 def _edit_access_error(user, order):
@@ -111,14 +259,14 @@ def _reap_stale_drafts(user):
         cutoff = timezone.now() - timedelta(
             minutes=getattr(settings, "ADMIN_DRAFT_EXPIRY_MINUTES", 30)
         )
-        stale_orders = Order.objects.filter(
+        stale_orders = tenant_orders(user).filter(
             status="DRAFT", created_by=user, created_at__lt=cutoff
         )
         _delete_stale_drafts(stale_orders)
         return
 
     cutoff = timezone.now() - timedelta(minutes=30)
-    stale_orders = Order.objects.filter(
+    stale_orders = tenant_orders(user).filter(
         status="DRAFT",
         agent__user=user,
         created_at__lt=cutoff,
@@ -140,6 +288,20 @@ def _delete_stale_drafts(orders):
                 if order_item.stock_reserved:
                     _return_reserved_stock_for_item(order_item)
             order.delete()
+
+
+def _maintain_order_list(user):
+    try:
+        with commercial_operation(user.brand_id, lane="orders"):
+            _reap_stale_drafts(user)
+            stale_editing = tenant_orders(user).filter(
+                status="EDITING", editing_started_at__lt=timezone.now() - timedelta(minutes=15),
+            ).filter(Q(agent__user=user) | Q(logs__action="EDIT_STARTED", logs__performed_by=user))
+            for order in stale_editing:
+                _revert_edit(order)
+    except CommercialMaintenance:
+        # Preserve draft reservations and edits while keeping the listing readable.
+        return
 
 
 def _exclude_partial_dispatch_bundles(queryset):
@@ -189,13 +351,6 @@ def place_draft_order(order, data):
     out_of_stock_items = []
 
     admin_ids = set()
-    super_admin_ids = User.objects.filter(is_superuser=True).values_list(
-        "id", flat=True
-    )
-
-    admin_ids.update(super_admin_ids)
-    admins = User.objects.filter(role="ADMIN")
-
     expected_delivery_date = data.get("expected_delivery_date")
     preferred_transport = data.get("preferred_transport")
     notes = data.get("notes")
@@ -208,15 +363,22 @@ def place_draft_order(order, data):
                 status=status.HTTP_409_CONFLICT,
             )
 
+        from apps.tally.customer_workflow import validate_customer_access
+        actor = order.created_by or (order.agent.user if order.agent_id else None)
+        if actor is None:
+            raise ValidationError({"customer": "Order has no authorized owner."})
+        validate_customer_access(actor, order.customer)
+        notice = _order_notice(order)
+        admins = User.objects.filter(brand_id=notice["brand_id"], role="ADMIN", is_active=True)
+        admin_ids.update(admins.filter(is_superuser=True).values_list("id", flat=True))
+
         for order_item in order.items.select_related("item", "variant"):
             if order_item.stock_reserved:
                 continue
             if order_item.item is None or order_item.item.is_deleted:
                 continue
 
-            matched_admins = User.objects.filter(
-                role="ADMIN",
-                brand=order_item.item.brand,
+            matched_admins = admins.filter(
                 business=order_item.item.type,
             ).values_list("id", flat=True)
 
@@ -264,6 +426,7 @@ def place_draft_order(order, data):
                     agent_user_id,
                     "Items Out of Stock",
                     f"{len(out_of_stock_items)} item(s) in your order are out of stock",
+                    commercial_notice=notice,
                 )
 
             for admin_id in admin_ids:
@@ -271,6 +434,7 @@ def place_draft_order(order, data):
                     admin_id,
                     "Stock Alert",
                     f"Order #{order.id} has {len(out_of_stock_items)} out-of-stock item(s)",
+                    commercial_notice=notice,
                 )
 
             return Response(
@@ -369,6 +533,7 @@ def place_draft_order(order, data):
                     "New Order",
                     order_detail,
                     data={"order_id": str(order.id)},
+                    commercial_notice=notice,
                 ),
                 robust=True,
             )
@@ -381,7 +546,7 @@ def place_draft_order(order, data):
     )
 
 
-class PlaceOrderView(APIView):
+class PlaceOrderView(OrderCommercialWriteMixin, APIView):
     permission_classes = [IsAgentOrAdmin]
 
     @extend_schema(
@@ -390,7 +555,7 @@ class PlaceOrderView(APIView):
         responses={200: None, 400: None, 403: None},
     )
     def post(self, request, order_id):
-        order = get_object_or_404(Order, id=order_id)
+        order = get_object_or_404(tenant_orders(request.user), id=order_id)
 
         # Admins may only place a draft order they created themselves.
         if request.user.role == "ADMIN" and (
@@ -484,7 +649,7 @@ def _agent_draft_guard(user, order, rejected=False):
     return None
 
 
-class AdminDraftAcceptView(APIView):
+class AdminDraftAcceptView(OrderCommercialWriteMixin, APIView):
     """Accept an abandoned agent DRAFT with admin PIN confirmation."""
 
     permission_classes = [IsAdmin]
@@ -495,7 +660,7 @@ class AdminDraftAcceptView(APIView):
         responses={200: None, 400: None, 403: None, 404: None},
     )
     def post(self, request, order_id):
-        order = get_object_or_404(Order, id=order_id)
+        order = get_object_or_404(tenant_orders(request.user), id=order_id)
 
         denial = _agent_draft_guard(request.user, order)
         if denial:
@@ -527,6 +692,7 @@ class AdminDraftAcceptView(APIView):
                             f"Your unfinished order #{locked.id} for {customer_name}"
                             " was accepted by admin and is now pending",
                             data={"type": "order_status", "order_id": str(locked.id), "customer_name": customer_name},
+                            commercial_notice=_order_notice(locked),
                         ),
                         robust=True,
                     )
@@ -534,7 +700,7 @@ class AdminDraftAcceptView(APIView):
         return response
 
 
-class AdminDraftRejectView(APIView):
+class AdminDraftRejectView(OrderCommercialWriteMixin, APIView):
     """Discard an abandoned agent DRAFT. Admin PIN required (superusers skip)."""
 
     permission_classes = [IsAdmin]
@@ -545,7 +711,7 @@ class AdminDraftRejectView(APIView):
         responses={200: None, 400: None, 403: None, 404: None},
     )
     def post(self, request, order_id):
-        order = get_object_or_404(Order, id=order_id)
+        order = get_object_or_404(tenant_orders(request.user), id=order_id)
 
         denial = _agent_draft_guard(request.user, order, rejected=True)
         if denial:
@@ -565,6 +731,7 @@ class AdminDraftRejectView(APIView):
 
             agent_user_id = locked.agent.user_id if locked.agent else None
             customer_name = locked.customer.name if locked.customer else ""
+            notice = _order_notice(locked, removed=True)
             for order_item in locked.items.select_related("item", "variant"):
                 _return_reserved_stock_for_item(order_item)
             locked.delete()
@@ -578,6 +745,7 @@ class AdminDraftRejectView(APIView):
                         f"Your unfinished order #{order_id} for {customer_name}"
                         " was discarded",
                         data={"type": "order_status", "order_id": str(order_id), "customer_name": customer_name},
+                        commercial_notice=notice,
                     ),
                     robust=True,
                 )
@@ -651,7 +819,7 @@ def _deduct_stock_for_item(order_item):
         )
 
 
-class StartEditView(APIView):
+class StartEditView(OrderCommercialWriteMixin, APIView):
     permission_classes = [IsAgentOrAdmin]
 
     @extend_schema(
@@ -662,7 +830,7 @@ class StartEditView(APIView):
     def post(self, request, order_id):
         with transaction.atomic():
             order = get_object_or_404(
-                Order.objects.select_for_update(), id=order_id
+                tenant_orders(request.user, Order.objects.select_for_update(of=('self',))), id=order_id
             )
 
             if order.status not in ("PENDING", "PACKED"):
@@ -709,7 +877,7 @@ class StartEditView(APIView):
             )
 
 
-class SaveEditView(APIView):
+class SaveEditView(OrderCommercialWriteMixin, APIView):
     permission_classes = [IsAgentOrAdmin]
 
     @extend_schema(
@@ -718,7 +886,7 @@ class SaveEditView(APIView):
         responses={200: None, 400: None, 403: None},
     )
     def post(self, request, order_id):
-        order = get_object_or_404(Order, id=order_id)
+        order = get_object_or_404(tenant_orders(request.user), id=order_id)
 
         denied = _edit_access_error(request.user, order)
         if denied:
@@ -781,16 +949,15 @@ class SaveEditView(APIView):
                         )
 
             if out_of_stock_items:
-                # Build admin_ids the same way PlaceOrderView does
+                notice = _order_notice(order)
+                admins = User.objects.filter(brand_id=notice["brand_id"], role="ADMIN", is_active=True)
                 admin_ids = set(
-                    User.objects.filter(is_superuser=True).values_list("id", flat=True)
+                    admins.filter(is_superuser=True).values_list("id", flat=True)
                 )
                 for order_item in order.items.select_related("item"):
                     if order_item.item is None or order_item.item.is_deleted:
                         continue
-                    matched = User.objects.filter(
-                        role="ADMIN",
-                        brand=order_item.item.brand,
+                    matched = admins.filter(
                         business=order_item.item.type,
                     ).values_list("id", flat=True)
                     admin_ids.update(matched)
@@ -801,6 +968,7 @@ class SaveEditView(APIView):
                         agent_user_id,
                         "Items Out of Stock",
                         f"{len(out_of_stock_items)} item(s) in your edited order are out of stock",
+                        commercial_notice=notice,
                     )
 
                 for admin_id in admin_ids:
@@ -808,6 +976,7 @@ class SaveEditView(APIView):
                         admin_id,
                         "Stock Alert",
                         f"Order #{order.id} has {len(out_of_stock_items)} out-of-stock item(s) after edit",
+                        commercial_notice=notice,
                     )
 
                 transaction.set_rollback(True)
@@ -883,35 +1052,24 @@ class SaveEditView(APIView):
         )
 
 
-class OrderViewSet(ModelViewSet):
+class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
     serializer_class = OrderSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = OrderPagination
+    concurrent_order_actions = ("create",)
 
     def get_queryset(self):
 
         user = self.request.user
 
-        if self.action == "list":
-            _reap_stale_drafts(user)
-
-            cutoff = timezone.now() - timedelta(minutes=15)
-            stale_editing = Order.objects.filter(
-                status="EDITING",
-                editing_started_at__lt=cutoff,
-            ).filter(
-                Q(agent__user=user)
-                | Q(
-                    logs__action="EDIT_STARTED",
-                    logs__performed_by=user,
-                )
-            )
-            for o in stale_editing:
-                _revert_edit(o)
+        if self.action == "list" and user.brand_id and not getattr(self.request, "tally_hosted_customer_history", False):
+            _maintain_order_list(user)
 
         qs = Order.objects.prefetch_related("items__variant", "items__item").order_by(
             "-created_at"
         )
+
+        qs = tenant_orders(user, qs)
 
         if self.action == "list":
             archive_cutoff = timezone.now() - timedelta(days=30)
@@ -988,20 +1146,13 @@ class OrderViewSet(ModelViewSet):
 
     def perform_create(self, serializer):
         user = self.request.user
+        context = operating_context(user.brand_id)
 
         if user.role == "ADMIN":
-            agent_id = self.request.data.get("agent")
-            if not agent_id:
-                raise ValidationError(
-                    {"agent": "An agent is required when an admin creates an order."}
-                )
-
-            agent = (
-                Agent.objects.filter(id=agent_id).select_related("user").first()
-            )
+            agent = serializer.validated_data.get("agent")
             if agent is None:
                 raise ValidationError(
-                    {"agent": "The selected agent does not exist."}
+                    {"agent": "An agent is required when an admin creates an order."}
                 )
             if not agent.is_active:
                 raise ValidationError(
@@ -1020,10 +1171,10 @@ class OrderViewSet(ModelViewSet):
                     }
                 )
 
-            serializer.save(agent=agent, created_by=user)
+            serializer.save(agent=agent, created_by=user, draft_workspace_revision=context.provenance)
             return
 
-        serializer.save(agent=user.agent, created_by=user)
+        serializer.save(agent=user.agent, created_by=user, draft_workspace_revision=context.provenance)
 
     def update(self, request, *args, **kwargs):
         order = self.get_object()
@@ -1086,9 +1237,31 @@ class OrderViewSet(ModelViewSet):
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    @action(detail=True, methods=["get", "patch"], url_path="dispatch-sales-ledgers")
+    def dispatch_sales_ledgers(self, request, pk=None):
+        if request.user.role != "ADMIN":
+            raise PermissionDenied("Only an administrator can select the dispatch accounting details.")
+        order = self.get_object()
+        context = getattr(self, "_commercial_locked", None) or operating_context(self.commercial_brand(request))
+        options = dispatch_sales_ledger_options(context, order.customer_id)
+        if request.method == "PATCH":
+            ledger_id = request.data.get("sales_ledger_id")
+            voucher_type_id = request.data.get("voucher_type_id")
+            if type(ledger_id) is not int or not any(row["id"] == ledger_id for row in options["ledgers"]):
+                raise ValidationError({"sales_ledger_id": "Select a current Sales ledger in this workspace."})
+            if type(voucher_type_id) is not int or not any(row["id"] == voucher_type_id for row in options["voucher_types"]):
+                raise ValidationError({"voucher_type_id": "Select a current Sales voucher type in this workspace."})
+            TallyCustomerSalesLedger.objects.update_or_create(customer_id=order.customer_id,
+                defaults={"ledger_id": ledger_id, "voucher_type_id": voucher_type_id})
+            options["saved_ledger"] = next(row for row in options["ledgers"] if row["id"] == ledger_id)
+            options["saved_voucher_type"] = next(row for row in options["voucher_types"] if row["id"] == voucher_type_id)
+        return Response({**options, "stockflow_only_available": stockflow_only_dispatch_available(context)})
+
     @extend_schema(summary="Dispatch all or part of a PENDING/PACKED order")
     @action(detail=True, methods=["post"], url_path="dispatch")
     def dispatch_order(self, request, pk=None):
+        if request.user.role != "ADMIN":
+            return Response({"error": "Only Admin can dispatch orders."}, status=403)
         order = self.get_object()
         dispatch_type = request.data.get("dispatch_type", "full")
         if dispatch_type not in ("full", "partial"):
@@ -1098,6 +1271,23 @@ class OrderViewSet(ModelViewSet):
             )
         transport_company_id = request.data.get("transport_company")
         lr_number = request.data.get("lr_number", "")
+        stockflow_only = request.data.get("stockflow_only", False)
+        requested_sales_ledger = request.data.get("sales_ledger_id")
+        requested_voucher_type = request.data.get("voucher_type_id")
+        voucher_class = request.data.get("voucher_class")
+        if type(stockflow_only) is not bool or (stockflow_only and any(
+            value is not None for value in (requested_sales_ledger, requested_voucher_type, voucher_class)
+        )):
+            raise ValidationError({"stockflow_only": "Confirm StockFlow-only dispatch with no invoice selections."})
+        if requested_sales_ledger is not None and (
+            type(requested_sales_ledger) is not int or not 0 < requested_sales_ledger < 2**63
+        ):
+            raise ValidationError({"sales_ledger_id": "Select an imported Sales ledger by ID."})
+        if requested_voucher_type is not None and (type(requested_voucher_type) is not int or not 0 < requested_voucher_type < 2**63):
+            raise ValidationError({"voucher_type_id": "Select an imported Sales voucher type by ID."})
+        if voucher_class is not None and (not isinstance(voucher_class, str) or not 0 < len(voucher_class) <= 100
+                                          or voucher_class != voucher_class.strip()):
+            raise ValidationError({"voucher_class": "Select a valid class for the Sales voucher type."})
 
         with transaction.atomic():
             order = Order.objects.select_for_update().get(pk=order.pk)
@@ -1112,11 +1302,48 @@ class OrderViewSet(ModelViewSet):
                 piece_count = get_piece_count(
                     order_item.size_group, order_item.item_type or "gents"
                 )
+                if not 0 <= (order_item.packed_quantity or 0) <= order_item.quantity * piece_count:
+                    return Response({"error": "Packed quantity exceeds ordered pieces."}, status=400)
                 packed_sets = min(
                     order_item.quantity,
                     (order_item.packed_quantity or 0) // max(piece_count, 1),
                 )
                 item_quantities.append((order_item, packed_sets))
+
+            if not any(packed_sets > 0 for _, packed_sets in item_quantities):
+                return Response({"error": "There are no fully packed sets to dispatch."}, status=400)
+
+            selected_sets = {
+                item.pk: packed_sets for item, packed_sets in item_quantities if packed_sets > 0
+            }
+            context = getattr(self, "_commercial_locked", None) or operating_context(
+                self.commercial_brand(request)
+            )
+            invoice_fields = {"stockflow_only": True} if stockflow_only else {}
+            if stockflow_only:
+                if not stockflow_only_dispatch_available(context):
+                    raise PermissionDenied("StockFlow-only dispatch is unavailable for this workspace.")
+            else:
+                publication = master_publication_id(context) if context.mode == "TALLY" else None
+                saved_sales_ledger, saved_voucher_type = (remembered_dispatch_masters(order.customer_id)
+                    if context.mode == "TALLY" and not context.legacy else (None, None))
+                readiness = dispatch_accounting_readiness(
+                    context, order.pk, selected_sets, freshness=dispatch_freshness_policy(context),
+                    sales_ledger_id=requested_sales_ledger or saved_sales_ledger,
+                    voucher_type_id=requested_voucher_type or saved_voucher_type,
+                    voucher_class=voucher_class,
+                )
+                if context.mode == "TALLY" and master_publication_id(context) != publication:
+                    return Response({
+                        "code": "accounting_evidence_changed",
+                        "detail": "Accounting evidence was published during dispatch. Refresh and retry.",
+                    }, status=409)
+                if not readiness["ready"]:
+                    return _readiness_blocker_response(readiness)
+                readiness["remember_sales_ledger"] = (requested_sales_ledger is not None
+                                                      and requested_sales_ledger != saved_sales_ledger)
+                readiness["remember_voucher_type"] = (requested_voucher_type is not None
+                                                      and requested_voucher_type != saved_voucher_type)
 
             if dispatch_type == "partial":
                 packed_lines = [
@@ -1141,6 +1368,7 @@ class OrderViewSet(ModelViewSet):
                 now = timezone.now()
                 pending_order = Order.objects.create(
                     customer=order.customer,
+                    dataset_id=order.dataset_id,
                     agent=order.agent,
                     created_by=order.created_by,
                     split_from=order,
@@ -1234,6 +1462,7 @@ class OrderViewSet(ModelViewSet):
                         "remaining_order_id": pending_order.id,
                         "packed_items": len(packed_lines),
                         "total_items": len(packed_lines),
+                        **invoice_fields,
                     },
                     performed_by=request.user,
                 )
@@ -1243,12 +1472,17 @@ class OrderViewSet(ModelViewSet):
                     details={"dispatched_order_id": order.id},
                     performed_by=request.user,
                 )
+                if not stockflow_only:
+                    dispatch_invoice = create_dispatch_invoice(order, now, selected_sets, readiness)
+                    _maybe_auto_approve(dispatch_invoice, readiness)
+                    invoice_fields = {"invoice_id": dispatch_invoice.id, "invoice_number": dispatch_invoice.invoice_number}
                 UserViewedOrder.objects.filter(order=order).delete()
                 result = {
                     "message": "Packed items dispatched successfully",
                     "dispatch_type": "partial",
                     "dispatched_order_id": order.id,
                     "remaining_order_id": pending_order.id,
+                    **invoice_fields,
                 }
                 agent_user_id = order.agent.user_id if order.agent else None
                 if agent_user_id:
@@ -1265,6 +1499,7 @@ class OrderViewSet(ModelViewSet):
                                 "remaining_order_id": str(pending_order.id),
                                 "customer_name": order.customer.name if order.customer else "Customer",
                             },
+                            commercial_notice=_order_notice(order),
                         ),
                         robust=True,
                     )
@@ -1293,6 +1528,7 @@ class OrderViewSet(ModelViewSet):
                         1 for _, packed_sets in item_quantities if packed_sets > 0
                     ),
                     "total_items": len(item_quantities),
+                    **invoice_fields,
                 },
                 performed_by=request.user,
             )
@@ -1317,6 +1553,10 @@ class OrderViewSet(ModelViewSet):
 
             # Remove viewed entries for non-pending/packed orders
             UserViewedOrder.objects.filter(order=order).delete()
+            if not stockflow_only:
+                dispatch_invoice = create_dispatch_invoice(order, order.dispatched_at, selected_sets, readiness)
+                _maybe_auto_approve(dispatch_invoice, readiness)
+                invoice_fields = {"invoice_id": dispatch_invoice.id, "invoice_number": dispatch_invoice.invoice_number}
 
         agent_user_id = order.agent.user_id if order.agent else None
         if agent_user_id:
@@ -1327,10 +1567,15 @@ class OrderViewSet(ModelViewSet):
                     "Order Dispatched",
                     f"Order for {order.customer.name if order.customer else 'Customer'} has been dispatched",
                     data={"type": "order_status", "order_id": str(order.id), "customer_name": order.customer.name if order.customer else "Customer"},
+                    commercial_notice=_order_notice(order),
                 ),
                 robust=True,
             )
-        return Response({"message": "Order dispatched successfully", "dispatch_type": "full"})
+        return Response({
+            "message": "Order dispatched successfully",
+            "dispatch_type": "full",
+            **invoice_fields,
+        })
 
     @extend_schema(summary="Cancel an in-progress order edit")
     @action(detail=True, methods=["post"], url_path="cancel-edit")
@@ -1368,7 +1613,7 @@ class OrderViewSet(ModelViewSet):
     @action(detail=False, methods=["get"], url_path="my-viewed-ids")
     def my_viewed_ids(self, request):
         """Return list of order IDs the current user has viewed."""
-        viewed = UserViewedOrder.objects.filter(user=request.user).values_list(
+        viewed = UserViewedOrder.objects.filter(user=request.user, order__in=tenant_orders(request.user)).values_list(
             "order_id", flat=True
         )
         return Response(list(viewed))
@@ -1390,7 +1635,7 @@ class OrderViewSet(ModelViewSet):
     def order_ids(self, request):
         """Return lightweight list of {id, status} for all orders (for unread count)."""
         user = request.user
-        qs = Order.objects.all()
+        qs = tenant_orders(user)
 
         if user.role == "ADMIN":
             biz = admin_business(user)
@@ -1426,9 +1671,7 @@ class OrderViewSet(ModelViewSet):
             )
             .order_by("-dispatched_at")
         )
-        qs = _exclude_partial_dispatch_bundles(qs)
-
-        print(f"DEBUG get_archived: qs.count()={qs.count()}")
+        qs = _exclude_partial_dispatch_bundles(tenant_orders(user, qs))
 
         if user.role == "ADMIN":
             biz = admin_business(user)
@@ -1474,6 +1717,7 @@ class OrderViewSet(ModelViewSet):
             .order_by("created_at")
         )
 
+        qs = tenant_orders(request.user, qs)
         biz = admin_business(request.user)
         if biz:
             qs = qs.filter(items__item_type=biz).distinct()
@@ -1488,8 +1732,9 @@ class OrderViewSet(ModelViewSet):
         return Response(serializer.data)
 
 
-class AddOrderItemView(APIView):
+class AddOrderItemView(OrderCommercialWriteMixin, APIView):
     permission_classes = [IsAgentOrAdmin]
+    concurrent_order_actions = ("POST",)
 
     @extend_schema(
         summary="Add an item to a DRAFT/EDITING/PENDING order",
@@ -1501,7 +1746,7 @@ class AddOrderItemView(APIView):
         serializer = AddOrderItemSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        order = get_object_or_404(Order, id=order_id)
+        order = get_object_or_404(tenant_orders(request.user), id=order_id)
 
         # Admins may add items to a draft order they created themselves or to
         # an order currently being edited (started via start-edit).
@@ -1619,7 +1864,7 @@ class AddOrderItemView(APIView):
         )
 
 
-class DeleteOrderItemView(APIView):
+class DeleteOrderItemView(OrderCommercialWriteMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @extend_schema(
@@ -1628,7 +1873,7 @@ class DeleteOrderItemView(APIView):
     )
     def delete(self, request, order_id, item_id):
 
-        order = get_object_or_404(Order, id=order_id)
+        order = get_object_or_404(tenant_orders(request.user), id=order_id)
 
         if order.status == "DRAFT" and not _is_creator(request.user, order):
             return Response(
@@ -1710,9 +1955,13 @@ class InvoiceView(APIView):
     )
     def get(self, request, order_id):
         order = get_object_or_404(
-            Order.objects.prefetch_related("items__item__brand"), id=order_id
+            tenant_orders(request.user, Order.objects.prefetch_related("items__item__brand")), id=order_id
         )
 
+        if request.user.role != "ADMIN" and (
+            request.user.role != "AGENT" or not order.agent_id or order.agent.user_id != request.user.pk
+        ):
+            raise PermissionDenied("Invoice access is not allowed.")
         biz = admin_business(request.user)
         if biz and not order.items.filter(item_type=biz).exists():
             return Response({"error": "Not found"}, status=404)
@@ -1720,6 +1969,77 @@ class InvoiceView(APIView):
         serializer = InvoiceSerializer(order, context={"request": request})
 
         return Response(serializer.data)
+
+
+class DispatchInvoiceView(CommercialWriteMixin, APIView):
+    permission_classes = [IsAuthenticated]
+
+    def commercial_brand(self, request):
+        return admin_company(request).pk if request.user.role == "ADMIN" else request.user.brand_id
+
+    def _check_access(self, request, invoice):
+        brand_id = admin_company(request).pk if request.user.role == "ADMIN" else request.user.brand_id
+        context = actor_context(request.user, brand_id=brand_id)
+        if not context.available or context.dataset_id != invoice.dataset_id:
+            raise PermissionDenied("Invoice is outside the operational workspace.")
+        customers = context.scope(company_customers(brand_id))
+        orders = context.scope(Order.objects.filter(customer__in=customers)).filter(
+            Q(agent__isnull=True) | Q(agent__user__brand_id=brand_id),
+        )
+        order_ids = {invoice.original_order_id, invoice.dispatch_order_id}
+        if (not customers.filter(pk=invoice.customer_id).exists()
+                or orders.filter(pk__in=order_ids).count() != len(order_ids)
+                or not orders.filter(pk=invoice.dispatch_order_id, customer_id=invoice.customer_id).exists()):
+            raise PermissionDenied("Invoice belongs to another company.")
+        if request.user.role != "ADMIN" and (
+            request.user.role != "AGENT" or not invoice.dispatch_order.agent_id or invoice.dispatch_order.agent.user_id != request.user.pk
+        ):
+            raise PermissionDenied("Invoice access is not allowed.")
+
+    def get(self, request, invoice_id):
+        invoice = get_object_or_404(
+            DispatchInvoice.objects.select_related(
+                "dispatch_order", "customer", "approved_by"
+            ).prefetch_related("audit_events"),
+            id=invoice_id,
+        )
+        self._check_access(request, invoice)
+        biz = admin_business(request.user)
+        if biz and not invoice.dispatch_order.items.filter(item_type=biz).exists():
+            return Response({"error": "Not found"}, status=404)
+        return Response(DispatchInvoiceSerializer(invoice).data)
+
+    def post(self, request, invoice_id):
+        action = request.data.get("action")
+        if action not in (None, "refresh_accounting", "review_unsent"):
+            raise ValidationError({"action": "Unsupported invoice action."})
+        if (request.data.get("sync_intent") not in (None, "OPTIONAL")
+            or request.data.get("operation") not in (None, "OPTIONAL_SALES")):
+            raise ValidationError({"invoice": ["regular_sales_intent_rejected"]})
+        invoice = get_object_or_404(
+            DispatchInvoice.objects.select_related("dispatch_order", "customer"),
+            id=invoice_id,
+        )
+        self._check_access(request, invoice)
+        if request.user.role != "ADMIN":
+            return Response({"error": "Admin authorization is required."}, status=403)
+        if invoice.dispatch_order.status != "DISPATCHED":
+            return Response({"error": "Only finalized dispatches can be approved."}, status=400)
+        admin_comp = admin_company(request)
+        if operating_context(admin_comp.pk).mode == "STANDALONE":
+            return Response({"error": "This StockFlow invoice has no Tally approval workflow."}, status=400)
+        with transaction.atomic():
+            locked = DispatchInvoice.objects.select_for_update().get(pk=invoice.pk)
+            if action == "refresh_accounting":
+                refreshed = refresh_unapproved_dispatch_accounting(locked, request.user, self._commercial_locked)
+                return Response(DispatchInvoiceSerializer(refreshed).data)
+            if action == "review_unsent":
+                refreshed = review_unsent_optional_bill_wise(locked, request.user, self._commercial_locked)
+                return Response(DispatchInvoiceSerializer(refreshed).data)
+            if locked.review_status == "APPROVED":
+                return Response(DispatchInvoiceSerializer(locked).data)
+            approved = approve_dispatch_invoice(locked, request.user, admin_comp, source="MANUAL")
+        return Response(DispatchInvoiceSerializer(approved).data)
 
 
 class OrderLogsView(APIView):
@@ -1730,13 +2050,13 @@ class OrderLogsView(APIView):
         responses={200: None, 403: None, 404: None},
     )
     def get(self, request, order_id):
-        order = get_object_or_404(Order, id=order_id)
+        order = get_object_or_404(tenant_orders(request.user), id=order_id)
 
         if request.user.role == "ADMIN":
             biz = admin_business(request.user)
             if biz and not order.items.filter(item_type=biz).exists():
                 return Response({"error": "Not found"}, status=404)
-        elif order.agent.user != request.user:
+        elif not order.agent_id or order.agent.user != request.user:
             return Response({"error": "Unauthorized"}, status=403)
 
         logs = order.logs.all().order_by("-created_at")
@@ -1760,7 +2080,7 @@ class OrderLogsView(APIView):
         return Response(result)
 
 
-class OrderItemViewSet(ModelViewSet):
+class OrderItemViewSet(OrderCommercialWriteMixin, ModelViewSet):
     queryset = OrderItem.objects.all()
     serializer_class = OrderItemSerializer
     permission_classes = [IsAuthenticated]
@@ -1769,7 +2089,7 @@ class OrderItemViewSet(ModelViewSet):
 
         user = self.request.user
 
-        qs = OrderItem.objects.all()
+        qs = OrderItem.objects.filter(order__in=tenant_orders(user))
         if user.role == "ADMIN":
             biz = admin_business(user)
             if biz:
@@ -1778,9 +2098,13 @@ class OrderItemViewSet(ModelViewSet):
 
         return qs.filter(order__agent__user=user)
 
+    @transaction.atomic
     def update(self, request, *args, **kwargs):
-        order_item = self.get_object()
-        order = order_item.order
+        initial = self.get_object()
+        order = Order.objects.select_for_update().get(pk=initial.order_id)
+        order_item = OrderItem.objects.select_for_update().get(pk=initial.pk)
+        if "packed_quantity" in request.data and request.user.role != "ADMIN":
+            return Response({"error": "Only Admin can pack order items."}, status=403)
 
         if order.status == "DRAFT" and not _is_creator(request.user, order):
             return Response(
@@ -1794,6 +2118,8 @@ class OrderItemViewSet(ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        validation = self.get_serializer(order_item, data=request.data, partial=kwargs.get("partial", False))
+        validation.is_valid(raise_exception=True)
         old_quantity = order_item.quantity
         old_size_group = order_item.size_group
 

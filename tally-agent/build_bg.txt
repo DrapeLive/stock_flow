@@ -1,0 +1,13 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  StockFlowTallyAgent.Core -> C:\Users\Lenovo\OneDrive\Desktop\xlclt\stock_flow\tally-agent\src\StockFlowTallyAgent.Core\bin\Debug\net8.0\StockFlowTallyAgent.Core.dll
+  StockFlowTallyAgent.Tests -> C:\Users\Lenovo\OneDrive\Desktop\xlclt\stock_flow\tally-agent\tests\StockFlowTallyAgent.Tests\bin\Debug\net8.0\StockFlowTallyAgent.Tests.dll
+C:\Users\Lenovo\OneDrive\Desktop\xlclt\stock_flow\tally-agent\src\StockFlowTallyAgent.Infrastructure\Odbc\OdbcTallyDataSource.cs(12,46): error CS1513: } expected [C:\Users\Lenovo\OneDrive\Desktop\xlclt\stock_flow\tally-agent\src\StockFlowTallyAgent.Infrastructure\StockFlowTallyAgent.Infrastructure.csproj]
+
+Build FAILED.
+
+C:\Users\Lenovo\OneDrive\Desktop\xlclt\stock_flow\tally-agent\src\StockFlowTallyAgent.Infrastructure\Odbc\OdbcTallyDataSource.cs(12,46): error CS1513: } expected [C:\Users\Lenovo\OneDrive\Desktop\xlclt\stock_flow\tally-agent\src\StockFlowTallyAgent.Infrastructure\StockFlowTallyAgent.Infrastructure.csproj]
+    0 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:01.44

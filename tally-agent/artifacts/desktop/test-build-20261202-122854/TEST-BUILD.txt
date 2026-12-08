@@ -1,0 +1,11 @@
+StockFlow Tally Connector
+Windows x64 test build
+
+Extract the entire ZIP to a writable folder and open StockFlowTallyAgent.Desktop.exe.
+The window title includes [Test Build]. The app creates its own empty test-profile
+folder alongside the executable for connector settings, SQLite history, and logs.
+
+Use disposable StockFlow credentials and a mock or otherwise approved test
+provider. The app starts with no backend or provider configured.
+
+Requires the Microsoft .NET 8 Desktop Runtime (x64). This Windows PC already has it.

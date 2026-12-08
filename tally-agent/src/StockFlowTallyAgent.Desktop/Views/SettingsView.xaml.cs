@@ -1,0 +1,656 @@
+using System.Net.Http;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using StockFlowTallyAgent.Core.Interfaces;
+using StockFlowTallyAgent.Core.Models;
+using StockFlowTallyAgent.Desktop.Services;
+using StockFlowTallyAgent.Infrastructure.Http;
+using StockFlowTallyAgent.Infrastructure.Sync;
+
+namespace StockFlowTallyAgent.Desktop.Views;
+
+public partial class SettingsView : UserControl
+{
+    private readonly ISettingsRepository _settings;
+    private readonly ITallyDataSource _tally;
+    private readonly IFileLogger _logger;
+    private readonly TallyBackendClient _backend;
+    private readonly TallySyncService _sync;
+    private readonly ConnectorSetup _setup;
+    private bool _setupBusy;
+    private ConnectionSettings? _verifiedWorkspace;
+
+    public SettingsView(ISettingsRepository settings, ITallyDataSource tally, IFileLogger logger, HttpClient http,
+        TallySyncService sync, ConnectorSetup setup)
+    {
+        InitializeComponent();
+#if STOCKFLOW_TEST_BUILD
+        TestRegistrationPanel.Visibility = Visibility.Visible;
+        DsnBox.IsEnabled = ConnectionStringBox.IsEnabled = CompatibleDsnBox.IsEnabled = false;
+        LedgerClaimsPausedBox.IsEnabled = false;
+#if !STOCKFLOW_ACTUAL_MASTER_BUILD
+        InvoiceClaimsPausedBox.IsEnabled = false;
+#endif
+#endif
+        _settings = settings;
+        _tally = tally;
+        _logger = logger;
+        _sync = sync;
+        _setup = setup;
+        BackendUrlBox.IsReadOnly = App.BackendOrigin is not null;
+        _backend = new TallyBackendClient(http, Microsoft.Extensions.Logging.Abstractions.NullLogger<TallyBackendClient>.Instance);
+        Loaded += async (_, _) =>
+        {
+            ReadStartupPreference();
+            await LoadAsync();
+            await WithSetupAsync(() => DiscoverAsync(scanUnpaired: false));
+        };
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var settings = await _settings.GetAsync();
+            SyncIntervalBox.Text = settings.AutoSyncIntervalMinutes.ToString(CultureInfo.InvariantCulture);
+            UpdateAutoSyncAvailability(settings);
+            AutoSyncBox.IsChecked = AutoSyncBox.IsEnabled && settings.AutoSyncEnabled;
+            DsnBox.Text = settings.Dsn ?? string.Empty;
+            ConnectionStringBox.Text = settings.ConnectionString ?? string.Empty;
+            TallyXmlUrlBox.Text = settings.TallyXmlUrl ?? string.Empty;
+            CompanyNameBox.Text = settings.CompanyName ?? string.Empty;
+            LedgerClaimsPausedBox.IsChecked = settings.LedgerClaimsPaused;
+            InvoiceClaimsPausedBox.IsChecked = settings.InvoiceClaimsPaused;
+            BackendUrlBox.Text = App.BackendOrigin ?? settings.BackendUrl ?? string.Empty;
+            ApiKeyBox.Password = string.Empty;
+#if STOCKFLOW_TEST_BUILD
+            TestConnectorTokenBox.Clear();
+            LedgerClaimsPausedBox.IsChecked = true;
+#if !STOCKFLOW_ACTUAL_MASTER_BUILD
+            InvoiceClaimsPausedBox.IsChecked = true;
+#endif
+#endif
+            if (!string.IsNullOrWhiteSpace(settings.ApiKey))
+            {
+                KeyHintText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                KeyHintText.Visibility = Visibility.Collapsed;
+            }
+            BusinessText.Text = string.IsNullOrWhiteSpace(settings.BusinessName)
+                ? "Not validated."
+                : $"Connected to {settings.BusinessName}";
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Loading Tally settings failed", ex);
+            StatusText.Text = $"Could not load settings: {ex.GetType().Name}";
+        }
+    }
+
+    private void CopyDevice_Click(object sender, RoutedEventArgs e)
+    {
+        DeviceIdStatus.Visibility = Visibility.Visible;
+        try
+        {
+            Clipboard.SetText(DeviceIdBox.Text);
+            DeviceIdStatus.Text = "Device ID copied. Enter it in the mobile app.";
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            DeviceIdStatus.Text = "Clipboard unavailable. Select the ID to copy it, or type it on your phone.";
+        }
+    }
+
+    private void PasteCode_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var code = Clipboard.GetText().Trim();
+            if (code.Length <= PairCodeBox.MaxLength && code.StartsWith("sfp1.", StringComparison.Ordinal))
+            {
+                PairCodeBox.Password = code;
+                PairCodeBox.Focus();
+                return;
+            }
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            ShowPairingFeedback("Clipboard unavailable. Paste or type the pairing code into the field.");
+            return;
+        }
+        ShowPairingFeedback("Copy the pairing code created in the mobile app, then paste it here.");
+    }
+
+    private void PairCode_Changed(object sender, RoutedEventArgs e)
+    {
+        UpdatePairButton();
+        PairingFeedback.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdatePairButton()
+    {
+        using var password = PairCodeBox.SecurePassword;
+        PairButton.IsEnabled = !_setupBusy && password.Length > 0;
+    }
+
+    private void ShowPairingFeedback(string message)
+    {
+        PairingFeedback.Text = message;
+        PairingFeedback.Visibility = Visibility.Visible;
+    }
+
+    private async void Pair_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
+    {
+        var code = PairCodeBox.Password.Trim();
+        if (!code.StartsWith("sfp1.", StringComparison.Ordinal))
+        {
+            ShowPairingFeedback("Enter the pairing code created in the mobile app.");
+            return;
+        }
+        if (App.BackendOrigin is not { } origin) return;
+        ShowPairingFeedback("Connecting to XL Apparals…");
+        try
+        {
+            var paired = await _setup.PairAsync(origin, code, CancellationToken.None);
+            PairCodeBox.Clear();
+            PairingForm.Visibility = Visibility.Collapsed;
+            AccountStatus.Text = $"Device connected to {paired.BusinessName ?? "XL Apparals"}.";
+            await DiscoverAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            ShowPairingFeedback(ex.StatusCode switch
+            {
+                null => "XL Apparals is unavailable. Check the connection and try again.",
+                System.Net.HttpStatusCode.Forbidden => "The code was declined. Create a fresh code in the mobile app using this device ID.",
+                System.Net.HttpStatusCode.TooManyRequests => "Too many attempts. Wait a minute and try again.",
+                _ => "XL Apparals could not connect this device. Ask your administrator to check pairing access."
+            });
+        }
+    }, pairing: true);
+
+    private async void FindTally_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(() => DiscoverAsync());
+
+    private async Task DiscoverAsync(bool scanUnpaired = true)
+    {
+        var previouslySelected = CompaniesBox.SelectedItem as LocalTallyCompany;
+        _verifiedWorkspace = null;
+        CompaniesBox.ItemsSource = null;
+        var current = await _settings.GetAsync();
+        var fresh = string.IsNullOrWhiteSpace(current.AuthToken) && string.IsNullOrWhiteSpace(current.ApiKey)
+            && string.IsNullOrWhiteSpace(current.TallyCompanyIdentifier) && current.FleetInstallation is null;
+        var canPair = fresh && App.BackendOrigin is not null;
+        PairingForm.Visibility = canPair ? Visibility.Visible : Visibility.Collapsed;
+        if (canPair)
+        {
+            AccountStatus.Text = "This device is ready to connect.";
+            if (DeviceIdBox.Text.Length == 0)
+                DeviceIdBox.Text = _setup.DeviceId.ToString("D");
+        }
+        else if (string.IsNullOrEmpty(current.AuthToken))
+            AccountStatus.Text = fresh
+                ? "Ask your administrator for the Windows connector configured for your XL Apparals server."
+                : "This device has an existing configuration. Manage it in Advanced settings.";
+        else if (App.BackendOrigin is { } origin)
+        {
+            try
+            {
+                current = await _setup.ReadWorkspaceAsync(origin, CancellationToken.None);
+                _verifiedWorkspace = current;
+                AccountStatus.Text = $"Device connected to {current.BusinessName ?? "XL Apparals"}.";
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or System.IO.InvalidDataException)
+            {
+                AccountStatus.Text = ex is HttpRequestException { StatusCode: null } ? "XL Apparals is unavailable."
+                    : "XL Apparals could not verify this installation. Ask your administrator to check access.";
+            }
+        }
+        else
+            AccountStatus.Text = "This device is configured. Manage its connection in Advanced settings.";
+        if (fresh && !scanUnpaired)
+        {
+            CompanyStatus.Text = "Open your company in TallyPrime, then choose Find companies.";
+            return;
+        }
+
+        CompanyStatus.Text = "Looking for open companies in TallyPrime…";
+        Guid? company = Guid.TryParse(current.PairedCompanyIdentifier ?? current.TallyCompanyIdentifier, out var id) ? id : null;
+        var result = await LocalTallyDiscovery.ScanAsync(current.TallyXmlUrl, company, current.CompanyName);
+        CompatibleDsnBox.ItemsSource = result.Inventory.DataSources;
+        ShowCompanies(result.Companies, previouslySelected);
+        if (result.Companies.Count == 0 && result.Inventory.Endpoints.Any(XmlTallyDataSource.IsProviderHeld))
+            CompanyStatus.Text = XmlTallyDataSource.ProviderHeldMessage;
+        else if (result.Companies.Count == 0)
+            CompanyStatus.Text = $"Open {current.CompanyName ?? "your company"} in TallyPrime and choose Find companies. The local XML server must be available.";
+        else if (_verifiedWorkspace is not null && !result.Companies.Any(IsApproved))
+            CompanyStatus.Text = $"Open {current.CompanyName ?? "the approved company"} in TallyPrime and choose Find companies.";
+        else
+            CompanyStatus.Text = $"Open companies found: {result.Companies.Count:N0}. Choose one from the list.";
+        DiscoveryDiagnostics.Text = $"{string.Join(", ", result.Inventory.Processes.DefaultIfEmpty("No running Tally process"))} · {result.Inventory.Installations.Length} installations\n"
+            + $"Local listeners {string.Join(", ", result.Inventory.Endpoints.DefaultIfEmpty("none"))}\n"
+            + $"Compatible ODBC drivers {string.Join(", ", result.Inventory.Drivers.DefaultIfEmpty("none"))}\n"
+            + $"Compatible DSNs {string.Join(", ", result.Inventory.DataSources.DefaultIfEmpty("none"))}";
+    }
+
+    private void ShowCompanies(IReadOnlyList<LocalTallyCompany> companies, LocalTallyCompany? previouslySelected = null)
+    {
+        var rows = companies.Select(company => _verifiedWorkspace is null || !IsApproved(company)
+            ? company
+            : company with { Label = $"{company.Label} · Approved for sync" }).ToArray();
+        CompaniesBox.ItemsSource = rows;
+        CompaniesBox.SelectedItem = rows.FirstOrDefault(row => row.Id == previouslySelected?.Id)
+            ?? rows.FirstOrDefault(IsApproved)
+            ?? (rows.Length == 1 ? rows[0] : null);
+        UpdateCompanySelection();
+    }
+
+    private bool IsApproved(LocalTallyCompany company) =>
+        _verifiedWorkspace is { } workspace && ConnectorSetup.IsApprovedCompany(workspace, company.Id);
+
+    private void CompanySelection_Changed(object sender, SelectionChangedEventArgs e) => UpdateCompanySelection();
+
+    private void UpdateCompanySelection()
+    {
+        CompaniesBox.IsEnabled = !_setupBusy && CompaniesBox.HasItems;
+        ConfirmButton.IsEnabled = false;
+        if (CompaniesBox.SelectedItem is not LocalTallyCompany company)
+        {
+            SelectionStatus.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        SelectionStatus.Visibility = Visibility.Visible;
+        if (_verifiedWorkspace is null)
+            SelectionStatus.Text = "Verify this device’s XL Apparals workspace to confirm the selected company.";
+        else if (!IsApproved(company))
+            SelectionStatus.Text = $"This workspace is approved for {_verifiedWorkspace.CompanyName ?? "a different company"}. Select that company to sync.";
+        else if (XmlTallyDataSource.IsProviderHeld(company.Endpoint))
+            SelectionStatus.Text = XmlTallyDataSource.ProviderHeldMessage;
+        else
+        {
+            var configured = Guid.TryParse(_verifiedWorkspace.TallyCompanyIdentifier, out var bound) && bound == company.Id;
+            var endpoint = _verifiedWorkspace.TallyXmlUrl?.TrimEnd('/');
+            SelectionStatus.Text = configured && endpoint == company.Endpoint.TrimEnd('/')
+                ? $"{company.Name} is selected for sync."
+                : $"{company.Name} is approved. Choose Confirm company to use this connection.";
+            ConfirmButton.IsEnabled = !_setupBusy;
+        }
+    }
+
+    private void CompatibleDsn_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (CompatibleDsnBox.SelectedItem is string dsn) DsnBox.Text = dsn;
+    }
+
+    private async void VerifyManual_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
+    {
+        var company = await LocalTallyDiscovery.VerifySelectionAsync(TallyXmlUrlBox.Text.Trim(), CompanyNameBox.Text.Trim(), CancellationToken.None);
+        ShowCompanies([company]);
+        CompanyStatus.Text = "Tally returned the verified company identity.";
+    });
+
+    private async void ConfirmCompany_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
+    {
+        if (CompaniesBox.SelectedItem is not LocalTallyCompany selected || App.BackendOrigin is not { } origin
+            || _verifiedWorkspace is not { } workspace || !IsApproved(selected))
+        {
+            CompanyStatus.Text = "Pair this device and select a verified company first.";
+            return;
+        }
+        if (XmlTallyDataSource.IsProviderHeld(selected.Endpoint))
+        {
+            CompanyStatus.Text = XmlTallyDataSource.ProviderHeldMessage;
+            return;
+        }
+        await _setup.ConfirmAsync(origin, selected, CancellationToken.None);
+        workspace.TallyCompanyIdentifier = selected.Id.ToString("D");
+        workspace.CompanyName = CompanyNameBox.Text = selected.Name;
+        workspace.TallyXmlUrl = TallyXmlUrlBox.Text = selected.Endpoint;
+        UpdateAutoSyncAvailability(workspace);
+        CompanyStatus.Text = "Selection saved on this device.";
+    });
+
+    private async Task WithSetupAsync(Func<Task> action, bool pairing = false)
+    {
+        if (_setupBusy) return;
+        _setupBusy = true;
+        PairingForm.IsEnabled = DiscoverButton.IsEnabled = CompaniesBox.IsEnabled = ConfirmButton.IsEnabled = false;
+        try { await action(); }
+        catch (InvalidOperationException ex) { ShowSetupError(ex.Message, pairing); }
+        catch (Exception) { ShowSetupError("Setup could not complete. Check Tally and XL Apparals, then try again.", pairing); }
+        finally
+        {
+            _setupBusy = false;
+            PairingForm.IsEnabled = DiscoverButton.IsEnabled = true;
+            UpdatePairButton();
+            UpdateCompanySelection();
+        }
+    }
+
+    private void ShowSetupError(string message, bool pairing)
+    {
+        if (pairing && PairingForm.Visibility == Visibility.Visible)
+            ShowPairingFeedback(message);
+        else
+            CompanyStatus.Text = message;
+    }
+
+    private void ReadStartupPreference()
+    {
+        try
+        {
+            StartWithWindowsBox.IsChecked = WindowsStartup.IsEnabled();
+            StartWithWindowsBox.IsEnabled = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.Info($"Windows startup registration unavailable ({ex.GetType().Name}).");
+            StartWithWindowsBox.IsEnabled = false;
+            StartupStatus.Text = "Windows startup settings could not be read.";
+        }
+    }
+
+    private void StartWithWindows_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var enabled = StartWithWindowsBox.IsChecked == true;
+            WindowsStartup.SetEnabled(enabled);
+            StartupStatus.Text = enabled
+                ? "This connector is registered for Windows sign-in."
+                : "Windows sign-in startup is off for this build.";
+        }
+        catch (Exception ex)
+        {
+            _logger.Info($"Windows startup registration could not be changed ({ex.GetType().Name}).");
+            ReadStartupPreference();
+            StartupStatus.Text = "Windows could not change the startup registration.";
+        }
+    }
+
+    private void UpdateAutoSyncAvailability(ConnectionSettings settings)
+    {
+#if STOCKFLOW_TEST_BUILD
+        AutoSyncBox.IsEnabled = false;
+        AutoSyncAvailability.Text = "This qualification build runs syncs manually. The interval preference is saved on this device.";
+#else
+        AutoSyncBox.IsEnabled = ConnectorSetup.HasConfirmedPairedCompany(settings);
+        AutoSyncAvailability.Text = AutoSyncBox.IsEnabled
+            ? "The interval controls how often this device checks for approved work. XL Apparals controls when a sync is due."
+            : "Pair this device and confirm its Tally company to enable automatic checks.";
+#endif
+    }
+
+    private async void SaveSyncPreferences_Click(object sender, RoutedEventArgs e)
+    {
+        if (!int.TryParse(SyncIntervalBox.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var minutes)
+            || minutes is < ConnectionSettings.MinimumAutoSyncIntervalMinutes or > ConnectionSettings.MaximumAutoSyncIntervalMinutes)
+        {
+            SyncPreferencesStatus.Text = $"Enter a whole number from {ConnectionSettings.MinimumAutoSyncIntervalMinutes} to {ConnectionSettings.MaximumAutoSyncIntervalMinutes} minutes.";
+            return;
+        }
+
+        SaveSyncPreferencesButton.IsEnabled = false;
+        try
+        {
+            var enabled = AutoSyncBox.IsEnabled && AutoSyncBox.IsChecked == true;
+            await _settings.SaveAutoSyncPreferencesAsync(enabled, minutes);
+            SyncPreferencesStatus.Text = enabled
+                ? $"This device will check for approved syncs every {minutes:N0} minutes."
+                : $"Interval saved at {minutes:N0} minutes.";
+        }
+        catch (Exception ex)
+        {
+            _logger.Info($"Sync preferences could not be saved ({ex.GetType().Name}).");
+            SyncPreferencesStatus.Text = "The sync settings could not be saved.";
+        }
+        finally { SaveSyncPreferencesButton.IsEnabled = true; }
+    }
+
+    private async void Test_Click(object sender, RoutedEventArgs e)
+    {
+#if STOCKFLOW_ACTUAL_MASTER_BUILD
+        try
+        {
+            StatusText.Text = await _sync.TestActualCompanyAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Company qualification is held ({ex.GetType().Name}).";
+        }
+#else
+        var saved = await _settings.GetAsync();
+        if (TallySyncService.IsProviderHeld(saved))
+        {
+            try
+            {
+                await _sync.RecoverXmlProviderAsync(saved);
+                StatusText.Text = "Tally connection and company verified. Synchronization can resume.";
+            }
+            catch (Exception)
+            {
+                StatusText.Text = "Tally remains held. Verify the registered company and that reports navigate normally.";
+            }
+            return;
+        }
+        var target = CurrentTarget();
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            StatusText.Text = "Enter a DSN or connection string first.";
+            return;
+        }
+
+        try
+        {
+            var settings = await ReadFormAsync();
+            await RequireLegacySettingsProbeAsync(settings);
+            await _tally.TestConnectionAsync(target);
+            settings.LastTestedAt = DateTime.UtcNow;
+            await _settings.SaveAsync(settings);
+            await _settings.AddLogAsync(new SyncLogEntry
+            {
+                Action = "Connection test",
+                Success = true,
+                Message = "Tally ODBC connection succeeded"
+            });
+            StatusText.Text = "Connection succeeded.";
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Tally connection test failed", ex);
+            await _settings.AddLogAsync(new SyncLogEntry
+            {
+                Action = "Connection test",
+                Success = false,
+                Message = "Connection test failed."
+            });
+            StatusText.Text = $"Connection failed: {ex.GetType().Name}";
+        }
+#endif
+    }
+
+    private async void ValidateKey_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var settings = await ReadFormAsync();
+            await _settings.SaveAsync(settings);
+            if (string.IsNullOrWhiteSpace(settings.ApiKey))
+            {
+                StatusText.Text = "Enter an API key first.";
+                return;
+            }
+            var result = await _backend.GetContextAsync(settings);
+            if (!result.Success)
+            {
+                StatusText.Text = $"Key validation failed: {result.Message}";
+                return;
+            }
+            settings.BusinessName = result.BusinessName;
+            await _settings.SaveAsync(settings);
+            BusinessText.Text = string.IsNullOrWhiteSpace(result.BusinessName)
+                ? "API key is valid."
+                : $"Connected to {result.BusinessName}";
+            KeyHintText.Visibility = Visibility.Visible;
+            StatusText.Text = "API key validated.";
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("API key validation failed", ex);
+            StatusText.Text = $"Key validation failed: {ex.GetType().Name}";
+        }
+    }
+
+    private async void MapCompany_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var target = CurrentTarget();
+            if (string.IsNullOrWhiteSpace(target))
+            {
+                StatusText.Text = "Configure and test a Tally connection first.";
+                return;
+            }
+            var settings = await ReadFormAsync();
+            await RequireLegacySettingsProbeAsync(settings);
+            await _settings.SaveAsync(settings);
+            if (string.IsNullOrWhiteSpace(settings.ApiKey))
+            {
+                StatusText.Text = "Enter and validate an API key first.";
+                return;
+            }
+            await _tally.TestConnectionAsync(target);
+            var company = await _tally.GetCompanyAsync(target);
+            if (company == null || string.IsNullOrWhiteSpace(company.Name))
+            {
+                StatusText.Text = "Could not read Tally company name.";
+                return;
+            }
+            var result = await _backend.MapCompanyAsync(settings, company.Name, company.Name);
+            if (!result.Success)
+            {
+                StatusText.Text = $"Mapping failed: {result.Message}";
+                return;
+            }
+            settings.TallyCompanyIdentifier = !string.IsNullOrWhiteSpace(result.Identifier) ? result.Identifier : company.Name;
+            settings.CompanyName = !string.IsNullOrWhiteSpace(result.CompanyName) ? result.CompanyName : company.Name;
+            settings.BusinessName = result.BusinessName;
+            await _settings.SaveAsync(settings);
+            BusinessText.Text = string.IsNullOrWhiteSpace(settings.BusinessName)
+                ? "Tally company mapped."
+                : $"Connected to {settings.BusinessName}";
+            StatusText.Text = $"Mapped Tally company '{settings.CompanyName}' to '{settings.BusinessName}'.";
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Tally company mapping failed", ex);
+            StatusText.Text = $"Mapping failed: {ex.GetType().Name}";
+        }
+    }
+
+    private async void Save_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var s = await ReadFormAsync();
+            await _settings.SaveAsync(s);
+            StatusText.Text = "Settings saved.";
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Saving Tally settings failed", ex);
+            StatusText.Text = $"Could not save settings: {ex.GetType().Name}";
+        }
+    }
+
+    private async Task<ConnectionSettings> ReadFormAsync()
+    {
+        var existing = await _settings.GetAsync();
+        var apiKey = ApiKeyBox.Password;
+        if (existing.PairedCompanyIdentifier is not null)
+            throw new InvalidOperationException("Use the managed setup and approved recovery for this installation.");
+        var backendUrl = App.BackendOrigin ?? NullIfEmpty(BackendUrlBox.Text) ?? string.Empty;
+#if STOCKFLOW_TEST_BUILD
+        if (backendUrl.Length > 0 && backendUrl.TrimEnd('/') != App.BackendOrigin)
+            throw new InvalidOperationException($"Use the local backend at {App.BackendOrigin}.");
+#endif
+        var settings = new ConnectionSettings
+        {
+            Dsn = NullIfEmpty(DsnBox.Text),
+            ConnectionString = NullIfEmpty(ConnectionStringBox.Text),
+            TallyXmlUrl = NullIfEmpty(TallyXmlUrlBox.Text),
+            CompanyName = NullIfEmpty(CompanyNameBox.Text),
+            LastTestedAt = existing.LastTestedAt,
+            BackendUrl = backendUrl,
+            TallyCompanyIdentifier = existing.TallyCompanyIdentifier,
+            AgentIdentifier = existing.AgentIdentifier,
+            AuthToken = existing.AuthToken,
+            FleetInstallation = existing.FleetInstallation,
+            FleetSecret = existing.FleetSecret,
+            ApiKey = string.IsNullOrWhiteSpace(apiKey) ? existing.ApiKey : apiKey.Trim(),
+            BusinessName = existing.BusinessName,
+            MachineName = Environment.MachineName,
+            AppVersion = existing.AppVersion ?? "1.0.0",
+            AutoSyncEnabled = existing.AutoSyncEnabled,
+            LedgerClaimsPaused = LedgerClaimsPausedBox.IsChecked == true,
+            InvoiceClaimsPaused = InvoiceClaimsPausedBox.IsChecked == true,
+            AutoSyncIntervalMinutes = existing.AutoSyncIntervalMinutes,
+            LastSyncAt = existing.LastSyncAt
+        };
+#if STOCKFLOW_TEST_BUILD
+        settings.Dsn = settings.ConnectionString = null;
+#if !STOCKFLOW_ACTUAL_MASTER_BUILD
+        settings.TallyXmlUrl = null;
+#endif
+        settings.AuthToken = NullIfEmpty(TestConnectorTokenBox.Password) ?? existing.AuthToken;
+        settings.LedgerClaimsPaused = true;
+#if !STOCKFLOW_ACTUAL_MASTER_BUILD
+        settings.InvoiceClaimsPaused = true;
+#endif
+        settings.AutoSyncEnabled = false;
+#endif
+        return settings;
+    }
+
+    private async void EnrollFleet_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var settings = await ReadFormAsync();
+            await new FleetWorker(_backend, _settings).EnrollAsync(settings, FleetInvitationBox.Password);
+            StatusText.Text = "This installation is enrolled.";
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Fleet enrollment failed", ex);
+            StatusText.Text = "Enrollment failed. Check the workspace and request a current invitation.";
+        }
+        finally { FleetInvitationBox.Clear(); }
+    }
+
+    private async Task RequireLegacySettingsProbeAsync(ConnectionSettings settings)
+    {
+        if (settings.FleetInstallation is not null ||
+            (!string.IsNullOrWhiteSpace(settings.BackendUrl) &&
+            (!string.IsNullOrWhiteSpace(settings.AuthToken) || !string.IsNullOrWhiteSpace(settings.ApiKey)) &&
+            (await _backend.PinWorkspaceAsync(settings)).ManagedFleet))
+            throw new InvalidOperationException("Use the managed identity observation for this fleet.");
+    }
+    private string CurrentTarget()
+    {
+#if STOCKFLOW_TEST_BUILD
+        return string.Empty;
+#else
+        return FirstNonEmpty(DsnBox.Text, ConnectionStringBox.Text) ?? string.Empty;
+#endif
+    }
+
+    private static string? FirstNonEmpty(params string?[] values)
+        => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
+
+    private static string? NullIfEmpty(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+}

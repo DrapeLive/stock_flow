@@ -33,9 +33,14 @@ def touch_catalog(item):
         return
     from django.utils import timezone
 
+    from apps.sync.events import record_change
+
     from .models import Item
 
     Item.objects.filter(pk=item.pk).update(catalog_updated_at=timezone.now())
+    # ``.update()`` bypasses post_save; record the catalog bump explicitly so
+    # the durable change log also sees bulk/delete-driven catalog edits.
+    record_change(item.brand_id or 0, "item", item.pk, "updated")
 
 
 def delete_item_keep_history(item):

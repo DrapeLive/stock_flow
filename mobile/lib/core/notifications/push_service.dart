@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../api/api_client.dart';
+import '../../features/tally/tally_diagnostic_navigation.dart';
 
 /// Best-effort Firebase Cloud Messaging wiring.
 ///
@@ -82,7 +83,6 @@ class PushService {
       debugPrint('[push] registerForUser: no token yet');
       return;
     }
-    debugPrint('[push] registered FCM token: $token');
     try {
       await ApiClient.dio.post(
         '/api/notification/register-token/',
@@ -137,6 +137,10 @@ class PushService {
 /// `route` field or structured `screen`/`order_id`/`item_id` fields. Falls
 /// back to the dashboard, which `main.dart` treats as a root reset.
 String routeForPush(Map<String, dynamic> data) {
+  if (data['screen'] == 'tally_incident') {
+    final incident = data['incident_id'];
+    return isTallyIncidentId(incident) ? '$tallyIncidentsPath/$incident' : '/admin';
+  }
   final route = data['route'];
   if (route is String && route.startsWith('/')) return route;
 

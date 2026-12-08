@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/api/api_client.dart';
 import 'core/cache/app_cache.dart';
 import 'core/notifications/push_service.dart';
+import 'core/sync/sync_client.dart';
 import 'data/repositories.dart';
 import 'features/items/item_sync_service.dart';
 import 'models/models.dart';
@@ -39,6 +40,7 @@ class SessionController extends Notifier<Session?> {
         // gap instead of a few seconds after opening it.
         Future.microtask(refreshProfile);
         unawaited(PushService.instance.registerForUser());
+        unawaited(SyncClient.instance.start());
       }
     } catch (_) {
       _current = null;
@@ -53,6 +55,7 @@ class SessionController extends Notifier<Session?> {
     state = session;
     unawaited(PushService.instance.registerForUser());
     unawaited(refreshProfile());
+    unawaited(SyncClient.instance.start());
   }
 
   /// Fetches `/api/auth/profile/` and merges it into the session. The login
@@ -84,10 +87,12 @@ class SessionController extends Notifier<Session?> {
   }
 
   Future<void> logout() async {
+    await SyncClient.instance.stop();
     await PushService.instance.unregisterForUser();
     _current = null;
     ApiClient.setToken(null);
     await AppCache.clearAll();
+    await AppCache.clearSync();
     await AppCache.imageCacheManager.emptyCache();
     AppCache.clearSession();
     AppCache.clearItemSync();

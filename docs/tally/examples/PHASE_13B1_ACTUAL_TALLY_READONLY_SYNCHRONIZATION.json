@@ -1,0 +1,2053 @@
+{
+  "phase": "13B.1",
+  "verification_date": "2026-12-02",
+  "time_zone": "Asia/Kolkata",
+  "acceptance": "PASS_INSTALLED_CUSTOMERS_LEDGER_BALANCE_AND_POSTED_MOVEMENTS_WITH_REMAINING_HOLDS",
+  "production": "NO_GO",
+  "source": {
+    "requested_name": "XL APPARAL -26-27",
+    "provider_company_name": "XL APPARAL - 26-27",
+    "provider_company_guid_sha256": "3f402668111670aff10ff3a30f1671df00021c059f79d86b448ad6aff6e94cd3",
+    "company_guid_independently_confirmed": true,
+    "fresh_source_epoch_generated": true,
+    "source_epoch_activated": true,
+    "prior_source_evidence_reused": false,
+    "xml_endpoint": "http://127.0.0.1:9000",
+    "installed_architecture": "x64",
+    "windows_file_version": "1.1.7.1",
+    "edition_reported_by_operator": "Educational Mode",
+    "effective_accounting_period": {
+      "start": "2026-04-01",
+      "end": "2026-11-01"
+    },
+    "read_only_authorized": true,
+    "backup_and_isolation_verified_for_publication": true,
+    "copied_data_folder": {
+      "folder_name": "100005",
+      "file_count": 32,
+      "bytes_when_first_inspected": 63285760,
+      "exact_company_guid_rechecked_at_listener": true,
+      "listener_serves_copy_verified": true,
+      "backup_consistency_verified": true,
+      "customer_scope_readback": {
+        "requests": 4,
+        "response_bytes": 4187334,
+        "request_time_ms": 1597,
+        "exact_company_before_and_after": true,
+        "ledger_groups_matched": 58,
+        "ledgers_matched": 2120,
+        "independent_digests_matched": true
+      },
+      "initial_operator_report_company_open_during_copy": true,
+      "operator_confirmed_entire_company_copied_with_tally_closed": true,
+      "operator_authorized_customer_only_import": true,
+      "hashed_files_before_restart": 29,
+      "file_inventory_sha256": "53c20f27218742b0b64d9345eba6405ffac931659d88ce1327e5d034a4fdfa2e",
+      "customer_scope_readback_after_restart": {
+        "requests": 4,
+        "response_bytes": 4187334,
+        "request_time_ms": 1036,
+        "exact_company_before_and_after": true,
+        "ledger_groups_matched": 58,
+        "ledgers_matched": 2120,
+        "case_only_reserved_group_labels_normalized": 2,
+        "independent_digests_matched": true
+      }
+    }
+  },
+  "destination": {
+    "qualification_backend_loopback": "http://127.0.0.1:8014",
+    "qualification_health_http_status": 200,
+    "database": "stockflow_13b1_qualification",
+    "database_marker_verified": true,
+    "isolated_administrator_present": true,
+    "active_dataset_count": 1,
+    "company_binding_count": 1,
+    "connector_count": 1,
+    "sync_run_count": 2,
+    "existing_business_backend_contacted": false,
+    "existing_business_database_modified": false,
+    "tunnel_used_for_accounting": false,
+    "master_checkpoint_count": 2,
+    "active_workspace_revision": 1
+  },
+  "independent_reference": {
+    "exports": {
+      "BillsPayable.xml": {
+        "sha256": "1917e49447155914a63e7bcbe58046dd4ce9f8892eca8bf1c90f1bf18b64fa6a",
+        "company_matches": false,
+        "counts": {},
+        "vouchers": 0
+      },
+      "BillsReceivable.xml": {
+        "sha256": "4ed6041c37a57b54b468c6a57e02523977c2687802fb1c23e124f028fda68edf",
+        "company_matches": false,
+        "counts": {},
+        "vouchers": 0
+      },
+      "DayBook.xml": {
+        "sha256": "ea1cecb777680e24da472ccbbc605e1e97a029111eea37ddc1ff920d562a1da0",
+        "company_matches": true,
+        "vouchers": 2106,
+        "period": {
+          "start": "2026-04-01",
+          "end": "2026-11-01"
+        }
+      },
+      "groups.xml": {
+        "sha256": "a3f980bf0fc5928868d3a9653f0ef9489a359993adf5d62f40c0537759fec8a3",
+        "company_matches": true,
+        "counts": {
+          "ledger_groups": 58
+        },
+        "vouchers": 0
+      },
+      "Master.xml": {
+        "sha256": "10d9dc51499093db2707a1269edc36e46897a9ff5e52ca57d39e7efa6af58ed1",
+        "company_matches": true,
+        "counts": {
+          "ledger_groups": 58,
+          "ledgers": 2120
+        },
+        "vouchers": 0
+      },
+      "StatutoryMasters.xml": {
+        "sha256": "5c0a5019344b824d2d3882ebb9ca084f67b5401f7ac94f1a061b0717ae6948ba",
+        "company_matches": true,
+        "counts": {
+          "ledger_groups": 7,
+          "ledgers": 22,
+          "voucher_types": 3,
+          "gst_registrations": 1
+        },
+        "vouchers": 0
+      },
+      "stock_categories.xml": {
+        "sha256": "d192a885e75330bba53d14bc23d68a48505e9373f19657ede3cd47efac11315a",
+        "company_matches": true,
+        "counts": {},
+        "vouchers": 0
+      },
+      "stock_group.xml": {
+        "sha256": "2cca349701b4d50b56040df238a226546e55feb3b85eb623de6be7f45feaff7a",
+        "company_matches": true,
+        "counts": {
+          "stock_groups": 3,
+          "units": 2
+        },
+        "vouchers": 0
+      },
+      "stock_items.xml": {
+        "sha256": "a979ef3bc10713ed9b5aaa70193704df45cfa54b01122c94df2cd144b7cc2612",
+        "company_matches": true,
+        "counts": {
+          "stock_groups": 3,
+          "units": 8,
+          "stock_masters": 228
+        },
+        "vouchers": 0
+      },
+      "TrialBal.xml": {
+        "sha256": "6f44f0c5aeb0dcd91fab50b41dd0e9a7277a45aa60b9b66ea8123bfe4a58d776",
+        "company_matches": false,
+        "counts": {},
+        "vouchers": 0
+      },
+      "units.xml": {
+        "sha256": "d7880dc614c0ee03c202ebbfa0417ec690f65bd5aef70faf5986befb865ff49a",
+        "company_matches": true,
+        "counts": {
+          "units": 8
+        },
+        "vouchers": 0
+      },
+      "voucher_type.xml": {
+        "sha256": "fef115150b3e9e7c65693ede836677cce825ec73f0448e8ee3b61ccd535ac1d7",
+        "company_matches": true,
+        "counts": {
+          "voucher_types": 33
+        },
+        "vouchers": 0
+      },
+      "DayBook_FullPeriod.xml": {
+        "sha256": "ea1cecb777680e24da472ccbbc605e1e97a029111eea37ddc1ff920d562a1da0",
+        "company_matches": true,
+        "vouchers": 2106,
+        "period": {
+          "start": "2026-04-01",
+          "end": "2026-11-01"
+        }
+      }
+    },
+    "components": {
+      "ledger_groups": {
+        "reference_file": "groups.xml",
+        "reference_count": 58,
+        "actual_count": 58,
+        "matched_identities": 58,
+        "reference_digest": "a93c55d2eaf38186c804e29f74f0ed6717a9ded86c99803c02b4ba67b40bf63f",
+        "actual_digest": "a93c55d2eaf38186c804e29f74f0ed6717a9ded86c99803c02b4ba67b40bf63f",
+        "exact": true,
+        "reference_error": null,
+        "actual_error": null,
+        "different_fields": {}
+      },
+      "ledgers": {
+        "reference_file": "Master.xml",
+        "reference_count": 2120,
+        "actual_count": 2120,
+        "matched_identities": 2120,
+        "reference_digest": "c0e76561b1bf90999bf2508e3e710d8837cb164dae9f0cf1447e3933afb36e8f",
+        "actual_digest": "c0e76561b1bf90999bf2508e3e710d8837cb164dae9f0cf1447e3933afb36e8f",
+        "exact": true,
+        "reference_error": null,
+        "actual_error": null,
+        "different_fields": {}
+      },
+      "stock_groups": {
+        "reference_file": "stock_group.xml",
+        "reference_count": 3,
+        "actual_count": 3,
+        "matched_identities": 3,
+        "reference_digest": "fa2184d5423671e7ce2e3c7601071f84e8dc370f81c5dd6b1aca26fbb7d83c6e",
+        "actual_digest": "fa2184d5423671e7ce2e3c7601071f84e8dc370f81c5dd6b1aca26fbb7d83c6e",
+        "exact": true,
+        "reference_error": null,
+        "actual_error": null,
+        "different_fields": {}
+      },
+      "units": {
+        "reference_file": "stock_items.xml",
+        "reference_count": 8,
+        "actual_count": 8,
+        "matched_identities": 8,
+        "reference_digest": "065ff6bd76ba41269934f685608cfe522e366d3460c1254cc192def01447a24f",
+        "actual_digest": "065ff6bd76ba41269934f685608cfe522e366d3460c1254cc192def01447a24f",
+        "exact": true,
+        "reference_error": null,
+        "actual_error": null,
+        "different_fields": {}
+      },
+      "stock_masters": {
+        "reference_file": "stock_items.xml",
+        "reference_count": 228,
+        "actual_count": 228,
+        "matched_identities": 228,
+        "reference_digest": "6ba020b866f502237838abcb70f683db5a00a78a55e81c055bfc2db3fa3646ce",
+        "actual_digest": "b46cbaba90f188ed60fec5f933c7b88f6fdc78f34a4bb698d2b54dece1665be7",
+        "exact": false,
+        "reference_error": null,
+        "actual_error": null,
+        "different_fields": {
+          "gst_rates": 1
+        }
+      },
+      "voucher_types": {
+        "reference_file": "voucher_type.xml",
+        "reference_count": 33,
+        "actual_count": 33,
+        "matched_identities": 33,
+        "reference_digest": "36979f67270f6efcae4e80c5a085c4ce404a595a6e5f74059fe2a1b1282c1be6",
+        "actual_digest": "36979f67270f6efcae4e80c5a085c4ce404a595a6e5f74059fe2a1b1282c1be6",
+        "exact": true,
+        "reference_error": null,
+        "actual_error": null,
+        "different_fields": {}
+      },
+      "gst_registrations": {
+        "reference_file": "StatutoryMasters.xml",
+        "reference_count": 1,
+        "actual_count": 2,
+        "matched_identities": null,
+        "reference_digest": "ae8be5c95db0a1a96a771417627f26c82ff25f7ccf2e76f6595f9ca0c2b818c7",
+        "actual_digest": null,
+        "exact": false,
+        "reference_error": null,
+        "actual_error": "unsupported_or_incomplete_detail",
+        "different_fields": {}
+      }
+    },
+    "scope": {
+      "ledger_currency_fields": 2081,
+      "ledger_period_markers_present": false,
+      "daybook_voucher_count": 1,
+      "daybook_voucher_date_count": 1,
+      "daybook_full_period_verified": false,
+      "amount_direction_currency_and_as_of_independently_verified": false,
+      "master_and_daybook_company_labels_match": 9
+    },
+    "remaining_stock_rate_evidence": [
+      {
+        "duty": "Cess",
+        "reference_element_present": false,
+        "reference_rate_blank": true,
+        "live_rate_zero": true,
+        "date_matches": true,
+        "state_matches": true,
+        "all_states": true,
+        "explicit_item_setting": true,
+        "valuation_type": "Not Applicable",
+        "live_valuation_type": "Not Applicable"
+      },
+      {
+        "duty": "State Cess",
+        "reference_element_present": false,
+        "reference_rate_blank": true,
+        "live_rate_zero": true,
+        "date_matches": true,
+        "state_matches": true,
+        "all_states": true,
+        "explicit_item_setting": true,
+        "valuation_type": "Based on Value",
+        "live_valuation_type": "Based on Value"
+      }
+    ],
+    "tax_unit_verification": {
+      "statutory_tax_unit_count": 1,
+      "live_tax_unit_count": 2,
+      "registered_identity_matches": 1,
+      "explicit_active_histories": 1,
+      "unmatched_units_with_default_name_and_no_gst_detail": 1
+    },
+    "financial_reports": {
+      "TrialBal.xml": {
+        "sha256": "6f44f0c5aeb0dcd91fab50b41dd0e9a7277a45aa60b9b66ea8123bfe4a58d776",
+        "row_count": 12,
+        "company_label_present": false,
+        "period_markers_present": false,
+        "ledger_name_matches": 1,
+        "group_name_matches": 11,
+        "opening_columns_present": false
+      },
+      "BillsPayable.xml": {
+        "sha256": "1917e49447155914a63e7bcbe58046dd4ce9f8892eca8bf1c90f1bf18b64fa6a",
+        "row_count": 539,
+        "company_label_present": false,
+        "period_markers_present": false,
+        "unique_matching_party_rows": 539,
+        "distinct_matching_parties": 32,
+        "native_allocation_identity_verified": false
+      },
+      "BillsReceivable.xml": {
+        "sha256": "4ed6041c37a57b54b468c6a57e02523977c2687802fb1c23e124f028fda68edf",
+        "row_count": 390,
+        "company_label_present": false,
+        "period_markers_present": false,
+        "unique_matching_party_rows": 390,
+        "distinct_matching_parties": 243,
+        "native_allocation_identity_verified": false
+      },
+      "DayBook.xml": {
+        "sha256": "ea1cecb777680e24da472ccbbc605e1e97a029111eea37ddc1ff920d562a1da0",
+        "row_count": 2106,
+        "company_label_present": true,
+        "period_reconciled": true
+      },
+      "DayBook_FullPeriod.xml": {
+        "sha256": "ea1cecb777680e24da472ccbbc605e1e97a029111eea37ddc1ff920d562a1da0",
+        "row_count": 2106,
+        "company_label_present": true,
+        "period_reconciled": true
+      },
+      "TrialBalance_LedgerWise.xml": {
+        "sha256": "deb1bae1e62f47d36cf1d791fdc4c5a5455127d958ae5ffa6a853b6651cd3999",
+        "row_count": 564,
+        "exact_ledger_rows": 561,
+        "explicit_openings": 281,
+        "explicit_closings": 437,
+        "omitted_ledgers": 1559
+      },
+      "TrialBalance_AllLedgers_WithZero.xml": {
+        "sha256": "bfa05a1d36837017ce6361788b0636e9d123e086d7e8f652292e8400ef59d9b9",
+        "report_rows": 2125,
+        "matched_ledger_rows": 2120,
+        "numeric_ledger_closings": 437,
+        "blank_ledger_closings": 1683,
+        "missing_ledger_rows": 0,
+        "unmatched_report_rows": 5,
+        "embedded_company_period_and_currency": false
+      }
+    },
+    "targeted_tax_followup": {
+      "live_rates": [
+        {
+          "duty": "Cess",
+          "valuation": "Not Applicable",
+          "amount": "zero",
+          "per_unit": "present",
+          "any_state": true
+        },
+        {
+          "duty": "State Cess",
+          "valuation": "Based on Value",
+          "amount": "zero",
+          "per_unit": "present",
+          "any_state": true
+        }
+      ],
+      "independent_rates": [
+        {
+          "duty": "Cess",
+          "valuation": "Not Applicable",
+          "amount": "absent",
+          "per_unit": "absent",
+          "any_state": true
+        },
+        {
+          "duty": "State Cess",
+          "valuation": "Based on Value",
+          "amount": "absent",
+          "per_unit": "absent",
+          "any_state": true
+        }
+      ],
+      "units": [
+        {
+          "default_name": true,
+          "gst_purpose": false,
+          "has_number": false,
+          "q": {
+            "ISSYSTEM": "",
+            "ISDELETED": "",
+            "CANDELETE": "Yes"
+          },
+          "has_master_id": true,
+          "master_id_zero": false,
+          "alter_id_zero": false,
+          "has_registration_detail": false,
+          "has_reserved_name": false
+        },
+        {
+          "default_name": false,
+          "gst_purpose": true,
+          "has_number": true,
+          "q": {
+            "ISSYSTEM": "",
+            "ISDELETED": "",
+            "CANDELETE": "No"
+          },
+          "has_master_id": true,
+          "master_id_zero": false,
+          "alter_id_zero": false,
+          "has_registration_detail": true,
+          "has_reserved_name": false
+        }
+      ],
+      "effective_date": "2023-06-14",
+      "request_count": 4,
+      "response_bytes": 15732,
+      "request_elapsed_ms": 103,
+      "exact_company_checked_before_and_after": true,
+      "cess_explicitly_not_applicable": true,
+      "stored_state_cess_amount_verified": false,
+      "default_tax_unit_role_verified": false
+    },
+    "historical_financial_reports": {
+      "initial_single_voucher_DayBook.xml": {
+        "sha256": "00ce7614f8ff744b0cdce3260bc084fb370efb7a58135216e0d31c3e121db180",
+        "row_count": 1,
+        "company_label_present": true,
+        "period_markers_present": false
+      },
+      "initial_group_TrialBal.xml": {
+        "sha256": "6f44f0c5aeb0dcd91fab50b41dd0e9a7277a45aa60b9b66ea8123bfe4a58d776",
+        "row_count": 12,
+        "company_label_present": false,
+        "period_markers_present": false,
+        "ledger_name_matches": 1,
+        "group_name_matches": 11,
+        "opening_columns_present": false
+      }
+    }
+  },
+  "actual_provider_capture": {
+    "status": "CUSTOMER_ONLY_PUBLICATION_COMPLETE_FULL_MASTERS_AND_FINANCE_HELD",
+    "requests_sent": 11,
+    "response_bytes": 3169948,
+    "elapsed_ms": 874,
+    "requests": [
+      {
+        "component": "requested_name",
+        "response_bytes": 2005,
+        "elapsed_ms": 70,
+        "accepted": false
+      },
+      {
+        "component": "exact_name",
+        "response_bytes": 2006,
+        "elapsed_ms": 45,
+        "accepted": true
+      },
+      {
+        "component": "identity_before",
+        "response_bytes": 2006,
+        "elapsed_ms": 51,
+        "accepted": true
+      },
+      {
+        "component": "ledger_groups",
+        "response_bytes": 24997,
+        "elapsed_ms": 12,
+        "accepted": true
+      },
+      {
+        "component": "ledgers",
+        "response_bytes": 2419413,
+        "elapsed_ms": 515,
+        "accepted": true
+      },
+      {
+        "component": "stock_groups",
+        "response_bytes": 7937,
+        "elapsed_ms": 13,
+        "accepted": true
+      },
+      {
+        "component": "units",
+        "response_bytes": 3703,
+        "elapsed_ms": 4,
+        "accepted": true
+      },
+      {
+        "component": "stock_masters",
+        "response_bytes": 683793,
+        "elapsed_ms": 143,
+        "accepted": true
+      },
+      {
+        "component": "voucher_types",
+        "response_bytes": 19152,
+        "elapsed_ms": 11,
+        "accepted": true
+      },
+      {
+        "component": "gst_registrations",
+        "response_bytes": 2930,
+        "elapsed_ms": 7,
+        "accepted": true
+      },
+      {
+        "component": "identity_after",
+        "response_bytes": 2006,
+        "elapsed_ms": 3,
+        "accepted": true
+      }
+    ],
+    "extracted_master_rows": 2452,
+    "ledger_reference_comparison": {
+      "reference_count": 2120,
+      "actual_count": 2120,
+      "matched_native_identities": 2120,
+      "missing_from_provider": 0,
+      "missing_from_reference": 0,
+      "names_equal": 2120,
+      "parents_equal": 2119,
+      "verified_root_ledgers": 1,
+      "normalized_parents_equal": 2120,
+      "reference_digest": "fc3f20d2785c304eec8c3296cb78ab8402384c64a730d2efef252e2095b7ed94",
+      "actual_digest": "8fd448ca159bd3e1922ee16fcc65c137c0c1181e651e15aa0b7f55a24fd9cef4",
+      "customer_ledgers": 1423,
+      "unresolved_parent_ledgers": 0,
+      "opening": {
+        "reference_available": 281,
+        "actual_available": 2120,
+        "comparable": 281,
+        "equal": 281
+      },
+      "closing": {
+        "reference_available": 0,
+        "actual_available": 561,
+        "comparable": 0,
+        "equal": 0
+      },
+      "exported_opening_vs_current_closing": {
+        "reference_available": 281,
+        "actual_available": 561,
+        "comparable": 281,
+        "equal": 48
+      }
+    },
+    "imported_customer_records": 1423,
+    "imported_ledger_records": 2120,
+    "imported_stock_master_records": 0,
+    "imported_voucher_records": 0,
+    "imported_posting_records": 0,
+    "imported_bill_allocations": 0,
+    "verified_independent_balances": 0,
+    "actual_publication_replay_and_duplicate_prevention": "PASS",
+    "actual_commercial_independence": "PASS",
+    "actual_application_visibility": "PASS_ADMINISTRATOR_API",
+    "requests_in_this_continuation": 18,
+    "fresh_capture_runs": [
+      {
+        "profile": "expanded",
+        "requests": [
+          {
+            "component": "identity_before",
+            "elapsed_ms": 56,
+            "response_bytes": 2006
+          },
+          {
+            "component": "ledger_groups",
+            "elapsed_ms": 15,
+            "response_bytes": 24997
+          },
+          {
+            "component": "ledgers",
+            "elapsed_ms": 1459,
+            "response_bytes": 3743300
+          },
+          {
+            "component": "stock_groups",
+            "elapsed_ms": 14,
+            "response_bytes": 8047
+          },
+          {
+            "component": "units",
+            "elapsed_ms": 5,
+            "response_bytes": 3703
+          },
+          {
+            "component": "stock_masters",
+            "elapsed_ms": 208,
+            "response_bytes": 662485
+          },
+          {
+            "component": "voucher_types",
+            "elapsed_ms": 9,
+            "response_bytes": 19152
+          },
+          {
+            "component": "gst_registrations",
+            "elapsed_ms": 7,
+            "response_bytes": 2930
+          },
+          {
+            "component": "identity_after",
+            "elapsed_ms": 3,
+            "response_bytes": 2006
+          }
+        ],
+        "request_count": 9,
+        "response_bytes": 4468626,
+        "request_elapsed_ms": 1776,
+        "exact_company_verified_before_and_after": true,
+        "response_limit_bytes": 8388608,
+        "deadline_seconds": 30,
+        "serialized_endpoint_access": true
+      },
+      {
+        "profile": "reconciled",
+        "requests": [
+          {
+            "component": "identity_before",
+            "elapsed_ms": 68,
+            "response_bytes": 2006
+          },
+          {
+            "component": "ledger_groups",
+            "elapsed_ms": 13,
+            "response_bytes": 24997
+          },
+          {
+            "component": "ledgers",
+            "elapsed_ms": 1119,
+            "response_bytes": 4158325
+          },
+          {
+            "component": "stock_groups",
+            "elapsed_ms": 13,
+            "response_bytes": 8047
+          },
+          {
+            "component": "units",
+            "elapsed_ms": 4,
+            "response_bytes": 3703
+          },
+          {
+            "component": "stock_masters",
+            "elapsed_ms": 152,
+            "response_bytes": 662485
+          },
+          {
+            "component": "voucher_types",
+            "elapsed_ms": 9,
+            "response_bytes": 19152
+          },
+          {
+            "component": "gst_registrations",
+            "elapsed_ms": 5,
+            "response_bytes": 2930
+          },
+          {
+            "component": "identity_after",
+            "elapsed_ms": 5,
+            "response_bytes": 2006
+          }
+        ],
+        "request_count": 9,
+        "response_bytes": 4883651,
+        "request_elapsed_ms": 1388,
+        "exact_company_verified_before_and_after": true,
+        "response_limit_bytes": 8388608,
+        "deadline_seconds": 30,
+        "serialized_endpoint_access": true
+      }
+    ],
+    "imported_ledger_groups": 58,
+    "customer_only_publication": {
+      "committed_baselines": [
+        {
+          "id": 1,
+          "received_pages": 6,
+          "expected_pages": 6,
+          "profile": "TALLY_XML_CUSTOMERS_V1",
+          "full_baseline": false
+        },
+        {
+          "id": 2,
+          "received_pages": 6,
+          "expected_pages": 6,
+          "profile": "TALLY_XML_CUSTOMERS_V1",
+          "full_baseline": false
+        }
+      ],
+      "reciprocal_imported_customer_links": 1423,
+      "distinct_ledger_external_ids": 2120,
+      "distinct_imported_customer_ledger_ids": 1423,
+      "matching_projection_sha256": "d1ae7eef87042bd498653f446632c147b65a98450592adb3829bdfa1629f8112",
+      "identity_and_associations_stable": true,
+      "stable_checkpoint_digests": {
+        "ledger_groups": "f6576c77e559957b1c9a97cfea8e645399f3b8a22913cec70be4a32ef0455448",
+        "ledgers": "7f8c934528c01e1fa22c431ded3a7ce0194938e2d7c04786d28e28f2f85c6d47"
+      },
+      "full_sync_timestamp": null,
+      "stock_masters": 0,
+      "gst_registrations": 0,
+      "vouchers": 0,
+      "financial_balances": 0,
+      "initial_customer_count_visible_to_admin": 1423,
+      "mapped_ledger_count_visible_after_repeat": 1423,
+      "administrator_customer_total_after_synthetic_rehearsal": 1424,
+      "separate_synthetic_customers": 1,
+      "anonymous_customer_api_http_status": 401,
+      "commercial_rehearsal": {
+        "actual_customer_publication_open_at_commercial_commit": true,
+        "committed": [
+          "administrator_order",
+          "agent_order",
+          "reservation",
+          "editing",
+          "packing"
+        ],
+        "elapsed_ms": 750.0,
+        "business_database_touched": false
+      }
+    }
+  },
+  "publication_gate": {
+    "profile": "TALLY_XML_FULL_V1",
+    "native_compound_identity_supported_for_publication": true,
+    "native_identity_format": "company UUID plus hyphen plus eight hexadecimal object digits",
+    "native_identity_spelling": "full identifier, lowercase hexadecimal",
+    "reserved_root_ledger_supported": true,
+    "stock_items_with_equivalent_root_marker": 108,
+    "schema_migration_required": false,
+    "ledger_observation_balances_in_authoritative_master_projection": false,
+    "stock_observation_quantities_in_authoritative_master_projection": false,
+    "master_manifest_approved": false,
+    "blockers": [
+      "default_tax_unit_role_unverified",
+      "one_stock_item_cess_and_state_cess_scope_unverified"
+    ],
+    "financial_follow_on_blockers": [
+      "official_outstanding_all_customer_gross_credit_advance_on_account_and_explicit_zero_coverage",
+      "allocation_origin_and_complete_settlement_lifecycle",
+      "operator_navigation_responsiveness_during_installed_financial_extraction",
+      "installed_native_incremental_and_final_integration_lifecycle_regression"
+    ],
+    "accounting_lane_verified_from_call_path": true,
+    "independent_customer_profile": {
+      "profile": "TALLY_XML_CUSTOMERS_V1",
+      "components": {
+        "ledger_groups": {
+          "digest": "a93c55d2eaf38186c804e29f74f0ed6717a9ded86c99803c02b4ba67b40bf63f",
+          "count": 58
+        },
+        "ledgers": {
+          "digest": "c0e76561b1bf90999bf2508e3e710d8837cb164dae9f0cf1447e3933afb36e8f",
+          "count": 2120
+        }
+      },
+      "activated": true,
+      "requires_verified_backup_and_isolated_source": true,
+      "advances_full_sync_timestamp": false,
+      "qualifies_stock_tax_or_dispatch": false,
+      "requires_clean_workspace_generation": true,
+      "full_master_gate_preserved": true,
+      "disposable_upgrade_to_full_verified": true,
+      "disposable_rollback_preserves_checkpoints": true,
+      "disposable_commercial_independence_verified": true,
+      "disposable_admin_api_visibility_verified": true,
+      "committed": true
+    }
+  },
+  "connector": {
+    "release_executable": "tally-agent/artifacts/desktop/phase13b1-customers/StockFlowTallyAgent.Desktop.exe",
+    "separate_profile": true,
+    "backend_url": "http://127.0.0.1:8014",
+    "release_built_and_launched": true,
+    "automatic_discovery_and_secure_pairing_implemented": true,
+    "actual_pairing_and_company_confirmation_completed": true,
+    "manual_publication_enabled": true,
+    "pairing_replay_http_status": 403,
+    "dpapi_protected_credentials_verified": true,
+    "persisted_enrollment_reused": true,
+    "automatic_scheduling_enabled": false,
+    "post_publication_fleet_state": "DRAINED"
+  },
+  "previous_phase_regression": {
+    "windows_connector": {
+      "passed": 354,
+      "failed": 0,
+      "skipped": 2
+    },
+    "postgresql_integration": {
+      "passed": 55,
+      "failed": 0,
+      "skipped": 2
+    },
+    "sqlite": {
+      "passed": 28,
+      "failed": 0,
+      "skipped": 10
+    },
+    "windows_django_synthetic_master_and_accounting_http": "PASS",
+    "migration_consistency": "NO_CHANGES",
+    "qualification_django_checks": "PASS",
+    "graphify_refresh": "PASS",
+    "git_diff_check": "PASS",
+    "qualification_desktop_release": "BUILT_AND_LAUNCHED"
+  },
+  "safety": {
+    "outbound_accounting_enabled_in_qualification": false,
+    "automatic_scheduling_enabled_in_qualification": false,
+    "native_incremental_enabled": false,
+    "tally_records_mutated": true,
+    "physical_stock_updated_from_tally": false,
+    "protected_journals_removed": false,
+    "production_accessed": false,
+    "business_tally_records_mutated": false,
+    "authorized_synthetic_vouchers_created": 4
+  },
+  "regression": {
+    "windows_connector": {
+      "passed": 365,
+      "skipped": 2,
+      "failed": 0
+    },
+    "disposable_postgresql": {
+      "passed": 26,
+      "failed": 0
+    },
+    "qualification_review_middleware": "PASS",
+    "qualification_django_checks": "PASS",
+    "migration_consistency": "NO_CHANGES",
+    "graphify_refresh": "PASS",
+    "git_diff_check": "PASS"
+  },
+  "financial_read_only_qualification": {
+    "status": "WHOLE_VOUCHER_AND_OFFICIAL_REPORT_EVIDENCE_PUBLICATION_HELD",
+    "source_identity_matched": true,
+    "books_from": "2026-04-01",
+    "last_voucher_date": "2026-11-01",
+    "voucher_metadata": {
+      "count": 2106,
+      "distinct_scoped_compound_guids": 2106,
+      "distinct_master_ids": 2106,
+      "distinct_alter_ids": 2106,
+      "decreasing_alter_id_steps_in_response_order": 602,
+      "distinct_voucher_numbers": 1272,
+      "regular": 2100,
+      "cancelled": 5,
+      "optional": 1,
+      "observed_deletions": 0,
+      "deletion_coverage_verified": false,
+      "by_type": {
+        "Payment": 617,
+        "Receipt": 586,
+        "INTERSTAE SALE": 278,
+        "Journal": 192,
+        "GST IST PUR": 182,
+        "GST SALE": 114,
+        "GST PURCHASE": 74,
+        "Delivery Challan": 31,
+        "Credit Note": 25,
+        "Debit Note": 7
+      }
+    },
+    "voucher_details": {
+      "headers_matched": 13,
+      "populated_postings": 34,
+      "postings_resolved_to_verified_native_ledger": 34,
+      "populated_allocations": 9,
+      "against_reference": 5,
+      "new_reference": 2,
+      "on_account": 2,
+      "allocations_with_bill_id": 7,
+      "repeated_bill_ids": 1,
+      "posting_identity_verified": false,
+      "allocation_identity_verified": false,
+      "currency_iso_code_verified": false,
+      "observed_decimal_places": 2,
+      "captured_xml_connector_replay": "PASS"
+    },
+    "independent_reports": {
+      "bill_as_of": "2026-11-01",
+      "bill_as_of_evidence": "DUE_DATE_PLUS_OVERDUE_DAYS_FOR_EVERY_ROW_WITH_CHANGED_DATE_CONTROL",
+      "all_observed_receivable_due_dates_equal_bill_dates": true,
+      "all_observed_payable_due_dates_equal_bill_dates": true,
+      "receivable_rows": 390,
+      "receivable_rows_exactly_matched": 390,
+      "receivable_ledgers": 243,
+      "receivable_rows_linked_to_existing_customers": 364,
+      "receivable_customers": 233,
+      "payable_rows": 539,
+      "payable_rows_exactly_matched": 539,
+      "payable_ledgers": 32,
+      "payable_rows_linked_to_existing_customers": 22,
+      "payable_customers": 9,
+      "receivable_negative_amounts": 390,
+      "payable_positive_amounts": 539,
+      "reported_subtotals_exactly_matched": true,
+      "report_currency_verified": false,
+      "complete_settlement_coverage_verified": false,
+      "day_book_complete_period_verified": true,
+      "native_trial_balance_rows": 66,
+      "native_trial_balance_unambiguous_ledger_rows": 40,
+      "complete_opening_and_closing_coverage_verified": false,
+      "initial_native_day_book_voucher_count": 1,
+      "initial_native_day_book_same_response_for_three_ranges": true,
+      "independent_day_book_voucher_count": 2106,
+      "independent_trial_balance_ledger_rows": 561,
+      "independent_trial_balance_omitted_ledgers": 1559,
+      "all_ledger_trial_customers": 1423,
+      "all_ledger_trial_matched_master_rows": 2120
+    },
+    "destination": {
+      "financial_snapshots_committed": 0,
+      "financial_balance_rows_committed": 0,
+      "outstanding_bill_rows_committed": 0,
+      "vouchers_committed": 0,
+      "voucher_versions_committed": 0,
+      "postings_committed": 0,
+      "allocations_committed": 0,
+      "financial_checkpoints_committed": 0,
+      "reciprocal_customer_ledger_links": 1423,
+      "customer_only_runs": 2,
+      "master_checkpoints": 2,
+      "master_checkpoint_digests_match_prior_publication": true,
+      "administrator_customer_http_status": 200,
+      "administrator_customers_including_one_synthetic": 1424,
+      "administrator_mapped_ledger_http_status": 200,
+      "administrator_mapped_ledgers": 1423,
+      "administrator_outstanding_http_status": 403,
+      "administrator_voucher_http_status": 403,
+      "actual_financial_replay_and_commercial_overlap": "PENDING_QUALIFIED_PUBLICATION"
+    },
+    "provider_drilldown": "TIMED_OUT_NORMAL_CLOSE_REQUESTED",
+    "regression": {
+      "windows_passed": 365,
+      "windows_skipped": 2,
+      "disposable_postgresql_passed": 94,
+      "disposable_postgresql_skipped": 11,
+      "additional_opt_in_windows_postgresql_loopbacks_passed": 2,
+      "separate_postgresql_session_financial_overlap": "PASS_SYNTHETIC_FIXTURE",
+      "qualification_django_check": "PASS",
+      "business_backend_contacted": false,
+      "native_incremental_enabled": false
+    },
+    "evidence_stage": "HISTORICAL_PRE_ACTUAL_FINANCIAL_PUBLICATION"
+  },
+  "previous_continuation_regression": {
+    "windows_connector": {
+      "passed": 365,
+      "failed": 0,
+      "skipped": 2
+    },
+    "disposable_postgresql": {
+      "existing_passed": 59,
+      "focused_customer_profile_passed": 1,
+      "skipped": 2
+    },
+    "qualification_django_checks": "PASS",
+    "migration_consistency": "NO_CHANGES",
+    "graphify_refresh": "PASS",
+    "git_diff_check": "PASS"
+  },
+  "provider_responsiveness": {
+    "trigger": {
+      "request": "Export",
+      "type": "Collection",
+      "collection": "StockFlowFinanceProbe",
+      "object_type": "Ledger",
+      "has_filter": false,
+      "from": "2026-04-01",
+      "to": "2026-11-01",
+      "methods": [
+        "Name",
+        "GUID",
+        "OpeningBalance",
+        "ClosingBalance",
+        "BaseCurrencyName",
+        "CurrencyName",
+        "BillWiseDetails",
+        "ISCOSTCENTRESON",
+        "ISBILLWISEON"
+      ],
+      "provider_remained_unresponsive_after_http_timeout": true,
+      "query_repeated": false
+    },
+    "connector": {
+      "request_deadline_seconds": 30,
+      "response_ceiling_bytes": 8388608,
+      "initial_voucher_batch_rows": 4,
+      "maximum_voucher_batch_rows": 12,
+      "default_pacing_ms": 250,
+      "pacing_environment_variable": "STOCKFLOW_TALLY_XML_PACE_MS",
+      "exact_master_id_batch_checks": true,
+      "same_account_cross_process_xml_lease": true,
+      "durable_hold_on_uncertain_provider_work": true,
+      "automatic_rediscovery_bypasses_hold": false,
+      "explicit_exact_company_recovery": true,
+      "captured_xml_batch_replay": "PASS",
+      "machine_endpoint_lease_independent_of_connector_profile": true,
+      "windows_tally_listener_owner_required": true
+    },
+    "reopened_source": {
+      "windows_window_responding": true,
+      "named_label_and_guid_matched": true,
+      "isolated_path_independently_confirmed": true,
+      "isolated_runtime_files_owned_by_port_listener": 3,
+      "live_financial_workload_measured": true,
+      "operator_navigation_during_live_sync_measured": false
+    },
+    "live_read_only_voucher_candidate": {
+      "vouchers": 2106,
+      "postings": 5447,
+      "postings_resolved_to_verified_native_ledger": 5447,
+      "allocations": 1619,
+      "against_reference": 901,
+      "new_reference": 466,
+      "on_account": 252,
+      "allocations_without_bill_id": 252,
+      "repeated_bill_ids": 288,
+      "native_posting_line_ids": 0,
+      "native_allocation_line_ids": 0,
+      "cancelled_vouchers_without_postings": 5,
+      "matched_previously_observed_voucher_identities": 2106,
+      "voucher_type_case_only_changes": 114,
+      "nonzero_signed_amount_direction_flag_disagreements": 137,
+      "elapsed_seconds": 172.09,
+      "window_probes_idle": 8,
+      "window_p95_idle_ms": 0.6,
+      "window_probes_during": 210,
+      "window_probe_deadline_ms": 1000,
+      "window_probe_misses_during": 0,
+      "window_p95_during_ms": 794.02,
+      "window_max_during_ms": 903.98,
+      "financial_records_committed": 0,
+      "evidence_stage": "HISTORICAL_PRE_ACTUAL_FINANCIAL_PUBLICATION"
+    },
+    "additional_source_evidence": {
+      "typed_day_book_date_controls_returned_same_last_day": true,
+      "utf16_request_currency_symbol": "₹",
+      "company_currency_decimal_places": 2,
+      "company_currency_iso_mapped_from_official_symbol": "INR",
+      "provider_iso_field_present": false,
+      "financial_row_currency_coverage_verified": false,
+      "new_independent_day_book_or_trial_balance": true
+    },
+    "regression": {
+      "windows_passed": 368,
+      "windows_skipped": 2,
+      "disposable_postgresql_passed": 47,
+      "disposable_postgresql_skipped": 2,
+      "opt_in_windows_master_and_accounting_bridges": "PASS",
+      "qualification_desktop_release_build": "PASS"
+    },
+    "mandatory_release_gate": {
+      "phases": [
+        13,
+        14
+      ],
+      "full_synchronization": true,
+      "incremental_synchronization": true,
+      "result": "PENDING_INSTALLED_PROVIDER_WORKLOAD"
+    }
+  },
+  "whole_voucher_contract_qualification": {
+    "profile": "TALLY_XML_FINANCE_V1",
+    "independent_day_book": {
+      "identical_duplicate_export": true,
+      "period_start": "2026-04-01",
+      "period_end": "2026-11-01",
+      "exact_voucher_headers_matched": 2106,
+      "signed_posting_ledger_totals_matched_vouchers": 2106,
+      "raw_ledger_and_item_posting_occurrences": 7454,
+      "provider_canonical_posting_occurrences": 5447,
+      "matched_against_reference_occurrences": 901,
+      "matched_new_reference_occurrences": 466,
+      "reference_on_account_occurrences": 5,
+      "provider_on_account_occurrences": 252,
+      "additional_on_account_views_matched_to_parent_movement": 247,
+      "additional_ledger_movements": 0,
+      "complete_allocation_origin_verified": false
+    },
+    "independent_trial_balance": {
+      "rows": 564,
+      "verified_ledger_rows": 561,
+      "explicit_openings_matched": 281,
+      "explicit_debits": 410,
+      "explicit_credits": 324,
+      "explicit_closings": 437,
+      "active_ledger_vectors_matched": 512,
+      "delivery_challans_excluded": 31,
+      "cancelled_vouchers_excluded": 5,
+      "optional_vouchers_excluded": 1,
+      "missing_ledger_rows": 1559,
+      "explicit_zero_census_complete": false
+    },
+    "provider_currency": {
+      "company_currency": "INR",
+      "ledger_master_rupee_marker_count": 2081,
+      "transaction_and_report_row_currency_coverage_verified": false
+    },
+    "offline_actual_contract": {
+      "vouchers": 2106,
+      "postings": 5447,
+      "allocations": 1619,
+      "normalized_reordered_batch_digests_equal": true,
+      "non_accounting_observations": 37,
+      "regular_held_observations": 2069,
+      "derived_identity_scope": "VERSION_LOCAL_POSITION"
+    },
+    "publication": {
+      "actual_approval_recorded": false,
+      "actual_financial_records_committed": 0,
+      "actual_financial_checkpoints_committed": 0,
+      "outstanding_currency_and_settlement_census_complete": false,
+      "native_incremental_activated": false,
+      "evidence_stage": "HISTORICAL_PRE_ACTUAL_FINANCIAL_PUBLICATION"
+    },
+    "regression": {
+      "windows_passed": 368,
+      "windows_skipped": 2,
+      "disposable_postgresql_passed": 42,
+      "disposable_postgresql_skipped": 3,
+      "focused_actual_profile": "PASS",
+      "independent_admin_and_agent_order_transactions": "PASS_DISPOSABLE_FIXTURE",
+      "official_agent_bill_aging_visibility": "PASS_DISPOSABLE_FIXTURE",
+      "actual_customer_links_unchanged": 1423,
+      "actual_master_checkpoint_digests_unchanged": 2
+    },
+    "historical_lease_topology_mock": {
+      "shared_state_directory_blocks_overlap": true,
+      "separate_state_directories_permit_overlap": true,
+      "actual_cross_account_deployment_qualified": false,
+      "operator_report_navigation_timed": false
+    }
+  },
+  "financial_component_release_status": {
+    "company": "XL APPARAL - 26-27",
+    "period": {
+      "start": "2026-04-01",
+      "end": "2026-11-01"
+    },
+    "official_outstanding_as_of": "2026-11-01",
+    "database": "stockflow_13b1_qualification",
+    "backend": "http://127.0.0.1:8014",
+    "financial_approval_recorded": true,
+    "component_drafts": {
+      "OUTSTANDING": {
+        "outcome": "HELD_INCOMPLETE_INDEPENDENT_BILL_AND_ZERO_COVERAGE",
+        "eligible_for_approval": false,
+        "independent_reference_sha256": "963e135af192afacc2d7b0bfa18b402ccbb3358a5f8d6d443f516326cb4fcaf1",
+        "installed_provider_evidence_sha256": "4353ac38afc9536b3a552c49cb8172fe12bcd85c9b55ede46562e7ad03c809c2",
+        "counts": {
+          "customer_census_expected": 1423,
+          "matched_receivable_rows": 390,
+          "matched_payable_rows": 539,
+          "customer_receivable_rows": 364,
+          "customer_receivable_ledgers": 233,
+          "customer_payable_rows": 22,
+          "customer_payable_ledgers": 9,
+          "customer_ledgers_without_returned_customer_bills": 1188,
+          "customer_ledgers_with_returned_bills": 235,
+          "customer_ledgers_both_sides": 7,
+          "customer_bill_ledgers_with_blank_closing": 2
+        },
+        "release_requirements": [
+          "Independent all-customer, currency-scoped as-of observations with explicit zero or qualified omission coverage",
+          "Verify advances, on-account, credit adjustments, due dates and settlement coverage"
+        ],
+        "features_if_approved": [
+          "Official customer outstanding, aging and itemized bills"
+        ],
+        "expected_committed_counts": {
+          "customer_balance_rows": 1423,
+          "bill_row_count_unverified": true
+        },
+        "required_authorization": "Separate local approval of the exact component, manifest, and digests after provider evidence is complete",
+        "actual_committed_count": 0,
+        "approval_ready": false
+      },
+      "VOUCHER_HISTORY": {
+        "outcome": "FULL_VOUCHER_AND_SETTLEMENT_HISTORY_HELD",
+        "eligible_for_approval": false,
+        "independent_reference_sha256": "4db6f21dbbc8b3f2437749458e0f61327bb683ee630d7229dd52a059c5944b0f",
+        "installed_provider_evidence_sha256": "e6dcbe04f759fc47379ebd10782bf1a637ffef6712619207267e15ae72c91d07",
+        "counts": {
+          "voucher_headers": 2106,
+          "regular_candidate_vouchers": 2069,
+          "canonical_postings": 5447,
+          "regular_candidate_postings": 5383,
+          "active_ledger_movements": 512
+        },
+        "release_requirements": [
+          "Separate local operator approval of the exact POSTED_MOVEMENTS package"
+        ],
+        "features_if_approved": [
+          "Signed customer party-ledger movements with voucher provenance"
+        ],
+        "expected_committed_counts": {
+          "voucher_versions": 2106,
+          "posted_vouchers": 2069,
+          "posted_accounting_legs": 5383,
+          "retained_allocation_observations": 1619,
+          "non_posting_vouchers": 37
+        },
+        "required_authorization": "Separate local approval of the exact component, manifest, and digests after provider evidence is complete",
+        "actual_committed_count": 0,
+        "requested_approval_key": "POSTED_MOVEMENTS",
+        "publication_package": "POSTED_MOVEMENTS",
+        "publication_package_independent_digest": "b49175f5dd04b317390e25c0c4a8d78f6b6c0aa51fe3f0b97090ab81e32b56d6",
+        "publication_package_canonical_batch_digests": 22,
+        "approval_ready": false,
+        "publication_approved": false,
+        "publication_package_sha256": "65fa0ced22b478b0488c8a990951b4d6a0eb33833cb80752510361269e21712a",
+        "publication_source_sha256": "34336cb45bfc05180c8b214759174f64997ff71040f42c1bc860c97a83a8856c",
+        "synthetic_independent_evidence_sha256": "0579631098773dd2a8663c45aae87cd19b520e4f36283cf763ddb48e4bf297cd",
+        "independently_published_component": "POSTED_MOVEMENTS"
+      },
+      "LEDGER_BALANCE": {
+        "outcome": "PUBLISHED",
+        "eligible_for_approval": true,
+        "independent_reference_sha256": "3e9fa584260b662308bd92511c477d4ce4880419672d5664770bd529c49a8b3e",
+        "installed_provider_evidence_sha256": "8dc8bfcc62bc155f304e014e38641f56bf0152c3026e46e111a97aef32cc2746",
+        "counts": {
+          "ledger_census": 2120,
+          "independent_ledger_rows": 561,
+          "explicit_openings": 281,
+          "explicit_closings": 437,
+          "previous_trial_omitted_ledgers": 1559,
+          "all_ledger_trial_matched_rows": 2120,
+          "all_ledger_trial_omitted_ledgers": 0,
+          "all_ledger_trial_numeric_closings": 437,
+          "all_ledger_trial_blank_closings": 1683,
+          "blank_supported_by_nonzero_opening_and_movements": 80
+        },
+        "release_requirements": [
+          "Separate operator approval of this exact component package"
+        ],
+        "features_if_approved": [
+          "Ledger opening and closing evidence for verified observations"
+        ],
+        "expected_committed_counts": {
+          "ledger_closing_observations": 2120,
+          "reported_numeric_closings": 437,
+          "verified_opening_observations": 281,
+          "reconciled_zero_closings": 1683,
+          "official_bill_rows": 0
+        },
+        "required_authorization": "Separate local approval of the exact component, manifest, and digests after provider evidence is complete",
+        "actual_committed_count": 2120,
+        "publication_package": "LEDGER_BALANCE",
+        "publication_package_independent_digest": "8323f4af0e4b4d62b19e11a01615a5e8e3329d0967ab1b99ddfebdbe11422371",
+        "publication_package_canonical_batch_digests": 22,
+        "approval_ready": true,
+        "publication_approved": true,
+        "publication_package_sha256": "0f0c9dd789f2a41fb8b280ea952e81aa0e7d1be0fcc3d8399cb06ec7a06f3d72",
+        "publication_source_sha256": "bfa05a1d36837017ce6361788b0636e9d123e086d7e8f652292e8400ef59d9b9",
+        "publication_run": "425d9f88-5766-4d61-b33c-32e0b34f75b9"
+      },
+      "ALLOCATION_HISTORY": {
+        "outcome": "PARTIAL_ALLOCATION_HISTORY",
+        "eligible_for_approval": false,
+        "independent_reference_sha256": "9db2e9fee48e53627db28395d1dc2f3d49e6bc27ce7e05f7ede7ce68c749955d",
+        "installed_provider_evidence_sha256": "2fe3d2368f5233cd7e7b702c305c14d46a3da7c6be793ea4f498e2f6cb362389",
+        "counts": {
+          "source_occurrences": 1619,
+          "against_reference_matched": 901,
+          "new_reference_matched": 466,
+          "on_account_matched": 5,
+          "additional_whole_parent_on_account_views": 247,
+          "extra_ledger_movements": 0
+        },
+        "release_requirements": [
+          "Installed evidence for allocation and conversion scope, including origin and settlement treatment of on-account rows"
+        ],
+        "features_if_approved": [
+          "Retained version-local allocation observations and separately qualified settlement evidence"
+        ],
+        "expected_committed_counts": {
+          "observed_allocation_occurrences": 1619,
+          "authoritative_count_pending_scope": true
+        },
+        "required_authorization": "Separate local approval of the exact component, manifest, and digests after provider evidence is complete",
+        "actual_committed_count": 0,
+        "approval_ready": false
+      },
+      "POSTED_MOVEMENTS": {
+        "outcome": "PUBLISHED",
+        "eligible_for_approval": true,
+        "independent_reference_sha256": "4db6f21dbbc8b3f2437749458e0f61327bb683ee630d7229dd52a059c5944b0f",
+        "installed_provider_evidence_sha256": "e6dcbe04f759fc47379ebd10782bf1a637ffef6712619207267e15ae72c91d07",
+        "counts": {
+          "voucher_headers": 2106,
+          "regular_candidate_vouchers": 2069,
+          "canonical_postings": 5447,
+          "regular_candidate_postings": 5383,
+          "active_ledger_movements": 512
+        },
+        "release_requirements": [
+          "Separate local operator approval of the exact POSTED_MOVEMENTS package"
+        ],
+        "features_if_approved": [
+          "Signed customer party-ledger movements with voucher provenance"
+        ],
+        "expected_committed_counts": {
+          "voucher_versions": 2106,
+          "posted_vouchers": 2069,
+          "posted_accounting_legs": 5383,
+          "retained_allocation_observations": 1619,
+          "non_posting_vouchers": 37
+        },
+        "required_authorization": "Separate local approval of the exact component, manifest, and digests after provider evidence is complete",
+        "actual_committed_count": 2106,
+        "requested_approval_key": "POSTED_MOVEMENTS",
+        "publication_package": "POSTED_MOVEMENTS",
+        "publication_package_independent_digest": "b49175f5dd04b317390e25c0c4a8d78f6b6c0aa51fe3f0b97090ab81e32b56d6",
+        "publication_package_canonical_batch_digests": 22,
+        "approval_ready": true,
+        "publication_approved": true,
+        "publication_package_sha256": "65fa0ced22b478b0488c8a990951b4d6a0eb33833cb80752510361269e21712a",
+        "publication_source_sha256": "34336cb45bfc05180c8b214759174f64997ff71040f42c1bc860c97a83a8856c",
+        "synthetic_independent_evidence_sha256": "0579631098773dd2a8663c45aae87cd19b520e4f36283cf763ddb48e4bf297cd",
+        "publication_run": "efe5bf9b-4aa3-40ec-8dd1-ae24c1a7d318"
+      }
+    },
+    "additional_on_account": {
+      "affected_vouchers": 241,
+      "whole_parent_postings_confirmed_in_day_book": 247,
+      "named_allocations_on_same_parents": 0,
+      "with_bill_id_reference_or_date": 0,
+      "also_seen_in_alternate_provider_view": 13,
+      "delivery_challan_occurrences": 5,
+      "store_or_generate_semantics_verified": false
+    },
+    "bounded_readbacks": {
+      "voucher_view_sample_vouchers": 3,
+      "currency_sample_vouchers": 3,
+      "currency_sample_postings": 10,
+      "native_amount_preserved_exact_sign": 10,
+      "computed_number_and_forex_magnitude_matches": 10,
+      "computed_number_and_forex_sign_losses": 3,
+      "formal_forex_and_rate_scope_verified": false,
+      "typed_amount_report": "EMPTY_ENVELOPE",
+      "bounded_ledger_sample": 3,
+      "opening_fields": 3,
+      "closing_fields": 1,
+      "known_nonzero_closing_matched": true,
+      "closing_fields_for_two_omitted_ledgers": 0,
+      "known_official_ledger_bill_matched": 1,
+      "omitted_customer_report": "EMPTY_BODY_HELD",
+      "exact_company_recovery_passed": true,
+      "window_heartbeats_answered": 20,
+      "window_heartbeat_max_ms": 668.84,
+      "operator_report_navigation_timed": false
+    },
+    "endpoint_lease": {
+      "scope": "WINDOWS_MACHINE_LOOPBACK_PROVIDER_ENDPOINT",
+      "requires_single_verified_listener_owning_account": true,
+      "remote_and_other_windows_accounts_supported": false,
+      "owner_only_acl_and_legacy_hold": true,
+      "disposable_cross_process_across_profiles_and_aliases": "PASS",
+      "process_termination_and_durable_hold": "PASS",
+      "cancellation_timeout_and_exact_company_recovery": "PASS"
+    },
+    "actual_post_check": {
+      "balance_rows": 2120,
+      "bill_rows": 0,
+      "customer_runs": 2,
+      "customers": 1423,
+      "financial_checkpoints": 1,
+      "financial_snapshots": 2,
+      "ledger_groups": 58,
+      "ledgers": 2120,
+      "master_checkpoint_digests_unchanged": 2,
+      "other_customers": 1,
+      "reciprocal_customer_links": 1423,
+      "voucher_rows": 2106,
+      "voucher_versions": 2106
+    },
+    "regression": {
+      "windows_passed": 368,
+      "windows_skipped": 2,
+      "qualification_desktop_release_build": "PASS",
+      "disposable_postgresql_passed": 42,
+      "disposable_postgresql_skipped": 3,
+      "windows_django_accounting_loopback": "PASS",
+      "disposable_held_transaction_admin_order_ms": 99.06,
+      "disposable_held_transaction_agent_order_ms": 148.44,
+      "actual_financial_overlap": "HELD_PENDING_QUALIFIED_PUBLICATION"
+    },
+    "all_ledger_trial_balance": {
+      "counts": {
+        "unmatched_report_rows": 5,
+        "unmatched_report_rows_with_number": 3,
+        "other_numeric_closing": 177,
+        "customer_blank_closing": 1163,
+        "other_blank_closing": 520,
+        "customer_numeric_closing": 260,
+        "customer_blank_with_explicit_opening": 70,
+        "other_blank_with_explicit_opening": 10
+      },
+      "customer_bill_ledgers": 235,
+      "independent_new_trial_sha256": "bfa05a1d36837017ce6361788b0636e9d123e086d7e8f652292e8400ef59d9b9",
+      "customer_ledgers_with_bills_on_both_sides": 7,
+      "customer_bill_ledgers_with_blank_closing": 2,
+      "blank_closing_confirmed_zero_from_nonzero_opening_and_later_movements": 80,
+      "signed_closings_matching_prior_trial": 437,
+      "report_contains_embedded_scope": false,
+      "operator_scope_confirmed": true
+    },
+    "movements_implementation": {
+      "approval_key": "POSTED_MOVEMENTS",
+      "contract": "TALLY_XML_FINANCE_V1",
+      "disposable_qualified": true,
+      "requires_manifest_base_currency": true,
+      "holds_allocation_history": true,
+      "exact_same_revision_enrichment_tested": true,
+      "actual_published": false
+    },
+    "operator_actions": {
+      "new_trial_balance_as_of_date_and_zero_option_confirmation_pending": false,
+      "synthetic_currency_and_settlement_test_approval_pending": false,
+      "actual_component_approvals_pending": false,
+      "report_navigation_timing_pending": true,
+      "independent_synthetic_day_book_and_forex_evidence_pending": false,
+      "source_switch_back_verification_pending": false,
+      "close_synthetic_before_execution_pending": false,
+      "outstanding_independent_group_bill_wise_export_pending": false,
+      "qualified_on_account_and_no_bill_report_scope_pending": true
+    },
+    "phase_13b2_read_only_plan_updated": true,
+    "final_blocker_regression": {
+      "disposable_postgresql_passed": 54,
+      "disposable_postgresql_skipped": 3,
+      "accounting_windows_loopback": "PASS",
+      "new_posted_movements_test": "PASS",
+      "disposable_admin_order_during_fixture_publication_ms": 77.052,
+      "disposable_agent_order_during_fixture_publication_ms": 94.419,
+      "actual_overlap_status": "PENDING_QUALIFIED_PUBLICATION"
+    },
+    "approved_publication_components": [
+      "LEDGER_BALANCE",
+      "POSTED_MOVEMENTS"
+    ]
+  },
+  "controlled_synthetic_financial_verification": {
+    "operator_supplied_trial_balance_scope": {
+      "company": "XL APPARAL - 26-27",
+      "period_start": "2026-04-01",
+      "period_end": "2026-11-01",
+      "ledger_wise": true,
+      "show_accounts_with_zero_balance": true,
+      "show_base_currency": true,
+      "opening_balances": true,
+      "transactions": true,
+      "closing_balances": true,
+      "evidence": "operator_confirmation",
+      "sha256": "bfa05a1d36837017ce6361788b0636e9d123e086d7e8f652292e8400ef59d9b9"
+    },
+    "synthetic_provider": {
+      "synthetic_records_created": {
+        "currency_masters": 1,
+        "ledgers": 6,
+        "vouchers": 4
+      },
+      "local_provider": {
+        "base_currency": "INR",
+        "posted_legs": 8,
+        "domestic_legs": 6,
+        "foreign_legs": 2,
+        "fx_rate": "80.00",
+        "invoice_foreign_signed": "-10.00",
+        "invoice_base_signed": "-800.00",
+        "receipt_foreign_signed": "4.00",
+        "receipt_base_signed": "320.00",
+        "remaining_foreign_signed": "-6.00",
+        "remaining_base_signed": "-480.00",
+        "invoice_bill_type": "New Ref",
+        "receipt_bill_type": "Agst Ref",
+        "unallocated_advance_signed": "250.00",
+        "generated_on_account": true,
+        "advance_bill_id": "",
+        "unallocated_on_account_has_named_reference": false,
+        "utf8_preserves_compound_fx_marker": true,
+        "native_zero_ledger_closing_blank": true,
+        "default_trial_omits_zero_ledger": true
+      },
+      "built_in_reports": {
+        "ledger_vouchers": "MATCH",
+        "trial_balance_signed_sides": "MATCH",
+        "bills_receivable": "MATCH",
+        "ledger_outstanding": "MATCH",
+        "group_outstanding": "MATCH",
+        "day_book_api": "EMPTY_DATA_WITH_VOUCHERS_PRESENT",
+        "forex_api": "ERROR_ENVELOPE",
+        "bills_payable_api": "EMPTY_ENVELOPE_WITH_GROUP_CREDIT_PRESENT"
+      },
+      "independent_local_exports": [],
+      "raw_xml_evidence_sha256": {
+        "advance-response.xml": "4034c18c45baaa6c2656f6b7bf653cbe4be5013d6b86951cf105557219da5090",
+        "currencies-after-response.xml": "e06d7ec80462e29956943c4d09bda8d11b087f101769ffddc4610259a1b03769",
+        "currencies-before-response.xml": "25e4f28feb00e57b80adaa66f6ea11cd79f9af9e43c40c9eabd7a368cc8119c1",
+        "dummy-ledgers-response.xml": "7667a35680e98af128c625a0d28ae5e3d0c7244f5aeef177ae824bfdf8c98471",
+        "dummy-masters-response.xml": "5164e43935cf9dc129821dffe4f7edb21dde03532aff9c90c29ea5546860ac4f",
+        "forex-value-probe-response.xml": "27e7692f822ae1e934dbaf23fcc701b97f7b25896e9d4647165105eee0316f65",
+        "inr-control-response.xml": "5e5369e7a010d6e868b938c98cd6fe2e0482fec3900db60fd490ea9dd486c6aa",
+        "native-advance-vouchers-response.xml": "4849b2e12dd25f65cdd93a6a9c08c455fd4b758478fcc9ccaa8bf6a37fb567d0",
+        "native-day-book-response.xml": "ac389afd86db79adbcc947f53ab3f0011658d35e693d47ff07f0ef286674e9ad",
+        "native-foreign-ledger-response.xml": "56e9c6d44f00b351418099700f6a0a4a7ab31da391eb4bb081aa9882ee103ce4",
+        "native-group-outstanding-response.xml": "aa81108b9c04364264a0c6f383cf20721726a4fc4d59e7fafde8d14aeff53d27",
+        "native-ledger-vouchers-response.xml": "24458c5cbcefaf56d5a8c13a2f85677798147b5f07555e9fb620f3e1cd17897a",
+        "native-receivable-response.xml": "e9a6d3f1786b02a2c8e97ad2cf3b02d4f1943456d82b790ca00e73b3a9a4b37c",
+        "native-trial-response.xml": "d44c9a1e7ecfd5de02301823a0acd2d3b4fb7a0fc7b90934b4722bfc2cda250e",
+        "native-zero-ledger-response.xml": "263c6f4e8fc8888306975b70b47d327d96826a3672cb65b3d87de1af48918b1c",
+        "synthetic-company-response.xml": "730d4fa37b833f3075cea6cb3a7ba995b5c46b14be013e649105b7520b7663b7",
+        "usd-invoice-response.xml": "66d9e43d6e915026d72e2d7c1c73f894e4440183ddf45de5df3544f910ee261c",
+        "usd-receipt-response.xml": "e5dbc4c65840b2b5c4ebc9c4d8c0186d16837c58e7a60331e17d5a1d9628a4b8",
+        "voucher-after-invoice-response.xml": "69a05ddb203ca8aba404e2215cbedc692ecfac6784d926291f0d71c4c9dd9b59",
+        "voucher-readback-response.xml": "46be619a2b5a4623db959aeaa84bde2dfb59f52cfb069a58850637447dc94597",
+        "voucher-readback-utf8-response.xml": "c30dec5ae35d195b4ad23c7178210816e84f45bfba3f0e520b2b72eb5d501504"
+      }
+    },
+    "fleet_drain": {
+      "state": "DRAINED",
+      "installations": 1,
+      "completion": {
+        "ledger": "CLEAR",
+        "invoice": "CLEAR",
+        "provider_idle": true
+      }
+    },
+    "source_restored_verified": true,
+    "live_trials_regressions": {
+      "postgres_passed": 63,
+      "postgres_skipped": 3,
+      "local_middleware_gate": "PASS"
+    },
+    "actual_finance_committed": 4226,
+    "publication_packages": {
+      "POSTED_MOVEMENTS": {
+        "status": "APPROVAL_READY",
+        "independent_reference_sha256": "b49175f5dd04b317390e25c0c4a8d78f6b6c0aa51fe3f0b97090ab81e32b56d6",
+        "source_sha256": "34336cb45bfc05180c8b214759174f64997ff71040f42c1bc860c97a83a8856c",
+        "canonical_batches": 22,
+        "committed_records": 0,
+        "package_sha256": "65fa0ced22b478b0488c8a990951b4d6a0eb33833cb80752510361269e21712a",
+        "synthetic_independent_evidence_sha256": "0579631098773dd2a8663c45aae87cd19b520e4f36283cf763ddb48e4bf297cd"
+      },
+      "LEDGER_BALANCE": {
+        "status": "APPROVAL_READY",
+        "independent_reference_sha256": "8323f4af0e4b4d62b19e11a01615a5e8e3329d0967ab1b99ddfebdbe11422371",
+        "source_sha256": "bfa05a1d36837017ce6361788b0636e9d123e086d7e8f652292e8400ef59d9b9",
+        "canonical_batches": 22,
+        "committed_records": 0,
+        "package_sha256": "0f0c9dd789f2a41fb8b280ea952e81aa0e7d1be0fcc3d8399cb06ec7a06f3d72"
+      }
+    },
+    "only_original_loaded": true,
+    "independent_export_comparison": {
+      "all_four_vouchers_reconciled": true,
+      "forex_invoice_and_receipt_reconciled": true,
+      "independent_day_book_scope": {
+        "dates": [
+          "2026-11-01"
+        ],
+        "vouchers": [
+          "INR journal",
+          "USD sale"
+        ],
+        "matching_posting_legs": 4
+      },
+      "independent_forex_scope": {
+        "report": "Sales",
+        "rows": 1,
+        "date": "2026-11-01",
+        "voucher_number": "1"
+      },
+      "supplemental_receipt_evidence": {
+        "date": "2026-11-02",
+        "invoice_receipt_number": "2",
+        "advance_receipt_number": "1",
+        "ledger_report_foreign_receipt_inr": "320.00",
+        "reconciled_foreign_receipt_usd": "4.00",
+        "settled_reference": "SF13-USD-10",
+        "remaining_bill_usd": "6.00",
+        "remaining_bill_inr": "480.00",
+        "separate_unallocated_advance_inr": "250.00",
+        "on_account_generated_without_input_allocation": true,
+        "independent_receipt_only_forex_report_present": false
+      },
+      "independent_export_sha256": {
+        "Synthetic_DayBook.xml": "adbb3628ac6f857af332f738829fcee87ab5a0e8462831fdada53b37dc2f1d48",
+        "Synthetic_Forex_Sales.xml": "abca33cc31db2a01ea54b7641d49b0065d3f075fb8c8338e2f553565411ec9a6"
+      },
+      "native_cross_report_sha256": {
+        "voucher-readback-response.xml": "46be619a2b5a4623db959aeaa84bde2dfb59f52cfb069a58850637447dc94597",
+        "native-ledger-vouchers-response.xml": "24458c5cbcefaf56d5a8c13a2f85677798147b5f07555e9fb620f3e1cd17897a",
+        "native-advance-vouchers-response.xml": "4849b2e12dd25f65cdd93a6a9c08c455fd4b758478fcc9ccaa8bf6a37fb567d0",
+        "native-foreign-ledger-response.xml": "56e9c6d44f00b351418099700f6a0a4a7ab31da391eb4bb081aa9882ee103ce4",
+        "native-zero-ledger-response.xml": "263c6f4e8fc8888306975b70b47d327d96826a3672cb65b3d87de1af48918b1c",
+        "native-group-outstanding-response.xml": "aa81108b9c04364264a0c6f383cf20721726a4fc4d59e7fafde8d14aeff53d27",
+        "native-trial-response.xml": "d44c9a1e7ecfd5de02301823a0acd2d3b4fb7a0fc7b90934b4722bfc2cda250e",
+        "native-receivable-response.xml": "e9a6d3f1786b02a2c8e97ad2cf3b02d4f1943456d82b790ca00e73b3a9a4b37c",
+        "advance-request.xml": "ac82cdf34436729677f2aa9edcee4e2b3ba4abdd590e6488ce5d218aaa587b0e"
+      }
+    }
+  },
+  "first_actual_financial_publication_review": {
+    "original_company_name_and_guid": true,
+    "original_runtime_files_verified": 3,
+    "epoch_workspace_and_binding_unchanged": true,
+    "protected_device_profile_verified": true,
+    "protected_profile_bytes_unchanged": true,
+    "fleet_state": "DRAINED",
+    "synthetic_company_also_loaded": false,
+    "qualification_source_modules_match_host": 6,
+    "provider_named_identity_request_ms": 124,
+    "operator_report_navigation_ms": null,
+    "existing_groups": 58,
+    "existing_ledgers": 2120,
+    "existing_customer_associations": 1423,
+    "unchanged_master_checkpoint_digests": 2,
+    "actual_financial_records_committed": 4226,
+    "actual_financial_checkpoints_committed": 1,
+    "provider_named_identity_response_bytes": 2006,
+    "execution": {
+      "publication_order": [
+        "LEDGER_BALANCE",
+        "POSTED_MOVEMENTS"
+      ],
+      "components": {
+        "LEDGER_BALANCE": {
+          "approval_sha256": "8ca1f1963d3e125c3e0be93b3d995c8513b3a34675d6fb2a3f6432f19654c701",
+          "bill_rows": 0,
+          "checkpoint": "COMPLETE_SNAPSHOT_AND_22_RECEIPTS",
+          "committed": "2026-12-02T18:29:43.868244+00:00",
+          "exact_batch_receipts": 22,
+          "ledger_rows": 2120,
+          "reconciled_zero_closings": 1683,
+          "reported_closings": 437,
+          "run": "425d9f88-5766-4d61-b33c-32e0b34f75b9",
+          "snapshot_status": "COMPLETE",
+          "status": "COMPLETED",
+          "unavailable_openings": 1839,
+          "verified_openings": 281
+        },
+        "POSTED_MOVEMENTS": {
+          "approval_sha256": "507a20ecdf9dc1a8fcee8fb975610dbbd3bd51002390d0ca8fea01d06854c320",
+          "checkpoint_count": 1,
+          "checkpoint_records": 2106,
+          "committed": "2026-12-02T18:31:29.342604+00:00",
+          "exact_batch_receipts": 22,
+          "native_incremental_cursor": 0,
+          "non_posting_vouchers": 37,
+          "posted_legs": 5383,
+          "posted_vouchers": 2069,
+          "prior_actual_versions": 0,
+          "retained_allocation_observations": 1619,
+          "run": "efe5bf9b-4aa3-40ec-8dd1-ae24c1a7d318",
+          "snapshot_status": "COMPLETE",
+          "status": "COMPLETED",
+          "voucher_versions": 2106
+        }
+      },
+      "source_reference_package_and_approval_digests_matched": true,
+      "every_committed_observation_matched_approved_package": true,
+      "resume_after_one_batch_for_each_component": {
+        "premature_finalize_http": 409,
+        "new_batches_after_restart": 21,
+        "previous_batches_after_restart": 1
+      },
+      "exact_replay_duplicate_receipts": 44,
+      "new_records_on_exact_replay": 0,
+      "earlier_ledger_snapshot_preserved_after_movement_publication": true,
+      "regular_posted_amount_currency": "INR",
+      "stable_reciprocal_customer_ledger_links": 1423,
+      "unchanged_master_checkpoints": 2,
+      "administrator_api": {
+        "administrator_ledger_and_voucher_http": 200,
+        "ledger_closing_matches_published_provenance": true,
+        "posted_voucher_exact_signed_amount_and_provenance": true,
+        "period": {
+          "from": "2026-04-01",
+          "to": "2026-11-01"
+        },
+        "ledger_as_of": "2026-11-01",
+        "currency": "INR",
+        "official_bills_http": 403,
+        "legacy_outstanding_http": 403,
+        "unauthenticated_http": 401,
+        "settlement_rows_exposed": 0
+      },
+      "qualification_agent_api": {
+        "agent_jwt_full_middleware": true,
+        "unassigned_http_before_and_after": 404,
+        "rollback_only_authorized_group_ledger_http": 200,
+        "rollback_only_authorized_group_voucher_http": 200,
+        "official_bills_http": 403,
+        "persistent_group_assignments_unchanged": true
+      },
+      "independent_commercial_operations": {
+        "operations": {
+          "administrator_order": {
+            "http": 201,
+            "ms": 509.44
+          },
+          "agent_order": {
+            "http": 201,
+            "ms": 45.24
+          },
+          "reservation": {
+            "http": 201,
+            "ms": 40.49
+          },
+          "insufficient_stock_rejected": {
+            "http": 400,
+            "ms": 27.06
+          },
+          "place_order": {
+            "http": 200,
+            "ms": 57.31
+          },
+          "edit_begin": {
+            "http": 200,
+            "ms": 39.24
+          },
+          "order_editing": {
+            "http": 200,
+            "ms": 49.01
+          },
+          "packing": {
+            "http": 200,
+            "ms": 45.58
+          },
+          "inventory_administration": {
+            "http": 200,
+            "ms": 30.35
+          }
+        },
+        "stock_before": 5,
+        "stock_after": 4,
+        "exact_financial_finalize_replay_blocked_at_commercial_commit": true
+      },
+      "commercial_scope": "SYNTHETIC_FIXTURES_IN_ACTUAL_BACKEND_APPLICATION_VIEWS",
+      "before_successful_overlap_inventory_probe": "VARIANTS_OMITTED_IN_PRICE_PATCH_REMOVED_SYNTHETIC_VARIANTS",
+      "regressions": {
+        "passed": 63,
+        "skipped": 3,
+        "suite": "DISPOSABLE_POSTGRESQL"
+      },
+      "fleet_state": "DRAINED",
+      "fleet_blockers": 0,
+      "installed_operator_report_navigation_measured": false,
+      "production": "NO_GO"
+    }
+  },
+  "official_customer_outstanding_qualification": {
+    "evidence_stage": "POST_ACTUAL_LEDGER_AND_MOVEMENT_PUBLICATION",
+    "status": "HELD_INCOMPLETE_INDEPENDENT_BILL_AND_ZERO_COVERAGE",
+    "as_of": "2026-11-01",
+    "reference_currency_scope": "INR_BASE_AMOUNT_EVIDENCE",
+    "customer_census": 1423,
+    "customers_with_bills_in_company_exports": 235,
+    "customers_without_bill_rows": 1188,
+    "qualified_explicit_zero_customers": 0,
+    "customer_company_export_rows": {
+      "receivable": 364,
+      "credit": 22
+    },
+    "customer_company_export_subtotals_in_native_sign": {
+      "Receivable": "-22611081.20",
+      "Payable": "138431.00"
+    },
+    "company_wide_provider_rows_reconciled": {
+      "receivable": 390,
+      "payable": 539
+    },
+    "group": {
+      "customer_census": 81,
+      "returned_ledgers": 36,
+      "omitted_ledgers": 45,
+      "returned_without_company_export_bills": 15,
+      "both_signed_columns": 20,
+      "offsetting_nonzero_sides": 2,
+      "reported_net_differs_from_export_bill_net": 35
+    },
+    "ledger_controls": {
+      "gross_sides_exact_against_group": 3,
+      "reconciled_named_bill_rows": 26,
+      "additional_on_account_credit_rows": 3,
+      "additional_credit_rows_with_due_date": 0,
+      "named_bill_due_date_and_as_of_arithmetic_match": 26,
+      "omitted_control": "UNUSABLE_RESPONSE_HELD"
+    },
+    "historical_allocation_origin_unverified": 247,
+    "additional_posted_movements_from_allocation_observations": 0,
+    "successful_provider_samples": {
+      "request_ms": [
+        250,
+        173,
+        39,
+        32
+      ],
+      "response_bytes": [
+        18516,
+        3078,
+        8664,
+        892
+      ],
+      "deadline_seconds": 30,
+      "maximum_response_bytes": 8388608,
+      "serial_pacing_ms": 800
+    },
+    "provider_idle_after_exact_company_recovery": true,
+    "provider_hold_and_original_window_recovery": true,
+    "connector_drained_after_capture": true,
+    "operator_report_navigation_idle_and_loaded_measured": false,
+    "official_aging_exposed": false,
+    "official_outstanding_published": false,
+    "approval_ready": false,
+    "digest_of_scoped_reference_and_sample_files": "ea8d7b6b2fe34531fc95190bd9c3c045e8e561e4aaddabbc441dc94f6f91b87e",
+    "native_incremental_offline": {
+      "voucher_rows": 2106,
+      "distinct_voucher_alter_ids": 2106,
+      "tied_alter_ids": 0,
+      "largest_observed_tie": 1,
+      "source_traversal_already_sorted_by_marker_and_identity": false,
+      "archive_scope_only": true,
+      "native_cursor_advanced": false,
+      "capacity_target_vouchers": 100000,
+      "capacity_target_entries_and_allocations": 500000,
+      "independent_day_book_marker_identity_set_matches": true,
+      "adjacent_nonempty_window_rows": [
+        1054,
+        1052
+      ],
+      "adjacent_empty_window_rows": 0,
+      "page_size": 500,
+      "exact_page_counts": [
+        3,
+        3
+      ],
+      "replay_and_resume_equal": true,
+      "archive_marker_identity_sha256": "64c93d315938b4db197e276cdc8e2d4a479cb611c612f52ce6d4b3e56d32ee66"
+    },
+    "commercial": {
+      "previous_actual_finalize_replay_preserved": true,
+      "post_staging_first_actual_finalize_test_pending": true,
+      "inventory_patch_omitted_variants_preserved": true,
+      "explicit_variants_replacement_preserved": true
+    },
+    "independent_group_bill_wise_export": {
+      "independent_export_sha256": "a90659547f32456d51ef6ee6a76ae054b0ec9516cd5131f0c5fe0593edef4ae5",
+      "itemized_rows": 121,
+      "party_ledgers": 21,
+      "named_company_reference_rows": 121,
+      "named_company_reference_rows_matched": 121,
+      "previous_missing_from_group_export": 0,
+      "additional_rows": 0,
+      "additional_on_account": 0,
+      "group_census": 81,
+      "omitted_ledger_identities": 60,
+      "matches_native_gross_for_every_returned_ledger": false,
+      "native_only_ledgers": 15,
+      "independent_only_ledgers": 0,
+      "same_ledger_gross_differences": 20,
+      "named_bill_and_on_account_stats": {
+        "named_due_as_of_math_matches": 121
+      },
+      "controls_exact": {
+        "ledger-credit": false,
+        "ledger-zero-bills-1": false,
+        "ledger-zero-bills-2": false
+      },
+      "currency_column_present": false,
+      "as_of_header_present": false,
+      "zero_no_bill_coverage_option_proven": false,
+      "qualified_zero_customer_ledgers": 0
+    },
+    "actual_allocation_origination": {
+      "whole_parent_additional_on_account": 247,
+      "reported_on_account_credit_controls": 3,
+      "controls_with_single_exact_amount_and_date_candidate": 0,
+      "controls_without_exact_amount_and_date_candidate": 3,
+      "controls_with_native_allocation_origin_proof": 0
+    },
+    "regressions": {
+      "suite": "DISPOSABLE_POSTGRESQL",
+      "selected": 63,
+      "passed": 59,
+      "optional_skipped": 4,
+      "lifecycle_tests_passed_after_disposable_role_bootstrap": 2,
+      "official_fixture_commit_with_independent_agent_order": true
+    },
+    "actual_unassigned_agent_http": 404,
+    "operator_report_option_inspection": "LOCAL_WINDOWS_INSPECTION_UNAVAILABLE",
+    "separate_ledger_wise_export": {
+      "status": "MISSING_LEDGER_WISE_EXPORT",
+      "exact_filename": "GroupOutstandings_RasheedCalicut_LedgerWise.xml",
+      "ledger_wise_independent_comparison_completed": false,
+      "all_customer_zero_policy_qualified": false,
+      "official_outstanding_approval_ready": false
+    },
+    "operator_report_configuration": {
+      "ledger_wise_on_account_option_available": false,
+      "ledger_wise_zero_balance_option_available": false,
+      "provenance": "OPERATOR_OBSERVATION"
+    },
+    "pending_bills_summary_group_selector_verified": false
+  },
+  "phase_13b2_read_only_investigation": {
+    "installed_file_version": "1.1.7.1",
+    "scope": "APPROVED_ISOLATED_SOURCE_100005",
+    "bounded_metadata_collection_probe_plan": {
+      "voucher": {
+        "reference_positive_identity_census": 2106,
+        "planned_windows": 5,
+        "reference_has_positive_alter_id_evidence": true
+      },
+      "ledger-group": {
+        "reference_positive_identity_census": 58,
+        "planned_windows": 5,
+        "reference_has_positive_alter_id_evidence": true
+      },
+      "ledger": {
+        "reference_positive_identity_census": 2120,
+        "planned_windows": 5,
+        "reference_has_positive_alter_id_evidence": true
+      },
+      "stock-master": {
+        "reference_positive_identity_census": 228,
+        "planned_windows": 5,
+        "reference_has_positive_alter_id_evidence": true
+      },
+      "stock-group": {
+        "reference_positive_identity_census": 3,
+        "planned_windows": 5,
+        "reference_has_positive_alter_id_evidence": true
+      },
+      "unit": {
+        "reference_positive_identity_census": 8,
+        "planned_windows": 5,
+        "reference_has_positive_alter_id_evidence": true
+      },
+      "voucher-type": {
+        "reference_positive_identity_census": 33,
+        "planned_windows": 5,
+        "reference_has_positive_alter_id_evidence": true
+      },
+      "tax-unit": {
+        "reference_positive_identity_census": 0,
+        "planned_windows": 0,
+        "reference_has_positive_alter_id_evidence": false
+      }
+    },
+    "first_custom_window_report_returned_no_usable_rows": true,
+    "original_provider_hold_triggered": true,
+    "phase13b2_installed_candidate": "AWAITING_OPERATOR_IDLE_MEASUREMENT",
+    "actual_operator_idle_navigation_measured": false,
+    "actual_operator_loaded_navigation_measured": false,
+    "native_incremental_activated": false,
+    "authoritative_native_cursor": 0,
+    "preserved_actual_customer_ledger_links": 1423,
+    "preserved_master_checkpoints": 2,
+    "preserved_financial_batch_receipts": 44,
+    "tests": {
+      "django_inventory_and_order_regressions_passed": 33,
+      "connector_tests_passed": 80,
+      "connector_opt_in_skipped": 1
+    },
+    "offline_implementation_2026_12_05": {
+      "date": "2026-12-05",
+      "implementation_state": "OFFLINE_CANDIDATE_AND_ATOMIC_WORKER_TESTED",
+      "qualifying_provider_requests_sent": 0,
+      "provider_hold_markers_present": true,
+      "qualification_backend_fresh_audit": "UNAVAILABLE_DOCKER_ENGINE",
+      "prior_verified_baseline": {
+        "customer_links": 1423,
+        "ledger_groups": 58,
+        "ledger_closings": 2120,
+        "voucher_versions": 2106,
+        "financial_receipts": 44,
+        "master_checkpoints": 2,
+        "movement_checkpoints": 1,
+        "native_cursor": 0
+      },
+      "compact_report": {
+        "provider_response_preserved": false,
+        "exact_failure_cause_known": false,
+        "original_fleet_close_conflict_recorded": true,
+        "replayed": false
+      },
+      "adapter": {
+        "legacy_nonzero_cursor": "REJECTS_BEFORE_TRANSPORT",
+        "master_metadata_query_components": 7,
+        "provider_side_requested_lower_exclusive": true,
+        "provider_side_requested_upper_inclusive": true,
+        "candidate_compound_resume": true,
+        "independent_slice_census_required": true,
+        "maximum_expected_rows_per_slice": 500,
+        "requires_acknowledged_collection_including_empty": true,
+        "checks_expected_header_and_whole_detail_hash": true,
+        "saved_voucher_whole_detail_replayed": true,
+        "native_qualification": "HELD"
+      },
+      "worker": {
+        "explicit_backend_approval_required": true,
+        "regular_worker_to_disposable_postgres_passed": true,
+        "verified_customer_only_page_count": 2,
+        "verified_checkpoint_cursors": [
+          0,
+          0
+        ],
+        "legacy_mutable_fallback_in_regular_worker": false,
+        "existing_paired_polling_restrictions_retained": true
+      },
+      "regression": {
+        "connector_passed": 381,
+        "connector_skipped": 2,
+        "postgres_passed_across_runs": 34,
+        "postgres_opt_in_skipped": 3,
+        "postgres_regular_worker_pass_after_disposable_wsgi_framing_fix": true
+      },
+      "official_outstanding": "HELD_INCOMPLETE_INDEPENDENT_BILL_AND_ZERO_COVERAGE",
+      "controlled_synthetic_mutation_and_restore": "PLAN_AWAITING_SEPARATE_AUTHORIZATION",
+      "production": "NO_GO"
+    }
+  }
+}

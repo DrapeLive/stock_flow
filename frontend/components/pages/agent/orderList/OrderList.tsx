@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { orderApi } from "@/lib/api/order";
+import { syncClient } from "@/lib/sync/syncClient";
 import { toastError } from "@/lib/toast";
 import { OrderAllResponse } from "@/types/order";
 import { PageLoading } from "@/components/ui/Loading";
@@ -60,8 +61,10 @@ export default function AgentOrderList({
   }, [search]);
 
   useEffect(() => {
-    setIsFetching(true);
+    let request = 0;
     const fetchData = async () => {
+      const current = ++request;
+      setIsFetching(true);
       try {
         const response: PaginatedResponse<OrderAllResponse[number]> =
           await orderApi.getAll({
@@ -76,19 +79,34 @@ export default function AgentOrderList({
                 : ["DISPATCHED"],
             customer: selectedCustomer !== "all" ? selectedCustomer : undefined,
           });
+        if (current !== request) return;
+        setLoadError(false);
         setData(response.results);
         setTotalCount(response.count);
         setTotalPages(Math.ceil(response.count / pageSize));
       } catch (e) {
+        if (current !== request) return;
         console.error("Error fetching orders:", e);
         toastError("Failed to fetch orders", e);
         setLoadError(true);
       } finally {
-        setIsFetching(false);
-        setLoading(false);
+        if (current === request) {
+          setIsFetching(false);
+          setLoading(false);
+        }
       }
     };
-    fetchData();
+    void fetchData();
+    const unsubscribe = syncClient.onResync(() => {
+      setData([]);
+      setTotalCount(0);
+      setTotalPages(1);
+      void fetchData();
+    });
+    return () => {
+      request++;
+      unsubscribe();
+    };
   }, [
     fromDate,
     toDate,

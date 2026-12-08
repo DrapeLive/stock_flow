@@ -40,6 +40,10 @@ services:
             DB_HOST: db
             CELERY_BROKER_URL: redis://redis:6379/0
             REDIS_URL: redis://redis:6379/0
+            TALLY_RULE_ENGINE_ENABLED: ${TALLY_RULE_ENGINE_ENABLED:-False}
+            TALLY_OPTIONAL_VOUCHER_ENABLED: ${TALLY_OPTIONAL_VOUCHER_ENABLED:-False}
+            TALLY_TEST_IMPORT_ENABLED: ${TALLY_TEST_IMPORT_ENABLED:-True}
+            TALLY_TEST_COMPANY_IDENTIFIERS: ${TALLY_TEST_COMPANY_IDENTIFIERS:-}
         volumes:
             - ./media:/app/media
         depends_on:
@@ -58,6 +62,10 @@ services:
             DB_HOST: db
             CELERY_BROKER_URL: redis://redis:6379/0
             REDIS_URL: redis://redis:6379/0
+            TALLY_RULE_ENGINE_ENABLED: ${TALLY_RULE_ENGINE_ENABLED:-False}
+            TALLY_OPTIONAL_VOUCHER_ENABLED: ${TALLY_OPTIONAL_VOUCHER_ENABLED:-False}
+            TALLY_TEST_IMPORT_ENABLED: ${TALLY_TEST_IMPORT_ENABLED:-True}
+            TALLY_TEST_COMPANY_IDENTIFIERS: ${TALLY_TEST_COMPANY_IDENTIFIERS:-}
         depends_on:
             db:
                 condition: service_healthy
@@ -77,11 +85,27 @@ services:
         volumes:
             - ./media:/app/media
         ports:
-            - "127.0.0.1:8000:8000"
+            - "8000:8000"
         environment:
             DB_HOST: db
             CELERY_BROKER_URL: redis://redis:6379/0
             REDIS_URL: redis://redis:6379/0
+            TALLY_RULE_ENGINE_ENABLED: ${TALLY_RULE_ENGINE_ENABLED:-False}
+            TALLY_OPTIONAL_VOUCHER_ENABLED: ${TALLY_OPTIONAL_VOUCHER_ENABLED:-False}
+            TALLY_TEST_IMPORT_ENABLED: ${TALLY_TEST_IMPORT_ENABLED:-True}
+            TALLY_TEST_COMPANY_IDENTIFIERS: ${TALLY_TEST_COMPANY_IDENTIFIERS:-}
+
+    migrate:
+        build: .
+        image: stock-flow-backend:latest
+        env_file: .env
+        command: ["python", "manage.py", "migrate", "--noinput"]
+        environment:
+            DB_HOST: db
+        depends_on:
+            db:
+                condition: service_healthy
+        profiles: ["manual"]
 
 volumes:
     pgdata:

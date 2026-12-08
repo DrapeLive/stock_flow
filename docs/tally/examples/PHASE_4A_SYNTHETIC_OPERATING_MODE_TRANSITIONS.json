@@ -1,0 +1,72 @@
+{
+  "agent_id": 1,
+  "historical_voucher_id": 1,
+  "inventory": {
+    "assignment_id": 1,
+    "image": "synthetic/fixture.jpg",
+    "item_id": 1,
+    "price": "25.00",
+    "qr": "3e15d0a9-4bfa-46ec-94d8-a401685de929",
+    "variant_id": 1
+  },
+  "invoices": [
+    {
+      "approved_snapshot_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "id": 2,
+      "item_snapshot_sha256": "d40dad4037b7a4b3980e5f6ad6b3341e78268b1e2f8d3cdae4423e160330bb24",
+      "number": "INV-3-01"
+    },
+    {
+      "approved_snapshot_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "id": 3,
+      "item_snapshot_sha256": "0ff44036c082b6bf64a8ef0e8e3f7559ff04e6f425af85330e8d0edcba3c7b96",
+      "number": "INV-3-02"
+    },
+    {
+      "approved_snapshot_sha256": "679b8908eb86c6804af8fb7c98f58e5bfe4717632eb164cc0d371fa4a67afcd1",
+      "id": 1,
+      "item_snapshot_sha256": "8bb36ef2ef40ebc052df51f72aacc94f9e142aa8ffca0e50ec1217d1f09c0ad0",
+      "number": "SYNTHETIC-3C"
+    }
+  ],
+  "order_id": 3,
+  "retained_draft_revision": 3,
+  "retired_tally_connection_id": 2,
+  "split_order_id": 4,
+  "standalone_customer_id": 2,
+  "stock": {
+    "after_restoration": 10,
+    "before_transition": 10,
+    "id": 2
+  },
+  "synthetic": true,
+  "tally_customer_id": 3,
+  "transitions": [
+    {
+      "dataset_id": 2,
+      "mode": "STANDALONE",
+      "revision": 3
+    },
+    {
+      "dataset_id": null,
+      "mode": null,
+      "revision": 4
+    },
+    {
+      "dataset_id": 3,
+      "mode": "TALLY",
+      "revision": 5
+    },
+    {
+      "dataset_id": null,
+      "mode": null,
+      "revision": 6
+    },
+    {
+      "dataset_id": 2,
+      "mode": "STANDALONE",
+      "revision": 7
+    }
+  ],
+  "user_id": 2
+}

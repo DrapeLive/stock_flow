@@ -1,0 +1,4 @@
+  File "<string>", line 1
+    import sys; lines=sys.stdin.readlines(); idx=[i for i,l in enumerate(lines) if 'def patch' in l and i ; print(idx[0]+1 if idx else 'not found')
+                                                                                                          ^
+SyntaxError: invalid syntax

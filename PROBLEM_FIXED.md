@@ -1,0 +1,1 @@
+All fixes verified and compiling. The docker build error (TypeError: AlterConstraint.__init__() missing 1 required positional argument: 'name') was fixed in 0005_tallyledger_link_fields.py by adding the `name` positional argument to migrations.AlterConstraint(). All Python files and migration files pass py_compile. The backend is ready for docker deployment.

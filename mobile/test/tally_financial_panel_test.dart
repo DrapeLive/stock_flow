@@ -1,0 +1,207 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/features/tally/tally_financial_panel.dart';
+import 'package:stock_flow_admin/providers.dart';
+
+import 'helpers.dart';
+
+void main() {
+  testWidgets('archive displays original generation and clears on restoration',
+      (tester) async {
+    await resetTestInfra();
+    seedAdminSession();
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    useTallSurface(tester);
+    const workspace = '8:closed@2';
+    ApiClient.setWorkspace(workspace);
+    const path = '/api/tally/outstanding/summary/';
+    mockGet(path, query: {
+      'report': 'financial',
+      'part': 'overview',
+      'page': 1,
+      'page_size': 15
+    }, body: {
+      'workspace': workspace,
+      'availability': 'UNAVAILABLE'
+    });
+    const archivedFilters = {
+      'report': 'archive',
+      'company': '8',
+      'page': 1,
+      'page_size': 15
+    };
+    mockGet(path, query: {
+      ...archivedFilters,
+      'part': 'generations'
+    }, body: {
+      'workspace': workspace,
+      'historical': true,
+      'results': [
+        {
+          'name': 'Archived company A',
+          'dataset_id': 20,
+          'connection_id': 41,
+          'company_guid': '00000000-0000-4000-8000-000000000010',
+          'retired_at': '2026-11-29T10:00:00Z'
+        },
+      ],
+    });
+    mockGet(path, query: {
+      ...archivedFilters,
+      'part': 'captures',
+      'dataset': 20,
+      'connection': 41,
+      'component': 'OUTSTANDING'
+    }, body: {
+      'workspace': workspace,
+      'historical': true,
+      'results': [
+        {
+          'capture_id': '00000000-0000-4000-8000-000000000020',
+          'source_as_of': '2026-11-28T08:00:00Z',
+          'published_at': '2026-11-28T08:01:00Z',
+          'freshness': 'STALE'
+        },
+      ]
+    });
+    mockGet(path, query: {
+      ...archivedFilters,
+      'part': 'balances',
+      'dataset': 20,
+      'connection': 41,
+      'component': 'OUTSTANDING',
+      'capture': '00000000-0000-4000-8000-000000000020'
+    }, body: {
+      'workspace': workspace,
+      'historical': true,
+      'results': [
+        {
+          'customer_id': 37,
+          'ledger_id': 46,
+          'currency': 'INR',
+          'receivable': '75000.00',
+          'credit': '0.00'
+        },
+      ]
+    });
+    await pumpScreen(
+        tester,
+        const Scaffold(
+            body: SingleChildScrollView(child: TallyFinancialPanel())),
+        container);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Customer financial reporting'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Archive'));
+    await tester.pumpAndSettle();
+    expect(find.text('Historical records · Read only'), findsOneWidget);
+    await tester.tap(find.text('Archived company A'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Dataset 20 · Connection 41'), findsOneWidget);
+    await tester.tap(find.text('2026-11-28T08:00:00Z'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('INR 75000.00 receivable'), findsOneWidget);
+    ApiClient.setWorkspace('8:dataset:20@5');
+    await tester.pumpAndSettle();
+    final cleared =
+        find.textContaining('INR 75000.00 receivable').evaluate().isEmpty;
+    expect(cleared, isTrue);
+    expect(find.text('Historical evidence unavailable'), findsOneWidget);
+    debugPrint('PHASE9D_FLUTTER ${jsonEncode({
+          'historical_label': true,
+          'original_connection': 41,
+          'archived_amount_cleared_on_restore': cleared,
+          'restored_workspace': ApiClient.workspace
+        })}');
+    ApiClient.setToken(null);
+  });
+
+  testWidgets('clears finance during scope changes and ignores late responses',
+      (tester) async {
+    await resetTestInfra();
+    seedAdminSession();
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    useTallSurface(tester);
+    ApiClient.setWorkspace('8:dataset:10@1');
+    ApiClient.init();
+    final requests = <(RequestOptions, RequestInterceptorHandler)>[];
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (options, handler) {
+        if (options.queryParameters['report'] == 'financial') {
+          requests.add((options, handler));
+        } else {
+          handler.resolve(
+              Response(requestOptions: options, data: <String, dynamic>{}));
+        }
+      },
+    ));
+    void reply(int index, String workspace, String amount,
+        {String mode = 'TALLY'}) {
+      final (options, handler) = requests[index];
+      handler.resolve(Response(requestOptions: options, data: {
+        'workspace': workspace,
+        'mode': mode,
+        'currencies': [
+          {'currency': 'INR', 'receivable': amount}
+        ],
+      }));
+    }
+
+    Future<void> waitForRequests(int count) async {
+      for (var frame = 0; frame < 6 && requests.length < count; frame++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(requests.length, count);
+    }
+
+    await pumpScreen(tester,
+        const Scaffold(body: TallyFinancialPanel(customerId: 100)), container);
+    await tester.pumpAndSettle();
+    expect(container.read(sessionProvider), isNotNull);
+    expect(container.read(connectivityProvider).valueOrNull, isTrue);
+    expect(ApiClient.workspace, '8:dataset:10@1');
+    expect(ApiClient.hasToken, isTrue);
+    expect(ApiClient.commercialRefreshPending, isFalse);
+    await tester.tap(find.text('Customer finances'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byTooltip('Refresh finances'), findsOneWidget);
+    await waitForRequests(1);
+    ApiClient.commercialRefreshPending = true;
+    await tester.pump();
+    expect(find.text('Financial data unavailable'), findsOneWidget);
+    ApiClient.setWorkspace('8:dataset:20@2');
+    ApiClient.commercialRefreshPending = false;
+    await waitForRequests(2);
+    expect(requests[1].$1.headers['X-StockFlow-Workspace'], '8:dataset:20@2');
+    reply(1, '8:dataset:20@2', '0.00');
+    await tester.pumpAndSettle();
+    expect(find.text('Official receivable · INR 0.00'), findsOneWidget);
+    reply(0, '8:dataset:10@1', '91.00');
+    await tester.pumpAndSettle();
+    expect(find.text('Official receivable · INR 91.00'), findsNothing);
+    ApiClient.setWorkspace('8:dataset:30@3');
+    await waitForRequests(3);
+    reply(2, '8:dataset:30@3', '91.00', mode: 'STANDALONE');
+    await tester.pumpAndSettle();
+    expect(find.text('Financial data unavailable'), findsOneWidget);
+    expect(find.text('Official receivable · INR 0.00'), findsNothing);
+    final evidence = {
+      'new_workspace': requests[1].$1.headers['X-StockFlow-Workspace'],
+      'old_balance_visible':
+          find.text('Official receivable · INR 91.00').evaluate().isNotEmpty,
+      'retained_balance_visible_in_standalone':
+          find.text('Official receivable · INR 0.00').evaluate().isNotEmpty,
+      'standalone_availability':
+          find.text('Financial data unavailable').evaluate().isNotEmpty,
+    };
+    debugPrint('PHASE9C_FLUTTER ${jsonEncode(evidence)}');
+    ApiClient.setToken(null);
+  });
+}

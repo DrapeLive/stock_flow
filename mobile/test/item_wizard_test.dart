@@ -48,15 +48,15 @@ void main() {
     expect(find.text('Gents'), findsNothing);
     expect(find.text('Kids'), findsNothing);
 
-    // Three stable fields: name, description, price.
-    expect(find.byType(StockFlowTextField), findsNWidgets(3));
+    // Four stable fields: name, description, fabric, price.
+    expect(find.byType(StockFlowTextField), findsNWidgets(4));
   });
 
   testWidgets('business admin: Next/Back keeps step-1 text', (tester) async {
     await pumpWizard(tester, business: 'kids');
 
     await typeInto(tester, 0, 'Classic Round-Neck Tee');
-    await typeInto(tester, 2, '499');
+    await typeInto(tester, 3, '499');
     await tester.pump();
 
     // Rebuilds (focus change) must not scramble the typed text.
@@ -66,7 +66,7 @@ void main() {
     ));
     await tester.pump();
     expect(step1Field(tester, 0).controller!.text, 'Classic Round-Neck Tee');
-    expect(step1Field(tester, 2).controller!.text, '499');
+    expect(step1Field(tester, 3).controller!.text, '499');
 
     // Next -> variant form, then back -> Step 1 retains entered text.
     await tester.tap(find.byType(StockFlowButton));
@@ -76,7 +76,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.arrow_back));
     await tester.pumpAndSettle();
     expect(step1Field(tester, 0).controller!.text, 'Classic Round-Neck Tee');
-    expect(step1Field(tester, 2).controller!.text, '499');
+    expect(step1Field(tester, 3).controller!.text, '499');
   });
 
   testWidgets('no-business admin must explicitly pick a Type',
@@ -96,14 +96,14 @@ void main() {
         isFalse);
 
     // A zero price is rejected with a clear message.
-    await typeInto(tester, 2, '0');
+    await typeInto(tester, 3, '0');
     await tester.pump();
     expect(find.text('Enter a price greater than 0'), findsOneWidget);
     expect(
         tester.widget<StockFlowButton>(find.byType(StockFlowButton)).enabled,
         isFalse);
 
-    await typeInto(tester, 2, '499');
+    await typeInto(tester, 3, '499');
     await tester.pump();
 
     // Still disabled until a Type is chosen.

@@ -1,0 +1,25 @@
+2026-12-02T12:34:02.5321550+05:30 [ERROR] Fleet enrollment failed (InvalidOperationException)
+2026-12-02T12:34:05.0914167+05:30 [ERROR] Fleet enrollment failed (InvalidOperationException)
+2026-12-02T12:41:52.2623621+05:30 [INFO] Tally connection settings saved
+2026-12-02T12:41:53.8150638+05:30 [INFO] Tally connection settings saved
+2026-12-02T12:41:54.7826160+05:30 [INFO] Tally connection settings saved
+2026-12-02T12:41:55.7711062+05:30 [INFO] Tally connection settings saved
+2026-12-02T12:42:57.4504749+05:30 [INFO] Tally connection settings saved
+2026-12-02T12:43:12.2542255+05:30 [INFO] Tally connection settings saved
+2026-12-02T12:43:18.2711292+05:30 [INFO] Tally connection settings saved
+2026-12-02T12:46:40.2300719+05:30 [INFO] Tally connection settings saved
+2026-12-02T12:48:47.0212786+05:30 [INFO] Tally connection settings saved
+2026-12-02T12:48:47.2467649+05:30 [INFO] Tally connection settings saved
+2026-12-02T12:48:48.9139019+05:30 [INFO] Tally connection settings saved
+2026-12-02T12:48:50.9964849+05:30 [INFO] Tally connection settings saved
+2026-12-02T13:01:10.6226698+05:30 [INFO] Tally connection settings saved
+2026-12-02T13:01:11.5381345+05:30 [INFO] Tally connection settings saved
+2026-12-02T13:01:12.5964253+05:30 [INFO] Tally connection settings saved
+2026-12-02T13:01:15.1663415+05:30 [INFO] Tally connection settings saved
+2026-12-02T13:01:15.9436912+05:30 [INFO] Tally connection settings saved
+2026-12-02T13:01:21.5836034+05:30 [INFO] Tally connection settings saved
+2026-12-02T13:01:22.3359746+05:30 [INFO] Tally connection settings saved
+2026-12-02T13:01:23.4200010+05:30 [INFO] Tally connection settings saved
+2026-12-02T13:01:53.1243475+05:30 [INFO] StockFlow workspace unavailable. Check enrollment and connectivity. Next check in 15 seconds.
+2026-12-02T13:02:56.1975841+05:30 [ERROR] Queued sync request polling failed (InvalidOperationException)
+2026-12-02T14:11:17.7189885+05:30 [INFO] StockFlow workspace unavailable. Check enrollment and connectivity. Next check in 15 seconds.

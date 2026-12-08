@@ -1,0 +1,1538 @@
+{
+  "synthetic": true,
+  "provenance": "Executed PostgreSQL, browser and Flutter tests using disposable data and mocked interfaces",
+  "reporting": {
+    "admin": {
+      "workspace": "6:dataset:5@1",
+      "mode": "TALLY",
+      "period": {
+        "from": "2026-10-01",
+        "to": "2026-10-31"
+      },
+      "currencies": [
+        {
+          "currency": "INR",
+          "aging_covered": "10000.00",
+          "aging_current": "10000.00",
+          "aging_unavailable": "20000.00",
+          "credit": "0.00",
+          "pending_bills": "30000.00",
+          "receipt": "45000.00",
+          "receivable": "31000.00",
+          "sales": "75000.00"
+        }
+      ],
+      "sources": {
+        "receivable": [
+          {
+            "capture_id": "3e621b4f-1aa0-4458-84ed-da2220127781",
+            "report": "OUTSTANDING",
+            "source_as_of": "2026-11-30 12:32:24.288780+00:00",
+            "published_at": "2026-11-30 13:02:23.580689+00:00",
+            "accounting_as_of": null,
+            "period_start": null,
+            "period_end": null,
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "credit": [
+          {
+            "capture_id": "3e621b4f-1aa0-4458-84ed-da2220127781",
+            "report": "OUTSTANDING",
+            "source_as_of": "2026-11-30 12:32:24.288780+00:00",
+            "published_at": "2026-11-30 13:02:23.580689+00:00",
+            "accounting_as_of": null,
+            "period_start": null,
+            "period_end": null,
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "pending_bills": [
+          {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_unavailable": [
+          {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_current": [
+          {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_covered": [
+          {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "receipt": [
+          {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "sales": [
+          {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ]
+      },
+      "coverage": {
+        "customers": 1,
+        "verified_outstanding": 1,
+        "outstanding_unavailable": 0,
+        "with_verified_evidence": 1,
+        "unavailable": 0,
+        "stale": 1,
+        "unverified_association": 0,
+        "outstanding_scope": "COMPLETE",
+        "activity_scope": "COMPLETE"
+      },
+      "availability": "VERIFIED",
+      "id": 34,
+      "name": "A Buyer",
+      "association": {
+        "status": "VERIFIED",
+        "ledger_guid": "a5ef0b99-c321-41e1-8889-2cb3aa177ed0"
+      },
+      "ledger_balance": [
+        {
+          "currency": "INR",
+          "source": {
+            "capture_id": "a442ca40-aaf9-4218-b50e-b0d438df298d",
+            "report": "LEDGER_BALANCE",
+            "source_as_of": "2026-11-30 12:32:25.288780+00:00",
+            "published_at": "2026-11-30 13:02:23.799029+00:00",
+            "accounting_as_of": null,
+            "period_start": null,
+            "period_end": null,
+            "freshness": "STALE",
+            "transport": "XML"
+          },
+          "closing_amount": "33000.00",
+          "opening": {
+            "amount": "725.20",
+            "source": {
+              "capture_id": "a442ca40-aaf9-4218-b50e-b0d438df298d",
+              "report": "LEDGER_BALANCE",
+              "source_as_of": "2026-11-30 12:32:25.288780+00:00",
+              "published_at": "2026-11-30 13:02:23.799029+00:00",
+              "accounting_as_of": null,
+              "period_start": null,
+              "period_end": null,
+              "freshness": "STALE",
+              "transport": "XML"
+            }
+          }
+        }
+      ],
+      "latest_sync": {
+        "OUTSTANDING": {
+          "status": "COMPLETED",
+          "source_as_of": "2026-11-30 12:32:24.288780+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null
+        },
+        "LEDGER_BALANCE": {
+          "status": "COMPLETED",
+          "source_as_of": "2026-11-30 12:32:25.288780+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null
+        },
+        "VOUCHER_HISTORY": {
+          "status": "COMPLETED",
+          "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null
+        }
+      },
+      "held_count": 0,
+      "pending_exposure": [
+        {
+          "id": 4,
+          "number": "SYNTHETIC-3C",
+          "state": "EXECUTION_HELD"
+        }
+      ],
+      "diagnostics": [
+        {
+          "code": "stale",
+          "action": "Refresh the published financial evidence."
+        },
+        {
+          "code": "aging_unavailable",
+          "action": "Verify the source due date for pending bills without aging."
+        }
+      ]
+    },
+    "agent": {
+      "workspace": "6:dataset:5@1",
+      "mode": "TALLY",
+      "period": {
+        "from": "2026-10-01",
+        "to": "2026-10-31"
+      },
+      "currencies": [
+        {
+          "currency": "INR",
+          "aging_covered": "10000.00",
+          "aging_current": "10000.00",
+          "aging_unavailable": "20000.00",
+          "credit": "0.00",
+          "pending_bills": "30000.00",
+          "receipt": "45000.00",
+          "receivable": "31000.00",
+          "sales": "75000.00"
+        },
+        {
+          "currency": "USD",
+          "credit": "11.00",
+          "receivable": "0.00"
+        }
+      ],
+      "sources": {
+        "receivable": [
+          {
+            "capture_id": "3e621b4f-1aa0-4458-84ed-da2220127781",
+            "report": "OUTSTANDING",
+            "source_as_of": "2026-11-30 12:32:24.288780+00:00",
+            "published_at": "2026-11-30 13:02:23.580689+00:00",
+            "accounting_as_of": null,
+            "period_start": null,
+            "period_end": null,
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "credit": [
+          {
+            "capture_id": "3e621b4f-1aa0-4458-84ed-da2220127781",
+            "report": "OUTSTANDING",
+            "source_as_of": "2026-11-30 12:32:24.288780+00:00",
+            "published_at": "2026-11-30 13:02:23.580689+00:00",
+            "accounting_as_of": null,
+            "period_start": null,
+            "period_end": null,
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "pending_bills": [
+          {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_unavailable": [
+          {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_current": [
+          {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_covered": [
+          {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "receipt": [
+          {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "sales": [
+          {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ]
+      },
+      "coverage": {
+        "customers": 3,
+        "verified_outstanding": 2,
+        "outstanding_unavailable": 1,
+        "with_verified_evidence": 2,
+        "unavailable": 1,
+        "stale": 2,
+        "unverified_association": 0,
+        "outstanding_scope": "COVERED_SUBTOTAL",
+        "activity_scope": "COVERED_SUBTOTAL"
+      },
+      "outstanding_availability": "VERIFIED",
+      "availability": "VERIFIED",
+      "latest_sync": [
+        {
+          "source_report": "VOUCHER_HISTORY",
+          "status": "COMPLETED",
+          "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null
+        },
+        {
+          "source_report": "LEDGER_BALANCE",
+          "status": "COMPLETED",
+          "source_as_of": "2026-11-30 12:32:25.288780+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null
+        },
+        {
+          "source_report": "OUTSTANDING",
+          "status": "COMPLETED",
+          "source_as_of": "2026-11-30 12:32:24.288780+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null
+        }
+      ],
+      "diagnostics": [
+        {
+          "code": "incomplete_coverage",
+          "action": "Review customers with unavailable source evidence."
+        },
+        {
+          "code": "stale",
+          "action": "Refresh the published financial evidence."
+        },
+        {
+          "code": "aging_unavailable",
+          "action": "Verify the source due date for pending bills without aging."
+        },
+        {
+          "code": "unverified_period",
+          "action": "Capture the full selected period for the required transaction categories."
+        }
+      ],
+      "pending_exposure": {}
+    },
+    "receipt": {
+      "voucher_guid": "b7ea4032-fac6-47ee-ac7c-10b74afb5383",
+      "voucher_number": "REC-001",
+      "voucher_date": "2026-10-15",
+      "category": "RECEIPT",
+      "currency": "INR",
+      "state": "REGULAR",
+      "source_voucher_amount": "-45000.00",
+      "customer_posting_amount": "-45000.00",
+      "ledger_guid": "a5ef0b99-c321-41e1-8889-2cb3aa177ed0",
+      "allocation_coverage": "COMPLETE",
+      "allocations": [
+        {
+          "amount": "-25000.00",
+          "bill_guid": "b4e7c3a5-e0b2-443a-b872-5b2dee241b4f",
+          "source_id": "885510bf-95b9-48e3-9fcc-b81b0aa19533",
+          "classification": "AGAINST_BILL"
+        },
+        {
+          "amount": "-20000.00",
+          "bill_guid": "d63ffbaa-0533-42d3-a178-b5d3c53c8b1f",
+          "source_id": "e03e0a7e-ab9b-43f8-8943-f02d1247d08f",
+          "classification": "AGAINST_BILL"
+        }
+      ],
+      "source": {
+        "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+        "report": "VOUCHER_HISTORY",
+        "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+        "published_at": "2026-11-30 13:02:24.146230+00:00",
+        "accounting_as_of": "2026-10-31",
+        "period_start": "2026-10-01",
+        "period_end": "2026-10-31",
+        "freshness": "STALE",
+        "transport": "XML"
+      }
+    },
+    "bill": {
+      "bill_guid": "b4e7c3a5-e0b2-443a-b872-5b2dee241b4f",
+      "bill_reference": "INV-001",
+      "ledger_guid": "a5ef0b99-c321-41e1-8889-2cb3aa177ed0",
+      "bill_date": "2026-10-04",
+      "due_date": "2026-10-05",
+      "due_date_status": "VERIFIED",
+      "pending_amount": "0.00",
+      "currency": "INR",
+      "status": "SETTLED",
+      "aging_status": "NOT_APPLICABLE",
+      "as_of": "2026-10-31",
+      "source": {
+        "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+        "report": "VOUCHER_HISTORY",
+        "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+        "published_at": "2026-11-30 13:02:24.146230+00:00",
+        "accounting_as_of": "2026-10-31",
+        "period_start": "2026-10-01",
+        "period_end": "2026-10-31",
+        "freshness": "STALE",
+        "transport": "XML"
+      },
+      "aging_bucket": null,
+      "allocations": [
+        {
+          "amount": "-25000.00",
+          "bill_guid": "b4e7c3a5-e0b2-443a-b872-5b2dee241b4f",
+          "source_id": "885510bf-95b9-48e3-9fcc-b81b0aa19533",
+          "classification": "AGAINST_BILL",
+          "voucher_guid": "b7ea4032-fac6-47ee-ac7c-10b74afb5383",
+          "voucher_date": "2026-10-15",
+          "state": "REGULAR",
+          "category": "RECEIPT",
+          "currency": "INR"
+        },
+        {
+          "amount": "25000.00",
+          "bill_guid": "b4e7c3a5-e0b2-443a-b872-5b2dee241b4f",
+          "source_id": "7ff7bbd5-ac14-4648-ac9a-d9e517c48e95",
+          "classification": "NEW_BILL",
+          "voucher_guid": "db17f098-1a05-4970-9e96-41cb22da3a80",
+          "voucher_date": "2026-10-15",
+          "state": "REGULAR",
+          "category": "SALES",
+          "currency": "INR"
+        }
+      ]
+    },
+    "history": {
+      "count": 7,
+      "next": null,
+      "previous": null,
+      "results": [
+        {
+          "voucher_guid": "041d536c-79f7-481e-9559-c502736a9cc7",
+          "voucher_number": "PAY-REV",
+          "voucher_date": "2026-10-15",
+          "category": "PAYMENT",
+          "currency": "INR",
+          "state": "REGULAR",
+          "source_voucher_amount": "5000.00",
+          "customer_posting_amount": "5000.00",
+          "ledger_guid": "a5ef0b99-c321-41e1-8889-2cb3aa177ed0",
+          "allocation_coverage": "COMPLETE",
+          "allocations": [
+            {
+              "amount": "5000.00",
+              "bill_guid": "d63ffbaa-0533-42d3-a178-b5d3c53c8b1f",
+              "source_id": "87eaaa1d-0255-41bb-b5f2-2f9c6a835cb5",
+              "classification": "REVERSAL",
+              "reverses_voucher_guid": "db4a4fc9-0750-450a-bc28-3ad6cfaec1c6",
+              "reverses_allocation_guid": "ebdbc194-7dbf-4e6b-b719-e45e652233fe"
+            }
+          ],
+          "source": {
+            "capture_id": "9bba9e2b-d816-4d0f-93fd-759d94fd13a7",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:27.288780+00:00",
+            "published_at": "2026-11-30 13:02:26.512534+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-14",
+            "period_end": "2026-10-17",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        },
+        {
+          "voucher_guid": "7582ecf5-f839-40c0-850d-9ea9c377a307",
+          "voucher_number": "REC-DELETED",
+          "voucher_date": "2026-10-15",
+          "category": "RECEIPT",
+          "currency": "INR",
+          "state": "DELETED",
+          "source_voucher_amount": "-600.00",
+          "customer_posting_amount": "-600.00",
+          "ledger_guid": "a5ef0b99-c321-41e1-8889-2cb3aa177ed0",
+          "allocation_coverage": "COMPLETE",
+          "allocations": [
+            {
+              "amount": "-600.00",
+              "source_id": "04e1692d-f783-45fb-afc4-2126acdca7ce",
+              "classification": "ADVANCE"
+            }
+          ],
+          "source": {
+            "capture_id": "9bba9e2b-d816-4d0f-93fd-759d94fd13a7",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:27.288780+00:00",
+            "published_at": "2026-11-30 13:02:26.512534+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-14",
+            "period_end": "2026-10-17",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        },
+        {
+          "voucher_guid": "db4a4fc9-0750-450a-bc28-3ad6cfaec1c6",
+          "voucher_number": "REC-POSTING",
+          "voucher_date": "2026-10-15",
+          "category": "RECEIPT",
+          "currency": "INR",
+          "state": "REGULAR",
+          "source_voucher_amount": "-5100.00",
+          "customer_posting_amount": "-5000.00",
+          "ledger_guid": "a5ef0b99-c321-41e1-8889-2cb3aa177ed0",
+          "allocation_coverage": "COMPLETE",
+          "allocations": [
+            {
+              "amount": "-5000.00",
+              "bill_guid": "d63ffbaa-0533-42d3-a178-b5d3c53c8b1f",
+              "source_id": "ebdbc194-7dbf-4e6b-b719-e45e652233fe",
+              "classification": "AGAINST_BILL"
+            }
+          ],
+          "source": {
+            "capture_id": "9bba9e2b-d816-4d0f-93fd-759d94fd13a7",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:27.288780+00:00",
+            "published_at": "2026-11-30 13:02:26.512534+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-14",
+            "period_end": "2026-10-17",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        },
+        {
+          "voucher_guid": "b7ea4032-fac6-47ee-ac7c-10b74afb5383",
+          "voucher_number": "REC-001",
+          "voucher_date": "2026-10-15",
+          "category": "RECEIPT",
+          "currency": "INR",
+          "state": "CANCELLED",
+          "source_voucher_amount": "-45000.00",
+          "customer_posting_amount": "-45000.00",
+          "ledger_guid": "a5ef0b99-c321-41e1-8889-2cb3aa177ed0",
+          "allocation_coverage": "COMPLETE",
+          "allocations": [
+            {
+              "amount": "-25000.00",
+              "bill_guid": "b4e7c3a5-e0b2-443a-b872-5b2dee241b4f",
+              "source_id": "885510bf-95b9-48e3-9fcc-b81b0aa19533",
+              "classification": "AGAINST_BILL"
+            },
+            {
+              "amount": "-20000.00",
+              "bill_guid": "d63ffbaa-0533-42d3-a178-b5d3c53c8b1f",
+              "source_id": "e03e0a7e-ab9b-43f8-8943-f02d1247d08f",
+              "classification": "AGAINST_BILL"
+            }
+          ],
+          "source": {
+            "capture_id": "9bba9e2b-d816-4d0f-93fd-759d94fd13a7",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:27.288780+00:00",
+            "published_at": "2026-11-30 13:02:26.512534+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-14",
+            "period_end": "2026-10-17",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        },
+        {
+          "voucher_guid": "c6896c2f-10ed-4f29-aae8-b8b629d5b9f7",
+          "voucher_number": "INV-003",
+          "voucher_date": "2026-10-15",
+          "category": "SALES",
+          "currency": "INR",
+          "state": "REGULAR",
+          "source_voucher_amount": "20000.00",
+          "customer_posting_amount": "20000.00",
+          "ledger_guid": "a5ef0b99-c321-41e1-8889-2cb3aa177ed0",
+          "allocation_coverage": "COMPLETE",
+          "allocations": [
+            {
+              "amount": "20000.00",
+              "bill_guid": "c579d84b-4a62-4b81-80ef-cf71364a7627",
+              "source_id": "7344a452-8eb9-4aea-9138-c92d18a41e0a",
+              "classification": "NEW_BILL"
+            }
+          ],
+          "source": {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        },
+        {
+          "voucher_guid": "4c738d63-6929-4891-ba80-e59ca00d15d9",
+          "voucher_number": "INV-002",
+          "voucher_date": "2026-10-15",
+          "category": "SALES",
+          "currency": "INR",
+          "state": "REGULAR",
+          "source_voucher_amount": "30000.00",
+          "customer_posting_amount": "30000.00",
+          "ledger_guid": "a5ef0b99-c321-41e1-8889-2cb3aa177ed0",
+          "allocation_coverage": "COMPLETE",
+          "allocations": [
+            {
+              "amount": "30000.00",
+              "bill_guid": "d63ffbaa-0533-42d3-a178-b5d3c53c8b1f",
+              "source_id": "dec8e1a7-1401-4fe4-8cfb-be31ffede777",
+              "classification": "NEW_BILL"
+            }
+          ],
+          "source": {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        },
+        {
+          "voucher_guid": "db17f098-1a05-4970-9e96-41cb22da3a80",
+          "voucher_number": "INV-001",
+          "voucher_date": "2026-10-15",
+          "category": "SALES",
+          "currency": "INR",
+          "state": "REGULAR",
+          "source_voucher_amount": "25000.00",
+          "customer_posting_amount": "25000.00",
+          "ledger_guid": "a5ef0b99-c321-41e1-8889-2cb3aa177ed0",
+          "allocation_coverage": "COMPLETE",
+          "allocations": [
+            {
+              "amount": "25000.00",
+              "bill_guid": "b4e7c3a5-e0b2-443a-b872-5b2dee241b4f",
+              "source_id": "7ff7bbd5-ac14-4648-ac9a-d9e517c48e95",
+              "classification": "NEW_BILL"
+            }
+          ],
+          "source": {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        }
+      ],
+      "workspace": "6:dataset:5@1",
+      "mode": "TALLY",
+      "period": {
+        "from": "2026-10-01",
+        "to": "2026-10-31"
+      },
+      "availability": "VERIFIED",
+      "held_count": 0,
+      "coverage": "COMPLETE"
+    },
+    "posting": {
+      "voucher_guid": "db4a4fc9-0750-450a-bc28-3ad6cfaec1c6",
+      "voucher_number": "REC-POSTING",
+      "voucher_date": "2026-10-15",
+      "category": "RECEIPT",
+      "currency": "INR",
+      "state": "REGULAR",
+      "source_voucher_amount": "-5100.00",
+      "customer_posting_amount": "-5000.00",
+      "ledger_guid": "a5ef0b99-c321-41e1-8889-2cb3aa177ed0",
+      "allocation_coverage": "COMPLETE",
+      "allocations": [
+        {
+          "amount": "-5000.00",
+          "bill_guid": "d63ffbaa-0533-42d3-a178-b5d3c53c8b1f",
+          "source_id": "ebdbc194-7dbf-4e6b-b719-e45e652233fe",
+          "classification": "AGAINST_BILL"
+        }
+      ],
+      "source": {
+        "capture_id": "9bba9e2b-d816-4d0f-93fd-759d94fd13a7",
+        "report": "VOUCHER_HISTORY",
+        "source_as_of": "2026-11-30 12:32:27.288780+00:00",
+        "published_at": "2026-11-30 13:02:26.512534+00:00",
+        "accounting_as_of": "2026-10-31",
+        "period_start": "2026-10-14",
+        "period_end": "2026-10-17",
+        "freshness": "STALE",
+        "transport": "XML"
+      }
+    },
+    "corrected": {
+      "workspace": "6:dataset:5@1",
+      "mode": "TALLY",
+      "period": {
+        "from": "2026-10-01",
+        "to": "2026-11-01"
+      },
+      "currencies": [
+        {
+          "currency": "INR",
+          "aging_covered": "10000.00",
+          "aging_current": "10000.00",
+          "aging_unavailable": "20000.00",
+          "credit": "0.00",
+          "on_account": "30.00",
+          "payment": "5000.00",
+          "pending_bills": "30000.00",
+          "receipt": "5030.00",
+          "receivable": "31000.00",
+          "reversal": "5000.00",
+          "sales": "75000.00"
+        }
+      ],
+      "sources": {
+        "receivable": [
+          {
+            "capture_id": "3e621b4f-1aa0-4458-84ed-da2220127781",
+            "report": "OUTSTANDING",
+            "source_as_of": "2026-11-30 12:32:24.288780+00:00",
+            "published_at": "2026-11-30 13:02:23.580689+00:00",
+            "accounting_as_of": null,
+            "period_start": null,
+            "period_end": null,
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "credit": [
+          {
+            "capture_id": "3e621b4f-1aa0-4458-84ed-da2220127781",
+            "report": "OUTSTANDING",
+            "source_as_of": "2026-11-30 12:32:24.288780+00:00",
+            "published_at": "2026-11-30 13:02:23.580689+00:00",
+            "accounting_as_of": null,
+            "period_start": null,
+            "period_end": null,
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "pending_bills": [
+          {
+            "capture_id": "9bba9e2b-d816-4d0f-93fd-759d94fd13a7",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:27.288780+00:00",
+            "published_at": "2026-11-30 13:02:26.512534+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-14",
+            "period_end": "2026-10-17",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_unavailable": [
+          {
+            "capture_id": "9bba9e2b-d816-4d0f-93fd-759d94fd13a7",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:27.288780+00:00",
+            "published_at": "2026-11-30 13:02:26.512534+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-14",
+            "period_end": "2026-10-17",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_current": [
+          {
+            "capture_id": "9bba9e2b-d816-4d0f-93fd-759d94fd13a7",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:27.288780+00:00",
+            "published_at": "2026-11-30 13:02:26.512534+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-14",
+            "period_end": "2026-10-17",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_covered": [
+          {
+            "capture_id": "9bba9e2b-d816-4d0f-93fd-759d94fd13a7",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:27.288780+00:00",
+            "published_at": "2026-11-30 13:02:26.512534+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-14",
+            "period_end": "2026-10-17",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "receipt": [
+          {
+            "capture_id": "0d02519c-e428-4a24-a357-fe483f0c95c5",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:29.288780+00:00",
+            "published_at": "2026-11-30 13:02:28.148469+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-15",
+            "period_end": "2026-10-15",
+            "freshness": "STALE",
+            "transport": "XML"
+          },
+          {
+            "capture_id": "9bba9e2b-d816-4d0f-93fd-759d94fd13a7",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:27.288780+00:00",
+            "published_at": "2026-11-30 13:02:26.512534+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-14",
+            "period_end": "2026-10-17",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "on_account": [
+          {
+            "capture_id": "0d02519c-e428-4a24-a357-fe483f0c95c5",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:29.288780+00:00",
+            "published_at": "2026-11-30 13:02:28.148469+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-15",
+            "period_end": "2026-10-15",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "payment": [
+          {
+            "capture_id": "9bba9e2b-d816-4d0f-93fd-759d94fd13a7",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:27.288780+00:00",
+            "published_at": "2026-11-30 13:02:26.512534+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-14",
+            "period_end": "2026-10-17",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "reversal": [
+          {
+            "capture_id": "9bba9e2b-d816-4d0f-93fd-759d94fd13a7",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:27.288780+00:00",
+            "published_at": "2026-11-30 13:02:26.512534+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-14",
+            "period_end": "2026-10-17",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "sales": [
+          {
+            "capture_id": "c971ff07-6c5c-4d94-81bf-d0d3762a126b",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:26.288780+00:00",
+            "published_at": "2026-11-30 13:02:24.146230+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ]
+      },
+      "coverage": {
+        "customers": 1,
+        "verified_outstanding": 1,
+        "outstanding_unavailable": 0,
+        "with_verified_evidence": 1,
+        "unavailable": 0,
+        "stale": 1,
+        "unverified_association": 0,
+        "outstanding_scope": "COMPLETE",
+        "activity_scope": "COVERED_SUBTOTAL"
+      },
+      "availability": "VERIFIED",
+      "id": 34,
+      "name": "A Buyer",
+      "association": {
+        "status": "VERIFIED",
+        "ledger_guid": "a5ef0b99-c321-41e1-8889-2cb3aa177ed0"
+      },
+      "ledger_balance": [
+        {
+          "currency": "INR",
+          "source": {
+            "capture_id": "a442ca40-aaf9-4218-b50e-b0d438df298d",
+            "report": "LEDGER_BALANCE",
+            "source_as_of": "2026-11-30 12:32:25.288780+00:00",
+            "published_at": "2026-11-30 13:02:23.799029+00:00",
+            "accounting_as_of": null,
+            "period_start": null,
+            "period_end": null,
+            "freshness": "STALE",
+            "transport": "XML"
+          },
+          "closing_amount": "33000.00",
+          "opening": {
+            "amount": "725.20",
+            "source": {
+              "capture_id": "a442ca40-aaf9-4218-b50e-b0d438df298d",
+              "report": "LEDGER_BALANCE",
+              "source_as_of": "2026-11-30 12:32:25.288780+00:00",
+              "published_at": "2026-11-30 13:02:23.799029+00:00",
+              "accounting_as_of": null,
+              "period_start": null,
+              "period_end": null,
+              "freshness": "STALE",
+              "transport": "XML"
+            }
+          }
+        }
+      ],
+      "latest_sync": {
+        "OUTSTANDING": {
+          "status": "COMPLETED",
+          "source_as_of": "2026-11-30 12:32:24.288780+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null
+        },
+        "LEDGER_BALANCE": {
+          "status": "COMPLETED",
+          "source_as_of": "2026-11-30 12:32:25.288780+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null
+        },
+        "VOUCHER_HISTORY": {
+          "status": "FAILED",
+          "source_as_of": "2026-11-30 12:32:31.288780+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": "capture_failed"
+        }
+      },
+      "held_count": 1,
+      "pending_exposure": [
+        {
+          "id": 4,
+          "number": "SYNTHETIC-3C",
+          "state": "EXECUTION_HELD"
+        }
+      ],
+      "diagnostics": [
+        {
+          "code": "stale",
+          "action": "Refresh the published financial evidence."
+        },
+        {
+          "code": "capture_failed",
+          "action": "Review the last synchronization attempt and retry the read-only capture."
+        },
+        {
+          "code": "held_evidence",
+          "action": "Review unsupported or conflicting voucher evidence."
+        },
+        {
+          "code": "aging_unavailable",
+          "action": "Verify the source due date for pending bills without aging."
+        },
+        {
+          "code": "unverified_period",
+          "action": "Capture the full selected period for the required transaction categories."
+        }
+      ]
+    },
+    "preservation_before": {
+      "physical_stock": 37,
+      "price": "25.00",
+      "invoice_hash": "2433ad7a7e666f7d239d2564b2c553a9824564012e7c9e58f2f76e38c0e63b7b",
+      "original_order": 7,
+      "shipment": 7,
+      "invoice_jobs": 1,
+      "ledger_jobs": 0
+    },
+    "preservation_after": {
+      "physical_stock": 37,
+      "price": "25.00",
+      "invoice_hash": "2433ad7a7e666f7d239d2564b2c553a9824564012e7c9e58f2f76e38c0e63b7b",
+      "original_order": 7,
+      "shipment": 7,
+      "invoice_jobs": 1,
+      "ledger_jobs": 0
+    },
+    "additional_outbound_accounting_operations": 0
+  },
+  "authorization": {
+    "matrix_admin_assigned_unassigned_foreign": {
+      "customer_overview": [
+        200,
+        200,
+        404,
+        409
+      ],
+      "ledger_opening_closing": [
+        200,
+        200,
+        404,
+        409
+      ],
+      "bill_list": [
+        200,
+        200,
+        404,
+        409
+      ],
+      "bill_detail": [
+        200,
+        200,
+        404,
+        409
+      ],
+      "receipt_list": [
+        200,
+        200,
+        404,
+        409
+      ],
+      "voucher_detail": [
+        200,
+        200,
+        404,
+        409
+      ]
+    },
+    "nested_deduplicated": {
+      "workspace": "1:dataset:1@1",
+      "mode": "TALLY",
+      "period": {
+        "from": "2026-10-01",
+        "to": "2026-10-31"
+      },
+      "currencies": [
+        {
+          "currency": "INR",
+          "aging_covered": "10000.00",
+          "aging_current": "10000.00",
+          "aging_unavailable": "20000.00",
+          "credit": "0.00",
+          "pending_bills": "30000.00",
+          "receipt": "45000.00",
+          "receivable": "31000.00"
+        }
+      ],
+      "sources": {
+        "receivable": [
+          {
+            "capture_id": "f6c5d423-4896-41e3-b4ee-e9af06e4f727",
+            "report": "OUTSTANDING",
+            "source_as_of": "2026-11-30 12:32:05.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.511285+00:00",
+            "accounting_as_of": null,
+            "period_start": null,
+            "period_end": null,
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "credit": [
+          {
+            "capture_id": "f6c5d423-4896-41e3-b4ee-e9af06e4f727",
+            "report": "OUTSTANDING",
+            "source_as_of": "2026-11-30 12:32:05.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.511285+00:00",
+            "accounting_as_of": null,
+            "period_start": null,
+            "period_end": null,
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "pending_bills": [
+          {
+            "capture_id": "2fe6b606-a6f9-4664-8ed7-4659d1b3749d",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:06.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.696865+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_unavailable": [
+          {
+            "capture_id": "2fe6b606-a6f9-4664-8ed7-4659d1b3749d",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:06.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.696865+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_current": [
+          {
+            "capture_id": "2fe6b606-a6f9-4664-8ed7-4659d1b3749d",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:06.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.696865+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_covered": [
+          {
+            "capture_id": "2fe6b606-a6f9-4664-8ed7-4659d1b3749d",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:06.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.696865+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "receipt": [
+          {
+            "capture_id": "2fe6b606-a6f9-4664-8ed7-4659d1b3749d",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:06.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.696865+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ]
+      },
+      "coverage": {
+        "customers": 1,
+        "verified_outstanding": 1,
+        "outstanding_unavailable": 0,
+        "with_verified_evidence": 1,
+        "unavailable": 0,
+        "stale": 1,
+        "unverified_association": 0,
+        "outstanding_scope": "COMPLETE",
+        "activity_scope": "COMPLETE"
+      },
+      "outstanding_availability": "VERIFIED",
+      "availability": "VERIFIED",
+      "latest_sync": [
+        {
+          "source_report": "VOUCHER_HISTORY",
+          "status": "COMPLETED",
+          "source_as_of": "2026-11-30 12:32:06.357121+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null
+        },
+        {
+          "source_report": "OUTSTANDING",
+          "status": "COMPLETED",
+          "source_as_of": "2026-11-30 12:32:05.357121+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null
+        }
+      ],
+      "diagnostics": [
+        {
+          "code": "stale",
+          "action": "Refresh the published financial evidence."
+        },
+        {
+          "code": "aging_unavailable",
+          "action": "Verify the source due date for pending bills without aging."
+        }
+      ],
+      "pending_exposure": {}
+    },
+    "reassigned": {
+      "workspace": "1:dataset:1@1",
+      "mode": "TALLY",
+      "period": {
+        "from": "2026-10-01",
+        "to": "2026-10-31"
+      },
+      "currencies": [
+        {
+          "currency": "INR",
+          "aging_covered": "10000.00",
+          "aging_current": "10000.00",
+          "aging_unavailable": "20000.00",
+          "credit": "0.00",
+          "pending_bills": "30000.00",
+          "receipt": "45000.00",
+          "receivable": "31000.00"
+        }
+      ],
+      "sources": {
+        "receivable": [
+          {
+            "capture_id": "f6c5d423-4896-41e3-b4ee-e9af06e4f727",
+            "report": "OUTSTANDING",
+            "source_as_of": "2026-11-30 12:32:05.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.511285+00:00",
+            "accounting_as_of": null,
+            "period_start": null,
+            "period_end": null,
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "credit": [
+          {
+            "capture_id": "f6c5d423-4896-41e3-b4ee-e9af06e4f727",
+            "report": "OUTSTANDING",
+            "source_as_of": "2026-11-30 12:32:05.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.511285+00:00",
+            "accounting_as_of": null,
+            "period_start": null,
+            "period_end": null,
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "pending_bills": [
+          {
+            "capture_id": "2fe6b606-a6f9-4664-8ed7-4659d1b3749d",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:06.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.696865+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_unavailable": [
+          {
+            "capture_id": "2fe6b606-a6f9-4664-8ed7-4659d1b3749d",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:06.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.696865+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_current": [
+          {
+            "capture_id": "2fe6b606-a6f9-4664-8ed7-4659d1b3749d",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:06.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.696865+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "aging_covered": [
+          {
+            "capture_id": "2fe6b606-a6f9-4664-8ed7-4659d1b3749d",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:06.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.696865+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ],
+        "receipt": [
+          {
+            "capture_id": "2fe6b606-a6f9-4664-8ed7-4659d1b3749d",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-11-30 12:32:06.357121+00:00",
+            "published_at": "2026-11-30 13:02:04.696865+00:00",
+            "accounting_as_of": "2026-10-31",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "freshness": "STALE",
+            "transport": "XML"
+          }
+        ]
+      },
+      "coverage": {
+        "customers": 1,
+        "verified_outstanding": 1,
+        "outstanding_unavailable": 0,
+        "with_verified_evidence": 1,
+        "unavailable": 0,
+        "stale": 1,
+        "unverified_association": 0,
+        "outstanding_scope": "COMPLETE",
+        "activity_scope": "COMPLETE"
+      },
+      "availability": "VERIFIED",
+      "id": 1,
+      "name": "A Buyer",
+      "association": {
+        "status": "VERIFIED",
+        "ledger_guid": "e53881a7-046e-4225-acdf-7f54b8b266fc"
+      },
+      "ledger_balance": [],
+      "latest_sync": {
+        "OUTSTANDING": {
+          "status": "COMPLETED",
+          "source_as_of": "2026-11-30 12:32:05.357121+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null
+        },
+        "LEDGER_BALANCE": null,
+        "VOUCHER_HISTORY": {
+          "status": "COMPLETED",
+          "source_as_of": "2026-11-30 12:32:06.357121+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null
+        }
+      },
+      "held_count": 0,
+      "pending_exposure": [],
+      "diagnostics": [
+        {
+          "code": "stale",
+          "action": "Refresh the published financial evidence."
+        },
+        {
+          "code": "aging_unavailable",
+          "action": "Verify the source due date for pending bills without aging."
+        }
+      ]
+    },
+    "old_agent_status": 404,
+    "foreign_with_own_workspace_status": 404,
+    "search": {
+      "count": 0,
+      "next": null,
+      "previous": null,
+      "results": [],
+      "workspace": "1:dataset:1@1",
+      "mode": "TALLY",
+      "period": null
+    },
+    "authorized_page": {
+      "count": 1,
+      "next": null,
+      "previous": null,
+      "results": [
+        {
+          "id": 1,
+          "name": "A Buyer",
+          "association": {
+            "status": "VERIFIED",
+            "ledger_guid": "e53881a7-046e-4225-acdf-7f54b8b266fc"
+          },
+          "currencies": [
+            {
+              "currency": "INR",
+              "aging_covered": "10000.00",
+              "aging_current": "10000.00",
+              "aging_unavailable": "20000.00",
+              "credit": "0.00",
+              "pending_bills": "30000.00",
+              "receipt": "45000.00",
+              "receivable": "31000.00"
+            }
+          ],
+          "latest_sync": {
+            "OUTSTANDING": {
+              "status": "COMPLETED",
+              "source_as_of": "2026-11-30 12:32:05.357121+00:00",
+              "transport": "XML",
+              "completeness": "COMPLETE",
+              "diagnostic": null
+            },
+            "LEDGER_BALANCE": null,
+            "VOUCHER_HISTORY": {
+              "status": "COMPLETED",
+              "source_as_of": "2026-11-30 12:32:06.357121+00:00",
+              "transport": "XML",
+              "completeness": "COMPLETE",
+              "diagnostic": null
+            }
+          },
+          "coverage": {
+            "customers": 1,
+            "verified_outstanding": 1,
+            "outstanding_unavailable": 0,
+            "with_verified_evidence": 1,
+            "unavailable": 0,
+            "stale": 1,
+            "unverified_association": 0,
+            "outstanding_scope": "COMPLETE",
+            "activity_scope": "COMPLETE"
+          }
+        }
+      ],
+      "workspace": "1:dataset:1@1",
+      "mode": "TALLY",
+      "period": {
+        "from": "2026-10-01",
+        "to": "2026-10-31"
+      }
+    },
+    "scoped_invalidation": {
+      "entity": "financial",
+      "id": "0",
+      "scope": "dataset:1@1"
+    }
+  },
+  "workspace": {
+    "published": 200,
+    "disabled": 404,
+    "reassigned": 404,
+    "attribution": "UNAVAILABLE",
+    "old_workspace": 409,
+    "standalone_finance": {
+      "workspace": "4:dataset:4@4",
+      "mode": "STANDALONE",
+      "availability": "UNAVAILABLE",
+      "results": []
+    }
+  },
+  "performance": {
+    "customers": 31,
+    "vouchers": 30,
+    "bills": 30,
+    "queries_small": 18,
+    "queries_scaled": 18,
+    "synthetic_latency_ms": 246.33
+  },
+  "browser_cache_isolation": {
+    "firstRequestAborted": true,
+    "newWorkspace": "8:dataset:20@2",
+    "oldCustomerVisible": false,
+    "previousWorkspaceVisible": false,
+    "loggedOutBalanceVisible": false
+  },
+  "flutter_cache_isolation": {
+    "new_workspace": "8:dataset:20@2",
+    "old_balance_visible": false,
+    "retained_balance_visible_in_standalone": false,
+    "standalone_availability": true
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "synthetic": true,
+  "actual_outbound_write": "HELD",
+  "verified_creation": {
+    "approved_invoice_snapshot_sha256": "d8d86ded6363d60aec81488a0c5152cbb487f8727b241e478c9b5c9f08e45538",
+    "claim_attempt": 1,
+    "customer_id_after": 27,
+    "customer_id_before": 27,
+    "duplicate_candidate_rejected": true,
+    "job_id": 8,
+    "ledger_guid": "19900a09-6a0c-445e-8698-8712151f8c83",
+    "ledger_id": 23,
+    "order_customer_id": 27,
+    "order_id": 14,
+    "readback": {
+      "import_master_id": 55,
+      "ledger_master_id": 55,
+      "matching_accounting_snapshot": true
+    },
+    "replayed_verified_reports": 1,
+    "status": "SYNCED_VERIFIED",
+    "stock_after": 37,
+    "synthetic": true,
+    "verification_audit_rows": 1,
+    "workspace_revision": 1
+  },
+  "rejected_duplicate": {
+    "candidate_matches": "same approved name on a different retained ledger",
+    "outcome": "BLOCKED",
+    "customer_link_changed": false
+  },
+  "unresolved_outcome": {
+    "event": "report missing and claim lease expired",
+    "job_status": "UNKNOWN_OUTCOME",
+    "found_candidate_authorizes_retry": false,
+    "absent_candidate_authorizes_retry": false,
+    "new_create_claims": 0
+  },
+  "stale_approval": {
+    "change": "accounting address changed",
+    "approval_rejected": true,
+    "old_payload_retained": true,
+    "fresh_approval_required": true
+  },
+  "replay": {
+    "same_verified_receipt": "RETURN_EXISTING_RESULT",
+    "verification_audit_rows": 1,
+    "customer_ids_created": 0
+  }
+}

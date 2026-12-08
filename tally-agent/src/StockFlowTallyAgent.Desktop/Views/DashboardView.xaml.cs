@@ -1,0 +1,289 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using System.Net.Http;
+using StockFlowTallyAgent.Core.Interfaces;
+using StockFlowTallyAgent.Core.Models;
+using StockFlowTallyAgent.Infrastructure.Http;
+using StockFlowTallyAgent.Infrastructure.Sync;
+
+namespace StockFlowTallyAgent.Desktop.Views;
+
+public partial class DashboardView : UserControl
+{
+    private readonly ISettingsRepository _settings;
+    private readonly IFileLogger _logger;
+    private readonly TallySyncService _sync;
+    private readonly TallyInvoiceSyncService _invoices;
+    private readonly ConnectorSetup _setup;
+    private bool _refreshing;
+    internal event Action? HistoryRequested;
+
+    public DashboardView(ISettingsRepository settings, IFileLogger logger, TallySyncService sync, ConnectorSetup setup,
+        TallyInvoiceSyncService invoices)
+    {
+        InitializeComponent();
+        _settings = settings;
+        _logger = logger;
+        _sync = sync;
+        _invoices = invoices;
+        _setup = setup;
+        Loaded += async (_, _) => await RefreshAsync();
+    }
+
+    private bool _syncRunning = false;
+    private CancellationTokenSource? _syncCancellation;
+    private bool _publicationConfirmed;
+
+    private void CancelSync_Click(object sender, RoutedEventArgs e)
+    {
+        CancelSyncButton.IsEnabled = false;
+        StatusText.Text = "Stopping synchronization. Tally may still be processing its current request.";
+        FinishProgress("Stopping sync…");
+        _syncCancellation?.Cancel();
+    }
+
+    private void SetState(string state) => StateText.Text = state;
+
+    private void DisplayProgress(SyncProgress progress)
+    {
+        _publicationConfirmed = progress.Published;
+        ProgressStageText.Text = progress.Message;
+        var hasCount = progress.Records.HasValue && progress.TotalRecords.HasValue;
+        var total = progress.TotalRecords.GetValueOrDefault();
+        var fraction = total > 0
+            ? Math.Clamp((double)progress.Records.GetValueOrDefault() / total, 0, 1)
+            : 0;
+        SyncProgressBar.IsIndeterminate = !progress.Published && !(hasCount && total > 0);
+        SyncProgressBar.Value = progress.Published ? 100 : fraction * 100;
+        ProgressCountText.Visibility = hasCount ? Visibility.Visible : Visibility.Collapsed;
+        if (hasCount)
+        {
+            var detail = progress.Published ? " published"
+                : total > 0 ? $" · {fraction:P0} of this step" : "";
+            ProgressCountText.Text = $"{progress.Records:N0} of {progress.TotalRecords:N0} records{detail}";
+        }
+    }
+
+    private void FinishProgress(string message)
+    {
+        if (_publicationConfirmed) return;
+        ProgressStageText.Text = message;
+        SyncProgressBar.IsIndeterminate = false;
+        SyncProgressBar.Value = 0;
+        ProgressCountText.Visibility = Visibility.Collapsed;
+    }
+
+    internal void DisplayFleetStatus(string? status)
+    {
+        if (!_syncRunning && status is not null)
+            StatusText.Text = status;
+    }
+
+    private async void Refresh_Click(object sender, RoutedEventArgs e) => await RefreshAsync();
+    private void History_Click(object sender, RoutedEventArgs e) => HistoryRequested?.Invoke();
+
+    private async void OptionalSales_Click(object sender, RoutedEventArgs e)
+    {
+        if (_syncRunning) return;
+        _syncRunning = true;
+        OptionalSalesButton.IsEnabled = false;
+        SyncNowButton.IsEnabled = false;
+        StatusText.Text = "Checking the approved Optional Sales invoice…";
+        try { StatusText.Text = await _invoices.SendApprovedOptionalAsync(recoverHeld: true); }
+        catch (Exception error)
+        {
+            _logger.Info($"Optional Sales unavailable ({error.GetType().Name}).");
+            StatusText.Text = "Optional Sales is held. Check the original job in XL Apparals and refresh.";
+        }
+        finally
+        {
+            _syncRunning = false;
+            OptionalSalesButton.IsEnabled = true;
+            await RefreshAsync();
+        }
+    }
+#if STOCKFLOW_TEST_BUILD && !STOCKFLOW_ACTUAL_MASTER_BUILD
+    private void SyncNow_Click(object sender, RoutedEventArgs e)
+    {
+        StatusText.Text = "Provider synchronization is unavailable in this manual test build.";
+    }
+#else
+    private async void SyncNow_Click(object sender, RoutedEventArgs e) =>
+        await RunSyncAsync(async (ct, progress) => await _sync.SyncNowAsync(ct, progress), manual: true);
+#endif
+
+    internal async Task<bool> RunSyncAsync(Func<CancellationToken, IProgress<SyncProgress>, Task<string?>> check, bool manual = false)
+    {
+        if (_syncRunning) return false;
+        _syncRunning = true;
+        var syncEnabled = SyncNowButton.IsEnabled;
+        var optionalSalesEnabled = OptionalSalesButton.IsEnabled;
+        SyncNowButton.IsEnabled = false;
+        OptionalSalesButton.IsEnabled = false;
+        using var cancellation = new CancellationTokenSource();
+        _syncCancellation = cancellation;
+        var visible = false;
+        void ShowActivity()
+        {
+            visible = true;
+            CancelSyncButton.IsEnabled = true;
+            CancelSyncButton.Visibility = Visibility.Visible;
+            StatusText.Text = string.Empty;
+            SetState(manual ? "Syncing" : "Automatic sync");
+        }
+        if (manual)
+        {
+            ShowActivity();
+            DisplayProgress(new("Checking the workspace and sync request…"));
+        }
+
+        try
+        {
+            var progress = new Progress<SyncProgress>(update =>
+            {
+                if (ReferenceEquals(_syncCancellation, cancellation) && !cancellation.IsCancellationRequested)
+                {
+                    if (!visible) ShowActivity();
+                    DisplayProgress(update);
+                }
+            });
+            var result = await check(cancellation.Token, progress);
+            // Apply updates already queued on the dispatcher before rendering the result.
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+            if (result is not null) StatusText.Text = result;
+            if (visible)
+            {
+                FinishProgress("Sync check finished");
+                SetState(_publicationConfirmed ? "Completed" : "Ready");
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            StatusText.Text = "Synchronization cancelled.";
+            FinishProgress("Sync cancelled");
+            SetState("Cancelled");
+        }
+        catch (Exception ex)
+        {
+#if !STOCKFLOW_ACTUAL_MASTER_BUILD
+            _logger.Error("Sync check failed", ex);
+#endif
+            StatusText.Text = $"Sync failed: {ex.GetType().Name}";
+            if (visible)
+            {
+                FinishProgress("Sync stopped");
+                SetState("Failed");
+            }
+        }
+        finally
+        {
+            _syncRunning = false;
+            _syncCancellation = null;
+            CancelSyncButton.Visibility = Visibility.Collapsed;
+            SyncNowButton.IsEnabled = syncEnabled;
+            OptionalSalesButton.IsEnabled = optionalSalesEnabled;
+            if (visible) await RefreshAsync();
+        }
+        return true;
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (_refreshing) return;
+        _refreshing = true;
+        try
+        {
+            EvidenceText.Text = "Current synchronization evidence unavailable.";
+            OptionalSalesButton.Visibility = Visibility.Collapsed;
+            var settings = await _settings.GetAsync();
+            var target = FirstNonEmpty(settings.Dsn, settings.ConnectionString);
+
+            DsnText.Text = string.IsNullOrWhiteSpace(target)
+                ? "No Tally connection configured."
+                : "Tally connection configured.";
+            LastTestedText.Text = settings.LastTestedAt is null
+                ? "Never tested."
+                : $"Last tested: {settings.LastTestedAt.Value.ToLocalTime():g}";
+            CompanyText.Text = string.IsNullOrWhiteSpace(settings.CompanyName)
+                ? string.Empty
+                : $"Company: {settings.CompanyName}";
+            LastSyncText.Text = settings.LastSyncAt is null
+                ? "Last sync: never"
+                : $"Last sync: {settings.LastSyncAt.Value.ToLocalTime():g}";
+            RegistrationText.Text = string.IsNullOrWhiteSpace(settings.AuthToken)
+                ? "Agent: not registered"
+                : "Agent: registered";
+            if (App.BackendOrigin is { } origin && (settings.PairedCompanyIdentifier is not null || settings.FleetInstallation is not null))
+            {
+                SyncNowButton.IsEnabled = false;
+                RegistrationText.Text = "Checking XL Apparals…";
+                var pinned = await _setup.ReadWorkspaceAsync(origin, CancellationToken.None);
+                RegistrationText.Text = $"XL Apparals connected · {pinned.BusinessName ?? "approved workspace"}";
+                SyncNowButton.Content = pinned.FleetPause is not null ? "Acknowledge pause"
+                    : pinned.MasterProfile == "TALLY_XML_CUSTOMERS_V1" ? "Sync customers" : "Sync now";
+                OptionalSalesButton.Visibility = pinned.InstalledOptionalSales ? Visibility.Visible : Visibility.Collapsed;
+                OptionalSalesButton.IsEnabled = !_syncRunning;
+                DsnText.Text = "Checking the approved Tally company…";
+                var verified = _syncRunning || TallySyncService.IsProviderHeld(pinned)
+                    ? null : await _setup.ReconnectAsync(pinned, CancellationToken.None);
+                DsnText.Text = verified is not null ? (pinned.InstalledOptionalSales ? "Tally available" : "Tally available · Read-only")
+                    : pinned.TallyCompanyIdentifier is null ? "Confirm your Tally company in Setup."
+                    : "Open the approved company in TallyPrime, then refresh.";
+                SyncNowButton.IsEnabled = (verified is not null || pinned.FleetPause is not null) && !_syncRunning;
+                LastSyncText.Text = "";
+                if (verified is not null) CompanyText.Text = $"Company: {verified.Name}";
+            }
+#if STOCKFLOW_ACTUAL_MASTER_BUILD
+            else
+            {
+                SyncNowButton.IsEnabled = false;
+                RegistrationText.Text = "Open Setup to connect this device to XL Apparals.";
+                DsnText.Text = "Confirm your company in Setup to verify Tally.";
+                EvidenceText.Text = "Customers and ledgers · Awaiting approval\nStock and tax · Held\nFinancial synchronization · Held";
+            }
+#endif
+
+            var logs = await _settings.GetLogsAsync(5);
+            ActivityText.Text = logs.Count == 0
+                ? "No sync activity yet."
+                : string.Join(Environment.NewLine, logs.Select(log =>
+                    $"{log.Timestamp.ToLocalTime():g} - {log.Action} - {(log.Success ? "Success" : "Failed")} - {log.Message}"));
+
+            if (!_syncRunning)
+            {
+                var lastSync = logs.FirstOrDefault(log => log.Action == "Sync");
+                if (_publicationConfirmed)
+                    SetState("Completed");
+                else if (lastSync is null)
+                    SetState(string.IsNullOrEmpty(settings.AuthToken) ? "Setup needed" : "Ready");
+                else
+                    SetState(lastSync.Success ? "Completed (last sync)" : "Failed (see history)");
+                if (TallySyncService.IsProviderHeld(settings))
+                {
+                    SetState("Provider busy or unverified");
+                    DsnText.Text = XmlTallyDataSource.ProviderHeldMessage;
+                    SyncNowButton.IsEnabled = false;
+                }
+            }
+            var evidence = await _sync.ReadSyncStatusAsync(settings);
+            if (evidence.Length > 0) EvidenceText.Text = string.Join(Environment.NewLine, evidence);
+        }
+        catch (HttpRequestException ex)
+        {
+            RegistrationText.Text = ex.StatusCode is null ? "XL Apparals is unavailable. Check connectivity and refresh."
+                : "XL Apparals could not verify this device. Ask your administrator to check its access.";
+            SyncNowButton.IsEnabled = false;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Dashboard refresh failed", ex);
+            StatusText.Text = $"Could not load dashboard: {ex.GetType().Name}";
+        }
+        finally { _refreshing = false; }
+    }
+
+    private static string? FirstNonEmpty(params string?[] values)
+        => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
+}
+

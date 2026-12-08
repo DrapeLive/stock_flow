@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/perf.dart';
 import '../../core/utils/text_symbols.dart';
@@ -27,6 +28,7 @@ class OrderCreateCustomerScreen extends ConsumerStatefulWidget {
 class _OrderCreateCustomerScreenState
     extends ConsumerState<OrderCreateCustomerScreen> {
   static const int _pageSize = 20;
+  final _workspace = ApiClient.pinWorkspace(ApiClient.workspace);
 
   final _searchController = TextEditingController();
   Timer? _debounce;
@@ -113,7 +115,7 @@ if (!mounted) return;
     setState(() => _creating = true);
     try {
       final order =
-          await repos.order.create(customer: customer.id, agent: customer.agent);
+          await repos.order.create(customer: customer.id, agent: customer.agent, workspace: _workspace);
       OrderDraftSession.start(orderId: order.id, customerId: customer.id);
       if (mounted) context.pushReplacement('/admin/order/new/${customer.id}');
     } catch (e) {

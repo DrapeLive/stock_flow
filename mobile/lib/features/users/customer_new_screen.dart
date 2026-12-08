@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
@@ -17,16 +18,22 @@ class CustomerNewScreen extends ConsumerStatefulWidget {
 }
 
 class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
+  final _workspace = ApiClient.pinWorkspace(ApiClient.workspace);
   final _form = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _addressCtrl = TextEditingController();
   final _contactCtrl = TextEditingController();
   final _gstCtrl = TextEditingController();
+  final _stateCtrl = TextEditingController();
+  final _stateCodeCtrl = TextEditingController();
+  final _pincodeCtrl = TextEditingController();
+  final _panCtrl = TextEditingController();
 
   List<Agent> _agents = const [];
   List<Transport> _transports = const [];
   int? _agent;
   int? _transport;
+  String _gstRegistrationType = 'REGULAR';
   bool _loading = true;
   bool _submitting = false;
 
@@ -45,6 +52,10 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
     _addressCtrl.dispose();
     _contactCtrl.dispose();
     _gstCtrl.dispose();
+    _stateCtrl.dispose();
+    _stateCodeCtrl.dispose();
+    _pincodeCtrl.dispose();
+    _panCtrl.dispose();
     super.dispose();
   }
 
@@ -91,6 +102,23 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
     return null;
   }
 
+  String? _validateState(String? v) {
+    if ((v ?? '').trim().isEmpty) return 'State is required';
+    return null;
+  }
+
+  String? _validateStateCode(String? v) {
+    final val = (v ?? '').trim();
+    if (val.isEmpty) return 'State code is required';
+    if (!RegExp(r'^\d{1,2}$').hasMatch(val)) return 'Invalid state code';
+    final gst = _gstCtrl.text.trim().toUpperCase();
+    if (_gstRegex.hasMatch(gst) &&
+        gst.substring(0, 2) != val.padLeft(2, '0')) {
+      return 'State code must match GST state';
+    }
+    return null;
+  }
+
   Future<void> _submit() async {
     if (!(_form.currentState?.validate() ?? false)) return;
     if (_agent == null) {
@@ -105,8 +133,13 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
         'contact': _contactCtrl.text.trim(),
         'agent': _agent,
         'gst': _gstCtrl.text.trim().toUpperCase(),
+        'state': _stateCtrl.text.trim(),
+        'state_code': _stateCodeCtrl.text.trim().padLeft(2, '0'),
+        'pincode': _pincodeCtrl.text.trim(),
+        'pan': _panCtrl.text.trim().toUpperCase(),
+        'gst_registration_type': _gstRegistrationType,
         'preferred_transport': _transport,
-      });
+      }, workspace: _workspace);
       if (!mounted) return;
       AppToast.success(context, 'Customer created successfully');
       context.go('/admin/users');
@@ -208,6 +241,64 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
                             textCapitalization: TextCapitalization.characters,
                             decoration: _fieldDecoration(
                                 hint: 'e.g. 29ABCDE1234F1Z5'),
+                          ),
+                          const SizedBox(height: 16),
+                          _label('GST Registration Type'),
+                          DropdownButtonFormField<String>(
+                            value: _gstRegistrationType,
+                            items: const [
+                              DropdownMenuItem(
+                                  value: 'REGULAR', child: Text('Regular')),
+                              DropdownMenuItem(
+                                  value: 'COMPOSITION',
+                                  child: Text('Composition')),
+                              DropdownMenuItem(
+                                  value: 'UNREGISTERED',
+                                  child: Text('Unregistered')),
+                              DropdownMenuItem(
+                                  value: 'COMPOSITION_UNREGISTERED',
+                                  child: Text('Composition (unregistered)')),
+                              DropdownMenuItem(
+                                  value: 'CONSUMER', child: Text('Consumer')),
+                              DropdownMenuItem(
+                                  value: 'OTHER', child: Text('Other')),
+                            ],
+                            decoration: _fieldDecoration(),
+                            onChanged: (v) =>
+                                setState(() => _gstRegistrationType = v ?? 'REGULAR'),
+                          ),
+                          const SizedBox(height: 16),
+                          _label('State'),
+                          TextFormField(
+                            controller: _stateCtrl,
+                            validator: _validateState,
+                            decoration: _fieldDecoration(hint: 'e.g. Karnataka'),
+                          ),
+                          const SizedBox(height: 16),
+                          _label('State Code'),
+                          TextFormField(
+                            controller: _stateCodeCtrl,
+                            validator: _validateStateCode,
+                            keyboardType: TextInputType.number,
+                            maxLength: 2,
+                            decoration: _fieldDecoration(hint: 'e.g. 29'),
+                          ),
+                          const SizedBox(height: 16),
+                          _label('Pincode'),
+                          TextFormField(
+                            controller: _pincodeCtrl,
+                            keyboardType: TextInputType.number,
+                            maxLength: 6,
+                            decoration: _fieldDecoration(hint: 'e.g. 560001'),
+                          ),
+                          const SizedBox(height: 16),
+                          _label('PAN'),
+                          TextFormField(
+                            controller: _panCtrl,
+                            textCapitalization: TextCapitalization.characters,
+                            maxLength: 10,
+                            decoration: _fieldDecoration(
+                                hint: 'e.g. ABCDE1234F'),
                           ),
                           const SizedBox(height: 16),
                           _label('Preferred Transport'),

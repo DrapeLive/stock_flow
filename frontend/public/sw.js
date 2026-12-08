@@ -7,6 +7,13 @@ self.addEventListener("activate", (event) => {
 });
 
 function targetForPush(data) {
+  if (data.screen === "tally_incident") {
+    const id = data.incident_id;
+    if (typeof id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) {
+      return "/admin";
+    }
+    return `/admin/tally/incidents/${id}`;
+  }
   if (typeof data.route === "string" && data.route.startsWith("/")) {
     return data.route;
   }
@@ -24,11 +31,15 @@ function targetForPush(data) {
 self.addEventListener("push", function (event) {
   const data = event.data.json();
 
-  self.registration.showNotification(data.title, {
+  const tag = data.screen === "tally_incident" && targetForPush(data) !== "/admin" &&
+    typeof data.notification_id === "string" && data.notification_id.startsWith(`${data.incident_id}:`)
+    ? data.notification_id : undefined;
+  event.waitUntil(self.registration.showNotification(data.title, {
     body: data.body,
     icon: "/web-app-manifest-192x192.png",
     data: data,
-  });
+    tag,
+  }));
 });
 
 self.addEventListener("notificationclick", function (event) {

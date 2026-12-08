@@ -1,0 +1,240 @@
+{
+  "phase": "6C",
+  "synthetic": true,
+  "live_tally_access": false,
+  "outbound_writes_enabled": false,
+  "scenario": "full dispatch of exact selected packed sets, frozen approval evidence, and post-dispatch config change rejection",
+  "order": {
+    "order_id": 9001,
+    "workspace_id": 31,
+    "company_guid": "synthetic-company-guid",
+    "workspace_revision": 7,
+    "customer_id": 9001,
+    "ledger_master_id": 7001,
+    "ledger_status": "SYNCED_VERIFIED",
+    "tally_stock_deduction_allowed": true
+  },
+  "selected_sets": {
+    "design_a": {
+      "order_item_id": 9101,
+      "packed_sets": 10,
+      "piece_count": 10,
+      "rate": 330.0
+    },
+    "design_b": {
+      "order_item_id": 9102,
+      "packed_sets": 20,
+      "piece_count": 20,
+      "rate": 330.0
+    },
+    "design_c": {
+      "order_item_id": 9103,
+      "packed_sets": 5,
+      "piece_count": 15,
+      "pieces_per_set": 3,
+      "rate": 350.0
+    },
+    "design_d": {
+      "order_item_id": 9104,
+      "packed_sets": 5,
+      "piece_count": 5,
+      "rate": 370.0
+    }
+  },
+  "expected_totals": {
+    "pieces": 50,
+    "grouped_lines": [
+      {
+        "quantity": 30,
+        "rate": 330.0,
+        "taxable": 9900.0
+      },
+      {
+        "quantity": 15,
+        "rate": 350.0,
+        "taxable": 5250.0
+      },
+      {
+        "quantity": 5,
+        "rate": 370.0,
+        "taxable": 1850.0
+      }
+    ],
+    "taxable": 17000.0,
+    "cgst": 425.0,
+    "sgst": 425.0,
+    "total_gst": 850.0,
+    "invoice_total": 17850.0
+  },
+  "readiness": {
+    "status": "READY",
+    "strategy": "FULL_DISPATCH",
+    "blocking": [],
+    "warnings": [],
+    "freshness": {
+      "policy": "synthetic-policy",
+      "captured_at": "2026-11-29T00:00:00Z"
+    },
+    "accounting": {
+      "sales_ledger_id": 7101,
+      "tax_ledgers": {
+        "cgst": 7102,
+        "sgst": 7103
+      },
+      "voucher_type": "synthetic-voucher-type"
+    },
+    "accounting_config": {
+      "company_guid": "synthetic-company-guid",
+      "sales_ledger_id": 7101,
+      "cgst_ledger_id": 7102,
+      "sgst_ledger_id": 7103,
+      "voucher_type": "synthetic-voucher-type",
+      "stock_deduction_allowed": true,
+      "gst_rates": {
+        "5": {
+          "cgst_ledger_id": 7102,
+          "sgst_ledger_id": 7103
+        }
+      }
+    }
+  },
+  "dispatch_invoice": {
+    "id": 9301,
+    "order_id": 9001,
+    "status": "AWAITING_APPROVAL",
+    "item_snapshot": [
+      {
+        "order_item_id": 9101,
+        "stock_master_id": 7201,
+        "quantity": 10,
+        "rate": 330.0,
+        "dispatch_evidence": {
+          "connection_id": 700,
+          "accounting_config_snapshot": "same-as-readiness.accounting_config",
+          "freshness_snapshot": "same-as-readiness.freshness",
+          "grouped_line": {
+            "quantity": 30,
+            "rate": 330.0,
+            "taxable": 9900.0
+          },
+          "line": {
+            "order_item_id": 9101,
+            "pieces": 10,
+            "taxable": 3300.0
+          }
+        }
+      },
+      {
+        "order_item_id": 9102,
+        "stock_master_id": 7201,
+        "quantity": 20,
+        "rate": 330.0,
+        "dispatch_evidence": {
+          "connection_id": 700,
+          "accounting_config_snapshot": "same-as-readiness.accounting_config",
+          "freshness_snapshot": "same-as-readiness.freshness",
+          "grouped_line": {
+            "quantity": 30,
+            "rate": 330.0,
+            "taxable": 9900.0
+          },
+          "line": {
+            "order_item_id": 9102,
+            "pieces": 20,
+            "taxable": 6600.0
+          }
+        }
+      },
+      {
+        "order_item_id": 9103,
+        "stock_master_id": 7202,
+        "sets": 5,
+        "pieces_per_set": 3,
+        "quantity": 15,
+        "rate": 350.0,
+        "dispatch_evidence": {
+          "connection_id": 700,
+          "accounting_config_snapshot": "same-as-readiness.accounting_config",
+          "freshness_snapshot": "same-as-readiness.freshness",
+          "grouped_line": {
+            "quantity": 15,
+            "rate": 350.0,
+            "taxable": 5250.0
+          },
+          "line": {
+            "order_item_id": 9103,
+            "pieces": 15,
+            "taxable": 5250.0
+          }
+        }
+      },
+      {
+        "order_item_id": 9104,
+        "stock_master_id": 7203,
+        "quantity": 5,
+        "rate": 370.0,
+        "dispatch_evidence": {
+          "connection_id": 700,
+          "accounting_config_snapshot": "same-as-readiness.accounting_config",
+          "freshness_snapshot": "same-as-readiness.freshness",
+          "grouped_line": {
+            "quantity": 5,
+            "rate": 370.0,
+            "taxable": 1850.0
+          },
+          "line": {
+            "order_item_id": 9104,
+            "pieces": 5,
+            "taxable": 1850.0
+          }
+        }
+      }
+    ]
+  },
+  "approval_evidence": {
+    "source": "dispatch_invoice.item_snapshot.dispatch_evidence",
+    "mapped_items_use_stored_stock_master_id": true,
+    "current_re_resolution": false,
+    "config_equality": "whole-accounting_config JSON equality",
+    "attempts": [
+      {
+        "step": 1,
+        "current_config_matches_dispatch_evidence": true,
+        "result": "APPROVED",
+        "snapshot": {
+          "taxable": 17000.0,
+          "cgst": 425.0,
+          "sgst": 425.0,
+          "total": 17850.0,
+          "identity_and_amounts_frozen": true
+        }
+      },
+      {
+        "step": 2,
+        "current_config_changed_after_dispatch": true,
+        "changed_field": "cgst_ledger_id",
+        "result": "BLOCKED",
+        "diagnostic": "dispatch_evidence_config_changed",
+        "invoice_action": "REVIEW_REQUIRED",
+        "stock_after": "unchanged",
+        "outbound_jobs_created": 0
+      }
+    ]
+  },
+  "stale_approved_master_case": {
+    "connection_verified_stock_master_cleared": true,
+    "stock_master_deleted": true,
+    "snapshot_regenerated": false,
+    "snapshot_unchanged": true,
+    "diagnostic": "approved_snapshot_masters_missing",
+    "approval_result": "BLOCKED"
+  },
+  "unchanged_system_state": {
+    "physical_stock_mutated": false,
+    "live_tally_called": false,
+    "outbound_invoice_job_created": false,
+    "voucher_created": false,
+    "regularization_performed": false
+  },
+  "phase_6c_status": "CONDITIONAL_PASS_SYNTHETIC_ONLY"
+}

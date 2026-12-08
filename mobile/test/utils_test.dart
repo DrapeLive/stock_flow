@@ -346,6 +346,8 @@ void main() {
     test('Customer/Agent parse numeric total fields (API sends ints)', () {
       final customer = Customer.fromJson(customerJson());
       expect(customer.totalOrders, '4');
+      expect(customer.state, 'Maharashtra');
+      expect(customer.gstRegistrationType, 'REGULAR');
       final agent = Agent.fromJson(agentJson());
       expect(agent.totalCustomers, '3');
     });

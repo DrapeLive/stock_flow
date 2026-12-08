@@ -1,0 +1,812 @@
+using System.Text.RegularExpressions;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using StockFlowTallyAgent.Core.Interfaces;
+using StockFlowTallyAgent.Core.Models;
+using StockFlowTallyAgent.Infrastructure.Data;
+using StockFlowTallyAgent.Infrastructure.Http;
+
+namespace StockFlowTallyAgent.Infrastructure.Sync;
+
+public class TallySyncService
+{
+    private const int BatchSize = 500;
+
+    private readonly ITallyDataSource _dataSource;
+    private readonly ITallySyncClient _client;
+    private readonly ISettingsRepository _settings;
+    private readonly IFileLogger _logger;
+    private readonly XmlTallyDataSource? _xmlDataSource;
+    private readonly bool _actualMasterQualification;
+    internal Func<string, HttpClient> ApprovedXmlClient { get; init; } = XmlTallyDataSource.LocalReadOnlyClient;
+    public bool UsesSyntheticMasterSource => _dataSource is ISyntheticMasterSource;
+    public bool UsesSyntheticAccountingSource => _dataSource is ISyntheticAccountingSource;
+    public bool UsesApprovedXmlMaster(ConnectionSettings settings) => _actualMasterQualification || settings.ApprovedXmlMaster;
+
+    public static bool CanReadQueuedCustomers(ConnectionSettings settings) =>
+        CanReadApprovedRuntime(settings, settings.QueuedCustomerRefresh);
+
+    private static bool CanReadApprovedRuntime(ConnectionSettings settings, CustomerRefreshRuntime? runtime)
+    {
+        if (runtime is null
+            || !Uri.TryCreate(ResolveXmlUrl(settings), UriKind.Absolute, out var endpoint)
+            || IsProviderHeld(settings))
+            return false;
+        try
+        {
+            TallyRuntimeDirectory.Verify(endpoint, runtime.DataDirectory, runtime.ProviderVersion);
+            return true;
+        }
+        catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    public TallySyncService(
+        ITallyDataSource dataSource,
+        ITallySyncClient client,
+        ISettingsRepository settings,
+        IFileLogger logger,
+        XmlTallyDataSource? xmlDataSource = null,
+        bool actualMasterQualification = false)
+    {
+        _dataSource = dataSource;
+        _client = client;
+        _settings = settings;
+        _logger = logger;
+        _xmlDataSource = xmlDataSource;
+        _actualMasterQualification = actualMasterQualification;
+    }
+
+    public Task<string[]> ReadSyncStatusAsync(ConnectionSettings settings, CancellationToken ct = default) =>
+        _client is TallyBackendClient backend && !string.IsNullOrEmpty(settings.AuthToken)
+            ? backend.ReadSyncStatusAsync(settings, ct) : Task.FromResult(Array.Empty<string>());
+
+    // ODBC's async APIs can execute synchronously. Keep the entire pipeline
+    // off the caller's UI thread, including extraction and CPU-heavy mapping.
+    public async Task<string> SyncNowAsync(CancellationToken ct = default, IProgress<SyncProgress>? progress = null)
+    {
+        if (_client is not TallyBackendClient backend)
+            return await Task.Run(() => SyncCoreAsync(null, ct, progress), ct);
+        var current = await _settings.GetAsync(ct);
+        var settings = await backend.PinWorkspaceAsync(current, ct);
+        if (current.PairedCompanyIdentifier is not null && !UsesApprovedXmlMaster(settings) && settings.FleetPause is null)
+            return "Manual publication requires an approved read-only provider profile.";
+        if (_actualMasterQualification && !settings.ManagedFleet)
+            return "An approved, enrolled local workspace is required for qualification.";
+        if (IsProviderHeld(settings))
+            return XmlTallyDataSource.ProviderHeldMessage;
+        var requestFromDesktop = settings.FleetPause is null && settings.ManualDesktopRefresh is not null;
+        if (requestFromDesktop && !CanReadApprovedRuntime(settings, settings.ManualDesktopRefresh))
+            return "Open the approved isolated company in Tally before starting a sync.";
+        if (requestFromDesktop)
+        {
+            await backend.FleetAsync(settings, new { action = "queue_actual_master" }, ct);
+            settings.QueuedCustomerRefresh = settings.ManualDesktopRefresh;
+        }
+        return await new FleetWorker(backend, _settings).RunAsync(settings, scoped => ProcessRefreshAsync(scoped, ct, progress),
+            ct: ct, recoverSyntheticMaster: UsesSyntheticMasterSource, recoverSyntheticAccounting: UsesSyntheticAccountingSource,
+            recoverActualMaster: UsesApprovedXmlMaster(settings))
+            ?? "No refresh is queued. Request a sync in the XL Apparals app.";
+    }
+
+    public async Task<string?> ProcessRefreshAsync(ConnectionSettings settings, CancellationToken ct = default,
+        IProgress<SyncProgress>? progress = null)
+    {
+        if (IsProviderHeld(settings))
+            return XmlTallyDataSource.ProviderHeldMessage;
+        if (settings.QueuedCustomerRefresh is not null && !CanReadQueuedCustomers(settings))
+            return "Open the approved isolated company in Tally to start the queued customer sync.";
+        var approvedXml = UsesApprovedXmlMaster(settings);
+        if (_client is TallyBackendClient && !approvedXml && !UsesSyntheticMasterSource && !UsesSyntheticAccountingSource)
+            return "Master refresh is held until XL Apparals approves an atomic provider profile.";
+        if (approvedXml && (!settings.ManagedFleet || string.IsNullOrEmpty(settings.ProviderWindow)
+                || _client is not TallyBackendClient))
+            throw new InvalidOperationException("Actual qualification requires its admitted fleet window.");
+        if (approvedXml && _client is TallyBackendClient qualificationBackend)
+        {
+            try
+            {
+                var scope = await qualificationBackend.FleetAsync(settings, new { action = "actual_master_scope" }, ct);
+                ActualScope(settings, scope);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                return $"Actual master qualification is held ({ex.GetType().Name}).";
+            }
+        }
+        if (string.IsNullOrWhiteSpace(settings.TallyCompanyIdentifier) ||
+            !approvedXml && string.IsNullOrWhiteSpace(FirstNonEmpty(settings.Dsn, settings.ConnectionString)))
+            return "Configure the enrolled Tally company and the master data connection.";
+        if (settings.CommercialWorkspace is not null && _settings is SqliteSettingsRepository journal &&
+            (journal.OpenLedgerAttempt(SqliteSettingsRepository.LedgerScope(settings)) is not null ||
+             journal.OpenLedgerAttempt(SqliteSettingsRepository.InvoiceScope(settings)) is not null))
+            return "Resolve the original accounting operation before refreshing Tally masters.";
+        var claimed = await _client.ClaimSyncRequestAsync(settings, ct);
+        if (!claimed.Found)
+            return string.IsNullOrWhiteSpace(claimed.Message) ? null : claimed.Message;
+        if (settings.CommercialWorkspace?.Contains(":dataset:", StringComparison.Ordinal) == true &&
+            string.IsNullOrWhiteSpace(claimed.Lease))
+            throw new InvalidOperationException("The backend did not issue a scoped refresh lease.");
+        var scoped = settings.ForSyncRequest(claimed.RequestId, claimed.Lease);
+        JsonElement approvedMaster = default;
+        if (settings.ManagedFleet && _client is TallyBackendClient fleetBackend)
+        {
+            try
+            {
+                var admission = await fleetBackend.FleetAsync(scoped,
+                    new { action = "start_master", request = claimed.RequestId, synthetic_master = UsesSyntheticMasterSource,
+                        synthetic_accounting = UsesSyntheticAccountingSource, actual_master = approvedXml }, ct);
+                if (approvedXml)
+                    approvedMaster = admission.GetProperty("actual_master");
+            }
+            catch (System.Net.Http.HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict)
+            {
+                return "Server pause is holding the unstarted master request.";
+            }
+        }
+        string result;
+        try
+        {
+            if (approvedXml && _client is TallyBackendClient actualBackend)
+            {
+                progress?.Report(new("Checking the approved Tally company and master profile…"));
+                result = await PublishActualMastersAsync(actualBackend, scoped, approvedMaster, ct, progress);
+            }
+            else if (_client is TallyBackendClient backend && _dataSource is ISyntheticAccountingSource accounting)
+                result = await SyntheticAccountingSync.PublishAsync(accounting, backend, scoped, ct);
+            else if (_client is TallyBackendClient masterBackend && _dataSource is ISyntheticMasterSource source)
+                result = await MasterCaptureSync.PublishAsync(source, masterBackend, scoped, ct, progress);
+            else
+                result = await Task.Run(() => SyncCoreAsync(scoped, ct, progress), ct);
+        }
+        catch (Exception ex) when (ex is CompanyMismatchException or CompanyNotFoundException)
+        {
+            await _client.ReportSyncRequestAsync(scoped, claimed.RequestId, false,
+                ex is CompanyMismatchException ? "identity_mismatch" : "provider_unavailable", ct);
+            throw;
+        }
+        catch (MasterReferenceMismatchException ex)
+        {
+            if (!await _client.ReportSyncRequestAsync(scoped, claimed.RequestId, false, "reference_changed", ct))
+                throw new IOException("The backend did not acknowledge the reference mismatch.", ex);
+            return ex.Message;
+        }
+        if (!await _client.ReportSyncRequestAsync(scoped, claimed.RequestId, true, ct: ct))
+            return "Publication confirmed. Check the request status in XL Apparals for acknowledgment.";
+        return result;
+    }
+
+    public async Task<string> TestActualCompanyAsync(CancellationToken ct = default)
+    {
+        if (!_actualMasterQualification || _client is not TallyBackendClient backend)
+            throw new InvalidOperationException("Company qualification requires the isolated desktop build.");
+        var settings = await backend.PinWorkspaceAsync(await _settings.GetAsync(ct), ct);
+        if (!settings.ManagedFleet)
+            throw new InvalidOperationException("Enroll the approved local installation first.");
+        if (IsProviderHeld(settings))
+        {
+            if (!Guid.TryParse(settings.PairedCompanyIdentifier, out var paired)
+                || !Guid.TryParse(settings.TallyCompanyIdentifier, out var company) || paired != company
+                || string.IsNullOrWhiteSpace(settings.CompanyName))
+                return "Confirm the enrolled Tally company before resuming the provider.";
+            var endpoint = settings.TallyXmlUrl!;
+            using var client = XmlTallyDataSource.LocalReadOnlyClient(endpoint);
+            await new XmlTallyDataSource(client).RequireExactCompanyAsync(endpoint, settings.CompanyName, company,
+                ct, healthCheck: true);
+        }
+        return await new FleetWorker(backend, _settings).RunAsync(settings, async scoped =>
+        {
+            try
+            {
+                var approved = await backend.FleetAsync(scoped, new { action = "actual_master_scope" }, ct);
+                var (endpoint, name, company) = ActualScope(scoped, approved);
+                using var http = XmlTallyDataSource.LocalReadOnlyClient(endpoint);
+                var source = new XmlTallyDataSource(http) { QualificationLog = _logger };
+                await source.RequireExactCompanyAsync(endpoint, name, company, ct);
+                return "The provider returned the exact approved company GUID.";
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                return $"The approved company could not be verified ({ex.GetType().Name}).";
+            }
+        }, ct: ct, recoverActualMaster: true) ?? "The approved company could not be verified.";
+    }
+
+    private async Task<string> PublishActualMastersAsync(TallyBackendClient backend, ConnectionSettings settings,
+        JsonElement approved, CancellationToken ct, IProgress<SyncProgress>? progress)
+    {
+        var (endpoint, name, company) = ActualScope(settings, approved);
+        var profile = approved.TryGetProperty("profile", out var value) ? value.GetString() : "TALLY_XML_FULL_V1";
+        var ledgerAdditions = approved.TryGetProperty("routine_ledger_additions", out var routine) && routine.ValueKind == JsonValueKind.True;
+        var customersOnly = profile == "TALLY_XML_CUSTOMERS_V1";
+        var invoiceSetup = profile == "TALLY_XML_INVOICE_SETUP_V1";
+        var catalog = profile == "TALLY_XML_CUSTOMER_CATALOG_V1" || invoiceSetup;
+        if (!customersOnly && !catalog && profile != "TALLY_XML_FULL_V1")
+            throw new InvalidDataException("The isolated workspace approved an unsupported XML master profile.");
+        var checkpoints = await backend.SendCaptureAsync(settings, "/api/tally/sync/master-checkpoints/",
+            new { sync_request_id = settings.SyncRequestId }, ct);
+        using var http = ApprovedXmlClient(endpoint);
+        var source = new XmlTallyDataSource(http) { QualificationLog = _logger };
+        var window = await source.ReadFullMastersAsync(endpoint, name, company, approved.GetProperty("epoch").GetGuid(),
+            approved.GetProperty("components"), ct, customersOnly, progress, catalog, invoiceSetup, ledgerAdditions);
+        var (manifest, pages) = MasterCaptureSync.Prepare(window, checkpoints, actualFull: true);
+        await MasterCaptureSync.PublishWindowAsync(backend, settings, window, manifest, pages,
+            ledgerAdditions ? "TALLY_XML_LEDGER_ADDITIONS_V1" : profile!, ct, progress);
+        return ledgerAdditions ? $"Ledger sync complete. Verified {window.Components["ledgers"].RecordCount:N0} Tally ledgers."
+            : customersOnly ? "Verified customer and ledger baseline published. Stock and tax remain held."
+            : invoiceSetup ? "Customers, ledgers, stock catalog, units and voucher types verified."
+            : catalog ? "Customers, ledgers, stock items and units verified. The stock catalog is for review."
+            : "Verified full XML master baseline published.";
+    }
+
+    private static (string Endpoint, string Name, Guid Company) ActualScope(ConnectionSettings settings, JsonElement approved)
+    {
+        var company = approved.GetProperty("company_guid").GetGuid();
+        if (company == Guid.Empty || !Guid.TryParse(settings.TallyCompanyIdentifier, out var configured) || configured != company)
+            throw new InvalidDataException("The approved provider is outside the enrolled company.");
+        var endpoint = approved.GetProperty("endpoint").GetString();
+        var local = ResolveXmlUrl(settings);
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var origin)
+            || origin is not { Scheme: "http", Host: "127.0.0.1" or "[::1]", UserInfo: "", AbsolutePath: "/", Query: "", Fragment: "" }
+            || !Uri.TryCreate(local, UriKind.Absolute, out var enrolled) || !enrolled.IsLoopback || enrolled.Port != origin.Port)
+            throw new InvalidDataException("The approved provider endpoint does not match the enrolled local endpoint.");
+        return (endpoint!, approved.GetProperty("company").GetString()!, company);
+    }
+
+    private async Task<string> SyncCoreAsync(ConnectionSettings? requestSettings, CancellationToken ct,
+        IProgress<SyncProgress>? progress = null)
+    {
+        var settings = requestSettings ?? await _settings.GetAsync(ct);
+        if (IsProviderHeld(settings))
+            throw new InvalidOperationException(XmlTallyDataSource.ProviderHeldMessage);
+        if (requestSettings is null && _client is TallyBackendClient backend)
+            settings = await backend.PinWorkspaceAsync(settings, ct);
+        var target = FirstNonEmpty(settings.Dsn, settings.ConnectionString);
+        if (string.IsNullOrWhiteSpace(target))
+            throw new InvalidOperationException("Configure Tally ODBC connection first.");
+        if (string.IsNullOrWhiteSpace(settings.ApiKey) &&
+            (string.IsNullOrWhiteSpace(settings.AuthToken) || string.IsNullOrWhiteSpace(settings.AgentIdentifier)))
+            throw new InvalidOperationException("Add the Tally API key in Settings first.");
+        if (string.IsNullOrWhiteSpace(settings.TallyCompanyIdentifier))
+            throw new InvalidOperationException("Map a Tally company in Settings first.");
+
+        // Extract from Tally BEFORE starting the sync: the backend validates the
+        // declared batch/ledger totals during finalization, and an extraction
+        // failure must not leave an orphaned RUNNING sync behind.
+        List<LedgerGroup> groups;
+        List<Ledger> ledgers;
+        List<StockMaster> stockMasters;
+        List<StockGroup> stockGroups = new();
+        List<UnitOfMeasure> units = new();
+        List<VoucherType> voucherTypes = new();
+        List<GstRegistration> gstRegistrations = new();
+        var vouchers = new List<Voucher>();
+        var xmlUrl = ResolveXmlUrl(settings);
+        progress?.Report(new("Reading Tally masters…"));
+        try
+        {
+            var company = await _dataSource.GetCompanyAsync(target, ct)
+                ?? throw new CompanyNotFoundException("No Tally company was returned.");
+            var expectedCompany = FirstNonEmpty(
+                settings.CompanyName,
+                settings.TallyCompanyIdentifier) ?? string.Empty;
+            if (!string.Equals(company.Name?.Trim(), expectedCompany.Trim(),
+                    StringComparison.OrdinalIgnoreCase))
+                throw new CompanyMismatchException(expectedCompany, company.Name ?? string.Empty);
+            var expectedGuid = Guid.TryParse(settings.TallyCompanyIdentifier, out _)
+                ? settings.TallyCompanyIdentifier : string.Empty;
+            if (expectedGuid.Length > 0 &&
+                !string.Equals(company.Guid, expectedGuid, StringComparison.OrdinalIgnoreCase))
+                throw new CompanyMismatchException(expectedCompany, company.Name ?? string.Empty);
+
+            var extractedGroups = await ExtractGroupsAsync(xmlUrl, expectedCompany, expectedGuid, target, ct);
+            groups = DedupeById(EnsureBuiltInGroups(extractedGroups));
+
+            var extractedLedgers = await _dataSource.GetLedgersAsync(target, ct);
+            if (_xmlDataSource is not null && xmlUrl is not null)
+            {
+                try
+                {
+                    var xmlLedgers = await _xmlDataSource.GetLedgersVerifiedAsync(
+                        xmlUrl, expectedCompany, expectedGuid, ct);
+                    EnrichLedgerDetails(extractedLedgers, xmlLedgers);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (!settings.ManagedFleet && !XmlTallyDataSource.IsProviderHeld(xmlUrl))
+                {
+                    _logger.Info($"Ledger detail enrichment skipped: {ex.GetType().Name}");
+                }
+            }
+            AssignGroupReferences(groups, extractedLedgers);
+            ledgers = DedupeLedgers(extractedLedgers);
+            if (_xmlDataSource is not null && xmlUrl is not null)
+            {
+                var inventory = await _xmlDataSource.GetStockMastersAndGroupsVerifiedAsync(
+                    xmlUrl, expectedCompany, expectedGuid, ct);
+                stockMasters = inventory.Masters.ToList();
+                stockGroups = inventory.Groups.ToList();
+                try
+                {
+                    units = (await _xmlDataSource.GetUnitsOfMeasureVerifiedAsync(
+                        xmlUrl, expectedCompany, expectedGuid, ct)).ToList();
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (!settings.ManagedFleet && !XmlTallyDataSource.IsProviderHeld(xmlUrl))
+                {
+                    _logger.Info($"Unit of measure extraction skipped: {ex.GetType().Name}");
+                }
+                try
+                {
+                    voucherTypes = (await _xmlDataSource.GetVoucherTypesVerifiedAsync(
+                        xmlUrl, expectedCompany, expectedGuid, ct)).ToList();
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (!settings.ManagedFleet && !XmlTallyDataSource.IsProviderHeld(xmlUrl))
+                {
+                    _logger.Info($"Voucher type extraction skipped: {ex.GetType().Name}");
+                }
+                try
+                {
+                    gstRegistrations = (await _xmlDataSource.GetGstRegistrationsVerifiedAsync(
+                        xmlUrl, expectedCompany, expectedGuid, ct)).ToList();
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (!settings.ManagedFleet && !XmlTallyDataSource.IsProviderHeld(xmlUrl))
+                {
+                    _logger.Info($"GST registration extraction skipped: {ex.GetType().Name}");
+                }
+            }
+
+            else
+            {
+                stockMasters = ((await _dataSource.GetStockMastersAsync(target, ct))
+                    ?? Array.Empty<StockMaster>()).ToList();
+            }
+
+            // Read complete accounting postings from the scoped XML voucher collection.
+            if (_xmlDataSource is not null && xmlUrl is not null)
+            {
+                var requireVouchers = !string.IsNullOrWhiteSpace(settings.TallyXmlUrl);
+                try
+                {
+                    var extractedVouchers = await _xmlDataSource.GetCompleteVouchersVerifiedAsync(
+                        xmlUrl,
+                        null,
+                        null,
+                        expectedCompany,
+                        expectedGuid,
+                        ct, progress);
+                    vouchers = DedupeVouchers(extractedVouchers);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (!settings.ManagedFleet && !requireVouchers && !XmlTallyDataSource.IsProviderHeld(xmlUrl))
+                {
+                    _logger.Info($"Voucher extraction skipped: {ex.GetType().Name}");
+                }
+            }
+            else
+            {
+                _logger.Info("Financial voucher extraction is unavailable over ODBC. Configure the verified XML route.");
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // No server-side run exists yet, but the failure still belongs in
+            // the local activity history.
+            await _settings.AddLogAsync(new SyncLogEntry
+            {
+                Action = "Sync",
+                Success = false,
+                RecordCount = 0,
+                Message = ex.Message
+            }, ct);
+            throw;
+        }
+
+        var totalLedgers = ledgers.Count;
+        if (IsProviderHeld(settings))
+            throw new InvalidOperationException(XmlTallyDataSource.ProviderHeldMessage);
+        var totalVouchers = vouchers.Count;
+        var expectedBatches = Math.Max(1, (int)Math.Ceiling(totalLedgers / (double)BatchSize));
+        var expectedVoucherBatches = totalVouchers == 0
+            ? 0
+            : Math.Max(1, (int)Math.Ceiling(totalVouchers / (double)BatchSize));
+
+        var now = DateTime.UtcNow;
+        var extras = (long)stockGroups.Count + units.Count + voucherTypes.Count + gstRegistrations.Count;
+        var total = groups.Count + (long)totalLedgers + stockMasters.Count + extras + totalVouchers;
+        long staged = 0;
+        void ReportStaged(long count)
+        {
+            staged += count;
+            progress?.Report(new("Uploading verified records", staged, total));
+        }
+
+        ReportStaged(0);
+        var started = totalVouchers == 0
+            ? await _client.StartSyncAsync(settings, now, expectedBatches, totalLedgers, ct)
+            : await _client.StartSyncWithVouchersAsync(
+                settings,
+                now,
+                expectedBatches,
+                totalLedgers,
+                expectedVoucherBatches,
+                totalVouchers,
+                ct);
+        if (!started.Success || started.SyncId == Guid.Empty)
+            throw new InvalidOperationException(started.Message);
+        var syncId = started.SyncId;
+
+        try
+        {
+            if (groups.Count > 0)
+            {
+                await _client.UploadGroupsAsync(settings, syncId, groups, ct);
+                ReportStaged(groups.Count);
+            }
+
+            // Always upload exactly expectedBatches batches. When Tally has no
+            // ledgers a single empty batch is sent so finalization's batch-set
+            // validation can still pass.
+            var batchIndex = 0;
+            for (var i = 0; i < Math.Max(totalLedgers, 1); i += BatchSize)
+            {
+                var batch = ledgers.Skip(i).Take(BatchSize).ToList();
+                var res = await _client.UploadLedgersAsync(settings, syncId, batchIndex++, batch, ct);
+                if (!res.Success)
+                    throw new InvalidOperationException(res.Message);
+                ReportStaged(batch.Count);
+            }
+            for (var i = 0; i < stockMasters.Count; i += BatchSize)
+            {
+                var batch = stockMasters.Skip(i).Take(BatchSize).ToList();
+                var stockResult = await _client.UploadStockMastersAsync(
+                    settings,
+                    syncId,
+                    batch,
+                    ct);
+                if (!stockResult.Success)
+                    throw new InvalidOperationException(stockResult.Message);
+                ReportStaged(batch.Count);
+            }
+
+            // Upload additional masters (stock groups, units, voucher types) if any
+            if (stockGroups.Count > 0 || units.Count > 0 || voucherTypes.Count > 0 || gstRegistrations.Count > 0)
+            {
+                var masterResult = await _client.UploadMasterExtrasAsync(
+                    settings, syncId, stockGroups, units, voucherTypes, gstRegistrations, ct);
+                if (!masterResult.Success)
+                    throw new InvalidOperationException(masterResult.Message);
+                ReportStaged(extras);
+            }
+
+            var voucherBatchIndex = 0;
+            for (var i = 0; i < totalVouchers; i += BatchSize)
+            {
+                var batch = vouchers.Skip(i).Take(BatchSize).ToList();
+                var res = await _client.UploadVouchersAsync(
+                    settings,
+                    syncId,
+                    voucherBatchIndex++,
+                    batch,
+                    ct);
+                if (!res.Success)
+                    throw new InvalidOperationException(res.Message);
+                ReportStaged(batch.Count);
+            }
+
+            progress?.Report(new("Confirming publication…"));
+            var fin = await _client.FinalizeAsync(settings, syncId, ct);
+            if (!fin.Success)
+                throw new InvalidOperationException(fin.Message);
+            progress?.Report(new("Publication confirmed", total, total, Published: true));
+
+            settings.LastSyncAt = DateTime.UtcNow;
+            await _settings.SaveAsync(settings, ct);
+            await _settings.AddLogAsync(new SyncLogEntry
+            {
+                Action = "Sync",
+                Success = true,
+                RecordCount = totalLedgers,
+                Message = $"Sync {syncId} completed"
+            }, ct);
+            return $"Sync {syncId} completed ({totalLedgers} ledgers, {totalVouchers} vouchers)";
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            try { await _client.FailAsync(settings, syncId, "Connector synchronization failed."); } catch { }
+            await _settings.AddLogAsync(new SyncLogEntry
+            {
+                Action = "Sync",
+                Success = false,
+                RecordCount = 0,
+                Message = ex.Message
+            }, ct);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Mirrors the backend's built-in group registration: the standard groups
+    /// are injected when Tally's group export omits them, so ledgers whose only
+    /// parent reference is the root group name can still be classified.
+    /// </summary>
+    private static List<LedgerGroup> EnsureBuiltInGroups(IReadOnlyList<LedgerGroup> groups)
+    {
+        var result = groups.ToList();
+        if (result.Count == 0)
+        {
+            result.Add(NewBuiltIn("Cash-in-Hand"));
+            result.Add(NewBuiltIn("Bank Accounts"));
+            result.Add(NewBuiltIn("Sundry Debtors"));
+            result.Add(NewBuiltIn("Sundry Creditors"));
+            return result;
+        }
+
+        if (!result.Any(g => string.Equals(g.Name, "Cash-in-Hand", StringComparison.OrdinalIgnoreCase)
+                              || string.Equals(g.Path, "Cash-in-Hand", StringComparison.OrdinalIgnoreCase)))
+            result.Add(NewBuiltIn("Cash-in-Hand"));
+        if (!result.Any(g => string.Equals(g.Name, "Bank Accounts", StringComparison.OrdinalIgnoreCase)
+                              || string.Equals(g.Path, "Bank Accounts", StringComparison.OrdinalIgnoreCase)))
+            result.Add(NewBuiltIn("Bank Accounts"));
+        if (!result.Any(g => string.Equals(g.Name, "Sundry Debtors", StringComparison.OrdinalIgnoreCase)
+                              || string.Equals(g.Name, "Sundry Debtor", StringComparison.OrdinalIgnoreCase)
+                              || string.Equals(g.Path, "Sundry Debtors", StringComparison.OrdinalIgnoreCase)
+                              || string.Equals(g.Path, "Sundry Debtor", StringComparison.OrdinalIgnoreCase)))
+            result.Add(NewBuiltIn("Sundry Debtors"));
+        if (!result.Any(g => string.Equals(g.Name, "Sundry Creditors", StringComparison.OrdinalIgnoreCase)
+                              || string.Equals(g.Name, "Sundry Creditor", StringComparison.OrdinalIgnoreCase)
+                              || string.Equals(g.Path, "Sundry Creditors", StringComparison.OrdinalIgnoreCase)
+                              || string.Equals(g.Path, "Sundry Creditor", StringComparison.OrdinalIgnoreCase)))
+            result.Add(NewBuiltIn("Sundry Creditors"));
+        return result;
+    }
+
+    private static LedgerGroup NewBuiltIn(string name) => new()
+    {
+        ExternalId = name,
+        Name = name,
+        ParentExternalId = string.Empty,
+        Path = name,
+        Depth = 0
+    };
+
+    /// <summary>
+    /// Tally ODBC can return repeated group rows; the backend keys groups by
+    /// (connection, external_id), so duplicates are collapsed here (last row
+    /// wins) instead of producing conflicting upserts.
+    /// </summary>
+    private static List<LedgerGroup> DedupeById(IReadOnlyList<LedgerGroup> groups)
+        => groups
+            .Where(g => !string.IsNullOrWhiteSpace(g.ExternalId))
+            .GroupBy(g => g.ExternalId, StringComparer.Ordinal)
+            .Select(g => g.Last())
+            .ToList();
+
+    /// <summary>
+    /// Collapses repeated ledger rows by external id (last row wins) so the
+    /// declared ledger total always equals what the backend will persist.
+    /// Ledgers without an external id are dropped: the backend would reject
+    /// the whole batch for one malformed row.
+    /// </summary>
+    private static List<Ledger> DedupeLedgers(IReadOnlyList<Ledger> ledgers)
+        => ledgers
+            .Where(l => !string.IsNullOrWhiteSpace(l.ExternalId))
+            .GroupBy(l => l.ExternalId, StringComparer.Ordinal)
+            .Select(g => g.Last())
+            .ToList();
+
+    /// <summary>
+    /// Resolves each ledger's group reference against the extracted groups and
+    /// computes customer classification. Dictionary lookups use last-wins
+    /// semantics instead of ToDictionary so duplicate group names or paths in
+    /// Tally cannot crash the sync.
+    /// </summary>
+    // Tally's ODBC Group view can omit parent links, flattening nested Sundry
+    // Debtors groups. The XML export keeps the hierarchy, so prefer it when the
+    // XML endpoint is available and fall back to ODBC on failure.
+    private async Task<IReadOnlyList<LedgerGroup>> ExtractGroupsAsync(
+        string? xmlUrl, string expectedCompany, string expectedGuid, string target, CancellationToken ct)
+    {
+        if (_xmlDataSource is not null && xmlUrl is not null)
+        {
+            try
+            {
+                return await _xmlDataSource.GetGroupsVerifiedAsync(
+                    xmlUrl, expectedCompany, expectedGuid, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (!XmlTallyDataSource.IsProviderHeld(xmlUrl))
+            {
+                _logger.Info($"Group hierarchy extraction via XML failed; using ODBC groups: {ex.GetType().Name}");
+            }
+        }
+        return await _dataSource.GetGroupsAsync(target, ct);
+    }
+
+    private void AssignGroupReferences(IReadOnlyList<LedgerGroup> groups, IReadOnlyList<Ledger> ledgers)
+    {
+        var groupMapByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var groupMapByPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var pathMapByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var g in groups)
+        {
+            if (!string.IsNullOrWhiteSpace(g.Name))
+            {
+                groupMapByName[g.Name] = g.ExternalId;
+                pathMapByName[g.Name] = string.IsNullOrWhiteSpace(g.Path) ? g.Name : g.Path;
+            }
+            if (!string.IsNullOrWhiteSpace(g.Path))
+                groupMapByPath[g.Path] = g.ExternalId;
+        }
+
+        foreach (var l in ledgers)
+        {
+            if (string.IsNullOrWhiteSpace(l.ParentGroupExternalId))
+            {
+                if (!string.IsNullOrWhiteSpace(l.GroupPath) && groupMapByPath.TryGetValue(l.GroupPath, out var gidPath))
+                    l.ParentGroupExternalId = gidPath;
+                else if (!string.IsNullOrWhiteSpace(l.GroupPath) && groupMapByName.TryGetValue(l.GroupPath, out var gidName))
+                    l.ParentGroupExternalId = gidName;
+                else if (!string.IsNullOrWhiteSpace(l.GroupName) && groupMapByPath.TryGetValue(l.GroupName, out var gidFromGroupName))
+                    l.ParentGroupExternalId = gidFromGroupName;
+                else if (!string.IsNullOrWhiteSpace(l.GroupName) && groupMapByName.TryGetValue(l.GroupName, out var gidFromGroupName2))
+                    l.ParentGroupExternalId = gidFromGroupName2;
+                else if (!string.IsNullOrWhiteSpace(l.Parent) && groupMapByName.TryGetValue(l.Parent, out var gidParent))
+                    l.ParentGroupExternalId = gidParent;
+                else if (!string.IsNullOrWhiteSpace(l.Parent) && groupMapByPath.TryGetValue(l.Parent, out var gidParent2))
+                    l.ParentGroupExternalId = gidParent2;
+                else
+                {
+                    // try to find by last segment of any path
+                    foreach (var g in groups)
+                    {
+                        var seg = (string.IsNullOrWhiteSpace(g.Path) ? g.Name : g.Path).Split('/').LastOrDefault() ?? g.Name;
+                        if (string.Equals(seg, l.GroupPath, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(seg, l.GroupName, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(g.Name, l.GroupPath, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(g.Name, l.GroupName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            l.ParentGroupExternalId = g.ExternalId;
+                            break;
+                        }
+                    }
+                }
+            }
+            // XML ledgers initially contain only the immediate parent name.
+            // Prefer the resolved group's full ancestry even when that value is nonempty.
+            var resolvedGroup = groups.FirstOrDefault(g =>
+                string.Equals(g.ExternalId, l.ParentGroupExternalId, StringComparison.OrdinalIgnoreCase));
+            if (resolvedGroup != null && !string.IsNullOrWhiteSpace(resolvedGroup.Path))
+                l.GroupPath = resolvedGroup.Path;
+            else if (string.IsNullOrWhiteSpace(l.GroupPath))
+            {
+                if (!string.IsNullOrWhiteSpace(l.GroupName) && pathMapByName.TryGetValue(l.GroupName, out var fromName))
+                    l.GroupPath = fromName;
+                else if (!string.IsNullOrWhiteSpace(l.Parent) && pathMapByName.TryGetValue(l.Parent, out var fromParent))
+                    l.GroupPath = fromParent;
+                else
+                    l.GroupPath = l.GroupName ?? l.Parent ?? string.Empty;
+            }
+            l.PartyType = ClassifyParty(l.ParentGroupExternalId, groups);
+            l.IsCustomer = l.PartyType == "CUSTOMER";
+        }
+    }
+
+    private static string ClassifyParty(string groupId, IReadOnlyList<LedgerGroup> groups)
+    {
+        var byId = new Dictionary<string, LedgerGroup>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in groups) byId[group.ExternalId] = group;
+        return ClassifyParty(groupId, byId);
+    }
+
+    internal static string ClassifyParty(string groupId, IReadOnlyDictionary<string, LedgerGroup> byId)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (seen.Add(groupId) && byId.TryGetValue(groupId, out var group))
+        {
+            var name = string.Join(" ", group.Name.Split((char[]?)null,
+                StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
+            if (name is "sundry debtors" or "sundry debtor") return "CUSTOMER";
+            if (name is "sundry creditors" or "sundry creditor") return "SUPPLIER";
+            groupId = group.ParentExternalId;
+        }
+        return "OTHER";
+    }
+
+    private static List<Voucher> DedupeVouchers(IReadOnlyList<Voucher> vouchers)
+        => vouchers
+            .Where(v => !string.IsNullOrWhiteSpace(v.ExternalId))
+            .GroupBy(v => v.ExternalId, StringComparer.Ordinal)
+            .Select(g => g.Last())
+            .ToList();
+
+    public static bool IsProviderHeld(ConnectionSettings settings) =>
+        XmlTallyDataSource.IsProviderHeld(ResolveXmlUrl(settings));
+
+    public async Task RecoverXmlProviderAsync(ConnectionSettings settings, CancellationToken ct = default)
+    {
+        var source = _xmlDataSource ?? _dataSource as XmlTallyDataSource;
+        var endpoint = ResolveXmlUrl(settings);
+        if (source is null || endpoint is null || string.IsNullOrWhiteSpace(settings.CompanyName)
+            || !Guid.TryParse(settings.TallyCompanyIdentifier, out var company) || company == Guid.Empty
+            || (settings.PairedCompanyIdentifier is not null &&
+                (!Guid.TryParse(settings.PairedCompanyIdentifier, out var paired) || paired != company)))
+            throw new InvalidOperationException("Confirm the registered Tally company before resuming the provider.");
+        await source.ReestablishHealthAsync(endpoint, settings.CompanyName, settings.TallyCompanyIdentifier!, ct);
+    }
+
+    internal static string? ResolveXmlUrl(ConnectionSettings settings)
+    {
+        var configured = FirstNonEmpty(settings.TallyXmlUrl);
+        if (configured is not null)
+            return configured.TrimEnd('/');
+
+        var target = FirstNonEmpty(settings.Dsn, settings.ConnectionString);
+        if (target is null) return null;
+        if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || target.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return target.TrimEnd('/');
+
+        var match = Regex.Match(target, @"(?:port\s*=\s*)?(\d{4,5})", RegexOptions.IgnoreCase);
+        return match.Success ? $"http://localhost:{match.Groups[1].Value}" : null;
+    }
+
+    private static void EnrichLedgerDetails(
+        IReadOnlyList<Ledger> source,
+        IReadOnlyList<Ledger> details)
+    {
+        var byName = details
+            .Where(ledger => !string.IsNullOrWhiteSpace(ledger.Name))
+            .GroupBy(ledger => ledger.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                group => group.Key,
+                group => group.First(),
+                StringComparer.OrdinalIgnoreCase);
+
+        foreach (var ledger in source)
+        {
+            if (!byName.TryGetValue(ledger.Name.Trim(), out var detail))
+                continue;
+
+            ledger.State = FirstNonEmpty(detail.State, ledger.State) ?? string.Empty;
+            ledger.Country = FirstNonEmpty(detail.Country, ledger.Country) ?? string.Empty;
+            ledger.Gstin = FirstNonEmpty(detail.Gstin, ledger.Gstin) ?? string.Empty;
+            ledger.GstRegistrationType = FirstNonEmpty(
+                detail.GstRegistrationType, ledger.GstRegistrationType) ?? string.Empty;
+            ledger.Address = FirstNonEmpty(detail.Address, ledger.Address) ?? string.Empty;
+            ledger.Pincode = FirstNonEmpty(detail.Pincode, ledger.Pincode) ?? string.Empty;
+        }
+    }
+
+    private static string? FirstNonEmpty(params string?[] values)
+        => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
+}

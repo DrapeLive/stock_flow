@@ -1,0 +1,66 @@
+{
+  "approval_policy": "MANUAL",
+  "approval_sha256": "03cb08eaa7aaea10e782ea74d75c9b56b143b419bf0f6568daacba9961728887",
+  "approval_source": "MANUAL",
+  "company_id": 1,
+  "connection_id": 1,
+  "dataset_id": 1,
+  "duplicate_job_id": 2,
+  "grouped_lines": [
+    {
+      "amount": "9900.00",
+      "quantity_pieces": 30,
+      "rate": "330.00"
+    },
+    {
+      "amount": "5250.00",
+      "quantity_pieces": 15,
+      "rate": "350.00"
+    },
+    {
+      "amount": "1850.00",
+      "quantity_pieces": 5,
+      "rate": "370.00"
+    }
+  ],
+  "historical_invoice_sha256_before_and_after": "ccc93f079d84374e96240d357e6e6fa38c67187e7046a801ba0dd30923a86d30",
+  "idempotency_key": "dispatch-invoice:2",
+  "import_policy": "AUTO",
+  "invoice_id": 2,
+  "job_id": 2,
+  "job_status": "VALIDATION_ONLY",
+  "operation": "OPTIONAL_SALES",
+  "outbound_claim_authorized": false,
+  "outbound_writes_enabled": false,
+  "phase": "7A",
+  "physical_stock_after": 37,
+  "physical_stock_before": 37,
+  "regular_sales_rejection": "regular_sales_intent_rejected",
+  "shipment_id": 3,
+  "subtotal": "17000.00",
+  "synthetic": true,
+  "tax": "850.00",
+  "tax_allocations": [
+    {
+      "amount": "425.00",
+      "ledger": "Synthetic CGST",
+      "rate": "2.5"
+    },
+    {
+      "amount": "425.00",
+      "ledger": "Synthetic SGST",
+      "rate": "2.5"
+    }
+  ],
+  "total": "17850.00",
+  "voucher_state": "UNKNOWN",
+  "voucher_type": "Synthetic automatic voucher",
+  "workspace_revision": 1,
+  "stale_and_rollback": {
+    "rejection": "verification_stale",
+    "jobs_created": 0,
+    "approval_and_job_rollback": true,
+    "shipment_status": "DISPATCHED",
+    "earlier_unknown_outcome_rejection": "earlier_invoice_job_requires_review"
+  }
+}

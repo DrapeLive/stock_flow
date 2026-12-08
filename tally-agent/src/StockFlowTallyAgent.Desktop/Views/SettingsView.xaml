@@ -1,0 +1,141 @@
+<UserControl x:Class="StockFlowTallyAgent.Desktop.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="28,24" MaxWidth="840" HorizontalAlignment="Stretch">
+            <TextBlock Text="Set up Tally" Style="{StaticResource PageTitle}" />
+            <TextBlock Text="Find your open TallyPrime company, then connect this device to the approved XL Apparals workspace."
+                       Style="{StaticResource PageSubtitle}"/>
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="Tally company to sync" Style="{StaticResource SectionTitle}"/>
+                    <Label Content="_Open companies in TallyPrime" Target="{Binding ElementName=CompaniesBox}"
+                           Padding="0" Margin="0,12,0,4" FontWeight="SemiBold"/>
+                    <DockPanel>
+                        <Button x:Name="DiscoverButton" DockPanel.Dock="Right" Content="Find companies"
+                                Margin="8,0,0,0" Click="FindTally_Click"/>
+                        <ComboBox x:Name="CompaniesBox" IsEnabled="False" IsTextSearchEnabled="True"
+                                  DisplayMemberPath="Label" TextSearch.TextPath="Name" Padding="8,5" MinHeight="36"
+                                  AutomationProperties.Name="Open Tally companies"
+                                  SelectionChanged="CompanySelection_Changed"/>
+                    </DockPanel>
+                    <TextBlock x:Name="CompanyStatus" Text="Open your company in TallyPrime, then choose Find companies."
+                               Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{StaticResource Muted}"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock x:Name="SelectionStatus" Margin="0,6,0,0" TextWrapping="Wrap" FontWeight="SemiBold"
+                               Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                    <Button x:Name="ConfirmButton" Content="Confirm company" HorizontalAlignment="Left"
+                            Margin="0,12,0,0" Style="{StaticResource PrimaryButton}" IsEnabled="False"
+                            Click="ConfirmCompany_Click"/>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="Connect to XL Apparals" Style="{StaticResource SectionTitle}"/>
+                    <TextBlock x:Name="AccountStatus" Text="Checking setup…" Margin="0,8,0,0" TextWrapping="Wrap"
+                               Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
+                    <StackPanel x:Name="PairingForm" Visibility="Collapsed" Margin="0,16,0,0">
+                        <TextBlock Text="1. Copy this device’s ID" FontWeight="SemiBold"/>
+                        <DockPanel Margin="0,6,0,0">
+                            <Button x:Name="CopyDeviceButton" DockPanel.Dock="Right" Content="Copy device ID"
+                                    Padding="10,5" Margin="8,0,0,0" Click="CopyDevice_Click"/>
+                            <TextBox x:Name="DeviceIdBox" IsReadOnly="True" Padding="8,5"
+                                     FontFamily="Consolas" AutomationProperties.Name="Device ID"/>
+                        </DockPanel>
+                        <TextBlock x:Name="DeviceIdStatus" Visibility="Collapsed" Margin="0,4,0,0"
+                                   Foreground="{StaticResource Muted}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Text="2. Create a pairing code on your phone" Margin="0,16,0,4" FontWeight="SemiBold"/>
+                        <TextBlock Text="In the mobile app, go to Profile → Tally Integration → Connect Windows connector. Enter the device ID and choose Create pairing code."
+                                   Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                        <TextBlock Text="3. Enter the pairing code from XL Apparals" Margin="0,16,0,4" FontWeight="SemiBold"/>
+                        <DockPanel LastChildFill="True">
+                            <Button x:Name="PairButton" DockPanel.Dock="Right" Content="Connect device" Padding="12,6" Margin="8,0,0,0"
+                                    Style="{StaticResource PrimaryButton}" IsEnabled="False" Click="Pair_Click"/>
+                            <Button x:Name="PasteCodeButton" DockPanel.Dock="Right" Content="Paste code" Padding="10,5" Margin="8,0,0,0"
+                                    Click="PasteCode_Click"/>
+                            <PasswordBox x:Name="PairCodeBox" Padding="8,5" MaxLength="120"
+                                         AutomationProperties.Name="Pairing code from XL Apparals"
+                                         PasswordChanged="PairCode_Changed"/>
+                        </DockPanel>
+                        <TextBlock x:Name="PairingFeedback" Visibility="Collapsed" Margin="0,8,0,0"
+                                   Foreground="{StaticResource Muted}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <TextBlock Text="Startup and sync" Style="{StaticResource SectionTitle}"/>
+                    <CheckBox x:Name="StartWithWindowsBox" Content="Start this connector when I sign in to Windows"
+                              Margin="0,12,0,4" Click="StartWithWindows_Click"/>
+                    <TextBlock x:Name="StartupStatus" TextWrapping="Wrap" Foreground="{StaticResource Muted}"
+                               AutomationProperties.LiveSetting="Polite"/>
+                    <Separator Margin="0,12"/>
+                    <CheckBox x:Name="AutoSyncBox" Content="Check for approved syncs automatically" IsEnabled="False"
+                              Margin="0,0,0,6"/>
+                    <TextBlock x:Name="AutoSyncAvailability" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
+                    <Label Content="Sync _interval (minutes)" Target="{Binding ElementName=SyncIntervalBox}"
+                           Padding="0" Margin="0,12,0,4" FontWeight="SemiBold"/>
+                    <WrapPanel>
+                        <TextBox x:Name="SyncIntervalBox" Width="112" MinHeight="36" Padding="8,5" MaxLength="5"
+                                 AutomationProperties.Name="Sync interval in minutes" Margin="0,0,8,4"/>
+                        <Button x:Name="SaveSyncPreferencesButton" Content="Save sync settings" Click="SaveSyncPreferences_Click"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="SyncPreferencesStatus" Margin="0,6,0,0" TextWrapping="Wrap"
+                               Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
+                </StackPanel>
+            </Border>
+            <Expander x:Name="AdvancedSettings" Header="Advanced settings" Margin="0,2,0,0">
+              <Border Style="{StaticResource Card}" Margin="0,10,0,0">
+                <StackPanel>
+                <TextBlock x:Name="DiscoveryDiagnostics" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,14"/>
+                  <TextBlock Text="Backend URL" FontWeight="SemiBold"/>
+                  <TextBox x:Name="BackendUrlBox" Margin="0,6,0,14" Padding="6"/>
+
+                  <TextBlock Text="Tally API Key" FontWeight="SemiBold"/>
+                  <PasswordBox x:Name="ApiKeyBox" Margin="0,6,0,6" Padding="6"/>
+                  <TextBlock x:Name="KeyHintText" Text="A key is saved. Leave blank to keep it." Foreground="{StaticResource Muted}" Margin="0,0,0,6" Visibility="Collapsed"/>
+
+                  <StackPanel x:Name="TestRegistrationPanel" Visibility="Collapsed">
+                      <TextBlock Text="Test connector token" FontWeight="SemiBold"/>
+                      <PasswordBox x:Name="TestConnectorTokenBox" Margin="0,6,0,14" Padding="6"/>
+                  </StackPanel>
+
+                  <TextBlock Text="Business" FontWeight="SemiBold"/>
+                  <TextBlock x:Name="BusinessText" Margin="0,6,0,14" Foreground="#4B5563" Text="Not validated."/>
+
+                  <TextBlock Text="ODBC DSN" FontWeight="SemiBold"/>
+                  <ComboBox x:Name="CompatibleDsnBox" Margin="0,6,0,0" SelectionChanged="CompatibleDsn_Changed"
+                            AutomationProperties.Name="Compatible installed Tally DSN"/>
+                  <TextBox x:Name="DsnBox" Margin="0,6,0,14" Padding="6"/>
+
+                  <TextBlock Text="Connection string (used when DSN is empty)" FontWeight="SemiBold"/>
+                  <TextBox x:Name="ConnectionStringBox" Margin="0,6,0,14" Padding="6" TextWrapping="Wrap" AcceptsReturn="True" Height="70"/>
+
+                  <TextBlock Text="Tally XML URL (for vouchers, e.g. http://localhost:9000)" FontWeight="SemiBold"/>
+                  <TextBox x:Name="TallyXmlUrlBox" Margin="0,6,0,14" Padding="6"/>
+
+                  <TextBlock Text="Tally company name" FontWeight="SemiBold"/>
+                  <TextBox x:Name="CompanyNameBox" Margin="0,6,0,18" Padding="6"/>
+                  <Button Content="Verify entered XML company" Click="VerifyManual_Click" HorizontalAlignment="Left" Margin="0,0,0,12" Padding="8,4"/>
+                  <CheckBox x:Name="LedgerClaimsPausedBox" Content="Pause new ledger jobs" Margin="0,0,0,14"/>
+                  <CheckBox x:Name="InvoiceClaimsPausedBox" Content="Pause new invoice jobs" Margin="0,0,0,14"/>
+
+                  <TextBlock Text="Fleet enrollment invitation (administrator tools)" FontWeight="SemiBold"/>
+                  <PasswordBox x:Name="FleetInvitationBox" Margin="0,6,0,6" Padding="6"/>
+                  <Button Content="Enroll installation" HorizontalAlignment="Left" Padding="8,4"
+                          Click="EnrollFleet_Click" Margin="0,0,0,14"/>
+
+                  <WrapPanel>
+                      <Button Content="Save" Margin="0,0,8,8" Padding="8,4" Style="{StaticResource PrimaryButton}" Click="Save_Click"/>
+                      <Button Content="Validate key" Width="110" Padding="8,4" Margin="0,0,8,8" Click="ValidateKey_Click"/>
+                      <Button Content="Map Tally company" Width="150" Padding="8,4" Margin="0,0,8,8" Click="MapCompany_Click"/>
+                      <Button Content="Test Connection" Width="130" Padding="8,4" Margin="0,0,8,8" Click="Test_Click"/>
+                  </WrapPanel>
+
+                  <TextBlock x:Name="StatusText" Margin="0,16,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+              </Border>
+            </Expander>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

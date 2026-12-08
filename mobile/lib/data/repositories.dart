@@ -4,6 +4,8 @@ import 'package:dio/dio.dart';
 
 import '../core/api/api_client.dart';
 import '../core/cache/app_cache.dart';
+import '../core/sync/sync_signals.dart';
+import '../core/sync/sync_store.dart';
 import '../features/items/item_sync_service.dart';
 import '../models/models.dart';
 
@@ -34,13 +36,17 @@ final class Repositories {
     AgentRepo? agent,
     TransportRepo? transport,
     DashboardRepo? dashboard,
+    TallyRepo? tally,
+    DispatchInvoiceRepo? invoice,
   })  : auth = auth ?? AuthRepo(),
         order = order ?? OrderRepo(),
         item = item ?? ItemRepo(),
         customer = customer ?? CustomerRepo(),
         agent = agent ?? AgentRepo(),
         transport = transport ?? TransportRepo(),
-        dashboard = dashboard ?? DashboardRepo();
+        dashboard = dashboard ?? DashboardRepo(),
+        tally = tally ?? TallyRepo(),
+        invoice = invoice ?? DispatchInvoiceRepo();
 
   final AuthRepo auth;
   final OrderRepo order;
@@ -49,6 +55,8 @@ final class Repositories {
   final AgentRepo agent;
   final TransportRepo transport;
   final DashboardRepo dashboard;
+  final TallyRepo tally;
+  final DispatchInvoiceRepo invoice;
 }
 
 final Repositories repos = Repositories();
@@ -77,6 +85,7 @@ class AuthRepo {
         username: data['username'] as String?,
         email: data['email'] as String?,
         business: data['business'] as String?,
+        brandId: (data['brand_id'] as num?)?.toInt(),
         isSuperuser: data['is_superuser'] == true,
       );
       return Session(
@@ -170,43 +179,102 @@ class OrderFilters {
 }
 
 class OrderRepo {
-  Future<Paginated<Order>> getAll(OrderFilters filters) async {
-    final data = await AppCache.networkFirst(
-      'orders',
-      filters.cacheKey(),
-      () async {
-        final res = await ApiClient.dio.get<Map<String, dynamic>>(
-          '/api/orders/',
-          queryParameters: filters.toQuery(),
-        );
-        return res.data;
-      },
-    );
-    return Paginated.fromJson(_asMap(data), Order.fromJson);
+  Future<Paginated<Order>> getAll(
+    OrderFilters filters, {
+    bool forceRefresh = false,
+  }) async {
+    Map<String, dynamic> data;
+    Future<dynamic> fetch() async {
+      final res = await ApiClient.dio.get<Map<String, dynamic>>(
+        '/api/orders/',
+        queryParameters: filters.toQuery(),
+      );
+      return res.data;
+    }
+
+    try {
+      // Short TTL: any order write (local or via sync events) invalidates the
+      // whole namespace, so within the TTL the cache is provably fresh.
+      data = _asMap(await (forceRefresh
+          ? AppCache.networkFirst('orders', filters.cacheKey(), fetch)
+          : AppCache.staleWhileRevalidate(
+              'orders',
+              filters.cacheKey(),
+              fetch,
+              ttl: const Duration(seconds: 60),
+            )));
+    } catch (error) {
+      if (!AppCache.isNetworkFailure(error)) rethrow;
+      final mirror = SyncStore.instance.page('order');
+      if (mirror == null || !_isDefaultOrderPage(filters)) rethrow;
+      return Paginated.fromJson(mirror, Order.fromJson);
+    }
+    if (_isDefaultOrderPage(filters)) {
+      for (final row in asList(data['results'], _asMap)) {
+        final id = (row['id'] as num?)?.toInt();
+        if (id != null) await SyncStore.instance.save('order', id, row);
+      }
+    }
+    return Paginated.fromJson(data, Order.fromJson);
   }
 
+  static bool _isDefaultOrderPage(OrderFilters filters) =>
+      filters.page == 1 &&
+      filters.search == null &&
+      filters.fromDate == null &&
+      filters.toDate == null &&
+      filters.agent == null &&
+      filters.customer == null &&
+      filters.statuses.isEmpty;
+
   Future<Order> getOne(int id) async {
-    final data = await AppCache.networkFirst('order', '$id', () async {
-      final res =
-          await ApiClient.dio.get<Map<String, dynamic>>('/api/orders/$id/');
-      return res.data;
-    });
-    return Order.fromJson(_asMap(data));
+    Map<String, dynamic> data;
+    try {
+      data = _asMap(await AppCache.networkFirst('order', '$id', () async {
+        final res =
+            await ApiClient.dio.get<Map<String, dynamic>>('/api/orders/$id/');
+        return res.data;
+      }));
+    } catch (error) {
+      if (!AppCache.isNetworkFailure(error)) rethrow;
+      final mirror = SyncStore.instance.read('order', id);
+      if (mirror == null) rethrow;
+      return Order.fromJson(mirror);
+    }
+    await SyncStore.instance.save('order', id, data);
+    return Order.fromJson(data);
   }
 
   /// Creates a DRAFT order for a customer. Admins must send the customer's
   /// assigned [agent] — the backend validates it (mirrors `orderApi.create`).
-  Future<Order> create({required int customer, required int agent}) async {
+  Future<Order> create({
+    required int customer,
+    required int agent,
+    Options? workspace,
+  }) async {
+    final request = workspace ?? ApiClient.pinWorkspace(ApiClient.workspace);
     try {
       final res = await ApiClient.dio.post<Map<String, dynamic>>(
         '/api/orders/',
+        options: request,
         data: {'customer': customer, 'status': 'DRAFT', 'agent': agent},
       );
+      final order = Order.fromJson(_asMap(res.data));
+      await AppCache.prefs.put(
+        'draft-workspace:${order.id}',
+        request.extra?['commercialWorkspace'] ?? '',
+      );
       await _invalidateOrders();
-      return Order.fromJson(_asMap(res.data));
+      return order;
     } catch (e) {
       throw ApiClient.mapError(e);
     }
+  }
+
+  Options? _draftWorkspace(int orderId) {
+    final stored = AppCache.prefJson('draft-workspace:$orderId');
+    if (stored is! String) return null;
+    return ApiClient.pinWorkspace(stored.isEmpty ? null : stored);
   }
 
   /// Adds a scanned variant to a DRAFT order (mirrors `orderApi.addItem`).
@@ -219,6 +287,7 @@ class OrderRepo {
     try {
       await ApiClient.dio.post(
         '/api/orders/$orderId/add-item/',
+        options: _draftWorkspace(orderId),
         data: {
           'qr_code': qrCode,
           'quantity': quantity,
@@ -242,6 +311,7 @@ class OrderRepo {
     try {
       await ApiClient.dio.post(
         '/api/orders/$orderId/place-order/',
+        options: _draftWorkspace(orderId),
         data: {
           'expected_delivery_date': expectedDeliveryDate,
           'preferred_transport': preferredTransport,
@@ -335,9 +405,17 @@ class OrderRepo {
   /// was claimed, so a backend that answers `{"message": ...}` without a status
   /// falls back to re-reading the order.
   Future<String> startEdit(int orderId) async {
+    final workspace = ApiClient.workspace;
     try {
-      final res = await ApiClient.dio.post('/api/orders/$orderId/start-edit/');
-      return await _editStatus(res.data, orderId);
+      final res = await ApiClient.dio.post(
+        '/api/orders/$orderId/start-edit/',
+        options: ApiClient.pinWorkspace(workspace),
+      );
+      final status = await _editStatus(res.data, orderId);
+      if (status == 'EDITING') {
+        await AppCache.prefs.put('draft-workspace:$orderId', workspace ?? '');
+      }
+      return status;
     } catch (e) {
       throw ApiClient.mapError(e);
     } finally {
@@ -358,6 +436,7 @@ class OrderRepo {
     try {
       final res = await ApiClient.dio.post(
         '/api/orders/$orderId/save-edit/',
+        options: _draftWorkspace(orderId),
         data: {
           'expected_delivery_date': expectedDeliveryDate,
           'preferred_transport': preferredTransport,
@@ -386,7 +465,10 @@ class OrderRepo {
   /// edit is active — the backend then returns 400 which is treated as a no-op.
   Future<String> cancelEdit(int orderId) async {
     try {
-      final res = await ApiClient.dio.post('/api/orders/$orderId/cancel-edit/');
+      final res = await ApiClient.dio.post(
+        '/api/orders/$orderId/cancel-edit/',
+        options: _draftWorkspace(orderId),
+      );
       return await _editStatus(res.data, orderId);
     } catch (e) {
       throw ApiClient.mapError(e);
@@ -465,20 +547,31 @@ class OrderRepo {
   Future<void> markViewed(int orderId) async {
     await ApiClient.dio.post('/api/orders/$orderId/mark-viewed/');
     await AppCache.invalidate('orders');
+    SyncSignals.instance.orders.value++;
   }
 
-  Future<void> update(int id, Map<String, dynamic> body) async {
+  Future<void> update(int id, Map<String, dynamic> body,
+      {bool draft = false}) async {
     try {
-      await ApiClient.dio.patch('/api/orders/$id/', data: body);
+      await ApiClient.dio.patch(
+        '/api/orders/$id/',
+        data: body,
+        options: draft ? _draftWorkspace(id) : null,
+      );
       await _invalidateOrders();
     } catch (e) {
       throw ApiClient.mapError(e);
     }
   }
 
-  Future<void> updateItem(int itemId, Map<String, dynamic> body) async {
+  Future<void> updateItem(int itemId, Map<String, dynamic> body,
+      {int? draftOrderId}) async {
     try {
-      await ApiClient.dio.patch('/api/orders/order-items/$itemId/', data: body);
+      await ApiClient.dio.patch(
+        '/api/orders/order-items/$itemId/',
+        data: body,
+        options: draftOrderId == null ? null : _draftWorkspace(draftOrderId),
+      );
       await _invalidateOrders();
     } catch (e) {
       throw ApiClient.mapError(e);
@@ -487,7 +580,10 @@ class OrderRepo {
 
   Future<void> deleteItem(int orderId, int itemId) async {
     try {
-      await ApiClient.dio.delete('/api/orders/$orderId/delete-item/$itemId/');
+      await ApiClient.dio.delete(
+        '/api/orders/$orderId/delete-item/$itemId/',
+        options: _draftWorkspace(orderId),
+      );
       await _invalidateOrders();
     } catch (e) {
       throw ApiClient.mapError(e);
@@ -499,6 +595,11 @@ class OrderRepo {
     int? transportCompany,
     String? lrNumber,
     String dispatchType = 'full',
+    int? salesLedgerId,
+    int? voucherTypeId,
+    String? voucherClass,
+    bool stockFlowOnly = false,
+    String? workspace,
   }) async {
     try {
       final response = await ApiClient.dio.post(
@@ -507,13 +608,48 @@ class OrderRepo {
           'transport_company': transportCompany,
           'lr_number': lrNumber,
           'dispatch_type': dispatchType,
+          if (salesLedgerId != null) 'sales_ledger_id': salesLedgerId,
+          if (voucherTypeId != null) 'voucher_type_id': voucherTypeId,
+          if (voucherClass != null) 'voucher_class': voucherClass,
+          if (stockFlowOnly) 'stockflow_only': true,
         },
+        options: workspace == null ? null : ApiClient.pinWorkspace(workspace),
       );
       await _invalidateOrders();
       if (response.data is Map<String, dynamic>) {
         return response.data as Map<String, dynamic>;
       }
       return const {};
+    } catch (e) {
+      throw ApiClient.mapError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> dispatchSalesLedgers(
+      int id, String? workspace) async {
+    try {
+      final response = await ApiClient.dio.get<Map<String, dynamic>>(
+        '/api/orders/$id/dispatch-sales-ledgers/',
+        options: ApiClient.pinWorkspace(workspace),
+      );
+      return response.data ??
+          (throw StateError('Dispatch accounting options are unavailable.'));
+    } catch (e) {
+      throw ApiClient.mapError(e);
+    }
+  }
+
+  Future<void> saveDispatchDefaults(
+      int id, int salesLedgerId, int voucherTypeId, String? workspace) async {
+    try {
+      await ApiClient.dio.patch(
+        '/api/orders/$id/dispatch-sales-ledgers/',
+        data: {
+          'sales_ledger_id': salesLedgerId,
+          'voucher_type_id': voucherTypeId
+        },
+        options: ApiClient.pinWorkspace(workspace),
+      );
     } catch (e) {
       throw ApiClient.mapError(e);
     }
@@ -549,7 +685,8 @@ class OrderRepo {
     await AppCache.invalidate('order');
     await AppCache.invalidate('unpacked');
     await AppCache.invalidate('dash');
-    ItemSyncService.instance.trigger(force: true);
+    await AppCache.invalidate('dash-v4');
+    SyncSignals.instance.orders.value++;
   }
 }
 
@@ -843,18 +980,36 @@ class CustomerRepo {
       if (search != null && search.isNotEmpty) 'search': search
     };
     final key = jsonEncode(query);
-    final data = await AppCache.staleWhileRevalidate(
-      'customers',
-      key,
-      () async {
-        final res = await ApiClient.dio.get<Map<String, dynamic>>(
-            '/api/customers/',
-            queryParameters: query);
-        return res.data;
-      },
-      ttl: const Duration(minutes: 10),
-    );
-    return Paginated.fromJson(_asMap(data), Customer.fromJson);
+    Map<String, dynamic> data;
+    try {
+      data = _asMap(await AppCache.staleWhileRevalidate(
+        'customers',
+        key,
+        () async {
+          final res = await ApiClient.dio.get<Map<String, dynamic>>(
+              '/api/customers/',
+              queryParameters: query);
+          return res.data;
+        },
+        ttl: const Duration(minutes: 10),
+      ));
+    } catch (error) {
+      if (!AppCache.isNetworkFailure(error)) rethrow;
+      final mirror = SyncStore.instance.page('customer');
+      if (mirror == null ||
+          page != 1 ||
+          (search != null && search.isNotEmpty)) {
+        rethrow;
+      }
+      return Paginated.fromJson(mirror, Customer.fromJson);
+    }
+    if (page == 1 && (search == null || search.isEmpty)) {
+      for (final row in asList(data['results'], _asMap)) {
+        final id = (row['id'] as num?)?.toInt();
+        if (id != null) await SyncStore.instance.save('customer', id, row);
+      }
+    }
+    return Paginated.fromJson(data, Customer.fromJson);
   }
 
   /// Mirrors `customerApi.bulkImport` — `POST /api/customers/bulk-import/`.
@@ -866,7 +1021,7 @@ class CustomerRepo {
         '/api/customers/bulk-import/',
         data: {'customers': customers},
       );
-      await AppCache.invalidate('customers');
+      await _invalidateCustomers();
       final data = _asMap(res.data);
       final created = asInt(data['created']) ?? 0;
       final errors = <(int, String, String)>[];
@@ -884,36 +1039,50 @@ class CustomerRepo {
   }
 
   Future<Customer> getOne(int id) async {
-    final data = await AppCache.staleWhileRevalidate(
-      'customer',
-      '$id',
-      () async {
-        final res = await ApiClient.dio
-            .get<Map<String, dynamic>>('/api/customers/$id/');
-        return res.data;
-      },
-      ttl: const Duration(minutes: 10),
-    );
-    return Customer.fromJson(_asMap(data));
+    Map<String, dynamic> data;
+    try {
+      data = _asMap(await AppCache.staleWhileRevalidate(
+        'customer',
+        '$id',
+        () async {
+          final res = await ApiClient.dio
+              .get<Map<String, dynamic>>('/api/customers/$id/');
+          return res.data;
+        },
+        ttl: const Duration(minutes: 10),
+      ));
+    } catch (error) {
+      if (!AppCache.isNetworkFailure(error)) rethrow;
+      final mirror = SyncStore.instance.read('customer', id);
+      if (mirror == null) rethrow;
+      return Customer.fromJson(mirror);
+    }
+    await SyncStore.instance.save('customer', id, data);
+    return Customer.fromJson(data);
   }
 
-  Future<Customer> create(Map<String, dynamic> body) async {
+  Future<Customer> create(Map<String, dynamic> body,
+      {Options? workspace}) async {
     try {
-      final res = await ApiClient.dio
-          .post<Map<String, dynamic>>('/api/customers/', data: body);
-      await AppCache.invalidate('customers');
+      final res = await ApiClient.dio.post<Map<String, dynamic>>(
+          '/api/customers/',
+          data: body,
+          options: workspace);
+      await _invalidateCustomers();
       return Customer.fromJson(_asMap(res.data));
     } catch (e) {
       throw ApiClient.mapError(e);
     }
   }
 
-  Future<Customer> update(int id, Map<String, dynamic> body) async {
+  Future<Customer> update(int id, Map<String, dynamic> body,
+      {Options? workspace}) async {
     try {
-      final res = await ApiClient.dio
-          .patch<Map<String, dynamic>>('/api/customers/$id/', data: body);
-      await AppCache.invalidate('customers');
-      await AppCache.invalidate('customer');
+      final res = await ApiClient.dio.patch<Map<String, dynamic>>(
+          '/api/customers/$id/',
+          data: body,
+          options: workspace);
+      await _invalidateCustomers();
       return Customer.fromJson(_asMap(res.data));
     } catch (e) {
       throw ApiClient.mapError(e);
@@ -930,11 +1099,16 @@ class CustomerRepo {
     try {
       await ApiClient.dio.delete('/api/customers/$id/',
           data: {'pin': pin, if (action != null) 'action': action});
-      await AppCache.invalidate('customers');
-      await AppCache.invalidate('customer');
+      await _invalidateCustomers();
     } catch (e) {
       throw ApiClient.mapError(e);
     }
+  }
+
+  Future<void> _invalidateCustomers() async {
+    await AppCache.invalidate('customers');
+    await AppCache.invalidate('customer');
+    SyncSignals.instance.customers.value++;
   }
 }
 
@@ -944,14 +1118,13 @@ class CustomerRepo {
 
 class AgentRepo {
   Future<List<Agent>> list() async {
-    final data = await AppCache.staleWhileRevalidate(
+    final data = await AppCache.networkFirst(
       'agents',
       'all',
       () async {
         final res = await ApiClient.dio.get<List<dynamic>>('/api/agents/');
         return res.data;
       },
-      ttl: const Duration(minutes: 30),
     );
     return _fromList(data, Agent.fromJson);
   }
@@ -1120,5 +1293,904 @@ class DashboardRepo {
             ttl: const Duration(minutes: 15),
           );
     return AnalyticsData.fromJson(_asMap(data));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tally
+// ---------------------------------------------------------------------------
+
+class TallyRepo {
+  Future<Map<String, dynamic>> requestSync({required int connectionId}) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/sync-requests/',
+      data: {'connection': connectionId},
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> syncRequests({
+    int? connectionId,
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/sync-requests/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+        'page': page,
+        'page_size': pageSize,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> invoiceSyncJobs({
+    String? status,
+    String? search,
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/invoice-sync/',
+      queryParameters: {
+        if (status != null) 'status': status,
+        if (search != null && search.isNotEmpty) 'search': search,
+        'page': page,
+        'page_size': pageSize,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> requestInvoiceSync({
+    required int invoiceId,
+    int? connectionId,
+    bool execute = false,
+    String? workspace,
+  }) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/invoice-sync/',
+      options: workspace == null ? null : ApiClient.pinWorkspace(workspace),
+      data: {
+        'invoice': invoiceId,
+        if (execute) 'execute': true,
+        if (connectionId != null) 'connection': connectionId,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> retryInvoiceSync(int jobId,
+      {bool reconcileOnly = false}) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/invoice-sync/$jobId/retry/',
+      data: {if (reconcileOnly) 'reconcile_only': true},
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> validateInvoiceSync(int jobId) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/invoice-sync/$jobId/validate/',
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> testImportInvoice({
+    required int invoiceId,
+    required int connectionId,
+  }) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/invoice-sync/$invoiceId/test-import/',
+      data: {'connection': connectionId, 'confirmation': true},
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> reconcileTestImport({
+    required int jobId,
+    required bool matched,
+    Map<String, dynamic>? readback,
+  }) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/invoice-sync/$jobId/reconcile/',
+      data: {'matched': matched, if (readback != null) 'readback': readback},
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> invoiceReviewEvidence(int jobId) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/invoice-sync/$jobId/reconcile/',
+    );
+    return res.data ?? {};
+  }
+
+  Future<void> recordInvoiceReview(
+      int jobId, Map<String, dynamic> decision) async {
+    await ApiClient.dio.post<void>(
+      '/api/tally/invoice-sync/$jobId/reconcile/',
+      data: decision,
+    );
+  }
+
+  Future<Map<String, dynamic>> ledgerSyncJobs({
+    String? status,
+    String? search,
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/ledger-sync/',
+      queryParameters: {
+        if (status != null) 'status': status,
+        if (search != null && search.isNotEmpty) 'search': search,
+        'page': page,
+        'page_size': pageSize,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> requestLedgerSync({
+    required int customerId,
+    int? connectionId,
+  }) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/ledger-sync/',
+      data: {
+        'customer': customerId,
+        if (connectionId != null) 'connection': connectionId,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> approveLedgerSync(int jobId) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/ledger-sync/$jobId/approve/',
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> retryLedgerSync(int jobId) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/ledger-sync/$jobId/retry/',
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> reconcileLedgerSync({
+    required int jobId,
+    required bool matched,
+  }) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/ledger-sync/$jobId/reconcile/',
+      data: {'matched': matched},
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> stockMasterConfigurations({
+    int? connectionId,
+    String? search,
+    String? status,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/stock-master-configurations/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+        if (search != null && search.isNotEmpty) 'search': search,
+        if (status != null) 'status': status,
+        'page_size': 100,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> stockMasters({
+    int? connectionId,
+    String? search,
+    int pageSize = 100,
+    bool catalog = false,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/stock-masters/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+        if (catalog) 'catalog': 'true',
+        if (search != null && search.isNotEmpty) 'search': search,
+        'page_size': pageSize,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> createStockMasterConfiguration(
+      Map<String, dynamic> data) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/stock-master-configurations/',
+      data: data,
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> updateStockMasterConfiguration(
+      int id, Map<String, dynamic> data) async {
+    final res = await ApiClient.dio.patch<Map<String, dynamic>>(
+      '/api/tally/stock-master-configurations/$id/',
+      data: data,
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> verifyStockMasterConfiguration({
+    required int configurationId,
+    required int stockMasterId,
+  }) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/stock-master-configurations/$configurationId/verify/',
+      data: {'stock_master': stockMasterId},
+    );
+    return res.data ?? {};
+  }
+
+  Future<void> deleteStockMasterConfiguration(int id) async {
+    await ApiClient.dio.delete(
+      '/api/tally/stock-master-configurations/$id/',
+    );
+  }
+
+  Future<Map<String, dynamic>> autoMatchStockMasterConfigurations(
+    int connectionId, {
+    bool apply = false,
+  }) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/stock-master-configurations/auto-match/',
+      data: {'connection': connectionId, 'apply': apply},
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> overview() async {
+    final res =
+        await ApiClient.dio.get<Map<String, dynamic>>('/api/tally/overview/');
+    return res.data ?? {};
+  }
+
+  Future<List<dynamic>> connections() async {
+    final res =
+        await ApiClient.dio.get<List<dynamic>>('/api/tally/connections/');
+    return res.data ?? [];
+  }
+
+  Future<Map<String, dynamic>> updateAccountingConfig(
+    int connectionId,
+    Map<String, dynamic> config,
+  ) async {
+    final res = await ApiClient.dio.patch<Map<String, dynamic>>(
+      '/api/tally/connections/$connectionId/',
+      data: {'accounting_config': config},
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> autoConfigureAccounting(int connectionId) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/accounting/auto-configure/',
+      data: {'connection': connectionId},
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> accountingReadiness(
+    int connectionId, {
+    bool preview = false,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/connections/$connectionId/accounting-readiness/',
+      queryParameters: preview ? {'preview': 'true'} : null,
+    );
+    return res.data ?? {};
+  }
+
+  Future<void> deleteConnection(int connectionId) async {
+    await ApiClient.dio.delete('/api/tally/connections/$connectionId/');
+  }
+
+  Future<Map<String, dynamic>> customerGroups({int? connectionId}) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/customer-groups/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> managementAudit({
+    int? connectionId,
+    int page = 1,
+    int pageSize = 50,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/management-audit/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+        'page': page,
+        'page_size': pageSize,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> outstandingSummary({
+    int? connectionId,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/outstanding/summary/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> financialReport({
+    required String workspace,
+    int? customerId,
+    int? connectionId,
+    required String part,
+    required int page,
+    String? nativeId,
+    String? from,
+    String? to,
+  }) async {
+    final path = customerId == null
+        ? '/api/tally/outstanding/summary/'
+        : '/api/tally/customers/$customerId/outstanding/';
+    final response = await ApiClient.dio.get<Map<String, dynamic>>(
+      path,
+      options: ApiClient.pinWorkspace(workspace),
+      queryParameters: {
+        'report': 'financial',
+        'part': part,
+        'page': page,
+        'page_size': 15,
+        if (connectionId != null) 'connection': connectionId,
+        if (nativeId != null) 'id': nativeId,
+        if (from != null && to != null) 'from': from,
+        if (from != null && to != null) 'to': to,
+      },
+    );
+    final data = response.data;
+    return data?['workspace'] == workspace ? data! : {};
+  }
+
+  Future<Map<String, dynamic>> archivedFinance({
+    required String workspace,
+    required Map<String, Object> filters,
+  }) async {
+    final response = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/outstanding/summary/',
+      options: ApiClient.pinWorkspace(workspace),
+      queryParameters: {
+        'report': 'archive',
+        'company': workspace.split(':').first,
+        'page_size': 15,
+        ...filters,
+      },
+    );
+    final data = response.data;
+    return data?['workspace'] == workspace && data?['historical'] == true
+        ? data!
+        : {};
+  }
+
+  Future<Map<String, dynamic>> outstandingCustomers({
+    int? connectionId,
+    String? search,
+    int page = 1,
+    int pageSize = 50,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/outstanding/customers/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+        if (search != null && search.isNotEmpty) 'search': search,
+        'page': page,
+        'page_size': pageSize,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  /// Provisions a Tally connection + agent and returns its one-time
+  /// registration key and agent identifier.
+  Future<Map<String, dynamic>> provision({
+    required String externalId,
+    String companyName = '',
+    String agentName = '',
+  }) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/registration-keys/',
+      data: {
+        'external_id': externalId,
+        'tally_company_name': companyName,
+        'agent_name': agentName,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<List<dynamic>> connectorKeys() async {
+    final res =
+        await ApiClient.dio.get<List<dynamic>>('/api/tally/connector-keys/');
+    return res.data ?? [];
+  }
+
+  Future<Map<String, dynamic>> createDevicePairingCode({
+    required String workspace,
+    required int companyId,
+    required String deviceId,
+  }) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/device-pairing/',
+      options: ApiClient.pinWorkspace(workspace),
+      queryParameters: {'company': companyId},
+      data: {'device': deviceId},
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> createConnectorKey({
+    String name = '',
+    int? expiresInDays,
+  }) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/connector-keys/',
+      data: {
+        'name': name,
+        if (expiresInDays != null) 'expires_in_days': expiresInDays,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> revokeConnectorKey(int id) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/connector-keys/$id/revoke/',
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> rotateConnectorKey(int id) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/connector-keys/$id/rotate/',
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> groups({
+    int? connectionId,
+    String? search,
+    int page = 1,
+    int pageSize = 50,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/groups/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+        if (search != null && search.isNotEmpty) 'search': search,
+        'page': page,
+        'page_size': pageSize,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> groupDetail(int id) async {
+    final res =
+        await ApiClient.dio.get<Map<String, dynamic>>('/api/tally/groups/$id/');
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> voucherTypes({
+    int? connectionId,
+    String? search,
+    int pageSize = 500,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/voucher-types/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+        if (search != null && search.isNotEmpty) 'search': search,
+        'page_size': pageSize,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<List<dynamic>> indianStates() async {
+    final res =
+        await ApiClient.dio.get<List<dynamic>>('/api/tally/indian-states/');
+    return res.data ?? [];
+  }
+
+  Future<Map<String, dynamic>> units(
+      {int? connectionId, String? search, bool catalog = false}) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/units/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+        if (catalog) 'catalog': 'true',
+        if (search != null && search.isNotEmpty) 'search': search,
+        'page_size': 500,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> gstRegistrations({int? connectionId}) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/gst-registrations/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> testCompanyAuthorization(
+      int connectionId) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/connections/$connectionId/test-authorization/',
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> updateTestCompanyAuthorization(
+    int connectionId, {
+    required bool isTestCompany,
+    int? agentId,
+    bool confirmation = false,
+  }) async {
+    final res = await ApiClient.dio.patch<Map<String, dynamic>>(
+      '/api/tally/connections/$connectionId/test-authorization/',
+      data: {
+        'is_test_company': isTestCompany,
+        if (agentId != null) 'agent': agentId,
+        if (confirmation) 'confirmation': true,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> mappingRules(int connectionId) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/connections/$connectionId/mapping-rules/',
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> createMappingRule(
+      int connectionId, Map<String, dynamic> data) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/connections/$connectionId/mapping-rules/create/',
+      data: data,
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> updateMappingRule(
+      int connectionId, int id, Map<String, dynamic> data) async {
+    final res = await ApiClient.dio.patch<Map<String, dynamic>>(
+      '/api/tally/connections/$connectionId/mapping-rules/$id/',
+      data: data,
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> taxLedgerRules(int connectionId) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/connections/$connectionId/tax-ledger-rules/',
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> createTaxLedgerRule(
+      int connectionId, Map<String, dynamic> data) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/connections/$connectionId/tax-ledger-rules/create/',
+      data: data,
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> updateTaxLedgerRule(
+      int connectionId, int id, Map<String, dynamic> data) async {
+    final res = await ApiClient.dio.patch<Map<String, dynamic>>(
+      '/api/tally/connections/$connectionId/tax-ledger-rules/$id/',
+      data: data,
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> optionalVoucherPolicy(int connectionId) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/connections/$connectionId/optional-voucher-policy/',
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> updateOptionalVoucherPolicy(
+      int connectionId, Map<String, dynamic> data) async {
+    final res = await ApiClient.dio.patch<Map<String, dynamic>>(
+      '/api/tally/connections/$connectionId/optional-voucher-policy/',
+      data: data,
+    );
+    return res.data ?? {};
+  }
+
+  Future<List<dynamic>> agents() async {
+    final res = await ApiClient.dio.get<List<dynamic>>('/api/tally/agents/');
+    return res.data ?? [];
+  }
+
+  Future<Map<String, dynamic>> assignGroup({
+    required int agentId,
+    required int groupId,
+    bool includeNested = true,
+    bool confirmChange = false,
+  }) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/assignments/',
+      data: {
+        'agent': agentId,
+        'group': groupId,
+        'include_nested': includeNested,
+        if (confirmChange) 'confirm_change': true,
+      },
+    );
+    await _refreshGroupAssignmentCaches();
+    return res.data ?? {};
+  }
+
+  Future<void> removeGroupAssignment(int id) async {
+    await ApiClient.dio.delete('/api/tally/assignments/$id/');
+    await _refreshGroupAssignmentCaches();
+  }
+
+  Future<void> _refreshGroupAssignmentCaches() async {
+    for (final namespace in ['agents', 'agent', 'customers', 'customer']) {
+      await AppCache.invalidate(namespace);
+    }
+    SyncSignals.instance.agents.value++;
+    SyncSignals.instance.customers.value++;
+  }
+
+  Future<Map<String, dynamic>> ledgers({
+    int? connectionId,
+    String? search,
+    String? purpose,
+    bool? customers,
+    bool? mapped,
+    int? groupId,
+    int? agentId,
+    int page = 1,
+    int pageSize = 50,
+  }) async {
+    final data = <String, dynamic>{'page': page, 'page_size': pageSize};
+    if (connectionId != null) data['connection'] = connectionId;
+    if (purpose != null) data['purpose'] = purpose;
+    if (search != null && search.isNotEmpty) data['search'] = search;
+    if (customers != null) data['customers'] = customers.toString();
+    if (mapped != null) data['mapped'] = mapped.toString();
+    if (groupId != null) data['group'] = groupId;
+    if (agentId != null) data['agent'] = agentId;
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/ledgers/',
+      queryParameters: data,
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> syncHistory({
+    int? connectionId,
+    String? status,
+    int page = 1,
+    int pageSize = 50,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/sync/history/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+        if (status != null) 'status': status,
+        'page': page,
+        'page_size': pageSize,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> syncRuns({
+    int? connectionId,
+    String? status,
+    int page = 1,
+    int pageSize = 50,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/sync-runs/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+        if (status != null) 'status': status,
+        'page': page,
+        'page_size': pageSize,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> vouchers({
+    int? connectionId,
+    String? search,
+    int page = 1,
+    int pageSize = 50,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/vouchers/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+        if (search != null && search.isNotEmpty) 'search': search,
+        'page': page,
+        'page_size': pageSize,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> voucherDetail(int id,
+      {int? postedVersion}) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/vouchers/$id/',
+      queryParameters: postedVersion == null
+          ? null
+          : {
+              'part': 'postings',
+              'version': postedVersion,
+            },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> ledgerVouchers(
+    int id, {
+    int page = 1,
+    int? customerId,
+    String? capture,
+    String? from,
+    String? to,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/ledgers/$id/',
+      queryParameters: {
+        'part': 'vouchers',
+        'page': page,
+        if (customerId != null) 'customer': customerId,
+        if (capture != null) 'capture': capture,
+        if (from != null) 'from': from,
+        if (to != null) 'to': to,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> ledgerDetail(int id) async {
+    final res = await ApiClient.dio
+        .get<Map<String, dynamic>>('/api/tally/ledgers/$id/');
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> customerMapping({
+    int? connectionId,
+    String? customerSearch,
+    String? ledgerSearch,
+    bool? mapped,
+    int pageSize = 50,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/customer-mapping/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+        if (customerSearch != null && customerSearch.isNotEmpty)
+          'customer_search': customerSearch,
+        if (ledgerSearch != null && ledgerSearch.isNotEmpty)
+          'ledger_search': ledgerSearch,
+        if (mapped != null) 'mapped': mapped.toString(),
+        'page_size': pageSize,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> autoMatchCustomers({int? connectionId}) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/customer-mapping/auto-match/',
+      data: {
+        if (connectionId != null) 'connection': connectionId,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> unmatchedLedgers({
+    int? connectionId,
+    String? search,
+    int pageSize = 50,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/ledgers/unmatched/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+        if (search != null && search.isNotEmpty) 'search': search,
+        'page_size': pageSize,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> linkLedger(
+    int ledgerId,
+    int customerId, {
+    bool confirmChange = false,
+  }) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/ledgers/$ledgerId/link/',
+      data: {
+        'customer_id': customerId,
+        if (confirmChange) 'confirm_change': true,
+      },
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> unlinkLedger(int ledgerId) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/tally/ledgers/$ledgerId/unlink/',
+    );
+    return res.data ?? {};
+  }
+}
+
+class DispatchInvoiceRepo {
+  Future<Map<String, dynamic>> getOne(int invoiceId) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/orders/invoices/$invoiceId/',
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> approve(int invoiceId,
+      {required String workspace, String? action}) async {
+    final res = await ApiClient.dio.post<Map<String, dynamic>>(
+      '/api/orders/invoices/$invoiceId/',
+      data: action == null ? null : {'action': action},
+      options: ApiClient.pinWorkspace(workspace),
+    );
+    return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> readiness({
+    required int invoiceId,
+    int? connectionId,
+  }) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/invoices/$invoiceId/readiness/',
+      queryParameters: {
+        if (connectionId != null) 'connection': connectionId,
+      },
+    );
+    return res.data ?? {};
   }
 }

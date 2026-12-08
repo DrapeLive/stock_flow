@@ -1,8 +1,11 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework import status
-from rest_framework.test import APIClient
+from rest_framework.test import APIClient, APIRequestFactory
 from rest_framework_simplejwt.tokens import RefreshToken
+
+from apps.accounts.permissions import admin_business
+from apps.business.models import Brand
 
 User = get_user_model()
 
@@ -26,6 +29,44 @@ def make_admin(username, business="gents", pin=None):
         admin.set_pin(pin)
         admin.save()
     return admin
+
+
+class AdminBusinessTests(TestCase):
+    def test_known_business_is_returned(self):
+        self.assertEqual(admin_business(make_admin("gadmin", business="gents")), "gents")
+        self.assertEqual(admin_business(make_admin("kadmin", business="kids")), "kids")
+
+    def test_legacy_or_blank_business_is_unscoped(self):
+        legacy = make_admin("ladmin", business="gents")
+        User.objects.filter(pk=legacy.pk).update(business="xlapparals")
+        legacy.refresh_from_db()
+        self.assertIsNone(admin_business(legacy))
+        self.assertIsNone(admin_business(make_admin("badmin", business="")))
+
+    def test_agent_is_unscoped(self):
+        agent = User.objects.create_user(
+            username="agent", email="agent@test.com", role="AGENT", business="gents"
+        )
+        self.assertIsNone(admin_business(agent))
+
+
+class HostedCommercialLoginTests(TestCase):
+    def test_isolated_login_accepts_its_agent_and_denies_other_companies(self):
+        from .views import LoginView
+
+        approved = Brand.objects.create(name="Approved test company")
+        other = Brand.objects.create(name="Other company")
+        agent = User.objects.create_user(username="host-agent", email="host-agent@example.test",
+                                         password="local-test-password", role="AGENT", brand=approved)
+        foreign = User.objects.create_user(username="foreign-agent", email="foreign-agent@example.test",
+                                           password="local-test-password", role="AGENT", brand=other)
+        factory = APIRequestFactory()
+        for user, expected in ((agent, 200), (foreign, 401)):
+            request = factory.post("/api/auth/login/", {"email": user.email, "password": "local-test-password"}, format="json")
+            request.tally_commercial_testing_brand = approved.pk
+            response = LoginView.as_view()(request)
+            self.assertEqual(response.status_code, expected)
+            self.assertEqual("access" in response.data, expected == 200)
 
 
 class VerifyPinTests(TestCase):

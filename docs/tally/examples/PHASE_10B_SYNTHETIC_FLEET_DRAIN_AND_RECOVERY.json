@@ -1,0 +1,737 @@
+{
+  "phase": "10B",
+  "synthetic": true,
+  "sources": {
+    "fleet": "PostgreSQL apps.tally.test_fleet",
+    "local_lock": "Windows FleetWorkerTests",
+    "preserved_financial_history": "PostgreSQL apps.tally.test_financial_lifecycle"
+  },
+  "three_installation_drain_retirement_and_restoration": {
+    "paused": {
+      "scope": {
+        "brand": 5,
+        "dataset": 5,
+        "connection": 5,
+        "company_guid": "13a3bc31-555f-4e9f-9362-568f650bf6bd",
+        "revision": 1
+      },
+      "pause": "52bcc43e-38df-4eb8-a111-65455c0bcf99",
+      "purpose": "RETIREMENT",
+      "state": "DRAIN_BLOCKED",
+      "guidance": [
+        "Bring the enrolled installation online to acknowledge this pause.",
+        "Recover the original provider operation and confirm its terminal result.",
+        "Resolve the original held operation."
+      ],
+      "installations": [
+        {
+          "id": "71821ff4-9e49-4e49-b21a-2226df3050c7",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": null
+        },
+        {
+          "id": "88b1e0d8-9826-43d8-a7b8-3b824665d183",
+          "enrolled": true,
+          "active_window": true,
+          "acknowledgment": null
+        },
+        {
+          "id": "e4a4ac54-1d1c-45bf-b88f-ce6535407531",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": null
+        }
+      ],
+      "blockers": [
+        {
+          "code": "INSTALLATION_ACK_MISSING",
+          "installation": "71821ff4-9e49-4e49-b21a-2226df3050c7",
+          "record": null
+        },
+        {
+          "code": "PROVIDER_WINDOW_OPEN",
+          "installation": "88b1e0d8-9826-43d8-a7b8-3b824665d183",
+          "record": null
+        },
+        {
+          "code": "INSTALLATION_ACK_MISSING",
+          "installation": "88b1e0d8-9826-43d8-a7b8-3b824665d183",
+          "record": null
+        },
+        {
+          "code": "INSTALLATION_ACK_MISSING",
+          "installation": "e4a4ac54-1d1c-45bf-b88f-ce6535407531",
+          "record": null
+        },
+        {
+          "code": "MASTER_IN_FLIGHT",
+          "installation": "88b1e0d8-9826-43d8-a7b8-3b824665d183",
+          "record": 3
+        }
+      ]
+    },
+    "denied": {
+      "open": 409,
+      "master": 409,
+      "invoice": 409,
+      "ledger": 409,
+      "identity": 409,
+      "financial": 409,
+      "new_invitation": 409,
+      "admin_sync_now": 409,
+      "unproven_legacy": 403
+    },
+    "active_request": 3,
+    "other_installation_report": 403,
+    "publication": 200,
+    "lost_publication_ack_recovered": 200,
+    "terminal_audit_rollback": 500,
+    "prior_pause_grant_rejected": true,
+    "unreachable": {
+      "scope": {
+        "brand": 5,
+        "dataset": 5,
+        "connection": 5,
+        "company_guid": "13a3bc31-555f-4e9f-9362-568f650bf6bd",
+        "revision": 1
+      },
+      "pause": "52bcc43e-38df-4eb8-a111-65455c0bcf99",
+      "purpose": "RETIREMENT",
+      "state": "DRAIN_BLOCKED",
+      "guidance": [
+        "Bring the enrolled installation online to acknowledge this pause."
+      ],
+      "installations": [
+        {
+          "id": "71821ff4-9e49-4e49-b21a-2226df3050c7",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": null
+        },
+        {
+          "id": "88b1e0d8-9826-43d8-a7b8-3b824665d183",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:47.521589+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        },
+        {
+          "id": "e4a4ac54-1d1c-45bf-b88f-ce6535407531",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:46.688444+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        }
+      ],
+      "blockers": [
+        {
+          "code": "INSTALLATION_ACK_MISSING",
+          "installation": "71821ff4-9e49-4e49-b21a-2226df3050c7",
+          "record": null
+        }
+      ]
+    },
+    "stale_ack": 409,
+    "conflicting_ack": 409,
+    "drained": {
+      "scope": {
+        "brand": 5,
+        "dataset": 5,
+        "connection": 5,
+        "company_guid": "13a3bc31-555f-4e9f-9362-568f650bf6bd",
+        "revision": 1
+      },
+      "pause": "2b45bc8a-f867-4362-bb3b-b6ba63965667",
+      "purpose": "RETIREMENT",
+      "state": "DRAINED",
+      "guidance": [],
+      "installations": [
+        {
+          "id": "71821ff4-9e49-4e49-b21a-2226df3050c7",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "completion": {
+              "provider_idle": true,
+              "ledger": "CLEAR",
+              "invoice": "CLEAR"
+            },
+            "at": "2026-11-30T17:13:49.608496+00:00"
+          }
+        },
+        {
+          "id": "88b1e0d8-9826-43d8-a7b8-3b824665d183",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:49.541475+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        },
+        {
+          "id": "e4a4ac54-1d1c-45bf-b88f-ce6535407531",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:49.472365+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        }
+      ],
+      "blockers": []
+    },
+    "retirement": {
+      "outcome": "ARCHIVED_CLOSED",
+      "workspace_revision": 2,
+      "fleet_digest": "51f85d652fe8a2bca3eaa282449a5724c138d1e1b6ee152aa061b4bfc33fff81"
+    },
+    "restored": {
+      "dataset": 5,
+      "connection": 6
+    },
+    "pause_rollback": 500,
+    "protected_before": {
+      "stock": 37,
+      "price": "25.00",
+      "customer": 5,
+      "order": 9,
+      "shipment": 9,
+      "invoice": "bc0781f1b22fdc76b74180a088d8a983ecd983cc8fc45d66b007ebe96108dbe5",
+      "claim": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "voucher": 5,
+      "invoice_jobs": 1,
+      "ledger_jobs": 0
+    },
+    "protected_after": {
+      "stock": 37,
+      "price": "25.00",
+      "customer": 5,
+      "order": 9,
+      "shipment": 9,
+      "invoice": "bc0781f1b22fdc76b74180a088d8a983ecd983cc8fc45d66b007ebe96108dbe5",
+      "claim": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "voucher": 5,
+      "invoice_jobs": 1,
+      "ledger_jobs": 0
+    },
+    "additional_accounting_jobs": 0
+  },
+  "expired_and_legacy_claim_recovery": {
+    "expired": {
+      "scope": {
+        "brand": 1,
+        "dataset": 1,
+        "connection": 1,
+        "company_guid": "a6973101-641c-416e-8bed-03636e5940ac",
+        "revision": 1
+      },
+      "pause": "5d0c34d3-f3e0-459f-b539-4862168f46e1",
+      "purpose": "MAINTENANCE",
+      "state": "DRAIN_BLOCKED",
+      "guidance": [
+        "Verify the original master request before using a scoped recovery."
+      ],
+      "installations": [
+        {
+          "id": "037c5c6b-21b2-40de-9ec7-79d4d92a3a2b",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:20.072821+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        },
+        {
+          "id": "37249b8b-4464-4c3c-8330-8f807588178e",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "completion": {
+              "provider_idle": true,
+              "ledger": "CLEAR",
+              "invoice": "CLEAR"
+            },
+            "at": "2026-11-30T17:13:20.354033+00:00"
+          }
+        },
+        {
+          "id": "e74a5748-8823-4386-a0c8-43ec88ac8d56",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:20.207774+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        }
+      ],
+      "blockers": [
+        {
+          "code": "MASTER_EXPIRED_HELD",
+          "installation": "037c5c6b-21b2-40de-9ec7-79d4d92a3a2b",
+          "record": 1
+        }
+      ]
+    },
+    "recovered": {
+      "scope": {
+        "brand": 1,
+        "dataset": 1,
+        "connection": 1,
+        "company_guid": "a6973101-641c-416e-8bed-03636e5940ac",
+        "revision": 1
+      },
+      "pause": "5d0c34d3-f3e0-459f-b539-4862168f46e1",
+      "purpose": "MAINTENANCE",
+      "state": "DRAINED",
+      "guidance": [],
+      "installations": [
+        {
+          "id": "037c5c6b-21b2-40de-9ec7-79d4d92a3a2b",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:20.072821+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        },
+        {
+          "id": "37249b8b-4464-4c3c-8330-8f807588178e",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:20.354033+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        },
+        {
+          "id": "e74a5748-8823-4386-a0c8-43ec88ac8d56",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:20.207774+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        }
+      ],
+      "blockers": []
+    },
+    "resume": {
+      "scope": {
+        "brand": 1,
+        "dataset": 1,
+        "connection": 1,
+        "company_guid": "a6973101-641c-416e-8bed-03636e5940ac",
+        "revision": 1
+      },
+      "pause": null,
+      "purpose": null,
+      "state": "ACTIVE",
+      "guidance": [],
+      "installations": [
+        {
+          "id": "037c5c6b-21b2-40de-9ec7-79d4d92a3a2b",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": null
+        },
+        {
+          "id": "37249b8b-4464-4c3c-8330-8f807588178e",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": null
+        },
+        {
+          "id": "e74a5748-8823-4386-a0c8-43ec88ac8d56",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": null
+        }
+      ],
+      "blockers": []
+    },
+    "rollback": 500,
+    "next_pause": "38852e36-93b3-418a-8064-d08694681964",
+    "legacy_claim": {
+      "scope": {
+        "brand": 1,
+        "dataset": 1,
+        "connection": 1,
+        "company_guid": "a6973101-641c-416e-8bed-03636e5940ac",
+        "revision": 1
+      },
+      "pause": "38852e36-93b3-418a-8064-d08694681964",
+      "purpose": "MAINTENANCE",
+      "state": "DRAIN_BLOCKED",
+      "guidance": [
+        "Bring the enrolled installation online to acknowledge this pause.",
+        "Account for the original legacy worker through the approved isolation process."
+      ],
+      "installations": [
+        {
+          "id": "037c5c6b-21b2-40de-9ec7-79d4d92a3a2b",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": null
+        },
+        {
+          "id": "37249b8b-4464-4c3c-8330-8f807588178e",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": null
+        },
+        {
+          "id": "e74a5748-8823-4386-a0c8-43ec88ac8d56",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": null
+        }
+      ],
+      "blockers": [
+        {
+          "code": "INSTALLATION_ACK_MISSING",
+          "installation": "037c5c6b-21b2-40de-9ec7-79d4d92a3a2b",
+          "record": null
+        },
+        {
+          "code": "INSTALLATION_ACK_MISSING",
+          "installation": "37249b8b-4464-4c3c-8330-8f807588178e",
+          "record": null
+        },
+        {
+          "code": "INSTALLATION_ACK_MISSING",
+          "installation": "e74a5748-8823-4386-a0c8-43ec88ac8d56",
+          "record": null
+        },
+        {
+          "code": "LEGACY_MASTER_CLAIM",
+          "installation": null,
+          "record": 2
+        }
+      ]
+    }
+  },
+  "pending_reports_and_held_possible_send": {
+    "pending": {
+      "scope": {
+        "brand": 4,
+        "dataset": 4,
+        "connection": 4,
+        "company_guid": "37a6de36-8be0-4bd7-b04e-22cc7a862338",
+        "revision": 1
+      },
+      "pause": "4b07b71c-5f86-455b-a88b-3ee7854388bc",
+      "purpose": "RETIREMENT",
+      "state": "DRAIN_BLOCKED",
+      "guidance": [
+        "Recover the original protected report from its installation.",
+        "Resolve the original held operation."
+      ],
+      "installations": [
+        {
+          "id": "aea18109-9399-4cff-bc47-5a11ec90cfb4",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:40.839182+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "REPORT_PENDING",
+              "provider_idle": true
+            }
+          }
+        },
+        {
+          "id": "e1c10a6a-7e47-4a91-818e-0119e8fda6e1",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "completion": {
+              "provider_idle": true,
+              "ledger": "CLEAR",
+              "invoice": "CLEAR"
+            },
+            "at": "2026-11-30T17:13:40.911877+00:00"
+          }
+        },
+        {
+          "id": "e6c8e682-91b4-4c0d-8a9b-b51dc924e180",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:40.766528+00:00",
+            "completion": {
+              "ledger": "REPORT_PENDING",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        }
+      ],
+      "blockers": [
+        {
+          "code": "REPORT_PENDING",
+          "installation": "aea18109-9399-4cff-bc47-5a11ec90cfb4",
+          "record": "invoice"
+        },
+        {
+          "code": "REPORT_PENDING",
+          "installation": "e6c8e682-91b4-4c0d-8a9b-b51dc924e180",
+          "record": "ledger"
+        },
+        {
+          "code": "LEDGER_OUTCOME_HELD",
+          "installation": null,
+          "record": 1
+        },
+        {
+          "code": "INVOICE_OUTCOME_HELD",
+          "installation": null,
+          "record": 4
+        }
+      ]
+    },
+    "ledger_report": 200,
+    "invoice_report": 200,
+    "possible_send": {
+      "scope": {
+        "brand": 4,
+        "dataset": 4,
+        "connection": 4,
+        "company_guid": "37a6de36-8be0-4bd7-b04e-22cc7a862338",
+        "revision": 1
+      },
+      "pause": "4b07b71c-5f86-455b-a88b-3ee7854388bc",
+      "purpose": "RETIREMENT",
+      "state": "DRAIN_BLOCKED",
+      "guidance": [
+        "Review the original accounting attempt and retain its possible-send evidence."
+      ],
+      "installations": [
+        {
+          "id": "aea18109-9399-4cff-bc47-5a11ec90cfb4",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "completion": {
+              "provider_idle": true,
+              "ledger": "CLEAR",
+              "invoice": "POSSIBLE_SEND"
+            },
+            "at": "2026-11-30T17:13:41.552467+00:00"
+          }
+        },
+        {
+          "id": "e1c10a6a-7e47-4a91-818e-0119e8fda6e1",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:40.911877+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        },
+        {
+          "id": "e6c8e682-91b4-4c0d-8a9b-b51dc924e180",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:41.491020+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        }
+      ],
+      "blockers": [
+        {
+          "code": "POSSIBLE_SEND",
+          "installation": "aea18109-9399-4cff-bc47-5a11ec90cfb4",
+          "record": "invoice"
+        }
+      ]
+    },
+    "rotated": 403,
+    "credential_hold": {
+      "scope": {
+        "brand": 4,
+        "dataset": 4,
+        "connection": 4,
+        "company_guid": "37a6de36-8be0-4bd7-b04e-22cc7a862338",
+        "revision": 1
+      },
+      "pause": "4b07b71c-5f86-455b-a88b-3ee7854388bc",
+      "purpose": "RETIREMENT",
+      "state": "DRAIN_BLOCKED",
+      "guidance": [
+        "Review the original enrollment and its credential history.",
+        "Review the original accounting attempt and retain its possible-send evidence."
+      ],
+      "installations": [
+        {
+          "id": "aea18109-9399-4cff-bc47-5a11ec90cfb4",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:41.552467+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "POSSIBLE_SEND",
+              "provider_idle": true
+            }
+          }
+        },
+        {
+          "id": "e1c10a6a-7e47-4a91-818e-0119e8fda6e1",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:40.911877+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        },
+        {
+          "id": "e6c8e682-91b4-4c0d-8a9b-b51dc924e180",
+          "enrolled": true,
+          "active_window": false,
+          "acknowledgment": {
+            "at": "2026-11-30T17:13:41.491020+00:00",
+            "completion": {
+              "ledger": "CLEAR",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        }
+      ],
+      "blockers": [
+        {
+          "code": "INSTALLATION_CREDENTIAL_CHANGED",
+          "installation": null,
+          "record": null
+        },
+        {
+          "code": "POSSIBLE_SEND",
+          "installation": "aea18109-9399-4cff-bc47-5a11ec90cfb4",
+          "record": "invoice"
+        }
+      ]
+    }
+  },
+  "positive_credential_replacement_and_race": {
+    "race_window": 409,
+    "replacement": 200,
+    "fresh_registration_unenrolled": 403
+  },
+  "populated_migration": {
+    "registration": 3,
+    "unsafe_reverse_rejected": true
+  },
+  "windows_local_journal_boundary": {
+    "actions": [
+      "status",
+      "ack"
+    ],
+    "recoveryBeforeAck": true,
+    "idleJournal": "CLEAR",
+    "providerCallbacksDuringPause": 0
+  },
+  "financial_preservation_regression": {
+    "before": {
+      "permanent_ids": [
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "stock": 37,
+      "price": "25.00",
+      "order": "0260730f660e974057be5798ac465b2e01c0c778428ce1019fb460bad1b02bb4",
+      "invoice_id": 8,
+      "shipment_id": 9,
+      "invoice_number": "SYNTHETIC-3C",
+      "invoice_snapshot": "6d6c704a98b70efe1efbb73d5f0fd4941ef70f3db4525e0e6421af79e5a95845",
+      "dispatch_quantities": "8bb36ef2ef40ebc052df51f72aacc94f9e142aa8ffca0e50ec1217d1f09c0ad0",
+      "claim_and_receipt": "8dafe3bf933cfe733ec292a9b0e02e336eb11beee500e2b624d7ff2c7e49645a",
+      "review": "a256d41d58d4a7d83efca0c71641ad53361141093b214cf562831cee482c24f1",
+      "source_captures": "b6c90a89989a6d4526a0a61021db95b4adcfe1363e1d914ac55cdb134e15f981",
+      "source_versions": "f9a3a2fd7254c18c26c428b144d6734d86cf88c26e016feca1c7e8701c5a57cb",
+      "source_bills": "7dd3b1af26b0060617d63641f792a1da94374fed34be7f7e8b4d248d524e740c",
+      "ledger_jobs": 0
+    },
+    "after": {
+      "permanent_ids": [
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "stock": 37,
+      "price": "25.00",
+      "order": "0260730f660e974057be5798ac465b2e01c0c778428ce1019fb460bad1b02bb4",
+      "invoice_id": 8,
+      "shipment_id": 9,
+      "invoice_number": "SYNTHETIC-3C",
+      "invoice_snapshot": "6d6c704a98b70efe1efbb73d5f0fd4941ef70f3db4525e0e6421af79e5a95845",
+      "dispatch_quantities": "8bb36ef2ef40ebc052df51f72aacc94f9e142aa8ffca0e50ec1217d1f09c0ad0",
+      "claim_and_receipt": "8dafe3bf933cfe733ec292a9b0e02e336eb11beee500e2b624d7ff2c7e49645a",
+      "review": "a256d41d58d4a7d83efca0c71641ad53361141093b214cf562831cee482c24f1",
+      "source_captures": "b6c90a89989a6d4526a0a61021db95b4adcfe1363e1d914ac55cdb134e15f981",
+      "source_versions": "f9a3a2fd7254c18c26c428b144d6734d86cf88c26e016feca1c7e8701c5a57cb",
+      "source_bills": "7dd3b1af26b0060617d63641f792a1da94374fed34be7f7e8b4d248d524e740c",
+      "ledger_jobs": 0
+    },
+    "outbound_accounting_operations": 0
+  }
+}

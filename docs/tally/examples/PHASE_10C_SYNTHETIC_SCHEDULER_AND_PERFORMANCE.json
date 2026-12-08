@@ -1,0 +1,4823 @@
+{
+  "phase": "10C",
+  "environment": {
+    "synthetic_only": true,
+    "fixture_date_asia_kolkata": "2026-12-01",
+    "host": {
+      "os": "Windows",
+      "cpu": "Intel Core i5-1235U",
+      "cores": 10,
+      "logical_processors": 12,
+      "physical_memory_bytes": 16890978304
+    },
+    "query_count": "Django execute_wrapper on the request connection, excluding implicit BEGIN/COMMIT",
+    "brand_lock": "Time in SELECT FOR UPDATE including wait. First-lock-to-response is a request-phase estimate. Explicit holder samples run through commit.",
+    "provider": "Mocked XML transport and upload sink, real XML parser and DTO serialization. No live Tally network latency.",
+    "storage": "PostgreSQL pg_column_size of selected columns or row composites, and whole protected SQLite file sizes",
+    "tail": "Nearest-rank p95 for 20 samples. Smaller groups give median and observed maximum."
+  },
+  "master_provider": {
+    "baseline": [
+      {
+        "ledgerCount": 100,
+        "stockCount": 500,
+        "samples": [
+          {
+            "requests": {
+              "Company": 8,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 2,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 16247,
+            "xmlResponseBytes": 60677,
+            "stockBatches": 1,
+            "uploadBytes": 254461,
+            "extractionMs": 114.3729,
+            "totalMs": 213.9795,
+            "allocatedBytes": 13793368,
+            "workingSetBytes": 77201408
+          },
+          {
+            "requests": {
+              "Company": 8,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 2,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 16247,
+            "xmlResponseBytes": 60677,
+            "stockBatches": 1,
+            "uploadBytes": 254461,
+            "extractionMs": 27.9109,
+            "totalMs": 34.2216,
+            "allocatedBytes": 13499040,
+            "workingSetBytes": 78106624
+          },
+          {
+            "requests": {
+              "Company": 8,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 2,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 16247,
+            "xmlResponseBytes": 60677,
+            "stockBatches": 1,
+            "uploadBytes": 254461,
+            "extractionMs": 11.5082,
+            "totalMs": 17.6096,
+            "allocatedBytes": 12983192,
+            "workingSetBytes": 78659584
+          }
+        ],
+        "distribution": {
+          "extractionMs": {
+            "samples": 3,
+            "median": 27.911,
+            "max": 114.3729
+          },
+          "totalMs": {
+            "samples": 3,
+            "median": 34.222,
+            "max": 213.9795
+          },
+          "allocatedBytes": {
+            "samples": 3,
+            "median": 13499040,
+            "max": 13793368
+          },
+          "workingSetBytes": {
+            "samples": 3,
+            "median": 78106624,
+            "max": 78659584
+          }
+        }
+      },
+      {
+        "ledgerCount": 500,
+        "stockCount": 2500,
+        "samples": [
+          {
+            "requests": {
+              "Company": 8,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 2,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 16247,
+            "xmlResponseBytes": 303679,
+            "stockBatches": 5,
+            "uploadBytes": 1281970,
+            "extractionMs": 68.3918,
+            "totalMs": 87.0716,
+            "allocatedBytes": 61608224,
+            "workingSetBytes": 85094400
+          },
+          {
+            "requests": {
+              "Company": 8,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 2,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 16247,
+            "xmlResponseBytes": 303679,
+            "stockBatches": 5,
+            "uploadBytes": 1281970,
+            "extractionMs": 90.0687,
+            "totalMs": 115.1931,
+            "allocatedBytes": 61601952,
+            "workingSetBytes": 93179904
+          },
+          {
+            "requests": {
+              "Company": 8,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 2,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 16247,
+            "xmlResponseBytes": 303679,
+            "stockBatches": 5,
+            "uploadBytes": 1281970,
+            "extractionMs": 94.6945,
+            "totalMs": 138.127,
+            "allocatedBytes": 61602064,
+            "workingSetBytes": 96972800
+          }
+        ],
+        "distribution": {
+          "extractionMs": {
+            "samples": 3,
+            "median": 90.069,
+            "max": 94.6945
+          },
+          "totalMs": {
+            "samples": 3,
+            "median": 115.193,
+            "max": 138.127
+          },
+          "allocatedBytes": {
+            "samples": 3,
+            "median": 61602064,
+            "max": 61608224
+          },
+          "workingSetBytes": {
+            "samples": 3,
+            "median": 93179904,
+            "max": 96972800
+          }
+        }
+      },
+      {
+        "ledgerCount": 1000,
+        "stockCount": 5000,
+        "samples": [
+          {
+            "requests": {
+              "Company": 8,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 2,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 16247,
+            "xmlResponseBytes": 608679,
+            "stockBatches": 10,
+            "uploadBytes": 2569475,
+            "extractionMs": 154.6723,
+            "totalMs": 200.8806,
+            "allocatedBytes": 122202352,
+            "workingSetBytes": 100491264
+          },
+          {
+            "requests": {
+              "Company": 8,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 2,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 16247,
+            "xmlResponseBytes": 608679,
+            "stockBatches": 10,
+            "uploadBytes": 2569475,
+            "extractionMs": 123.8906,
+            "totalMs": 168.3939,
+            "allocatedBytes": 121625760,
+            "workingSetBytes": 102600704
+          },
+          {
+            "requests": {
+              "Company": 8,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 2,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 16247,
+            "xmlResponseBytes": 608679,
+            "stockBatches": 10,
+            "uploadBytes": 2569475,
+            "extractionMs": 116.7492,
+            "totalMs": 163.6618,
+            "allocatedBytes": 121617672,
+            "workingSetBytes": 107634688
+          }
+        ],
+        "distribution": {
+          "extractionMs": {
+            "samples": 3,
+            "median": 123.891,
+            "max": 154.6723
+          },
+          "totalMs": {
+            "samples": 3,
+            "median": 168.394,
+            "max": 200.8806
+          },
+          "allocatedBytes": {
+            "samples": 3,
+            "median": 121625760,
+            "max": 122202352
+          },
+          "workingSetBytes": {
+            "samples": 3,
+            "median": 102600704,
+            "max": 107634688
+          }
+        }
+      }
+    ],
+    "optimized": [
+      {
+        "ledgerCount": 100,
+        "stockCount": 500,
+        "samples": [
+          {
+            "requests": {
+              "Company": 7,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 1,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 14368,
+            "xmlResponseBytes": 60527,
+            "stockBatches": 1,
+            "uploadBytes": 254461,
+            "extractionMs": 92.2855,
+            "totalMs": 123.3704,
+            "allocatedBytes": 14563800,
+            "workingSetBytes": 82776064
+          },
+          {
+            "requests": {
+              "Company": 7,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 1,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 14368,
+            "xmlResponseBytes": 60527,
+            "stockBatches": 1,
+            "uploadBytes": 254461,
+            "extractionMs": 17.5008,
+            "totalMs": 21.641,
+            "allocatedBytes": 13356352,
+            "workingSetBytes": 83357696
+          },
+          {
+            "requests": {
+              "Company": 7,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 1,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 14368,
+            "xmlResponseBytes": 60527,
+            "stockBatches": 1,
+            "uploadBytes": 254461,
+            "extractionMs": 12.5261,
+            "totalMs": 16.6122,
+            "allocatedBytes": 12840600,
+            "workingSetBytes": 83804160
+          }
+        ],
+        "distribution": {
+          "extractionMs": {
+            "samples": 3,
+            "median": 17.501,
+            "max": 92.2855
+          },
+          "totalMs": {
+            "samples": 3,
+            "median": 21.641,
+            "max": 123.3704
+          },
+          "allocatedBytes": {
+            "samples": 3,
+            "median": 13356352,
+            "max": 14563800
+          },
+          "workingSetBytes": {
+            "samples": 3,
+            "median": 83357696,
+            "max": 83804160
+          }
+        }
+      },
+      {
+        "ledgerCount": 500,
+        "stockCount": 2500,
+        "samples": [
+          {
+            "requests": {
+              "Company": 7,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 1,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 14368,
+            "xmlResponseBytes": 303529,
+            "stockBatches": 5,
+            "uploadBytes": 1281970,
+            "extractionMs": 48.8115,
+            "totalMs": 67.6286,
+            "allocatedBytes": 61467176,
+            "workingSetBytes": 87891968
+          },
+          {
+            "requests": {
+              "Company": 7,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 1,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 14368,
+            "xmlResponseBytes": 303529,
+            "stockBatches": 5,
+            "uploadBytes": 1281970,
+            "extractionMs": 60.6045,
+            "totalMs": 79.9191,
+            "allocatedBytes": 61449896,
+            "workingSetBytes": 92930048
+          },
+          {
+            "requests": {
+              "Company": 7,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 1,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 14368,
+            "xmlResponseBytes": 303529,
+            "stockBatches": 5,
+            "uploadBytes": 1281970,
+            "extractionMs": 59.1377,
+            "totalMs": 83.1338,
+            "allocatedBytes": 61463760,
+            "workingSetBytes": 96174080
+          }
+        ],
+        "distribution": {
+          "extractionMs": {
+            "samples": 3,
+            "median": 59.138,
+            "max": 60.6045
+          },
+          "totalMs": {
+            "samples": 3,
+            "median": 79.919,
+            "max": 83.1338
+          },
+          "allocatedBytes": {
+            "samples": 3,
+            "median": 61463760,
+            "max": 61467176
+          },
+          "workingSetBytes": {
+            "samples": 3,
+            "median": 92930048,
+            "max": 96174080
+          }
+        }
+      },
+      {
+        "ledgerCount": 1000,
+        "stockCount": 5000,
+        "samples": [
+          {
+            "requests": {
+              "Company": 7,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 1,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 14368,
+            "xmlResponseBytes": 608529,
+            "stockBatches": 10,
+            "uploadBytes": 2569475,
+            "extractionMs": 107.1344,
+            "totalMs": 153.1497,
+            "allocatedBytes": 121485184,
+            "workingSetBytes": 101523456
+          },
+          {
+            "requests": {
+              "Company": 7,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 1,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 14368,
+            "xmlResponseBytes": 608529,
+            "stockBatches": 10,
+            "uploadBytes": 2569475,
+            "extractionMs": 87.1761,
+            "totalMs": 124.5656,
+            "allocatedBytes": 120957968,
+            "workingSetBytes": 108863488
+          },
+          {
+            "requests": {
+              "Company": 7,
+              "Group": 1,
+              "Ledger": 1,
+              "Stock Group": 1,
+              "StockItem": 1,
+              "Unit": 1,
+              "Voucher Type": 1,
+              "TaxUnit": 1,
+              "Voucher": 1
+            },
+            "xmlRequestBytes": 14368,
+            "xmlResponseBytes": 608529,
+            "stockBatches": 10,
+            "uploadBytes": 2569475,
+            "extractionMs": 103.0168,
+            "totalMs": 142.0226,
+            "allocatedBytes": 121227984,
+            "workingSetBytes": 121286656
+          }
+        ],
+        "distribution": {
+          "extractionMs": {
+            "samples": 3,
+            "median": 103.017,
+            "max": 107.1344
+          },
+          "totalMs": {
+            "samples": 3,
+            "median": 142.023,
+            "max": 153.1497
+          },
+          "allocatedBytes": {
+            "samples": 3,
+            "median": 121227984,
+            "max": 121485184
+          },
+          "workingSetBytes": {
+            "samples": 3,
+            "median": 108863488,
+            "max": 121286656
+          }
+        }
+      }
+    ],
+    "baseline_log": "10c-master-baseline.log",
+    "optimized_log": "10c-windows-performance.log"
+  },
+  "backend": {
+    "baseline_log": "10c-measured-baseline/full.log",
+    "optimized_fleet_log": "10c-optimized/full.log",
+    "inspection_log": "10c-bench-final/full.log",
+    "paired_contention_log": "10c-bench-final/cross.log",
+    "batch_sizes": [
+      {
+        "rows": 500,
+        "batch_size": 100,
+        "uploads": [
+          {
+            "ms": 1309.278,
+            "queries": 1125,
+            "bytes": 84,
+            "brand_lock_acquire_ms": 0.663,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1295.397,
+            "request_bytes": 20621
+          },
+          {
+            "ms": 1056.574,
+            "queries": 1125,
+            "bytes": 84,
+            "brand_lock_acquire_ms": 0.632,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1042.019,
+            "request_bytes": 20731
+          },
+          {
+            "ms": 1560.38,
+            "queries": 1125,
+            "bytes": 84,
+            "brand_lock_acquire_ms": 1.134,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1543.711,
+            "request_bytes": 20731
+          },
+          {
+            "ms": 1623.387,
+            "queries": 1125,
+            "bytes": 84,
+            "brand_lock_acquire_ms": 0.948,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1605.864,
+            "request_bytes": 20731
+          },
+          {
+            "ms": 1799.483,
+            "queries": 1125,
+            "bytes": 84,
+            "brand_lock_acquire_ms": 1.047,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1773.738,
+            "request_bytes": 20731
+          }
+        ],
+        "publication": {
+          "ms": 11439.145,
+          "queries": 5050,
+          "bytes": 511,
+          "brand_lock_acquire_ms": 3.11,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 11415.548
+        },
+        "rows_per_second": 68.04,
+        "exact_replay": 200,
+        "conflicting_replay": 409
+      },
+      {
+        "rows": 500,
+        "batch_size": 250,
+        "uploads": [
+          {
+            "ms": 3090.362,
+            "queries": 2025,
+            "bytes": 84,
+            "brand_lock_acquire_ms": 0.884,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 3071.819,
+            "request_bytes": 51671
+          },
+          {
+            "ms": 2389.793,
+            "queries": 2025,
+            "bytes": 84,
+            "brand_lock_acquire_ms": 0.861,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 2368.404,
+            "request_bytes": 51781
+          }
+        ],
+        "publication": {
+          "ms": 6809.517,
+          "queries": 4550,
+          "bytes": 511,
+          "brand_lock_acquire_ms": 1.479,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 6799.434
+        },
+        "rows_per_second": 91.24,
+        "exact_replay": 200,
+        "conflicting_replay": 409
+      },
+      {
+        "rows": 500,
+        "batch_size": 500,
+        "uploads": [
+          {
+            "ms": 6524.419,
+            "queries": 4025,
+            "bytes": 84,
+            "brand_lock_acquire_ms": 0.863,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 6501.902,
+            "request_bytes": 103421
+          }
+        ],
+        "publication": {
+          "ms": 9824.094,
+          "queries": 4550,
+          "bytes": 511,
+          "brand_lock_acquire_ms": 3.067,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 9804.22
+        },
+        "rows_per_second": 76.64,
+        "exact_replay": 200,
+        "conflicting_replay": 409
+      }
+    ],
+    "financial_reporting": {
+      "workloads": [
+        {
+          "customers": 100,
+          "bills": 100,
+          "vouchers": 100,
+          "read": [
+            {
+              "ms": 321.121,
+              "queries": 16,
+              "bytes": 4028,
+              "brand_lock_acquire_ms": 0.605,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 311.464
+            },
+            {
+              "ms": 306.548,
+              "queries": 16,
+              "bytes": 4028,
+              "brand_lock_acquire_ms": 0.536,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 298.417
+            },
+            {
+              "ms": 321.601,
+              "queries": 16,
+              "bytes": 4028,
+              "brand_lock_acquire_ms": 0.478,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 316.194
+            },
+            {
+              "ms": 294.676,
+              "queries": 16,
+              "bytes": 4028,
+              "brand_lock_acquire_ms": 0.553,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 285.849
+            },
+            {
+              "ms": 340.353,
+              "queries": 16,
+              "bytes": 4028,
+              "brand_lock_acquire_ms": 0.462,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 334.725
+            }
+          ],
+          "staging": [
+            {
+              "ms": 896.406,
+              "queries": 330,
+              "bytes": 93,
+              "brand_lock_acquire_ms": 0.5,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 882.973
+            }
+          ],
+          "publication": {
+            "ms": 1213.504,
+            "queries": 740,
+            "bytes": 511,
+            "brand_lock_acquire_ms": 1.662,
+            "brand_lock_entries": 2,
+            "first_lock_return_to_response_ms": 1201.637
+          }
+        },
+        {
+          "customers": 300,
+          "bills": 300,
+          "vouchers": 500,
+          "read": [
+            {
+              "ms": 861.051,
+              "queries": 16,
+              "bytes": 4028,
+              "brand_lock_acquire_ms": 0.788,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 854.69
+            },
+            {
+              "ms": 826.776,
+              "queries": 16,
+              "bytes": 4028,
+              "brand_lock_acquire_ms": 0.575,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 818.71
+            },
+            {
+              "ms": 954.968,
+              "queries": 16,
+              "bytes": 4028,
+              "brand_lock_acquire_ms": 0.413,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 949.258
+            },
+            {
+              "ms": 813.819,
+              "queries": 16,
+              "bytes": 4028,
+              "brand_lock_acquire_ms": 0.483,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 808.672
+            },
+            {
+              "ms": 875.89,
+              "queries": 16,
+              "bytes": 4028,
+              "brand_lock_acquire_ms": 0.496,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 869.405
+            }
+          ],
+          "staging": [
+            {
+              "ms": 2246.563,
+              "queries": 1130,
+              "bytes": 93,
+              "brand_lock_acquire_ms": 0.492,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 2225.91
+            }
+          ],
+          "publication": {
+            "ms": 4756.056,
+            "queries": 3242,
+            "bytes": 511,
+            "brand_lock_acquire_ms": 1.312,
+            "brand_lock_entries": 2,
+            "first_lock_return_to_response_ms": 4745.41
+          }
+        },
+        {
+          "customers": 750,
+          "bills": 750,
+          "vouchers": 1000,
+          "read": [
+            {
+              "ms": 906.021,
+              "queries": 16,
+              "bytes": 4031,
+              "brand_lock_acquire_ms": 0.439,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 901.457
+            },
+            {
+              "ms": 993.317,
+              "queries": 16,
+              "bytes": 4031,
+              "brand_lock_acquire_ms": 0.649,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 988.598
+            },
+            {
+              "ms": 1228.916,
+              "queries": 16,
+              "bytes": 4031,
+              "brand_lock_acquire_ms": 0.907,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 1220.105
+            },
+            {
+              "ms": 1386.505,
+              "queries": 16,
+              "bytes": 4031,
+              "brand_lock_acquire_ms": 0.51,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 1380.533
+            },
+            {
+              "ms": 1150.105,
+              "queries": 16,
+              "bytes": 4031,
+              "brand_lock_acquire_ms": 0.838,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 1143.413
+            }
+          ],
+          "staging": [
+            {
+              "ms": 3785.711,
+              "queries": 2030,
+              "bytes": 93,
+              "brand_lock_acquire_ms": 0.304,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 3770.067
+            },
+            {
+              "ms": 1687.544,
+              "queries": 1027,
+              "bytes": 94,
+              "brand_lock_acquire_ms": 0.627,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 1668.081
+            }
+          ],
+          "publication": {
+            "ms": 9927.835,
+            "queries": 7042,
+            "bytes": 513,
+            "brand_lock_acquire_ms": 1.399,
+            "brand_lock_entries": 2,
+            "first_lock_return_to_response_ms": 9918.597
+          }
+        }
+      ],
+      "contended": [
+        {
+          "ms": 1151.61,
+          "queries": 12,
+          "bytes": 4031,
+          "brand_lock_acquire_ms": 0,
+          "brand_lock_entries": 0,
+          "first_lock_return_to_response_ms": null,
+          "held_through_commit_ms": 1187.366
+        },
+        {
+          "brand_lock_acquire_ms": 1153.773,
+          "transaction_ms": 1227.729
+        }
+      ],
+      "readers": {
+        "1": [
+          {
+            "ms": 1217.191,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 0.649,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1168.59
+          }
+        ],
+        "5": [
+          {
+            "ms": 3630.843,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 2396.856,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1153.236
+          },
+          {
+            "ms": 5874.446,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 4626.55,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1181.69
+          },
+          {
+            "ms": 4702.473,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 3547.123,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1082.587
+          },
+          {
+            "ms": 2475.583,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 1222.58,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1178.973
+          },
+          {
+            "ms": 1305.032,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 0.671,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1230.473
+          }
+        ],
+        "20": [
+          {
+            "ms": 7446.297,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 6249.137,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1022.504
+          },
+          {
+            "ms": 6421.06,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 5170.52,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1080.521
+          },
+          {
+            "ms": 5337.729,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 4189.155,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 983.183
+          },
+          {
+            "ms": 2225.264,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 1058.008,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1036.547
+          },
+          {
+            "ms": 8523.908,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 7268.895,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1112.764
+          },
+          {
+            "ms": 12862.809,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 9883.795,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 2826.496
+          },
+          {
+            "ms": 39620.451,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 36088.072,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 3450.015
+          },
+          {
+            "ms": 30607.997,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 27499.886,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 2986.279
+          },
+          {
+            "ms": 36192.082,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 33434.477,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 2660.105
+          },
+          {
+            "ms": 42792.77,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 39485.388,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 3112.81
+          },
+          {
+            "ms": 10025.37,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 8378.092,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1509.431
+          },
+          {
+            "ms": 21910.188,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 18746.391,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 2967.113
+          },
+          {
+            "ms": 18901.563,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 15903.061,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 2847.886
+          },
+          {
+            "ms": 3294.595,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 2088.607,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1063.841
+          },
+          {
+            "ms": 27643.725,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 24340.693,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 3166.153
+          },
+          {
+            "ms": 16049.716,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 12685.738,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 3222.088
+          },
+          {
+            "ms": 24510.747,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 21711.433,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 2632.763
+          },
+          {
+            "ms": 4351.474,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 3147.588,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1048.689
+          },
+          {
+            "ms": 33570.573,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 30485.904,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 2953.475
+          },
+          {
+            "ms": 1217.728,
+            "queries": 16,
+            "bytes": 4031,
+            "brand_lock_acquire_ms": 2.17,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 1099.231
+          }
+        ]
+      },
+      "archive": {
+        "ms": 115.743,
+        "queries": 11,
+        "bytes": 10651,
+        "brand_lock_acquire_ms": 0.863,
+        "brand_lock_entries": 1,
+        "first_lock_return_to_response_ms": 102.044
+      },
+      "storage": {
+        "snapshots": {
+          "rows": 7,
+          "column_bytes": 4697
+        },
+        "voucher_versions": {
+          "rows": 1600,
+          "column_bytes": 1823340
+        }
+      },
+      "reader_distributions": {
+        "1": {
+          "request_ms": {
+            "samples": 1,
+            "median": 1217.191,
+            "max": 1217.191
+          },
+          "brand_acquisition_ms": {
+            "samples": 1,
+            "median": 0.649,
+            "max": 0.649
+          }
+        },
+        "5": {
+          "request_ms": {
+            "samples": 5,
+            "median": 3630.843,
+            "max": 5874.446
+          },
+          "brand_acquisition_ms": {
+            "samples": 5,
+            "median": 2396.856,
+            "max": 4626.55
+          }
+        },
+        "20": {
+          "request_ms": {
+            "samples": 20,
+            "median": 14456.263,
+            "max": 42792.77,
+            "p95_nearest_rank": 39620.451
+          },
+          "brand_acquisition_ms": {
+            "samples": 20,
+            "median": 11284.766,
+            "max": 39485.388,
+            "p95_nearest_rank": 36088.072
+          }
+        }
+      }
+    },
+    "voucher_selector_plan": {
+      "planning_ms": 148.917,
+      "execution_ms": 924.083,
+      "operations": [
+        {
+          "type": "Unique",
+          "rows": 1600.0,
+          "loops": 1
+        },
+        {
+          "type": "Sort",
+          "rows": 1600.0,
+          "loops": 1
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1600.0,
+          "loops": 1
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1600.0,
+          "loops": 1
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1600.0,
+          "loops": 1
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1600.0,
+          "loops": 1
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1600.0,
+          "loops": 1
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1600.0,
+          "loops": 1
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1600.0,
+          "loops": 1
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 5250.0,
+          "loops": 1
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 5250.0,
+          "loops": 1
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 5250.0,
+          "loops": 1
+        },
+        {
+          "type": "Seq Scan",
+          "rows": 750.0,
+          "loops": 1
+        },
+        {
+          "type": "Memoize",
+          "rows": 7.0,
+          "loops": 750
+        },
+        {
+          "type": "Index Scan",
+          "rows": 7.0,
+          "loops": 1,
+          "index": "tally_tallysyncrun_connection_id_0a3d02a1"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 1.0,
+          "loops": 5250,
+          "index": "tally_tallyledgergroup_pkey"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 1.0,
+          "loops": 5250,
+          "index": "customers_customer_tally_ledger_id_key"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 2.13,
+          "loops": 5250,
+          "index": "tally_tallyvoucherversion_customer_id_910456a4"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 1.0,
+          "loops": 1600,
+          "index": "tally_tallycompanyconnection_dataset_id_6d1bedd3"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 1.0,
+          "loops": 1600,
+          "index": "tally_tallyoutstandingsnapshot_sync_run_id_key"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 0.0,
+          "loops": 1600,
+          "index": "tally_tallyledgersyncjob_customer_id_2215a9c8"
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1.0,
+          "loops": 1600
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1.0,
+          "loops": 1600
+        },
+        {
+          "type": "Index Scan",
+          "rows": 1.0,
+          "loops": 1600,
+          "index": "tally_tallyoutstandingsnapshot_pkey"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 6.44,
+          "loops": 1600,
+          "index": "tally_tallysyncrun_company_id_736a2e5f"
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1.0,
+          "loops": 1600
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1.0,
+          "loops": 1600
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1.0,
+          "loops": 1600
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1.0,
+          "loops": 1600
+        },
+        {
+          "type": "Index Scan",
+          "rows": 1.0,
+          "loops": 1600,
+          "index": "uniq_tally_unretired_company_external"
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1.0,
+          "loops": 1600
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1.0,
+          "loops": 1600
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 1.0,
+          "loops": 1600
+        },
+        {
+          "type": "Index Scan",
+          "rows": 1.0,
+          "loops": 1600,
+          "index": "uniq_tally_unretired_company_external"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 1.0,
+          "loops": 1600,
+          "index": "dataset_one_active_per_brand"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 1.0,
+          "loops": 1600,
+          "index": "business_brand_pkey"
+        },
+        {
+          "type": "Seq Scan",
+          "rows": 0.0,
+          "loops": 1600
+        },
+        {
+          "type": "Index Scan",
+          "rows": 1.0,
+          "loops": 1600,
+          "index": "dataset_unique_guid_per_brand"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 1.0,
+          "loops": 1600,
+          "index": "business_brand_pkey"
+        },
+        {
+          "type": "Seq Scan",
+          "rows": 0.0,
+          "loops": 1600
+        },
+        {
+          "type": "Index Scan",
+          "rows": 1.0,
+          "loops": 1600,
+          "index": "tally_tallyvoucher_pkey"
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 0.0,
+          "loops": 1600
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 0.0,
+          "loops": 1600
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 0.0,
+          "loops": 1600
+        },
+        {
+          "type": "Index Scan",
+          "rows": 0.0,
+          "loops": 1600,
+          "index": "tally_tallyvoucherversion_customer_id_910456a4"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 0,
+          "loops": 0,
+          "index": "tally_tallyoutstandingsnapshot_sync_run_id_key"
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 0,
+          "loops": 0
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 0,
+          "loops": 0
+        },
+        {
+          "type": "Index Scan",
+          "rows": 0,
+          "loops": 0,
+          "index": "tally_tallyoutstandingsnapshot_pkey"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 0,
+          "loops": 0,
+          "index": "tally_tallysyncrun_company_id_736a2e5f"
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 0,
+          "loops": 0
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 0,
+          "loops": 0
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 0,
+          "loops": 0
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 0,
+          "loops": 0
+        },
+        {
+          "type": "Index Scan",
+          "rows": 0,
+          "loops": 0,
+          "index": "uniq_tally_unretired_company_external"
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 0,
+          "loops": 0
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 0,
+          "loops": 0
+        },
+        {
+          "type": "Nested Loop",
+          "rows": 0,
+          "loops": 0
+        },
+        {
+          "type": "Index Scan",
+          "rows": 0,
+          "loops": 0,
+          "index": "uniq_tally_unretired_company_external"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 0,
+          "loops": 0,
+          "index": "dataset_one_active_per_brand"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 0,
+          "loops": 0,
+          "index": "business_brand_pkey"
+        },
+        {
+          "type": "Seq Scan",
+          "rows": 0,
+          "loops": 0
+        },
+        {
+          "type": "Index Scan",
+          "rows": 0,
+          "loops": 0,
+          "index": "dataset_unique_guid_per_brand"
+        },
+        {
+          "type": "Index Scan",
+          "rows": 0,
+          "loops": 0,
+          "index": "business_brand_pkey"
+        },
+        {
+          "type": "Seq Scan",
+          "rows": 0,
+          "loops": 0
+        },
+        {
+          "type": "Index Scan",
+          "rows": 0,
+          "loops": 0,
+          "index": "tally_tallysyncrun_pkey"
+        }
+      ],
+      "retained_versions": {
+        "rows": 1600,
+        "column_bytes": 1823340
+      }
+    },
+    "one_fixture_per_pair": {
+      "commercial": {
+        "financial_publication": {
+          "holder": {
+            "ms": 301.56,
+            "queries": 9,
+            "bytes": 1050,
+            "brand_lock_acquire_ms": 0,
+            "brand_lock_entries": 0,
+            "first_lock_return_to_response_ms": null,
+            "held_through_commit_ms": 496.484
+          },
+          "contender": {
+            "ms": 635.336,
+            "queries": 34,
+            "bytes": 507,
+            "brand_lock_acquire_ms": 316.817,
+            "brand_lock_entries": 2,
+            "first_lock_return_to_response_ms": 138.779
+          },
+          "status": 200
+        },
+        "master_publication": {
+          "holder": {
+            "ms": 497.028,
+            "queries": 10,
+            "bytes": 1995,
+            "brand_lock_acquire_ms": 0,
+            "brand_lock_entries": 0,
+            "first_lock_return_to_response_ms": null,
+            "held_through_commit_ms": 571.518
+          },
+          "contender": {
+            "ms": 807.026,
+            "queries": 59,
+            "bytes": 507,
+            "brand_lock_acquire_ms": 514.105,
+            "brand_lock_entries": 2,
+            "first_lock_return_to_response_ms": 235.471
+          },
+          "status": 200
+        },
+        "agent_reassignment": {
+          "holder": {
+            "ms": 419.181,
+            "queries": 10,
+            "bytes": 1995,
+            "brand_lock_acquire_ms": 0,
+            "brand_lock_entries": 0,
+            "first_lock_return_to_response_ms": null,
+            "held_through_commit_ms": 465.981
+          },
+          "contender": {
+            "ms": 493.793,
+            "queries": 4,
+            "bytes": null,
+            "brand_lock_acquire_ms": 433.907,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 27.734
+          },
+          "status": null
+        },
+        "membership_revocation": {
+          "holder": {
+            "ms": 439.083,
+            "queries": 10,
+            "bytes": 1995,
+            "brand_lock_acquire_ms": 0,
+            "brand_lock_entries": 0,
+            "first_lock_return_to_response_ms": null,
+            "held_through_commit_ms": 487.851
+          },
+          "contender": {
+            "ms": 516.264,
+            "queries": 4,
+            "bytes": null,
+            "brand_lock_acquire_ms": 453.642,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 28.388
+          },
+          "status": null
+        },
+        "order_creation": {
+          "holder": {
+            "ms": 425.247,
+            "queries": 10,
+            "bytes": 1995,
+            "brand_lock_acquire_ms": 0,
+            "brand_lock_entries": 0,
+            "first_lock_return_to_response_ms": null,
+            "held_through_commit_ms": 496.102
+          },
+          "contender": {
+            "ms": 596.37,
+            "queries": 21,
+            "bytes": 645,
+            "brand_lock_acquire_ms": 439.68,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 100.12
+          },
+          "status": 201
+        },
+        "retirement_readiness": {
+          "holder": {
+            "ms": 355.01,
+            "queries": 10,
+            "bytes": 1995,
+            "brand_lock_acquire_ms": 0,
+            "brand_lock_entries": 0,
+            "first_lock_return_to_response_ms": null,
+            "held_through_commit_ms": 887.576
+          },
+          "contender": {
+            "ms": 518.138,
+            "queries": 63,
+            "bytes": null,
+            "brand_lock_acquire_ms": 0,
+            "brand_lock_entries": 0,
+            "first_lock_return_to_response_ms": null
+          },
+          "status": null
+        },
+        "archive_and_readiness": {
+          "holder": {
+            "ms": 68.469,
+            "queries": 7,
+            "bytes": 1390,
+            "brand_lock_acquire_ms": 0,
+            "brand_lock_entries": 0,
+            "first_lock_return_to_response_ms": null,
+            "held_through_commit_ms": 608.139
+          },
+          "contender": {
+            "ms": 538.017,
+            "queries": 51,
+            "bytes": null,
+            "brand_lock_acquire_ms": 0,
+            "brand_lock_entries": 0,
+            "first_lock_return_to_response_ms": null
+          },
+          "status": null
+        }
+      },
+      "fleet": {
+        "status": {
+          "holder": {
+            "ms": 385.554,
+            "queries": 9,
+            "bytes": 893,
+            "brand_lock_acquire_ms": 0,
+            "brand_lock_entries": 0,
+            "first_lock_return_to_response_ms": null,
+            "held_through_commit_ms": 585.192
+          },
+          "contender": {
+            "ms": 679.082,
+            "queries": 18,
+            "bytes": 570,
+            "brand_lock_acquire_ms": 387.931,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 93.818
+          },
+          "status": 200
+        },
+        "acknowledgment": {
+          "holder": {
+            "ms": 375.738,
+            "queries": 9,
+            "bytes": 893,
+            "brand_lock_acquire_ms": 0,
+            "brand_lock_entries": 0,
+            "first_lock_return_to_response_ms": null,
+            "held_through_commit_ms": 466.589
+          },
+          "contender": {
+            "ms": 545.405,
+            "queries": 20,
+            "bytes": 463,
+            "brand_lock_acquire_ms": 390.342,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 78.75
+          },
+          "status": 200
+        }
+      },
+      "packing_and_dispatch": {
+        "packing": {
+          "holder": {
+            "ms": 333.311,
+            "queries": 9,
+            "bytes": 893,
+            "brand_lock_acquire_ms": 0,
+            "brand_lock_entries": 0,
+            "first_lock_return_to_response_ms": null,
+            "held_through_commit_ms": 402.452
+          },
+          "contender": {
+            "ms": 501.145,
+            "queries": 21,
+            "bytes": 331,
+            "brand_lock_acquire_ms": 349.692,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 98.537
+          },
+          "status": 200
+        },
+        "dispatch": {
+          "holder": {
+            "ms": 364.264,
+            "queries": 9,
+            "bytes": 893,
+            "brand_lock_acquire_ms": 0,
+            "brand_lock_entries": 0,
+            "first_lock_return_to_response_ms": null,
+            "held_through_commit_ms": 432.92
+          },
+          "contender": {
+            "ms": 919.794,
+            "queries": 106,
+            "bytes": 109,
+            "brand_lock_acquire_ms": 381.074,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 486.715
+          },
+          "status": 200
+        }
+      }
+    },
+    "fleet_baseline": {
+      "mode": "baseline",
+      "postgresql": "18.6",
+      "operations": [
+        {
+          "installations": 1,
+          "windows": [
+            {
+              "open": {
+                "ms": 54.833,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 1.029,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 38.409
+              },
+              "close": {
+                "ms": 47.29,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 0.681,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 33.274
+              }
+            },
+            {
+              "open": {
+                "ms": 41.489,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.55,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 27.49
+              },
+              "close": {
+                "ms": 41.587,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 0.519,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 29.348
+              }
+            },
+            {
+              "open": {
+                "ms": 41.884,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.465,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 28.401
+              },
+              "close": {
+                "ms": 39.726,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 0.452,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 27.384
+              }
+            },
+            {
+              "open": {
+                "ms": 40.887,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.479,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 28.242
+              },
+              "close": {
+                "ms": 45.804,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 0.443,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 33.826
+              }
+            },
+            {
+              "open": {
+                "ms": 52.204,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.979,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 36.154
+              },
+              "close": {
+                "ms": 51.814,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 0.904,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 36.386
+              }
+            },
+            {
+              "open": {
+                "ms": 47.156,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.757,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 33.852
+              },
+              "close": {
+                "ms": 46.834,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 0.621,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 34.132
+              }
+            },
+            {
+              "open": {
+                "ms": 41.701,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.499,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 27.7
+              },
+              "close": {
+                "ms": 42.44,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 0.433,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 30.201
+              }
+            }
+          ],
+          "pause": {
+            "ms": 45.559,
+            "queries": 17,
+            "bytes": 531,
+            "brand_lock_acquire_ms": 0.577,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 37.402
+          },
+          "acknowledgments": [
+            {
+              "ms": 54.371,
+              "queries": 20,
+              "bytes": 463,
+              "brand_lock_acquire_ms": 0.447,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 41.4
+            }
+          ],
+          "paused_ticks": [
+            [
+              {
+                "ms": 59.81,
+                "queries": 18,
+                "bytes": 502,
+                "brand_lock_acquire_ms": 0.603,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 45.489
+              },
+              {
+                "ms": 63.99,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 0.695,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 48.893
+              }
+            ],
+            [
+              {
+                "ms": 52.377,
+                "queries": 18,
+                "bytes": 502,
+                "brand_lock_acquire_ms": 0.633,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 38.559
+              },
+              {
+                "ms": 55.252,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 0.406,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 42.159
+              }
+            ],
+            [
+              {
+                "ms": 46.158,
+                "queries": 18,
+                "bytes": 502,
+                "brand_lock_acquire_ms": 0.506,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 32.816
+              },
+              {
+                "ms": 46.401,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 0.534,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 33.556
+              }
+            ],
+            [
+              {
+                "ms": 51.897,
+                "queries": 18,
+                "bytes": 502,
+                "brand_lock_acquire_ms": 0.687,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 38.593
+              },
+              {
+                "ms": 52.744,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 0.513,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 39.644
+              }
+            ],
+            [
+              {
+                "ms": 52.835,
+                "queries": 18,
+                "bytes": 502,
+                "brand_lock_acquire_ms": 0.609,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 38.826
+              },
+              {
+                "ms": 61.447,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 0.774,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 41.262
+              }
+            ],
+            [
+              {
+                "ms": 51.728,
+                "queries": 18,
+                "bytes": 502,
+                "brand_lock_acquire_ms": 0.651,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 38.333
+              },
+              {
+                "ms": 50.243,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 0.44,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 37.097
+              }
+            ],
+            [
+              {
+                "ms": 62.971,
+                "queries": 18,
+                "bytes": 502,
+                "brand_lock_acquire_ms": 0.44,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 50.061
+              },
+              {
+                "ms": 52.002,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 0.337,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 37.954
+              }
+            ]
+          ],
+          "paused_tick_ms": {
+            "samples": 7,
+            "median": 107.629,
+            "max": 123.8
+          },
+          "storage": {
+            "fleet": {
+              "rows": 1,
+              "column_bytes": 1134
+            },
+            "audit": {
+              "rows": 12,
+              "column_bytes": 3970
+            }
+          }
+        },
+        {
+          "installations": 3,
+          "windows": [
+            {
+              "open": {
+                "ms": 42.911,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.378,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 30.584
+              },
+              "close": {
+                "ms": 43.848,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 0.457,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 31.929
+              }
+            },
+            {
+              "open": {
+                "ms": 50.118,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.759,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 35.651
+              },
+              "close": {
+                "ms": 48.241,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 0.725,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 33.311
+              }
+            },
+            {
+              "open": {
+                "ms": 44.661,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.504,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 30.657
+              },
+              "close": {
+                "ms": 48.68,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 0.656,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 34.202
+              }
+            },
+            {
+              "open": {
+                "ms": 44.876,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.518,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 29.972
+              },
+              "close": {
+                "ms": 42.595,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 0.42,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 28.383
+              }
+            },
+            {
+              "open": {
+                "ms": 39.628,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.441,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 27.735
+              },
+              "close": {
+                "ms": 41.824,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 0.425,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 28.172
+              }
+            },
+            {
+              "open": {
+                "ms": 42.461,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.494,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 28.937
+              },
+              "close": {
+                "ms": 42.557,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 0.445,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 28.692
+              }
+            },
+            {
+              "open": {
+                "ms": 41.714,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.44,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 28.734
+              },
+              "close": {
+                "ms": 45.63,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 0.926,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 32.715
+              }
+            }
+          ],
+          "pause": {
+            "ms": 47.057,
+            "queries": 17,
+            "bytes": 951,
+            "brand_lock_acquire_ms": 0.603,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 38.143
+          },
+          "acknowledgments": [
+            {
+              "ms": 65.154,
+              "queries": 20,
+              "bytes": 955,
+              "brand_lock_acquire_ms": 0.651,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 49.011
+            },
+            {
+              "ms": 67.283,
+              "queries": 20,
+              "bytes": 959,
+              "brand_lock_acquire_ms": 0.723,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 51.86
+            },
+            {
+              "ms": 65.884,
+              "queries": 20,
+              "bytes": 891,
+              "brand_lock_acquire_ms": 0.713,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 51.077
+            }
+          ],
+          "paused_ticks": [
+            [
+              {
+                "ms": 65.709,
+                "queries": 18,
+                "bytes": 930,
+                "brand_lock_acquire_ms": 0.754,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 49.013
+              },
+              {
+                "ms": 70.892,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 0.737,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 53.411
+              }
+            ],
+            [
+              {
+                "ms": 72.565,
+                "queries": 18,
+                "bytes": 930,
+                "brand_lock_acquire_ms": 0.76,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 56.227
+              },
+              {
+                "ms": 70.596,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 1.426,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 53.727
+              }
+            ],
+            [
+              {
+                "ms": 74.148,
+                "queries": 18,
+                "bytes": 930,
+                "brand_lock_acquire_ms": 0.842,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 56.497
+              },
+              {
+                "ms": 84.01,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 0.966,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 61.967
+              }
+            ],
+            [
+              {
+                "ms": 84.266,
+                "queries": 18,
+                "bytes": 930,
+                "brand_lock_acquire_ms": 1.192,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 62.316
+              },
+              {
+                "ms": 77.695,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 1.096,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 56.474
+              }
+            ],
+            [
+              {
+                "ms": 82.516,
+                "queries": 18,
+                "bytes": 930,
+                "brand_lock_acquire_ms": 1.171,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 60.615
+              },
+              {
+                "ms": 74.037,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 0.751,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 57.071
+              }
+            ],
+            [
+              {
+                "ms": 73.825,
+                "queries": 18,
+                "bytes": 930,
+                "brand_lock_acquire_ms": 1.209,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 51.505
+              },
+              {
+                "ms": 59.144,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 0.731,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 43.859
+              }
+            ],
+            [
+              {
+                "ms": 67.167,
+                "queries": 18,
+                "bytes": 930,
+                "brand_lock_acquire_ms": 0.725,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 49.772
+              },
+              {
+                "ms": 66.465,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 1.069,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 51.096
+              }
+            ]
+          ],
+          "paused_tick_ms": {
+            "samples": 7,
+            "median": 143.161,
+            "max": 161.961
+          },
+          "storage": {
+            "fleet": {
+              "rows": 1,
+              "column_bytes": 1713
+            },
+            "audit": {
+              "rows": 28,
+              "column_bytes": 9650
+            }
+          }
+        },
+        {
+          "installations": 10,
+          "windows": [
+            {
+              "open": {
+                "ms": 72.686,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 1.528,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 49.647
+              },
+              "close": {
+                "ms": 67.421,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 0.86,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 47.016
+              }
+            },
+            {
+              "open": {
+                "ms": 66.277,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.878,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 45.913
+              },
+              "close": {
+                "ms": 61.222,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 0.864,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 40.536
+              }
+            },
+            {
+              "open": {
+                "ms": 58.976,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 1.08,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 41.988
+              },
+              "close": {
+                "ms": 56.311,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 0.794,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 40.187
+              }
+            },
+            {
+              "open": {
+                "ms": 59.482,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.722,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 41.499
+              },
+              "close": {
+                "ms": 62.857,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 0.874,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 42.742
+              }
+            },
+            {
+              "open": {
+                "ms": 64.401,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.847,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 44.679
+              },
+              "close": {
+                "ms": 60.997,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 0.869,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 43.837
+              }
+            },
+            {
+              "open": {
+                "ms": 65.175,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 1.034,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 45.856
+              },
+              "close": {
+                "ms": 71.907,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 0.962,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 52.355
+              }
+            },
+            {
+              "open": {
+                "ms": 60.06,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 1.217,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 40.066
+              },
+              "close": {
+                "ms": 58.522,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 0.946,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 41.654
+              }
+            }
+          ],
+          "pause": {
+            "ms": 63.667,
+            "queries": 17,
+            "bytes": 2421,
+            "brand_lock_acquire_ms": 0.788,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 52.136
+          },
+          "acknowledgments": [
+            {
+              "ms": 78.593,
+              "queries": 20,
+              "bytes": 2425,
+              "brand_lock_acquire_ms": 0.844,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 60.469
+            },
+            {
+              "ms": 70.854,
+              "queries": 20,
+              "bytes": 2429,
+              "brand_lock_acquire_ms": 0.777,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 53.914
+            },
+            {
+              "ms": 71.258,
+              "queries": 20,
+              "bytes": 2433,
+              "brand_lock_acquire_ms": 0.775,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 54.24
+            },
+            {
+              "ms": 69.844,
+              "queries": 20,
+              "bytes": 2437,
+              "brand_lock_acquire_ms": 3.389,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 51.755
+            },
+            {
+              "ms": 72.945,
+              "queries": 20,
+              "bytes": 2441,
+              "brand_lock_acquire_ms": 1.167,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 57.087
+            },
+            {
+              "ms": 66.747,
+              "queries": 20,
+              "bytes": 2445,
+              "brand_lock_acquire_ms": 0.775,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 46.752
+            },
+            {
+              "ms": 70.937,
+              "queries": 20,
+              "bytes": 2449,
+              "brand_lock_acquire_ms": 0.687,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 55.002
+            },
+            {
+              "ms": 72.015,
+              "queries": 20,
+              "bytes": 2453,
+              "brand_lock_acquire_ms": 1.17,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 53.514
+            },
+            {
+              "ms": 67.83,
+              "queries": 20,
+              "bytes": 2457,
+              "brand_lock_acquire_ms": 0.971,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 52.284
+            },
+            {
+              "ms": 69.533,
+              "queries": 20,
+              "bytes": 2389,
+              "brand_lock_acquire_ms": 0.744,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 54.424
+            }
+          ],
+          "paused_ticks": [
+            [
+              {
+                "ms": 67.614,
+                "queries": 18,
+                "bytes": 2428,
+                "brand_lock_acquire_ms": 0.949,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 51.103
+              },
+              {
+                "ms": 68.917,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 0.933,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 52.301
+              }
+            ],
+            [
+              {
+                "ms": 80.269,
+                "queries": 18,
+                "bytes": 2428,
+                "brand_lock_acquire_ms": 1.068,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 58.286
+              },
+              {
+                "ms": 74.472,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 0.757,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 56.086
+              }
+            ],
+            [
+              {
+                "ms": 85.835,
+                "queries": 18,
+                "bytes": 2428,
+                "brand_lock_acquire_ms": 1.268,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 66.066
+              },
+              {
+                "ms": 84.459,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 1.155,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 58.772
+              }
+            ],
+            [
+              {
+                "ms": 66.34,
+                "queries": 18,
+                "bytes": 2428,
+                "brand_lock_acquire_ms": 0.769,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 47.143
+              },
+              {
+                "ms": 62.342,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 0.925,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 47.292
+              }
+            ],
+            [
+              {
+                "ms": 74.758,
+                "queries": 18,
+                "bytes": 2428,
+                "brand_lock_acquire_ms": 0.798,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 55.351
+              },
+              {
+                "ms": 67.206,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 0.81,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 51.132
+              }
+            ],
+            [
+              {
+                "ms": 72.408,
+                "queries": 18,
+                "bytes": 2428,
+                "brand_lock_acquire_ms": 1.356,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 50.396
+              },
+              {
+                "ms": 67.484,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 0.871,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 50.148
+              }
+            ],
+            [
+              {
+                "ms": 70.248,
+                "queries": 18,
+                "bytes": 2428,
+                "brand_lock_acquire_ms": 0.921,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 52.378
+              },
+              {
+                "ms": 69.499,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 1.01,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 52.995
+              }
+            ]
+          ],
+          "paused_tick_ms": {
+            "samples": 7,
+            "median": 139.892,
+            "max": 170.294
+          },
+          "storage": {
+            "fleet": {
+              "rows": 1,
+              "column_bytes": 3047
+            },
+            "audit": {
+              "rows": 61,
+              "column_bytes": 21162
+            }
+          }
+        }
+      ]
+    },
+    "fleet_optimized": {
+      "mode": "optimized",
+      "postgresql": "18.6",
+      "operations": [
+        {
+          "installations": 1,
+          "windows": [
+            {
+              "open": {
+                "ms": 54.599,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.706,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 39.52
+              },
+              "close": {
+                "ms": 62.887,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 0.875,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 43.342
+              }
+            },
+            {
+              "open": {
+                "ms": 55.845,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.779,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 38.818
+              },
+              "close": {
+                "ms": 62.219,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 0.96,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 45.17
+              }
+            },
+            {
+              "open": {
+                "ms": 58.619,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.787,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 40.132
+              },
+              "close": {
+                "ms": 47.289,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 0.681,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 33.046
+              }
+            },
+            {
+              "open": {
+                "ms": 57.091,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.759,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 42.437
+              },
+              "close": {
+                "ms": 65.742,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 0.879,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 47.527
+              }
+            },
+            {
+              "open": {
+                "ms": 53.748,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.89,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 38.687
+              },
+              "close": {
+                "ms": 51.03,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 1.234,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 34.728
+              }
+            },
+            {
+              "open": {
+                "ms": 49.271,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.756,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 33.817
+              },
+              "close": {
+                "ms": 50.625,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 0.967,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 34.802
+              }
+            },
+            {
+              "open": {
+                "ms": 58.208,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.872,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 42.222
+              },
+              "close": {
+                "ms": 58.002,
+                "queries": 14,
+                "bytes": 312,
+                "brand_lock_acquire_ms": 2.44,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 39.558
+              }
+            }
+          ],
+          "pause": {
+            "ms": 51.34,
+            "queries": 17,
+            "bytes": 531,
+            "brand_lock_acquire_ms": 0.758,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 42.334
+          },
+          "acknowledgments": [
+            {
+              "ms": 73.471,
+              "queries": 20,
+              "bytes": 463,
+              "brand_lock_acquire_ms": 0.69,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 58.452
+            }
+          ],
+          "paused_ticks": [
+            [
+              {
+                "ms": 67.713,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 0.885,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 50.022
+              }
+            ],
+            [
+              {
+                "ms": 63.414,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 0.954,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 45.435
+              }
+            ],
+            [
+              {
+                "ms": 68.508,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 1.22,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 50.171
+              }
+            ],
+            [
+              {
+                "ms": 58.46,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 0.607,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 43.268
+              }
+            ],
+            [
+              {
+                "ms": 65.535,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 0.774,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 49.603
+              }
+            ],
+            [
+              {
+                "ms": 74.501,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 0.782,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 54.586
+              }
+            ],
+            [
+              {
+                "ms": 71.219,
+                "queries": 18,
+                "bytes": 463,
+                "brand_lock_acquire_ms": 1.164,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 52.364
+              }
+            ]
+          ],
+          "paused_tick_ms": {
+            "samples": 7,
+            "median": 67.713,
+            "max": 74.501
+          },
+          "storage": {
+            "fleet": {
+              "rows": 1,
+              "column_bytes": 1134
+            },
+            "audit": {
+              "rows": 12,
+              "column_bytes": 3970
+            }
+          }
+        },
+        {
+          "installations": 3,
+          "windows": [
+            {
+              "open": {
+                "ms": 63.843,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.882,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 43.537
+              },
+              "close": {
+                "ms": 62.549,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 0.877,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 43.007
+              }
+            },
+            {
+              "open": {
+                "ms": 61.839,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.961,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 47.094
+              },
+              "close": {
+                "ms": 64.304,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 2.069,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 44.372
+              }
+            },
+            {
+              "open": {
+                "ms": 62.849,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.763,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 44.386
+              },
+              "close": {
+                "ms": 63.259,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 0.691,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 47.526
+              }
+            },
+            {
+              "open": {
+                "ms": 59.251,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 1.201,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 43.634
+              },
+              "close": {
+                "ms": 67.407,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 1.068,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 47.559
+              }
+            },
+            {
+              "open": {
+                "ms": 56.764,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.964,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 39.416
+              },
+              "close": {
+                "ms": 61.733,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 0.963,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 44.788
+              }
+            },
+            {
+              "open": {
+                "ms": 61.429,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.863,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 41.774
+              },
+              "close": {
+                "ms": 66.151,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 2.097,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 42.584
+              }
+            },
+            {
+              "open": {
+                "ms": 64.486,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.672,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 48.883
+              },
+              "close": {
+                "ms": 60.619,
+                "queries": 14,
+                "bytes": 524,
+                "brand_lock_acquire_ms": 0.769,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 42.637
+              }
+            }
+          ],
+          "pause": {
+            "ms": 62.654,
+            "queries": 17,
+            "bytes": 951,
+            "brand_lock_acquire_ms": 0.929,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 51.265
+          },
+          "acknowledgments": [
+            {
+              "ms": 81.04,
+              "queries": 20,
+              "bytes": 955,
+              "brand_lock_acquire_ms": 0.648,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 65.355
+            },
+            {
+              "ms": 72.681,
+              "queries": 20,
+              "bytes": 959,
+              "brand_lock_acquire_ms": 0.821,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 55.134
+            },
+            {
+              "ms": 74.629,
+              "queries": 20,
+              "bytes": 891,
+              "brand_lock_acquire_ms": 0.918,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 55.4
+            }
+          ],
+          "paused_ticks": [
+            [
+              {
+                "ms": 61.474,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 0.774,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 44.27
+              }
+            ],
+            [
+              {
+                "ms": 62.084,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 0.733,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 47.755
+              }
+            ],
+            [
+              {
+                "ms": 62.807,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 0.69,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 48.182
+              }
+            ],
+            [
+              {
+                "ms": 64.754,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 0.827,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 47.884
+              }
+            ],
+            [
+              {
+                "ms": 64.997,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 0.73,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 48.789
+              }
+            ],
+            [
+              {
+                "ms": 71.094,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 0.763,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 56.094
+              }
+            ],
+            [
+              {
+                "ms": 67.938,
+                "queries": 18,
+                "bytes": 891,
+                "brand_lock_acquire_ms": 0.892,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 49.975
+              }
+            ]
+          ],
+          "paused_tick_ms": {
+            "samples": 7,
+            "median": 64.754,
+            "max": 71.094
+          },
+          "storage": {
+            "fleet": {
+              "rows": 1,
+              "column_bytes": 1712
+            },
+            "audit": {
+              "rows": 28,
+              "column_bytes": 9650
+            }
+          }
+        },
+        {
+          "installations": 10,
+          "windows": [
+            {
+              "open": {
+                "ms": 72.7,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.673,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 57.945
+              },
+              "close": {
+                "ms": 59.319,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 0.859,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 41.118
+              }
+            },
+            {
+              "open": {
+                "ms": 62.808,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.807,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 45.92
+              },
+              "close": {
+                "ms": 58.281,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 0.871,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 39.958
+              }
+            },
+            {
+              "open": {
+                "ms": 62.221,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.859,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 47.465
+              },
+              "close": {
+                "ms": 56.565,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 0.806,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 39.499
+              }
+            },
+            {
+              "open": {
+                "ms": 57.399,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 1.13,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 40.34
+              },
+              "close": {
+                "ms": 54.797,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 0.687,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 38.422
+              }
+            },
+            {
+              "open": {
+                "ms": 57.384,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.866,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 40.933
+              },
+              "close": {
+                "ms": 53.896,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 0.796,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 36.83
+              }
+            },
+            {
+              "open": {
+                "ms": 96.491,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 1.257,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 71.856
+              },
+              "close": {
+                "ms": 78.368,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 1.119,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 51.527
+              }
+            },
+            {
+              "open": {
+                "ms": 55.862,
+                "queries": 14,
+                "bytes": 49,
+                "brand_lock_acquire_ms": 0.81,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 37.116
+              },
+              "close": {
+                "ms": 54.403,
+                "queries": 14,
+                "bytes": 1266,
+                "brand_lock_acquire_ms": 0.937,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 38.086
+              }
+            }
+          ],
+          "pause": {
+            "ms": 63.348,
+            "queries": 17,
+            "bytes": 2421,
+            "brand_lock_acquire_ms": 0.945,
+            "brand_lock_entries": 1,
+            "first_lock_return_to_response_ms": 53.159
+          },
+          "acknowledgments": [
+            {
+              "ms": 64.861,
+              "queries": 20,
+              "bytes": 2425,
+              "brand_lock_acquire_ms": 0.771,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 49.243
+            },
+            {
+              "ms": 63.638,
+              "queries": 20,
+              "bytes": 2429,
+              "brand_lock_acquire_ms": 0.788,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 48.754
+            },
+            {
+              "ms": 75.991,
+              "queries": 20,
+              "bytes": 2433,
+              "brand_lock_acquire_ms": 1.399,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 60.18
+            },
+            {
+              "ms": 75.933,
+              "queries": 20,
+              "bytes": 2437,
+              "brand_lock_acquire_ms": 0.76,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 58.995
+            },
+            {
+              "ms": 72.906,
+              "queries": 20,
+              "bytes": 2441,
+              "brand_lock_acquire_ms": 0.804,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 53.141
+            },
+            {
+              "ms": 102.508,
+              "queries": 20,
+              "bytes": 2445,
+              "brand_lock_acquire_ms": 0.91,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 83.065
+            },
+            {
+              "ms": 125.926,
+              "queries": 20,
+              "bytes": 2449,
+              "brand_lock_acquire_ms": 2.131,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 97.213
+            },
+            {
+              "ms": 113.068,
+              "queries": 20,
+              "bytes": 2453,
+              "brand_lock_acquire_ms": 3.328,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 79.819
+            },
+            {
+              "ms": 88.32,
+              "queries": 20,
+              "bytes": 2457,
+              "brand_lock_acquire_ms": 0.819,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 66.478
+            },
+            {
+              "ms": 92.135,
+              "queries": 20,
+              "bytes": 2389,
+              "brand_lock_acquire_ms": 1.501,
+              "brand_lock_entries": 1,
+              "first_lock_return_to_response_ms": 70.565
+            }
+          ],
+          "paused_ticks": [
+            [
+              {
+                "ms": 70.798,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 0.88,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 53.715
+              }
+            ],
+            [
+              {
+                "ms": 73.424,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 1.442,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 55.284
+              }
+            ],
+            [
+              {
+                "ms": 73.096,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 0.849,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 54.934
+              }
+            ],
+            [
+              {
+                "ms": 65.276,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 0.85,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 47.016
+              }
+            ],
+            [
+              {
+                "ms": 67.788,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 0.815,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 51.057
+              }
+            ],
+            [
+              {
+                "ms": 82.948,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 1.121,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 62.707
+              }
+            ],
+            [
+              {
+                "ms": 82.168,
+                "queries": 18,
+                "bytes": 2389,
+                "brand_lock_acquire_ms": 1.239,
+                "brand_lock_entries": 1,
+                "first_lock_return_to_response_ms": 62.476
+              }
+            ]
+          ],
+          "paused_tick_ms": {
+            "samples": 7,
+            "median": 73.096,
+            "max": 82.948
+          },
+          "storage": {
+            "fleet": {
+              "rows": 1,
+              "column_bytes": 3029
+            },
+            "audit": {
+              "rows": 61,
+              "column_bytes": 21162
+            }
+          }
+        }
+      ]
+    },
+    "retained_master_evidence": {
+      "retained_runs": {
+        "rows": 4,
+        "column_bytes": 736
+      },
+      "batch_receipts": {
+        "rows": 8,
+        "column_bytes": 1021
+      },
+      "lease_metadata": {
+        "rows": 1,
+        "column_bytes": 410
+      }
+    },
+    "retained_reconciliation_evidence": {
+      "action_details": {
+        "rows": 13,
+        "column_bytes": 20622
+      },
+      "job_evidence": {
+        "rows": 1,
+        "column_bytes": 1771
+      }
+    },
+    "protected_windows_journal_file_growth": [
+      {
+        "attempts": 1,
+        "databaseBytes": 32768
+      },
+      {
+        "attempts": 20,
+        "databaseBytes": 61440
+      },
+      {
+        "attempts": 100,
+        "databaseBytes": 180224
+      }
+    ]
+  },
+  "verified_lifecycle": {
+    "fleet_log": "10c-smoke/verified.log",
+    "financial_log": "10c-acceptance/full.log",
+    "windows_loopback_django": {
+      "enroll_exit": 0,
+      "ack_exit": 0,
+      "window_closed": true,
+      "fleet": {
+        "scope": {
+          "brand": 1,
+          "dataset": 1,
+          "connection": 1,
+          "company_guid": "5d19458c-e976-4093-a012-9fdf0e9115f5",
+          "revision": 1
+        },
+        "pause": "2cf144ca-7305-48e6-9c8e-2288fdc01f8d",
+        "purpose": "MAINTENANCE",
+        "state": "DRAINED",
+        "guidance": [],
+        "installations": [
+          {
+            "id": "93470773-911d-4543-b8b0-85f3b2a0a473",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:17.133246+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          }
+        ],
+        "blockers": []
+      }
+    },
+    "enrollment_and_expired_started_hold": {
+      "enrollment_race": [
+        201,
+        403
+      ],
+      "duplicate_journal": 409,
+      "copied_bearer": 403,
+      "expired_started_recovery": 409,
+      "held": {
+        "scope": {
+          "brand": 3,
+          "dataset": 3,
+          "connection": 3,
+          "company_guid": "d793756d-c53b-40ab-8bb3-6ae30dfb0402",
+          "revision": 1
+        },
+        "pause": "93d0a574-3fff-404e-9e87-f3aa17b9c1d8",
+        "purpose": "MAINTENANCE",
+        "state": "DRAIN_BLOCKED",
+        "guidance": [
+          "Bring the enrolled installation online to acknowledge this pause.",
+          "Account for all installations and outstanding invitations before proceeding.",
+          "Recover the original provider operation and confirm its terminal result.",
+          "Verify the original master request before using a scoped recovery."
+        ],
+        "installations": [
+          {
+            "id": "641e3a6f-d6f6-45b9-bd15-a1874ba89b95",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": null
+          },
+          {
+            "id": "81f12787-2697-42e9-ad28-a2ea58282e8b",
+            "enrolled": false,
+            "active_window": false,
+            "acknowledgment": null
+          },
+          {
+            "id": "95f6fddf-17d7-4e52-b1b1-bf716243895b",
+            "enrolled": true,
+            "active_window": true,
+            "acknowledgment": null
+          },
+          {
+            "id": "ab926fab-4049-489b-b99b-e13afb119988",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "completion": {
+                "provider_idle": true,
+                "ledger": "CLEAR",
+                "invoice": "CLEAR"
+              },
+              "at": "2026-12-01T01:27:30.634617+00:00"
+            }
+          }
+        ],
+        "blockers": [
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "641e3a6f-d6f6-45b9-bd15-a1874ba89b95",
+            "record": null
+          },
+          {
+            "code": "UNACCOUNTED_INSTALLATION",
+            "installation": "81f12787-2697-42e9-ad28-a2ea58282e8b",
+            "record": null
+          },
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "81f12787-2697-42e9-ad28-a2ea58282e8b",
+            "record": null
+          },
+          {
+            "code": "PROVIDER_WINDOW_OPEN",
+            "installation": "95f6fddf-17d7-4e52-b1b1-bf716243895b",
+            "record": null
+          },
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "95f6fddf-17d7-4e52-b1b1-bf716243895b",
+            "record": null
+          },
+          {
+            "code": "MASTER_EXPIRED_HELD",
+            "installation": "95f6fddf-17d7-4e52-b1b1-bf716243895b",
+            "record": 2
+          }
+        ]
+      }
+    },
+    "atomic_publication_recovery": {
+      "rollback": 500,
+      "held_after_peer_ack": {
+        "scope": {
+          "brand": 2,
+          "dataset": 2,
+          "connection": 2,
+          "company_guid": "ab7a7469-f2eb-4507-8e29-bed1acb3f4df",
+          "revision": 1
+        },
+        "pause": "4b01ad68-6173-4699-97d2-cf1e7b011591",
+        "purpose": "RETIREMENT",
+        "state": "DRAIN_BLOCKED",
+        "guidance": [
+          "Recover the original provider operation and confirm its terminal result.",
+          "Bring the enrolled installation online to acknowledge this pause."
+        ],
+        "installations": [
+          {
+            "id": "36e9d13b-922d-4097-ad6e-0bc154fb403a",
+            "enrolled": true,
+            "active_window": true,
+            "acknowledgment": null
+          },
+          {
+            "id": "bab020d7-ede9-4576-aa83-303fff6334d3",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "completion": {
+                "provider_idle": true,
+                "ledger": "CLEAR",
+                "invoice": "CLEAR"
+              },
+              "at": "2026-12-01T01:27:24.463964+00:00"
+            }
+          }
+        ],
+        "blockers": [
+          {
+            "code": "PROVIDER_WINDOW_OPEN",
+            "installation": "36e9d13b-922d-4097-ad6e-0bc154fb403a",
+            "record": null
+          },
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "36e9d13b-922d-4097-ad6e-0bc154fb403a",
+            "record": null
+          }
+        ]
+      },
+      "ack_and_recovery": {
+        "scope": {
+          "brand": 2,
+          "dataset": 2,
+          "connection": 2,
+          "company_guid": "ab7a7469-f2eb-4507-8e29-bed1acb3f4df",
+          "revision": 1
+        },
+        "pause": "4b01ad68-6173-4699-97d2-cf1e7b011591",
+        "purpose": "RETIREMENT",
+        "state": "DRAINED",
+        "guidance": [],
+        "installations": [
+          {
+            "id": "36e9d13b-922d-4097-ad6e-0bc154fb403a",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "completion": {
+                "provider_idle": true,
+                "ledger": "CLEAR",
+                "invoice": "CLEAR"
+              },
+              "at": "2026-12-01T01:27:24.674347+00:00"
+            }
+          },
+          {
+            "id": "bab020d7-ede9-4576-aa83-303fff6334d3",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:24.463964+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          }
+        ],
+        "blockers": []
+      },
+      "replay": 200
+    },
+    "pause_drain_retirement_and_restoration": {
+      "paused": {
+        "scope": {
+          "brand": 8,
+          "dataset": 8,
+          "connection": 8,
+          "company_guid": "955288ac-0020-478c-be96-a4cd5a7c84e6",
+          "revision": 1
+        },
+        "pause": "05286753-5aa5-4a19-bcf7-d6f05fbf2aec",
+        "purpose": "RETIREMENT",
+        "state": "DRAIN_BLOCKED",
+        "guidance": [
+          "Bring the enrolled installation online to acknowledge this pause.",
+          "Recover the original provider operation and confirm its terminal result.",
+          "Resolve the original held operation."
+        ],
+        "installations": [
+          {
+            "id": "852772e4-f206-4b2e-a74c-cf57ba797ee1",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": null
+          },
+          {
+            "id": "904284a0-c133-49fd-a611-1edfb93e5b46",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": null
+          },
+          {
+            "id": "ae808a6e-109d-4ec8-94be-8871b59c4ebf",
+            "enrolled": true,
+            "active_window": true,
+            "acknowledgment": null
+          }
+        ],
+        "blockers": [
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "852772e4-f206-4b2e-a74c-cf57ba797ee1",
+            "record": null
+          },
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "904284a0-c133-49fd-a611-1edfb93e5b46",
+            "record": null
+          },
+          {
+            "code": "PROVIDER_WINDOW_OPEN",
+            "installation": "ae808a6e-109d-4ec8-94be-8871b59c4ebf",
+            "record": null
+          },
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "ae808a6e-109d-4ec8-94be-8871b59c4ebf",
+            "record": null
+          },
+          {
+            "code": "MASTER_IN_FLIGHT",
+            "installation": "ae808a6e-109d-4ec8-94be-8871b59c4ebf",
+            "record": 5
+          }
+        ]
+      },
+      "denied": {
+        "open": 409,
+        "master": 409,
+        "invoice": 409,
+        "ledger": 409,
+        "identity": 409,
+        "financial": 409,
+        "new_invitation": 409,
+        "admin_sync_now": 409,
+        "unproven_legacy": 403
+      },
+      "active_request": 5,
+      "other_installation_report": 403,
+      "publication": 200,
+      "lost_publication_ack_recovered": 200,
+      "terminal_audit_rollback": 500,
+      "prior_pause_grant_rejected": true,
+      "unreachable": {
+        "scope": {
+          "brand": 8,
+          "dataset": 8,
+          "connection": 8,
+          "company_guid": "955288ac-0020-478c-be96-a4cd5a7c84e6",
+          "revision": 1
+        },
+        "pause": "05286753-5aa5-4a19-bcf7-d6f05fbf2aec",
+        "purpose": "RETIREMENT",
+        "state": "DRAIN_BLOCKED",
+        "guidance": [
+          "Bring the enrolled installation online to acknowledge this pause."
+        ],
+        "installations": [
+          {
+            "id": "852772e4-f206-4b2e-a74c-cf57ba797ee1",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:28:04.725921+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          },
+          {
+            "id": "904284a0-c133-49fd-a611-1edfb93e5b46",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": null
+          },
+          {
+            "id": "ae808a6e-109d-4ec8-94be-8871b59c4ebf",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:28:06.090050+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          }
+        ],
+        "blockers": [
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "904284a0-c133-49fd-a611-1edfb93e5b46",
+            "record": null
+          }
+        ]
+      },
+      "stale_ack": 409,
+      "conflicting_ack": 409,
+      "drained": {
+        "scope": {
+          "brand": 8,
+          "dataset": 8,
+          "connection": 8,
+          "company_guid": "955288ac-0020-478c-be96-a4cd5a7c84e6",
+          "revision": 1
+        },
+        "pause": "c06d843c-a67d-455b-a7ef-ad304a316fc5",
+        "purpose": "RETIREMENT",
+        "state": "DRAINED",
+        "guidance": [],
+        "installations": [
+          {
+            "id": "852772e4-f206-4b2e-a74c-cf57ba797ee1",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:28:08.839384+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          },
+          {
+            "id": "904284a0-c133-49fd-a611-1edfb93e5b46",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "completion": {
+                "provider_idle": true,
+                "ledger": "CLEAR",
+                "invoice": "CLEAR"
+              },
+              "at": "2026-12-01T01:28:09.206468+00:00"
+            }
+          },
+          {
+            "id": "ae808a6e-109d-4ec8-94be-8871b59c4ebf",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:28:09.067219+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          }
+        ],
+        "blockers": []
+      },
+      "retirement": {
+        "outcome": "ARCHIVED_CLOSED",
+        "workspace_revision": 2,
+        "fleet_digest": "42e4568f364adb9e0419a7f8300ab4801913260f21f18ec3aa6ea8d8309e7e70"
+      },
+      "restored": {
+        "dataset": 8,
+        "connection": 9
+      },
+      "pause_rollback": 500,
+      "protected_before": {
+        "stock": 37,
+        "price": "25.00",
+        "customer": 8,
+        "order": 15,
+        "shipment": 15,
+        "invoice": "31b54021d4d31e5e5770d637ab98919cd9f128a297bbff40dd74da75c0bba925",
+        "claim": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "voucher": 8,
+        "invoice_jobs": 1,
+        "ledger_jobs": 0
+      },
+      "protected_after": {
+        "stock": 37,
+        "price": "25.00",
+        "customer": 8,
+        "order": 15,
+        "shipment": 15,
+        "invoice": "31b54021d4d31e5e5770d637ab98919cd9f128a297bbff40dd74da75c0bba925",
+        "claim": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "voucher": 8,
+        "invoice_jobs": 1,
+        "ledger_jobs": 0
+      },
+      "additional_accounting_jobs": 0
+    },
+    "legacy_and_unstarted_recovery": {
+      "expired": {
+        "scope": {
+          "brand": 4,
+          "dataset": 4,
+          "connection": 4,
+          "company_guid": "71435981-4d34-4989-be56-933d5439e438",
+          "revision": 1
+        },
+        "pause": "b2bba636-f098-4fb1-be94-11bf8e529b9d",
+        "purpose": "MAINTENANCE",
+        "state": "DRAIN_BLOCKED",
+        "guidance": [
+          "Verify the original master request before using a scoped recovery."
+        ],
+        "installations": [
+          {
+            "id": "0c2f5aa3-3849-4b67-b88d-74d42b69afc5",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:35.804159+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          },
+          {
+            "id": "cba13673-5a76-4000-9a18-b52cacf64c12",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:35.925322+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          },
+          {
+            "id": "e4e41187-535e-4ecc-8474-4e0f90929dcd",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "completion": {
+                "provider_idle": true,
+                "ledger": "CLEAR",
+                "invoice": "CLEAR"
+              },
+              "at": "2026-12-01T01:27:36.062599+00:00"
+            }
+          }
+        ],
+        "blockers": [
+          {
+            "code": "MASTER_EXPIRED_HELD",
+            "installation": "0c2f5aa3-3849-4b67-b88d-74d42b69afc5",
+            "record": 3
+          }
+        ]
+      },
+      "recovered": {
+        "scope": {
+          "brand": 4,
+          "dataset": 4,
+          "connection": 4,
+          "company_guid": "71435981-4d34-4989-be56-933d5439e438",
+          "revision": 1
+        },
+        "pause": "b2bba636-f098-4fb1-be94-11bf8e529b9d",
+        "purpose": "MAINTENANCE",
+        "state": "DRAINED",
+        "guidance": [],
+        "installations": [
+          {
+            "id": "0c2f5aa3-3849-4b67-b88d-74d42b69afc5",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:35.804159+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          },
+          {
+            "id": "cba13673-5a76-4000-9a18-b52cacf64c12",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:35.925322+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          },
+          {
+            "id": "e4e41187-535e-4ecc-8474-4e0f90929dcd",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:36.062599+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          }
+        ],
+        "blockers": []
+      },
+      "resume": {
+        "scope": {
+          "brand": 4,
+          "dataset": 4,
+          "connection": 4,
+          "company_guid": "71435981-4d34-4989-be56-933d5439e438",
+          "revision": 1
+        },
+        "pause": null,
+        "purpose": null,
+        "state": "ACTIVE",
+        "guidance": [],
+        "installations": [
+          {
+            "id": "0c2f5aa3-3849-4b67-b88d-74d42b69afc5",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": null
+          },
+          {
+            "id": "cba13673-5a76-4000-9a18-b52cacf64c12",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": null
+          },
+          {
+            "id": "e4e41187-535e-4ecc-8474-4e0f90929dcd",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": null
+          }
+        ],
+        "blockers": []
+      },
+      "rollback": 500,
+      "next_pause": "cd644c01-50b3-4d49-bdc5-b20c0f445d9d",
+      "legacy_claim": {
+        "scope": {
+          "brand": 4,
+          "dataset": 4,
+          "connection": 4,
+          "company_guid": "71435981-4d34-4989-be56-933d5439e438",
+          "revision": 1
+        },
+        "pause": "cd644c01-50b3-4d49-bdc5-b20c0f445d9d",
+        "purpose": "MAINTENANCE",
+        "state": "DRAIN_BLOCKED",
+        "guidance": [
+          "Bring the enrolled installation online to acknowledge this pause.",
+          "Account for the original legacy worker through the approved isolation process."
+        ],
+        "installations": [
+          {
+            "id": "0c2f5aa3-3849-4b67-b88d-74d42b69afc5",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": null
+          },
+          {
+            "id": "cba13673-5a76-4000-9a18-b52cacf64c12",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": null
+          },
+          {
+            "id": "e4e41187-535e-4ecc-8474-4e0f90929dcd",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": null
+          }
+        ],
+        "blockers": [
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "0c2f5aa3-3849-4b67-b88d-74d42b69afc5",
+            "record": null
+          },
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "cba13673-5a76-4000-9a18-b52cacf64c12",
+            "record": null
+          },
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "e4e41187-535e-4ecc-8474-4e0f90929dcd",
+            "record": null
+          },
+          {
+            "code": "LEGACY_MASTER_CLAIM",
+            "installation": null,
+            "record": 4
+          }
+        ]
+      }
+    },
+    "pending_reports_and_possible_send": {
+      "pending": {
+        "scope": {
+          "brand": 7,
+          "dataset": 7,
+          "connection": 7,
+          "company_guid": "289f86a0-1779-422e-badb-fc28bef4222f",
+          "revision": 1
+        },
+        "pause": "0e4e1a2f-1b92-46d1-87ba-075ec96dd858",
+        "purpose": "RETIREMENT",
+        "state": "DRAIN_BLOCKED",
+        "guidance": [
+          "Recover the original protected report from its installation.",
+          "Resolve the original held operation."
+        ],
+        "installations": [
+          {
+            "id": "26b82b07-78fb-4e1f-bb78-d11d7731032c",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:57.222034+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "REPORT_PENDING",
+                "provider_idle": true
+              }
+            }
+          },
+          {
+            "id": "3e0212dd-e673-4c28-94f6-124218afb1c5",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:57.124978+00:00",
+              "completion": {
+                "ledger": "REPORT_PENDING",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          },
+          {
+            "id": "a3b226a1-dec9-4a56-b219-361acb3efded",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "completion": {
+                "provider_idle": true,
+                "ledger": "CLEAR",
+                "invoice": "CLEAR"
+              },
+              "at": "2026-12-01T01:27:57.302560+00:00"
+            }
+          }
+        ],
+        "blockers": [
+          {
+            "code": "REPORT_PENDING",
+            "installation": "26b82b07-78fb-4e1f-bb78-d11d7731032c",
+            "record": "invoice"
+          },
+          {
+            "code": "REPORT_PENDING",
+            "installation": "3e0212dd-e673-4c28-94f6-124218afb1c5",
+            "record": "ledger"
+          },
+          {
+            "code": "LEDGER_OUTCOME_HELD",
+            "installation": null,
+            "record": 1
+          },
+          {
+            "code": "INVOICE_OUTCOME_HELD",
+            "installation": null,
+            "record": 7
+          }
+        ]
+      },
+      "ledger_report": 200,
+      "invoice_report": 200,
+      "possible_send": {
+        "scope": {
+          "brand": 7,
+          "dataset": 7,
+          "connection": 7,
+          "company_guid": "289f86a0-1779-422e-badb-fc28bef4222f",
+          "revision": 1
+        },
+        "pause": "0e4e1a2f-1b92-46d1-87ba-075ec96dd858",
+        "purpose": "RETIREMENT",
+        "state": "DRAIN_BLOCKED",
+        "guidance": [
+          "Review the original accounting attempt and retain its possible-send evidence."
+        ],
+        "installations": [
+          {
+            "id": "26b82b07-78fb-4e1f-bb78-d11d7731032c",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "completion": {
+                "provider_idle": true,
+                "ledger": "CLEAR",
+                "invoice": "POSSIBLE_SEND"
+              },
+              "at": "2026-12-01T01:27:58.279685+00:00"
+            }
+          },
+          {
+            "id": "3e0212dd-e673-4c28-94f6-124218afb1c5",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:58.171331+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          },
+          {
+            "id": "a3b226a1-dec9-4a56-b219-361acb3efded",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:57.302560+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          }
+        ],
+        "blockers": [
+          {
+            "code": "POSSIBLE_SEND",
+            "installation": "26b82b07-78fb-4e1f-bb78-d11d7731032c",
+            "record": "invoice"
+          }
+        ]
+      },
+      "rotated": 403,
+      "credential_hold": {
+        "scope": {
+          "brand": 7,
+          "dataset": 7,
+          "connection": 7,
+          "company_guid": "289f86a0-1779-422e-badb-fc28bef4222f",
+          "revision": 1
+        },
+        "pause": "0e4e1a2f-1b92-46d1-87ba-075ec96dd858",
+        "purpose": "RETIREMENT",
+        "state": "DRAIN_BLOCKED",
+        "guidance": [
+          "Review the original enrollment and its credential history.",
+          "Review the original accounting attempt and retain its possible-send evidence."
+        ],
+        "installations": [
+          {
+            "id": "26b82b07-78fb-4e1f-bb78-d11d7731032c",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:58.279685+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "POSSIBLE_SEND",
+                "provider_idle": true
+              }
+            }
+          },
+          {
+            "id": "3e0212dd-e673-4c28-94f6-124218afb1c5",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:58.171331+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          },
+          {
+            "id": "a3b226a1-dec9-4a56-b219-361acb3efded",
+            "enrolled": true,
+            "active_window": false,
+            "acknowledgment": {
+              "at": "2026-12-01T01:27:57.302560+00:00",
+              "completion": {
+                "ledger": "CLEAR",
+                "invoice": "CLEAR",
+                "provider_idle": true
+              }
+            }
+          }
+        ],
+        "blockers": [
+          {
+            "code": "INSTALLATION_CREDENTIAL_CHANGED",
+            "installation": null,
+            "record": null
+          },
+          {
+            "code": "POSSIBLE_SEND",
+            "installation": "26b82b07-78fb-4e1f-bb78-d11d7731032c",
+            "record": "invoice"
+          }
+        ]
+      }
+    },
+    "credential_replacement": {
+      "race_window": 409,
+      "replacement": 200,
+      "fresh_registration_unenrolled": 403
+    },
+    "coordinated_manual_refresh": {
+      "startup": {
+        "operation": "master",
+        "effective_interval_seconds": null,
+        "capability": "SUPPORTED",
+        "last_attempt": null,
+        "last_completed_attempt": null,
+        "last_verified_success": null,
+        "next_due_at": null,
+        "retry_delay_seconds": null,
+        "request_state": "IDLE",
+        "failure": null,
+        "retry_count": 0,
+        "blocked_reason": null,
+        "action": null,
+        "workspace": "dataset:12@1",
+        "connection": 13
+      },
+      "request": 14,
+      "duplicate": 14,
+      "winning_state": "RUNNING",
+      "competing_state": {
+        "operation": "master",
+        "effective_interval_seconds": 600,
+        "capability": "SUPPORTED",
+        "last_attempt": "2026-12-01 01:28:43.164938+00:00",
+        "last_completed_attempt": "2026-12-01 01:28:42.724480+00:00",
+        "last_verified_success": null,
+        "next_due_at": "2026-12-01 01:28:43.285821+00:00",
+        "retry_delay_seconds": null,
+        "request_state": "RUNNING",
+        "failure": "request_administrator_inactive",
+        "retry_count": 0,
+        "blocked_reason": null,
+        "action": null,
+        "workspace": "dataset:12@1",
+        "connection": 13
+      },
+      "publication_without_lease": 403,
+      "membership_rejected": 403,
+      "disabled_requester": "request_administrator_inactive",
+      "atomic_rollback": 500,
+      "exact_replay": 200,
+      "after_success": {
+        "operation": "master",
+        "effective_interval_seconds": 600,
+        "capability": "SUPPORTED",
+        "last_attempt": "2026-12-01 01:28:43.164938+00:00",
+        "last_completed_attempt": "2026-12-01 01:28:44.133995+00:00",
+        "last_verified_success": "2026-12-01 01:28:44.133995+00:00",
+        "next_due_at": "2026-12-01 01:38:44.133995+00:00",
+        "retry_delay_seconds": null,
+        "request_state": "IDLE",
+        "failure": null,
+        "retry_count": 0,
+        "blocked_reason": null,
+        "action": null,
+        "workspace": "dataset:12@1",
+        "connection": 13
+      },
+      "protected_before": {
+        "stock": 37,
+        "price": "25.00",
+        "customer": 12,
+        "order": 23,
+        "shipment": 23,
+        "invoice": "706afdb74d46fcd8ba5121c4e3e31e6555c9b373d5d57c35cba535f72ff85eff",
+        "claim": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "voucher": 12,
+        "invoice_jobs": 1,
+        "ledger_jobs": 0
+      },
+      "protected_after": {
+        "stock": 37,
+        "price": "25.00",
+        "customer": 12,
+        "order": 23,
+        "shipment": 23,
+        "invoice": "706afdb74d46fcd8ba5121c4e3e31e6555c9b373d5d57c35cba535f72ff85eff",
+        "claim": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "voucher": 12,
+        "invoice_jobs": 1,
+        "ledger_jobs": 0
+      },
+      "additional_accounting_jobs": 0
+    },
+    "scheduled_retry_and_unknown_outcome": {
+      "attempts": [
+        {
+          "operation": "master",
+          "effective_interval_seconds": 300,
+          "capability": "SUPPORTED",
+          "last_attempt": "2026-12-01 01:28:36.274729+00:00",
+          "last_completed_attempt": "2026-12-01 01:28:36.274729+00:00",
+          "last_verified_success": null,
+          "next_due_at": "2026-12-01 01:29:06.274729+00:00",
+          "retry_delay_seconds": 30,
+          "request_state": "IDLE",
+          "failure": "provider_unavailable",
+          "retry_count": 0,
+          "blocked_reason": null,
+          "action": null,
+          "workspace": "dataset:11@1",
+          "connection": 12
+        },
+        {
+          "operation": "master",
+          "effective_interval_seconds": 300,
+          "capability": "SUPPORTED",
+          "last_attempt": "2026-12-01 01:29:06.274729+00:00",
+          "last_completed_attempt": "2026-12-01 01:29:06.274729+00:00",
+          "last_verified_success": null,
+          "next_due_at": "2026-12-01 01:30:06.274729+00:00",
+          "retry_delay_seconds": 60,
+          "request_state": "IDLE",
+          "failure": "provider_unavailable",
+          "retry_count": 1,
+          "blocked_reason": null,
+          "action": null,
+          "workspace": "dataset:11@1",
+          "connection": 12
+        },
+        {
+          "operation": "master",
+          "effective_interval_seconds": 300,
+          "capability": "SUPPORTED",
+          "last_attempt": "2026-12-01 01:30:06.274729+00:00",
+          "last_completed_attempt": "2026-12-01 01:30:06.274729+00:00",
+          "last_verified_success": null,
+          "next_due_at": "2026-12-01 01:32:06.274729+00:00",
+          "retry_delay_seconds": 120,
+          "request_state": "IDLE",
+          "failure": "provider_unavailable",
+          "retry_count": 2,
+          "blocked_reason": null,
+          "action": null,
+          "workspace": "dataset:11@1",
+          "connection": 12
+        },
+        {
+          "operation": "master",
+          "effective_interval_seconds": 300,
+          "capability": "SUPPORTED",
+          "last_attempt": "2026-12-01 01:32:06.274729+00:00",
+          "last_completed_attempt": "2026-12-01 01:32:06.274729+00:00",
+          "last_verified_success": null,
+          "next_due_at": null,
+          "retry_delay_seconds": null,
+          "request_state": "IDLE",
+          "failure": "provider_unavailable",
+          "retry_count": 3,
+          "blocked_reason": "retry_exhausted",
+          "action": "Review the connector configuration and request a verified refresh.",
+          "workspace": "dataset:11@1",
+          "connection": 12
+        }
+      ],
+      "unknown_accounting_outcome": {
+        "operation": "master",
+        "effective_interval_seconds": 300,
+        "capability": "SUPPORTED",
+        "last_attempt": null,
+        "last_completed_attempt": null,
+        "last_verified_success": null,
+        "next_due_at": "2026-12-01 01:28:36.274729+00:00",
+        "retry_delay_seconds": null,
+        "request_state": "BLOCKED",
+        "failure": null,
+        "retry_count": 0,
+        "blocked_reason": "conflicting_provider_work",
+        "action": "Wait for the current connector work to finish.",
+        "workspace": "dataset:11@1",
+        "connection": 12
+      },
+      "persistence_failure": 500,
+      "reset": {
+        "operation": "master",
+        "effective_interval_seconds": 300,
+        "capability": "SUPPORTED",
+        "last_attempt": "2026-12-02 01:32:06.274729+00:00",
+        "last_completed_attempt": "2026-12-02 01:32:06.274729+00:00",
+        "last_verified_success": "2026-12-02 01:32:06.274729+00:00",
+        "next_due_at": "2026-12-02 01:37:06.274729+00:00",
+        "retry_delay_seconds": null,
+        "request_state": "IDLE",
+        "failure": null,
+        "retry_count": 0,
+        "blocked_reason": null,
+        "action": null,
+        "workspace": "dataset:11@1",
+        "connection": 12
+      }
+    },
+    "old_generation": {
+      "closed_stale_scope": 409,
+      "late_after_retirement": {
+        "manifest": 401,
+        "ledger": 401,
+        "outstanding": 401,
+        "voucher": 401,
+        "finalize": 401,
+        "completed_replay": 401
+      },
+      "late_during_restoration": {
+        "manifest": 401,
+        "ledger": 401,
+        "outstanding": 401,
+        "voucher": 401,
+        "finalize": 401,
+        "completed_replay": 401
+      },
+      "late_after_restoration": {
+        "manifest": 401,
+        "ledger": 401,
+        "outstanding": 401,
+        "voucher": 401,
+        "finalize": 401,
+        "completed_replay": 401
+      },
+      "current_connector_old_run": 404,
+      "archive_authorization": {
+        "admin": 200,
+        "platform": 200,
+        "assigned": 403,
+        "former_or_unassigned": 403,
+        "foreign": 404,
+        "stale": 409,
+        "wrong_dataset": 404,
+        "membership_revoked": 403
+      }
+    },
+    "financial_and_physical_preservation": {
+      "preserved_before": {
+        "permanent_ids": [
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "stock": 37,
+        "price": "25.00",
+        "order": "933a86b0273f371d688460216a51dffeb239464a8e52c1b75fc29173644c2a9e",
+        "invoice_id": 8,
+        "shipment_id": 9,
+        "invoice_number": "SYNTHETIC-3C",
+        "invoice_snapshot": "05dc41bb1beeb2ff20d7d851b6126617d8d5f469320f770ee733625b930726f0",
+        "dispatch_quantities": "8bb36ef2ef40ebc052df51f72aacc94f9e142aa8ffca0e50ec1217d1f09c0ad0",
+        "claim_and_receipt": "8dafe3bf933cfe733ec292a9b0e02e336eb11beee500e2b624d7ff2c7e49645a",
+        "review": "e29560f75135478b3042a1b883d40a201091e0aa6db2b6033e1b2069f55ec5e1",
+        "source_captures": "4475e889eb46565596b19b11250bc6882416f9b81d5e42393006745ec2a07bf5",
+        "source_versions": "cecda7ce33376a8c1249e0c6d9fcd96400aed0f0b4e725d81d845a40a8c29d15",
+        "source_bills": "3ba4ff23747d2c85ca7ee4eb68a5f2bab468bfb765f0c65c585dd60ba9388852",
+        "ledger_jobs": 0
+      },
+      "preserved_after": {
+        "permanent_ids": [
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "stock": 37,
+        "price": "25.00",
+        "order": "933a86b0273f371d688460216a51dffeb239464a8e52c1b75fc29173644c2a9e",
+        "invoice_id": 8,
+        "shipment_id": 9,
+        "invoice_number": "SYNTHETIC-3C",
+        "invoice_snapshot": "05dc41bb1beeb2ff20d7d851b6126617d8d5f469320f770ee733625b930726f0",
+        "dispatch_quantities": "8bb36ef2ef40ebc052df51f72aacc94f9e142aa8ffca0e50ec1217d1f09c0ad0",
+        "claim_and_receipt": "8dafe3bf933cfe733ec292a9b0e02e336eb11beee500e2b624d7ff2c7e49645a",
+        "review": "e29560f75135478b3042a1b883d40a201091e0aa6db2b6033e1b2069f55ec5e1",
+        "source_captures": "4475e889eb46565596b19b11250bc6882416f9b81d5e42393006745ec2a07bf5",
+        "source_versions": "cecda7ce33376a8c1249e0c6d9fcd96400aed0f0b4e725d81d845a40a8c29d15",
+        "source_bills": "3ba4ff23747d2c85ca7ee4eb68a5f2bab468bfb765f0c65c585dd60ba9388852",
+        "ledger_jobs": 0
+      },
+      "outbound_accounting_operations": 0
+    },
+    "windows_delayed_worker": {
+      "failedIdentityCycle": [
+        "recovery",
+        "recovery",
+        "identity"
+      ],
+      "calls": [
+        "recovery",
+        "identity",
+        "invoice_poll",
+        "ledger_poll",
+        "manual",
+        "recovery",
+        "identity",
+        "invoice_poll",
+        "manual",
+        "recovery",
+        "identity",
+        "invoice_poll",
+        "ledger_poll",
+        "manual"
+      ],
+      "simulatedMasterDurationSeconds": 30,
+      "testWallMilliseconds": 6.186
+    },
+    "windows_paused_worker": {
+      "actions": [
+        "ack"
+      ],
+      "recoveryBeforeAck": true,
+      "idleJournal": "CLEAR",
+      "providerCallbacksDuringPause": 0
+    },
+    "windows_cadence": {
+      "offlineDelays": [
+        15,
+        30,
+        60,
+        120,
+        120,
+        120
+      ],
+      "resetDelay": 15,
+      "changedInterval": 30,
+      "disabledInvoice": true,
+      "connectorRecovered": true
+    }
+  }
+}

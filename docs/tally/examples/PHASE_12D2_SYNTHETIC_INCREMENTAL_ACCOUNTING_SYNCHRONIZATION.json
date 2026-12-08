@@ -1,0 +1,2154 @@
+{
+  "phase": "12D2",
+  "date": "2026-12-01",
+  "status": "CONDITIONAL PASS (synthetic development)",
+  "production_readiness": "NO-GO",
+  "provider": {
+    "profile": "SYNTHETIC_VOUCHER_V1",
+    "scope": "COMPANY_ALL_DATES",
+    "mode": "isolated synthetic XML evidence",
+    "installed_xml_incremental": "UNVERIFIED_DISABLED",
+    "installed_odbc_company_guid_vouchers_allocations": "UNSUPPORTED"
+  },
+  "accounting": {
+    "baseline": 10,
+    "native": 12,
+    "new_epoch_checkpoint": 2,
+    "voucher_count": 4,
+    "native_and_fingerprint": true,
+    "omission_rejected": true,
+    "lost_ack_recovered": true,
+    "incomplete_and_conflicting_batches_rejected": true,
+    "rollback_preserved_prior_projection": true,
+    "bill_and_voucher_staging_rollback": true,
+    "frozen_version_sha256": "454345273e3345b8e8fc8090ee4c55038c3df743b559687f3ed5f949fd126f61",
+    "approval_sha256": "3f76cdbfbcf0a977d8b0f4835c9e6ffd8767a0d52aa008bb075bf4d6ce872020",
+    "physical_stock": 37,
+    "previous_financial_year_receipt": "40.00",
+    "multiple_currencies": true,
+    "previous_financial_year_posting_date": "2025-09-30",
+    "cancelled_and_deleted": true,
+    "exact_reference_matched": true,
+    "tenant_isolation": true,
+    "official_zero_verified": true,
+    "unavailable_after_failed_balance_capture": true,
+    "independent_ledger_opening_and_closing": [
+      "100.00",
+      "65.00"
+    ]
+  },
+  "protected_invoice": {
+    "prior_invoice_verified": true,
+    "incremental_hold": true,
+    "authorized_observation_required": true,
+    "read_only_discrepancy": true,
+    "separately_authorized_settlement": 16,
+    "fresh_financial_reverification": true,
+    "reopened_finding": 17,
+    "second_authorized_settlement": 20,
+    "original_claim_and_receipt_sha256": "df66ad704f0528b05c2e0f8dbe77aed8e779e92f68318f4f14d4bec14046808f"
+  },
+  "restoration": {
+    "archived_cursor": 7,
+    "fresh_cursor": 7,
+    "delta_cursor": 8,
+    "old_generation_rejected": true,
+    "fresh_master_and_continuation": true
+  },
+  "restored_ledger_authorization": {
+    "old_generation_rejected": true,
+    "archived_checkpoint_cursor": 3,
+    "baseline": true,
+    "ledger_delta": true,
+    "wrong_guid_rejected": true,
+    "scoped_restoration_queries": [
+      {
+        "additional_unpermitted_ledgers": 0,
+        "sql": 2,
+        "elapsed_ms": 60.643
+      },
+      {
+        "additional_unpermitted_ledgers": 50,
+        "sql": 1,
+        "elapsed_ms": 91.581
+      },
+      {
+        "additional_unpermitted_ledgers": 200,
+        "sql": 1,
+        "elapsed_ms": 122.426
+      }
+    ]
+  },
+  "preservation": {
+    "reconciliation_sha256": "fa55c79c03fa9b188c0557d27a0edba6888f93c655227219797e54a72f07d991",
+    "inventory_permanent_sha256": "bb4032c72c25eb70155ec895879c74e9eba9285d2bfec0d6debdc1900a19640e",
+    "ledger_create_receipt_sha256": "73f3a29b84c87f205e10351f4c6193c7dc13319867266603950055e9627083c5",
+    "before_restored_master": {
+      "http": 400,
+      "reason": "ledger_attribution_unverified"
+    },
+    "restored_current_history": {
+      "currency": "INR",
+      "aging_unavailable": "90.00",
+      "credit": "0.00",
+      "pending_bills": "90.00",
+      "receipt": "10.00",
+      "receivable": "540.00"
+    },
+    "archive_bills_sha256": "e1ab76be434b09058d6f5ec865854db5b50b97493529e764348969d838ab7cd8",
+    "restored_closing": "580.00",
+    "real_pushes": 0,
+    "unauthorized_external_accounting_operations": 0,
+    "finance_capture_history_sha256": "45c34530d8a8826755ccffc1882d31d9de2e153677a9482fbde0fdb4bbf2c74d",
+    "archive_voucher_versions_sha256": "0f7142b006a91abc7b0c1e5d3fdb811e9112a50b8aa3583b923133214362b28c",
+    "restored_opening": "123.00",
+    "invoice_jobs_sha256": "2d825ddc41df7598865b81d9117f41f4067e4db203c780bfd84bdac444eb79ea",
+    "protected_sha256": "edf9005e0f775e363bd619e8a955a72ddaca2ebeed2930332848efcb1c79a2f6"
+  },
+  "loopback_http": {
+    "provider": "mocked source XML",
+    "backend": "disposable Django PostgreSQL loopback",
+    "listener_restarted_after_commit": true,
+    "stages": [
+      {
+        "provider_requests": 1,
+        "previous_cursor": null,
+        "strategy": "FULL",
+        "completed_acknowledgments_dropped": 3,
+        "elapsed_ms": 3306.9486,
+        "allocated_bytes": 1849552,
+        "peak_process_working_set_bytes": 86388736,
+        "traffic": [
+          {
+            "Path": "/api/tally/connector/workspace/",
+            "RequestBytes": 0,
+            "ResponseBytes": 245,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/fleet/",
+            "RequestBytes": 110,
+            "ResponseBytes": 19,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/fleet/",
+            "RequestBytes": 17,
+            "ResponseBytes": 49,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/sync-requests/",
+            "RequestBytes": 0,
+            "ResponseBytes": 2034,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/fleet/",
+            "RequestBytes": 90,
+            "ResponseBytes": 17,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/sync/financial-checkpoint/",
+            "RequestBytes": 53,
+            "ResponseBytes": 19,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/sync/start/",
+            "RequestBytes": 1150,
+            "ResponseBytes": 474,
+            "Status": 201
+          },
+          {
+            "Path": "/api/tally/sync/1fdb14b1-7092-4919-89e1-57f208754edc/vouchers/",
+            "RequestBytes": 1668,
+            "ResponseBytes": 91,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/sync/1fdb14b1-7092-4919-89e1-57f208754edc/finalize/",
+            "RequestBytes": 0,
+            "ResponseBytes": 507,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/sync/1fdb14b1-7092-4919-89e1-57f208754edc/finalize/",
+            "RequestBytes": 0,
+            "ResponseBytes": 507,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/sync/1fdb14b1-7092-4919-89e1-57f208754edc/finalize/",
+            "RequestBytes": 0,
+            "ResponseBytes": 507,
+            "Status": 200
+          }
+        ]
+      },
+      {
+        "provider_requests": 1,
+        "previous_cursor": 1,
+        "strategy": "NATIVE",
+        "completed_acknowledgments_dropped": 0,
+        "elapsed_ms": 2143.5811,
+        "allocated_bytes": 1926144,
+        "peak_process_working_set_bytes": 86069248,
+        "traffic": [
+          {
+            "Path": "/api/tally/connector/workspace/",
+            "RequestBytes": 0,
+            "ResponseBytes": 245,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/fleet/",
+            "RequestBytes": 110,
+            "ResponseBytes": 35,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/fleet/",
+            "RequestBytes": 17,
+            "ResponseBytes": 49,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/sync-requests/",
+            "RequestBytes": 0,
+            "ResponseBytes": 2150,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/fleet/",
+            "RequestBytes": 90,
+            "ResponseBytes": 17,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/sync/financial-checkpoint/",
+            "RequestBytes": 53,
+            "ResponseBytes": 498,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/sync/start/",
+            "RequestBytes": 1186,
+            "ResponseBytes": 474,
+            "Status": 201
+          },
+          {
+            "Path": "/api/tally/sync/d1f04f93-1bc5-44cc-944e-c04c0b56d3c7/vouchers/",
+            "RequestBytes": 1677,
+            "ResponseBytes": 91,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/sync/d1f04f93-1bc5-44cc-944e-c04c0b56d3c7/finalize/",
+            "RequestBytes": 0,
+            "ResponseBytes": 507,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/sync-requests/3/report/",
+            "RequestBytes": 148,
+            "ResponseBytes": 483,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/fleet/",
+            "RequestBytes": 137,
+            "ResponseBytes": 418,
+            "Status": 200
+          }
+        ]
+      },
+      {
+        "provider_requests": 1,
+        "previous_cursor": 2,
+        "strategy": "FINGERPRINT",
+        "completed_acknowledgments_dropped": 0,
+        "elapsed_ms": 2103.8369,
+        "allocated_bytes": 1963600,
+        "peak_process_working_set_bytes": 84160512,
+        "traffic": [
+          {
+            "Path": "/api/tally/connector/workspace/",
+            "RequestBytes": 0,
+            "ResponseBytes": 245,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/fleet/",
+            "RequestBytes": 110,
+            "ResponseBytes": 19,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/fleet/",
+            "RequestBytes": 17,
+            "ResponseBytes": 49,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/sync-requests/",
+            "RequestBytes": 0,
+            "ResponseBytes": 2150,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/fleet/",
+            "RequestBytes": 90,
+            "ResponseBytes": 17,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/sync/financial-checkpoint/",
+            "RequestBytes": 53,
+            "ResponseBytes": 498,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/sync/financial-checkpoint/",
+            "RequestBytes": 87,
+            "ResponseBytes": 747,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/sync/start/",
+            "RequestBytes": 1190,
+            "ResponseBytes": 474,
+            "Status": 201
+          },
+          {
+            "Path": "/api/tally/sync/da3de326-e1e9-4120-bbea-12dce4f8e96e/vouchers/",
+            "RequestBytes": 265,
+            "ResponseBytes": 91,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/sync/da3de326-e1e9-4120-bbea-12dce4f8e96e/finalize/",
+            "RequestBytes": 0,
+            "ResponseBytes": 507,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/sync-requests/4/report/",
+            "RequestBytes": 148,
+            "ResponseBytes": 483,
+            "Status": 200
+          },
+          {
+            "Path": "/api/tally/connector/fleet/",
+            "RequestBytes": 137,
+            "ResponseBytes": 418,
+            "Status": 200
+          }
+        ]
+      }
+    ]
+  },
+  "benchmarks": {
+    "wave_order": [
+      "full",
+      "native unchanged",
+      "native 1%",
+      "native 5%",
+      "native 10%",
+      "fingerprint unchanged",
+      "fingerprint 1%"
+    ],
+    "previous_full_1000": {
+      "publication_sql": 7069,
+      "publication_elapsed_ms": 19349.191,
+      "lock_to_commit_ms": [
+        19327.498
+      ]
+    },
+    "vouchers_100": [
+      {
+        "strategy": "FULL",
+        "size": 100,
+        "extracted": 100,
+        "uploaded_vouchers": 100,
+        "uploaded_bills": 100,
+        "upload_pages": 1,
+        "compact_json_bytes": 140289,
+        "staging": {
+          "ms": 1226.545,
+          "queries": 289,
+          "bytes": null,
+          "brand_lock_acquire_ms": 1.601,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 1208.152,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 6,
+            "SELECT tally_tallyagent": 14,
+            "UPDATE tally_tallyagent": 2,
+            "SELECT business_brand": 3,
+            "SELECT tally_tallyfleetstate": 11,
+            "SELECT tally_tallycompanyconnection": 11,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 3,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 5,
+            "SELECT tally_tallysyncrun": 5,
+            "SELECT tally_tallyoutstandingsnapshot": 2,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyledger": 1,
+            "SELECT customers_customer": 200,
+            "SELECT tally_tallyledgergroup": 2,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucherversion": 3,
+            "SELECT tally_tallybilloutstanding": 2,
+            "INSERT tally_tallybilloutstanding": 1,
+            "INSERT tally_tallyvoucherversion": 1,
+            "INSERT tally_tallyvoucherbatch": 1
+          },
+          "lock_return_to_commit_ms": [
+            132.796,
+            1207.569
+          ],
+          "first_sql_to_commit_ms": [
+            146.491,
+            1221.268
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 1564.577,
+          "queries": 669,
+          "bytes": 511,
+          "brand_lock_acquire_ms": 2.373,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 1548.414,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 2,
+            "SELECT customers_customer": 200,
+            "SELECT tally_tallyledgergroup": 201,
+            "SELECT tally_tallyledger": 1,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucher": 2,
+            "INSERT tally_tallyvoucher": 100,
+            "UPDATE tally_tallyvoucherversion": 100,
+            "SAVEPOINT (transaction)": 3,
+            "INSERT tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 3,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrun": 1,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            1544.122
+          ],
+          "first_sql_to_commit_ms": [
+            1555.501
+          ],
+          "response_sha256": "2738fb7bd90ad457a209c859e842be5506b8e1065b6d19c06dbdbffdadd80b76"
+        },
+        "retained_versions": 100,
+        "count": 100,
+        "checkpoint_response_bytes": 19,
+        "fingerprint_download_bytes": 0,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 100,
+        "retained_evidence_bytes": 130180,
+        "current_version_selector_ms": 10.048,
+        "current_version_selector_sql": 3
+      },
+      {
+        "strategy": "NATIVE",
+        "size": 100,
+        "extracted": 0,
+        "uploaded_vouchers": 0,
+        "uploaded_bills": 0,
+        "upload_pages": 1,
+        "compact_json_bytes": 1453,
+        "staging": {
+          "ms": 294.621,
+          "queries": 79,
+          "bytes": null,
+          "brand_lock_acquire_ms": 3.324,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 276.911,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 6,
+            "SELECT tally_tallyagent": 14,
+            "UPDATE tally_tallyagent": 2,
+            "SELECT business_brand": 3,
+            "SELECT tally_tallyfleetstate": 11,
+            "SELECT tally_tallycompanyconnection": 11,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 3,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 5,
+            "SELECT tally_tallysyncrun": 5,
+            "SELECT tally_tallyoutstandingsnapshot": 2,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 2,
+            "INSERT tally_tallyvoucherbatch": 1
+          },
+          "lock_return_to_commit_ms": [
+            123.761,
+            276.023
+          ],
+          "first_sql_to_commit_ms": [
+            136.321,
+            288.581
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 229.723,
+          "queries": 64,
+          "bytes": 507,
+          "brand_lock_acquire_ms": 2.354,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 211.842,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 3,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 1,
+            "SELECT tally_tallyvoucher": 1,
+            "SAVEPOINT (transaction)": 2,
+            "UPDATE tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 2,
+            "UPDATE tally_tallyoutstandingsnapshot": 2,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            207.074
+          ],
+          "first_sql_to_commit_ms": [
+            219.725
+          ],
+          "response_sha256": "0fa9b7595fcb14534003e1bf1e86c12d4a244b73e0bef60c7113d83886098c82"
+        },
+        "retained_versions": 100,
+        "count": 100,
+        "checkpoint_response_bytes": 500,
+        "fingerprint_download_bytes": 0,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 100,
+        "retained_evidence_bytes": 130180,
+        "current_version_selector_ms": 14.978,
+        "current_version_selector_sql": 3
+      },
+      {
+        "strategy": "NATIVE",
+        "size": 100,
+        "extracted": 1,
+        "uploaded_vouchers": 1,
+        "uploaded_bills": 0,
+        "upload_pages": 1,
+        "compact_json_bytes": 2527,
+        "staging": {
+          "ms": 311.613,
+          "queries": 87,
+          "bytes": null,
+          "brand_lock_acquire_ms": 1.755,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 294.665,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 6,
+            "SELECT tally_tallyagent": 14,
+            "UPDATE tally_tallyagent": 2,
+            "SELECT business_brand": 3,
+            "SELECT tally_tallyfleetstate": 11,
+            "SELECT tally_tallycompanyconnection": 11,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 3,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 5,
+            "SELECT tally_tallysyncrun": 5,
+            "SELECT tally_tallyoutstandingsnapshot": 2,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyledger": 1,
+            "SELECT customers_customer": 1,
+            "SELECT tally_tallyledgergroup": 2,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucherversion": 3,
+            "INSERT tally_tallyvoucherversion": 1,
+            "INSERT tally_tallyvoucherbatch": 1
+          },
+          "lock_return_to_commit_ms": [
+            119.854,
+            294.034
+          ],
+          "first_sql_to_commit_ms": [
+            131.958,
+            306.143
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 308.86,
+          "queries": 75,
+          "bytes": 507,
+          "brand_lock_acquire_ms": 2.374,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 290.623,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 4,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 2,
+            "SELECT tally_tallyledger": 1,
+            "SELECT tally_tallyledgergroup": 2,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucher": 2,
+            "SELECT customers_customer": 1,
+            "UPDATE tally_tallyvoucher": 1,
+            "UPDATE tally_tallyvoucherversion": 1,
+            "SAVEPOINT (transaction)": 2,
+            "UPDATE tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 2,
+            "UPDATE tally_tallyoutstandingsnapshot": 2,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            279.17
+          ],
+          "first_sql_to_commit_ms": [
+            292.517
+          ],
+          "response_sha256": "fa3a5f092792575a338969bc84e9c5da5c3b775d3b92fb2987979d42d69223d3"
+        },
+        "retained_versions": 101,
+        "count": 100,
+        "checkpoint_response_bytes": 500,
+        "fingerprint_download_bytes": 0,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 101,
+        "retained_evidence_bytes": 131484,
+        "current_version_selector_ms": 10.082,
+        "current_version_selector_sql": 3
+      },
+      {
+        "strategy": "NATIVE",
+        "size": 100,
+        "extracted": 5,
+        "uploaded_vouchers": 5,
+        "uploaded_bills": 0,
+        "upload_pages": 1,
+        "compact_json_bytes": 6829,
+        "staging": {
+          "ms": 289.232,
+          "queries": 91,
+          "bytes": null,
+          "brand_lock_acquire_ms": 1.573,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 273.552,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 6,
+            "SELECT tally_tallyagent": 14,
+            "UPDATE tally_tallyagent": 2,
+            "SELECT business_brand": 3,
+            "SELECT tally_tallyfleetstate": 11,
+            "SELECT tally_tallycompanyconnection": 11,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 3,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 5,
+            "SELECT tally_tallysyncrun": 5,
+            "SELECT tally_tallyoutstandingsnapshot": 2,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyledger": 1,
+            "SELECT customers_customer": 5,
+            "SELECT tally_tallyledgergroup": 2,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucherversion": 3,
+            "INSERT tally_tallyvoucherversion": 1,
+            "INSERT tally_tallyvoucherbatch": 1
+          },
+          "lock_return_to_commit_ms": [
+            111.472,
+            272.9
+          ],
+          "first_sql_to_commit_ms": [
+            122.361,
+            283.789
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 312.218,
+          "queries": 95,
+          "bytes": 507,
+          "brand_lock_acquire_ms": 2.314,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 295.673,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 8,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 2,
+            "SELECT tally_tallyledger": 1,
+            "SELECT tally_tallyledgergroup": 6,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucher": 2,
+            "SELECT customers_customer": 5,
+            "UPDATE tally_tallyvoucher": 5,
+            "UPDATE tally_tallyvoucherversion": 5,
+            "SAVEPOINT (transaction)": 2,
+            "UPDATE tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 2,
+            "UPDATE tally_tallyoutstandingsnapshot": 2,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            290.983
+          ],
+          "first_sql_to_commit_ms": [
+            303.034
+          ],
+          "response_sha256": "a33c4322fb66c9ac99abefb7f1c749f8ceb2eeffb499694d511634a582ebd9f2"
+        },
+        "retained_versions": 106,
+        "count": 100,
+        "checkpoint_response_bytes": 500,
+        "fingerprint_download_bytes": 0,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 106,
+        "retained_evidence_bytes": 138006,
+        "current_version_selector_ms": 9.649,
+        "current_version_selector_sql": 3
+      },
+      {
+        "strategy": "NATIVE",
+        "size": 100,
+        "extracted": 10,
+        "uploaded_vouchers": 10,
+        "uploaded_bills": 0,
+        "upload_pages": 1,
+        "compact_json_bytes": 12225,
+        "staging": {
+          "ms": 419.17,
+          "queries": 96,
+          "bytes": null,
+          "brand_lock_acquire_ms": 1.583,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 401.132,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 6,
+            "SELECT tally_tallyagent": 14,
+            "UPDATE tally_tallyagent": 2,
+            "SELECT business_brand": 3,
+            "SELECT tally_tallyfleetstate": 11,
+            "SELECT tally_tallycompanyconnection": 11,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 3,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 5,
+            "SELECT tally_tallysyncrun": 5,
+            "SELECT tally_tallyoutstandingsnapshot": 2,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyledger": 1,
+            "SELECT customers_customer": 10,
+            "SELECT tally_tallyledgergroup": 2,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucherversion": 3,
+            "INSERT tally_tallyvoucherversion": 1,
+            "INSERT tally_tallyvoucherbatch": 1
+          },
+          "lock_return_to_commit_ms": [
+            116.179,
+            400.494
+          ],
+          "first_sql_to_commit_ms": [
+            128.76,
+            413.077
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 357.596,
+          "queries": 120,
+          "bytes": 509,
+          "brand_lock_acquire_ms": 2.505,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 338.869,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 13,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 2,
+            "SELECT tally_tallyledger": 1,
+            "SELECT tally_tallyledgergroup": 11,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucher": 2,
+            "SELECT customers_customer": 10,
+            "UPDATE tally_tallyvoucher": 10,
+            "UPDATE tally_tallyvoucherversion": 10,
+            "SAVEPOINT (transaction)": 2,
+            "UPDATE tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 2,
+            "UPDATE tally_tallyoutstandingsnapshot": 2,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            334.366
+          ],
+          "first_sql_to_commit_ms": [
+            347.608
+          ],
+          "response_sha256": "28f21d918ffb1337b513ff8201a94765e33b4602d72e3ee234f0ae167d26a425"
+        },
+        "retained_versions": 116,
+        "count": 100,
+        "checkpoint_response_bytes": 500,
+        "fingerprint_download_bytes": 0,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 116,
+        "retained_evidence_bytes": 151068,
+        "current_version_selector_ms": 10.953,
+        "current_version_selector_sql": 3
+      },
+      {
+        "strategy": "FINGERPRINT",
+        "size": 100,
+        "extracted": 100,
+        "uploaded_vouchers": 0,
+        "uploaded_bills": 0,
+        "upload_pages": 1,
+        "compact_json_bytes": 1458,
+        "staging": {
+          "ms": 292.21,
+          "queries": 79,
+          "bytes": null,
+          "brand_lock_acquire_ms": 2.14,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 261.114,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 6,
+            "SELECT tally_tallyagent": 14,
+            "UPDATE tally_tallyagent": 2,
+            "SELECT business_brand": 3,
+            "SELECT tally_tallyfleetstate": 11,
+            "SELECT tally_tallycompanyconnection": 11,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 3,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 5,
+            "SELECT tally_tallysyncrun": 5,
+            "SELECT tally_tallyoutstandingsnapshot": 2,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 2,
+            "INSERT tally_tallyvoucherbatch": 1
+          },
+          "lock_return_to_commit_ms": [
+            109.019,
+            260.415
+          ],
+          "first_sql_to_commit_ms": [
+            135.171,
+            286.564
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 268.388,
+          "queries": 64,
+          "bytes": 507,
+          "brand_lock_acquire_ms": 4.707,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 248.518,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 3,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 1,
+            "SELECT tally_tallyvoucher": 1,
+            "SAVEPOINT (transaction)": 2,
+            "UPDATE tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 2,
+            "UPDATE tally_tallyoutstandingsnapshot": 2,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            244.109
+          ],
+          "first_sql_to_commit_ms": [
+            258.274
+          ],
+          "response_sha256": "fb98ac22ba75fd40fd079031d99a7b8e2e437e6d5405d08f0f8b5f4218b9b01b"
+        },
+        "retained_versions": 116,
+        "count": 100,
+        "checkpoint_response_bytes": 500,
+        "fingerprint_download_bytes": 11529,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 116,
+        "retained_evidence_bytes": 151068,
+        "current_version_selector_ms": 9.557,
+        "current_version_selector_sql": 3
+      },
+      {
+        "strategy": "FINGERPRINT",
+        "size": 100,
+        "extracted": 100,
+        "uploaded_vouchers": 1,
+        "uploaded_bills": 0,
+        "upload_pages": 1,
+        "compact_json_bytes": 2551,
+        "staging": {
+          "ms": 379.658,
+          "queries": 87,
+          "bytes": null,
+          "brand_lock_acquire_ms": 1.475,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 361.743,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 6,
+            "SELECT tally_tallyagent": 14,
+            "UPDATE tally_tallyagent": 2,
+            "SELECT business_brand": 3,
+            "SELECT tally_tallyfleetstate": 11,
+            "SELECT tally_tallycompanyconnection": 11,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 3,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 5,
+            "SELECT tally_tallysyncrun": 5,
+            "SELECT tally_tallyoutstandingsnapshot": 2,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyledger": 1,
+            "SELECT customers_customer": 1,
+            "SELECT tally_tallyledgergroup": 2,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucherversion": 3,
+            "INSERT tally_tallyvoucherversion": 1,
+            "INSERT tally_tallyvoucherbatch": 1
+          },
+          "lock_return_to_commit_ms": [
+            139.537,
+            361.112
+          ],
+          "first_sql_to_commit_ms": [
+            152.792,
+            374.367
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 328.032,
+          "queries": 75,
+          "bytes": 507,
+          "brand_lock_acquire_ms": 6.429,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 290.866,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 4,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 2,
+            "SELECT tally_tallyledger": 1,
+            "SELECT tally_tallyledgergroup": 2,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucher": 2,
+            "SELECT customers_customer": 1,
+            "UPDATE tally_tallyvoucher": 1,
+            "UPDATE tally_tallyvoucherversion": 1,
+            "SAVEPOINT (transaction)": 2,
+            "UPDATE tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 2,
+            "UPDATE tally_tallyoutstandingsnapshot": 2,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            281.963
+          ],
+          "first_sql_to_commit_ms": [
+            314.454
+          ],
+          "response_sha256": "70807c669dc433f3b7ca74e30f127053f8fc53173f81e1c247a014ef5e4b429d"
+        },
+        "retained_versions": 117,
+        "count": 100,
+        "checkpoint_response_bytes": 500,
+        "fingerprint_download_bytes": 11529,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 117,
+        "retained_evidence_bytes": 152387,
+        "current_version_selector_ms": 13.311,
+        "current_version_selector_sql": 3
+      }
+    ],
+    "vouchers_1000": [
+      {
+        "strategy": "FULL",
+        "size": 1000,
+        "extracted": 1000,
+        "uploaded_vouchers": 1000,
+        "uploaded_bills": 1000,
+        "upload_pages": 2,
+        "compact_json_bytes": 1393458,
+        "staging": {
+          "ms": 9486.395,
+          "queries": 2135,
+          "bytes": null,
+          "brand_lock_acquire_ms": 2.444,
+          "brand_lock_entries": 3,
+          "first_lock_return_to_response_ms": 9469.742,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 9,
+            "SELECT tally_tallyagent": 21,
+            "UPDATE tally_tallyagent": 3,
+            "SELECT business_brand": 4,
+            "SELECT tally_tallyfleetstate": 18,
+            "SELECT tally_tallycompanyconnection": 16,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 4,
+            "SELECT accounts_user": 3,
+            "SELECT (transaction)": 7,
+            "SELECT tally_tallysyncrun": 8,
+            "SELECT tally_tallyoutstandingsnapshot": 3,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 3,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 6,
+            "SELECT tally_tallyledger": 2,
+            "SELECT customers_customer": 2000,
+            "SELECT tally_tallyledgergroup": 4,
+            "SELECT tally_tallymastercheckpoint": 2,
+            "SELECT tally_tallyvouchertype": 2,
+            "SELECT tally_tallyvoucherversion": 6,
+            "SELECT tally_tallybilloutstanding": 2,
+            "INSERT tally_tallybilloutstanding": 1,
+            "INSERT tally_tallyvoucherversion": 2,
+            "INSERT tally_tallyvoucherbatch": 2
+          },
+          "lock_return_to_commit_ms": [
+            119.337,
+            6764.052,
+            9468.959
+          ],
+          "first_sql_to_commit_ms": [
+            131.175,
+            6775.894,
+            9480.801
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 16483.574,
+          "queries": 6069,
+          "bytes": 513,
+          "brand_lock_acquire_ms": 2.324,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 16466.988,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 2,
+            "SELECT customers_customer": 2000,
+            "SELECT tally_tallyledgergroup": 2001,
+            "SELECT tally_tallyledger": 1,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucher": 2,
+            "INSERT tally_tallyvoucher": 1000,
+            "UPDATE tally_tallyvoucherversion": 1000,
+            "SAVEPOINT (transaction)": 3,
+            "INSERT tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 3,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrun": 1,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            16461.52
+          ],
+          "first_sql_to_commit_ms": [
+            16473.599
+          ],
+          "response_sha256": "55367a0103066a8f548b5d6df0af0e27f77f52fe2ebcf8fe219cc64cbe649f9d"
+        },
+        "retained_versions": 1000,
+        "count": 1000,
+        "checkpoint_response_bytes": 19,
+        "fingerprint_download_bytes": 0,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 1000,
+        "retained_evidence_bytes": 1303780,
+        "current_version_selector_ms": 15.957,
+        "current_version_selector_sql": 3
+      },
+      {
+        "strategy": "NATIVE",
+        "size": 1000,
+        "extracted": 0,
+        "uploaded_vouchers": 0,
+        "uploaded_bills": 0,
+        "upload_pages": 1,
+        "compact_json_bytes": 1454,
+        "staging": {
+          "ms": 270.894,
+          "queries": 79,
+          "bytes": null,
+          "brand_lock_acquire_ms": 1.943,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 253.284,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 6,
+            "SELECT tally_tallyagent": 14,
+            "UPDATE tally_tallyagent": 2,
+            "SELECT business_brand": 3,
+            "SELECT tally_tallyfleetstate": 11,
+            "SELECT tally_tallycompanyconnection": 11,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 3,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 5,
+            "SELECT tally_tallysyncrun": 5,
+            "SELECT tally_tallyoutstandingsnapshot": 2,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 2,
+            "INSERT tally_tallyvoucherbatch": 1
+          },
+          "lock_return_to_commit_ms": [
+            112.391,
+            252.649
+          ],
+          "first_sql_to_commit_ms": [
+            125.129,
+            265.387
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 317.33,
+          "queries": 64,
+          "bytes": 507,
+          "brand_lock_acquire_ms": 2.715,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 299.489,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 3,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 1,
+            "SELECT tally_tallyvoucher": 1,
+            "SAVEPOINT (transaction)": 2,
+            "UPDATE tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 2,
+            "UPDATE tally_tallyoutstandingsnapshot": 2,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            295.554
+          ],
+          "first_sql_to_commit_ms": [
+            308.505
+          ],
+          "response_sha256": "d7c89a8c78779a94f8ff7ef7d5036041c71754216a54925759ea5905df19fe6f"
+        },
+        "retained_versions": 1000,
+        "count": 1000,
+        "checkpoint_response_bytes": 501,
+        "fingerprint_download_bytes": 0,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 1000,
+        "retained_evidence_bytes": 1303780,
+        "current_version_selector_ms": 13.513,
+        "current_version_selector_sql": 3
+      },
+      {
+        "strategy": "NATIVE",
+        "size": 1000,
+        "extracted": 10,
+        "uploaded_vouchers": 10,
+        "uploaded_bills": 0,
+        "upload_pages": 1,
+        "compact_json_bytes": 12204,
+        "staging": {
+          "ms": 306.355,
+          "queries": 96,
+          "bytes": null,
+          "brand_lock_acquire_ms": 2.075,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 288.304,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 6,
+            "SELECT tally_tallyagent": 14,
+            "UPDATE tally_tallyagent": 2,
+            "SELECT business_brand": 3,
+            "SELECT tally_tallyfleetstate": 11,
+            "SELECT tally_tallycompanyconnection": 11,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 3,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 5,
+            "SELECT tally_tallysyncrun": 5,
+            "SELECT tally_tallyoutstandingsnapshot": 2,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyledger": 1,
+            "SELECT customers_customer": 10,
+            "SELECT tally_tallyledgergroup": 2,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucherversion": 3,
+            "INSERT tally_tallyvoucherversion": 1,
+            "INSERT tally_tallyvoucherbatch": 1
+          },
+          "lock_return_to_commit_ms": [
+            109.669,
+            287.774
+          ],
+          "first_sql_to_commit_ms": [
+            122.524,
+            300.633
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 427.495,
+          "queries": 120,
+          "bytes": 509,
+          "brand_lock_acquire_ms": 2.519,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 413.761,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 13,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 2,
+            "SELECT tally_tallyledger": 1,
+            "SELECT tally_tallyledgergroup": 11,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucher": 2,
+            "SELECT customers_customer": 10,
+            "UPDATE tally_tallyvoucher": 10,
+            "UPDATE tally_tallyvoucherversion": 10,
+            "SAVEPOINT (transaction)": 2,
+            "UPDATE tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 2,
+            "UPDATE tally_tallyoutstandingsnapshot": 2,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            409.663
+          ],
+          "first_sql_to_commit_ms": [
+            419.512
+          ],
+          "response_sha256": "e307039fd664e55b4ba010fbdc705ed83d4abf400bddecd271769b040c6a75c7"
+        },
+        "retained_versions": 1010,
+        "count": 1000,
+        "checkpoint_response_bytes": 501,
+        "fingerprint_download_bytes": 0,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 1010,
+        "retained_evidence_bytes": 1316820,
+        "current_version_selector_ms": 14.815,
+        "current_version_selector_sql": 3
+      },
+      {
+        "strategy": "NATIVE",
+        "size": 1000,
+        "extracted": 50,
+        "uploaded_vouchers": 50,
+        "uploaded_bills": 0,
+        "upload_pages": 1,
+        "compact_json_bytes": 55304,
+        "staging": {
+          "ms": 485.885,
+          "queries": 136,
+          "bytes": null,
+          "brand_lock_acquire_ms": 1.537,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 465.839,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 6,
+            "SELECT tally_tallyagent": 14,
+            "UPDATE tally_tallyagent": 2,
+            "SELECT business_brand": 3,
+            "SELECT tally_tallyfleetstate": 11,
+            "SELECT tally_tallycompanyconnection": 11,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 3,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 5,
+            "SELECT tally_tallysyncrun": 5,
+            "SELECT tally_tallyoutstandingsnapshot": 2,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyledger": 1,
+            "SELECT customers_customer": 50,
+            "SELECT tally_tallyledgergroup": 2,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucherversion": 3,
+            "INSERT tally_tallyvoucherversion": 1,
+            "INSERT tally_tallyvoucherbatch": 1
+          },
+          "lock_return_to_commit_ms": [
+            106.683,
+            465.231
+          ],
+          "first_sql_to_commit_ms": [
+            122.243,
+            480.795
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 958.345,
+          "queries": 320,
+          "bytes": 509,
+          "brand_lock_acquire_ms": 2.304,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 924.66,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 53,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 2,
+            "SELECT tally_tallyledger": 1,
+            "SELECT tally_tallyledgergroup": 51,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucher": 2,
+            "SELECT customers_customer": 50,
+            "UPDATE tally_tallyvoucher": 50,
+            "UPDATE tally_tallyvoucherversion": 50,
+            "SAVEPOINT (transaction)": 2,
+            "UPDATE tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 2,
+            "UPDATE tally_tallyoutstandingsnapshot": 2,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            920.604
+          ],
+          "first_sql_to_commit_ms": [
+            949.872
+          ],
+          "response_sha256": "93d4071a0a730357d6b0bdd5ed2bf3e741289b7764aba64546d3da257590c096"
+        },
+        "retained_versions": 1060,
+        "count": 1000,
+        "checkpoint_response_bytes": 501,
+        "fingerprint_download_bytes": 0,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 1060,
+        "retained_evidence_bytes": 1382120,
+        "current_version_selector_ms": 13.379,
+        "current_version_selector_sql": 3
+      },
+      {
+        "strategy": "NATIVE",
+        "size": 1000,
+        "extracted": 100,
+        "uploaded_vouchers": 100,
+        "uploaded_bills": 0,
+        "upload_pages": 1,
+        "compact_json_bytes": 109355,
+        "staging": {
+          "ms": 918.644,
+          "queries": 186,
+          "bytes": null,
+          "brand_lock_acquire_ms": 2.284,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 901.466,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 6,
+            "SELECT tally_tallyagent": 14,
+            "UPDATE tally_tallyagent": 2,
+            "SELECT business_brand": 3,
+            "SELECT tally_tallyfleetstate": 11,
+            "SELECT tally_tallycompanyconnection": 11,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 3,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 5,
+            "SELECT tally_tallysyncrun": 5,
+            "SELECT tally_tallyoutstandingsnapshot": 2,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyledger": 1,
+            "SELECT customers_customer": 100,
+            "SELECT tally_tallyledgergroup": 2,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucherversion": 3,
+            "INSERT tally_tallyvoucherversion": 1,
+            "INSERT tally_tallyvoucherbatch": 1
+          },
+          "lock_return_to_commit_ms": [
+            113.057,
+            900.835
+          ],
+          "first_sql_to_commit_ms": [
+            125.731,
+            913.51
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 1514.648,
+          "queries": 570,
+          "bytes": 511,
+          "brand_lock_acquire_ms": 2.828,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 1496.56,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 103,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 2,
+            "SELECT tally_tallyledger": 1,
+            "SELECT tally_tallyledgergroup": 101,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucher": 2,
+            "SELECT customers_customer": 100,
+            "UPDATE tally_tallyvoucher": 100,
+            "UPDATE tally_tallyvoucherversion": 100,
+            "SAVEPOINT (transaction)": 2,
+            "UPDATE tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 2,
+            "UPDATE tally_tallyoutstandingsnapshot": 2,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            1492.49
+          ],
+          "first_sql_to_commit_ms": [
+            1505.524
+          ],
+          "response_sha256": "0436a86173e882acfb557de19f26fb414136f81a16511ed5c44ed49237b9b607"
+        },
+        "retained_versions": 1160,
+        "count": 1000,
+        "checkpoint_response_bytes": 501,
+        "fingerprint_download_bytes": 0,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 1160,
+        "retained_evidence_bytes": 1512920,
+        "current_version_selector_ms": 16.446,
+        "current_version_selector_sql": 3
+      },
+      {
+        "strategy": "FINGERPRINT",
+        "size": 1000,
+        "extracted": 1000,
+        "uploaded_vouchers": 0,
+        "uploaded_bills": 0,
+        "upload_pages": 1,
+        "compact_json_bytes": 1459,
+        "staging": {
+          "ms": 276.153,
+          "queries": 79,
+          "bytes": null,
+          "brand_lock_acquire_ms": 1.575,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 250.17,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 6,
+            "SELECT tally_tallyagent": 14,
+            "UPDATE tally_tallyagent": 2,
+            "SELECT business_brand": 3,
+            "SELECT tally_tallyfleetstate": 11,
+            "SELECT tally_tallycompanyconnection": 11,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 3,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 5,
+            "SELECT tally_tallysyncrun": 5,
+            "SELECT tally_tallyoutstandingsnapshot": 2,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 2,
+            "INSERT tally_tallyvoucherbatch": 1
+          },
+          "lock_return_to_commit_ms": [
+            101.288,
+            249.406
+          ],
+          "first_sql_to_commit_ms": [
+            122.545,
+            270.652
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 367.517,
+          "queries": 64,
+          "bytes": 507,
+          "brand_lock_acquire_ms": 2.397,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 342.56,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 3,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 1,
+            "SELECT tally_tallyvoucher": 1,
+            "SAVEPOINT (transaction)": 2,
+            "UPDATE tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 2,
+            "UPDATE tally_tallyoutstandingsnapshot": 2,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            337.679
+          ],
+          "first_sql_to_commit_ms": [
+            357.364
+          ],
+          "response_sha256": "6f0f8906a08e4a00ad37c08bb3233bb1b12cecccbff8a16d1f14cc7a06c385cb"
+        },
+        "retained_versions": 1160,
+        "count": 1000,
+        "checkpoint_response_bytes": 501,
+        "fingerprint_download_bytes": 111094,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 1160,
+        "retained_evidence_bytes": 1512920,
+        "current_version_selector_ms": 14.916,
+        "current_version_selector_sql": 3
+      },
+      {
+        "strategy": "FINGERPRINT",
+        "size": 1000,
+        "extracted": 1000,
+        "uploaded_vouchers": 10,
+        "uploaded_bills": 0,
+        "upload_pages": 1,
+        "compact_json_bytes": 12381,
+        "staging": {
+          "ms": 266.467,
+          "queries": 96,
+          "bytes": null,
+          "brand_lock_acquire_ms": 1.596,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 250.996,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 6,
+            "SELECT tally_tallyagent": 14,
+            "UPDATE tally_tallyagent": 2,
+            "SELECT business_brand": 3,
+            "SELECT tally_tallyfleetstate": 11,
+            "SELECT tally_tallycompanyconnection": 11,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT tally_tallysyncrequest": 3,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 5,
+            "SELECT tally_tallysyncrun": 5,
+            "SELECT tally_tallyoutstandingsnapshot": 2,
+            "INSERT tally_tallysyncrun": 1,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT tally_tallyfinancialcheckpoint": 1,
+            "INSERT tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "UPDATE tally_tallysyncrequest": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyledger": 1,
+            "SELECT customers_customer": 10,
+            "SELECT tally_tallyledgergroup": 2,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucherversion": 3,
+            "INSERT tally_tallyvoucherversion": 1,
+            "INSERT tally_tallyvoucherbatch": 1
+          },
+          "lock_return_to_commit_ms": [
+            92.13,
+            250.467
+          ],
+          "first_sql_to_commit_ms": [
+            102.634,
+            261.009
+          ],
+          "response_sha256": null
+        },
+        "publication": {
+          "ms": 533.177,
+          "queries": 120,
+          "bytes": 509,
+          "brand_lock_acquire_ms": 2.154,
+          "brand_lock_entries": 2,
+          "first_lock_return_to_response_ms": 503.513,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT tally_tallyagent": 7,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT business_brand": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 5,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 4,
+            "SELECT tally_tallycustomeroutstanding": 1,
+            "SELECT tally_tallysyncbatch": 2,
+            "SELECT tally_tallyvoucherbatch": 3,
+            "SELECT tally_tallyvoucherversion": 13,
+            "SELECT tally_tallyfinancialcheckpoint": 2,
+            "SELECT tally_tallybilloutstanding": 2,
+            "SELECT tally_tallyledger": 1,
+            "SELECT tally_tallyledgergroup": 11,
+            "SELECT tally_tallymastercheckpoint": 1,
+            "SELECT tally_tallyvouchertype": 1,
+            "SELECT tally_tallyvoucher": 2,
+            "SELECT customers_customer": 10,
+            "UPDATE tally_tallyvoucher": 10,
+            "UPDATE tally_tallyvoucherversion": 10,
+            "SAVEPOINT (transaction)": 2,
+            "UPDATE tally_tallyfinancialcheckpoint": 1,
+            "RELEASE (transaction)": 2,
+            "UPDATE tally_tallyoutstandingsnapshot": 2,
+            "UPDATE tally_tallysyncrun": 2,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [
+            499.256
+          ],
+          "first_sql_to_commit_ms": [
+            524.072
+          ],
+          "response_sha256": "d3772df85629cc7d6805fc2b35a58bdb60464ec11c6ddf52d4530a08c672bcc6"
+        },
+        "retained_versions": 1170,
+        "count": 1000,
+        "checkpoint_response_bytes": 501,
+        "fingerprint_download_bytes": 111094,
+        "checkpoint_row_bytes": 480,
+        "retained_row_count": 1170,
+        "retained_evidence_bytes": 1526110,
+        "current_version_selector_ms": 13.829,
+        "current_version_selector_sql": 3
+      }
+    ],
+    "commercial_overlap_single_samples": {
+      "financial_reader": {
+        "idle_ms": 1010.568,
+        "overlap_ms": 2032.897,
+        "brand_acquire_ms": 538.605
+      },
+      "order": {
+        "idle_ms": 76.906,
+        "overlap_ms": 892.517,
+        "brand_acquire_ms": 535.441
+      },
+      "packing": {
+        "idle_ms": 94.056,
+        "overlap_ms": 788.179,
+        "brand_acquire_ms": 490.849
+      }
+    }
+  },
+  "regressions": {
+    "postgres": {
+      "discovered": 991,
+      "passed": 951,
+      "failed": 0,
+      "skipped": 40
+    },
+    "sqlite": {
+      "discovered": 991,
+      "passed": 754,
+      "failed": 0,
+      "skipped": 237
+    },
+    "scoped": [
+      {
+        "suite": "Focused financial incremental",
+        "discovered": 6,
+        "passed": 4,
+        "failed": 0,
+        "skipped": 2
+      },
+      {
+        "suite": "Previous financial year movement and staging failure injection",
+        "discovered": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "New Windows accounting bridge (one Python test, three separate Windows runs)",
+        "discovered": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "100-voucher workload and commercial reader/writer overlap",
+        "discovered": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "1,000-voucher workload",
+        "discovered": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Phase 12D1 focused master",
+        "discovered": 8,
+        "passed": 7,
+        "failed": 0,
+        "skipped": 1
+      },
+      {
+        "suite": "Phase 12D1 restored variant",
+        "discovered": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Phase 12D2 restored and protected lifecycle",
+        "discovered": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Financial lifecycle and protected accounting, four Windows bridges",
+        "discovered": 40,
+        "passed": 40,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Fleet and scheduling, fifth Windows bridge",
+        "discovered": 13,
+        "passed": 13,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Historical and database roles",
+        "discovered": 44,
+        "passed": 44,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Initial cutover",
+        "discovered": 15,
+        "passed": 15,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Lifecycle, readiness and notification",
+        "discovered": 110,
+        "passed": 110,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Backend equivalence and compatibility",
+        "discovered": 32,
+        "passed": 32,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Existing controlled dispatch overlap",
+        "discovered": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Phase 12B workflow",
+        "discovered": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Phase 12C lifecycle",
+        "discovered": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Unknown CREATE retirement rejection",
+        "discovered": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Windows connector ordinary suite",
+        "discovered": 344,
+        "passed": 342,
+        "failed": 0,
+        "skipped": 2
+      },
+      {
+        "suite": "Windows protected recovery",
+        "discovered": 117,
+        "passed": 117,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Browser Vitest",
+        "discovered": 88,
+        "passed": 88,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "Selected Flutter",
+        "discovered": 73,
+        "passed": 73,
+        "failed": 0,
+        "skipped": 0
+      }
+    ],
+    "windows_desktop": "PASSED",
+    "typescript": "PASSED",
+    "eslint": {
+      "errors": 0,
+      "warnings": 1
+    },
+    "flutter_analysis": "PASSED",
+    "migration_consistency": "No changes detected",
+    "graphify": "Code graph updated",
+    "git_diff_check": "PASSED"
+  },
+  "remaining": [
+    "Installed XML stable bounded incremental order, terminal completeness, cancellation and deletion visibility, source resets and consistent pagination.",
+    "Large master and accounting publication locks, financial capture and reporting costs, restored authorization at scale, delivery claim and sustained backlog, fingerprint memory and provider payload limits.",
+    "Phase 12D3 representative capacity and final integration/lifecycle regression."
+  ]
+}

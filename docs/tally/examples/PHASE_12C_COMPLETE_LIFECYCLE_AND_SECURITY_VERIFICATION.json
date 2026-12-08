@@ -1,0 +1,4336 @@
+{
+  "companion": {
+    "financial_archive_authorization": {
+      "admin": 200,
+      "assigned": 403,
+      "foreign": 404,
+      "former_or_unassigned": 403,
+      "membership_revoked": 403,
+      "platform": 200,
+      "stale": 409,
+      "wrong_dataset": 404
+    },
+    "financial_shared_lock_overlap": {
+      "dispatch": {
+        "contender": {
+          "brand_lock_acquire_ms": 907.524,
+          "brand_lock_entries": 1,
+          "bytes": 109,
+          "first_lock_return_to_response_ms": 622.626,
+          "ms": 1713.144,
+          "queries": 106
+        },
+        "holder": {
+          "brand_lock_acquire_ms": 0.504,
+          "brand_lock_entries": 1,
+          "bytes": 893,
+          "first_lock_return_to_response_ms": 1092.972,
+          "lock_return_to_response_ms": 1092.998,
+          "ms": 1198.947,
+          "queries": 14
+        },
+        "status": 200
+      },
+      "packing": {
+        "contender": {
+          "brand_lock_acquire_ms": 1396.012,
+          "brand_lock_entries": 1,
+          "bytes": 331,
+          "first_lock_return_to_response_ms": 156.116,
+          "ms": 1640.714,
+          "queries": 21
+        },
+        "holder": {
+          "brand_lock_acquire_ms": 0.573,
+          "brand_lock_entries": 1,
+          "bytes": 893,
+          "first_lock_return_to_response_ms": 1488.64,
+          "lock_return_to_response_ms": 1488.668,
+          "ms": 1657.716,
+          "queries": 14
+        },
+        "status": 200
+      }
+    },
+    "fleet_credential_replacement": {
+      "fresh_registration_unenrolled": 403,
+      "race_window": 409,
+      "replacement": 200
+    },
+    "fleet_retained_reports": {
+      "credential_hold": {
+        "blockers": [
+          {
+            "code": "INSTALLATION_CREDENTIAL_CHANGED",
+            "installation": null,
+            "record": null
+          },
+          {
+            "code": "POSSIBLE_SEND",
+            "installation": "5d9b797c-339b-465e-8497-94c3bee9fef9",
+            "record": "invoice"
+          }
+        ],
+        "guidance": [
+          "Review the original enrollment and its credential history.",
+          "Review the original accounting attempt and retain its possible-send evidence."
+        ],
+        "installations": [
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:32:09.096360+00:00",
+              "completion": {
+                "invoice": "CLEAR",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "0bf47fa5-aa45-41cb-af21-98fb5a6a0e80"
+          },
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:32:09.166502+00:00",
+              "completion": {
+                "invoice": "POSSIBLE_SEND",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "5d9b797c-339b-465e-8497-94c3bee9fef9"
+          },
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:32:08.563079+00:00",
+              "completion": {
+                "invoice": "CLEAR",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "74d61375-16e0-41bf-89cc-a6cf2383cf04"
+          }
+        ],
+        "pause": "1926b9d7-4ed7-4e7d-932a-d7696ba7c6be",
+        "purpose": "RETIREMENT",
+        "scope": {
+          "brand": 7,
+          "company_guid": "ef2f9dd6-026f-445e-9e57-75f09d6a0afa",
+          "connection": 7,
+          "dataset": 7,
+          "revision": 1
+        },
+        "state": "DRAIN_BLOCKED"
+      },
+      "invoice_report": 200,
+      "ledger_report": 200,
+      "pending": {
+        "blockers": [
+          {
+            "code": "REPORT_PENDING",
+            "installation": "0bf47fa5-aa45-41cb-af21-98fb5a6a0e80",
+            "record": "ledger"
+          },
+          {
+            "code": "REPORT_PENDING",
+            "installation": "5d9b797c-339b-465e-8497-94c3bee9fef9",
+            "record": "invoice"
+          },
+          {
+            "code": "LEDGER_OUTCOME_HELD",
+            "installation": null,
+            "record": 1
+          },
+          {
+            "code": "INVOICE_OUTCOME_HELD",
+            "installation": null,
+            "record": 7
+          }
+        ],
+        "guidance": [
+          "Recover the original protected report from its installation.",
+          "Resolve the original held operation."
+        ],
+        "installations": [
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:32:08.450260+00:00",
+              "completion": {
+                "invoice": "CLEAR",
+                "ledger": "REPORT_PENDING",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "0bf47fa5-aa45-41cb-af21-98fb5a6a0e80"
+          },
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:32:08.496395+00:00",
+              "completion": {
+                "invoice": "REPORT_PENDING",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "5d9b797c-339b-465e-8497-94c3bee9fef9"
+          },
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:32:08.563079+00:00",
+              "completion": {
+                "invoice": "CLEAR",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "74d61375-16e0-41bf-89cc-a6cf2383cf04"
+          }
+        ],
+        "pause": "1926b9d7-4ed7-4e7d-932a-d7696ba7c6be",
+        "purpose": "RETIREMENT",
+        "scope": {
+          "brand": 7,
+          "company_guid": "ef2f9dd6-026f-445e-9e57-75f09d6a0afa",
+          "connection": 7,
+          "dataset": 7,
+          "revision": 1
+        },
+        "state": "DRAIN_BLOCKED"
+      },
+      "possible_send": {
+        "blockers": [
+          {
+            "code": "POSSIBLE_SEND",
+            "installation": "5d9b797c-339b-465e-8497-94c3bee9fef9",
+            "record": "invoice"
+          }
+        ],
+        "guidance": [
+          "Review the original accounting attempt and retain its possible-send evidence."
+        ],
+        "installations": [
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:32:09.096360+00:00",
+              "completion": {
+                "invoice": "CLEAR",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "0bf47fa5-aa45-41cb-af21-98fb5a6a0e80"
+          },
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:32:09.166502+00:00",
+              "completion": {
+                "invoice": "POSSIBLE_SEND",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "5d9b797c-339b-465e-8497-94c3bee9fef9"
+          },
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:32:08.563079+00:00",
+              "completion": {
+                "invoice": "CLEAR",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "74d61375-16e0-41bf-89cc-a6cf2383cf04"
+          }
+        ],
+        "pause": "1926b9d7-4ed7-4e7d-932a-d7696ba7c6be",
+        "purpose": "RETIREMENT",
+        "scope": {
+          "brand": 7,
+          "company_guid": "ef2f9dd6-026f-445e-9e57-75f09d6a0afa",
+          "connection": 7,
+          "dataset": 7,
+          "revision": 1
+        },
+        "state": "DRAIN_BLOCKED"
+      },
+      "rotated": 403
+    },
+    "fleet_unstarted_recovery": {
+      "expired": {
+        "blockers": [
+          {
+            "code": "MASTER_EXPIRED_HELD",
+            "installation": "6b05e6df-2109-4f33-836e-9ec01edaa8e6",
+            "record": 3
+          }
+        ],
+        "guidance": [
+          "Verify the original master request before using a scoped recovery."
+        ],
+        "installations": [
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:31:35.235893+00:00",
+              "completion": {
+                "invoice": "CLEAR",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "158eba11-ea3c-48d4-91f1-aef12856216a"
+          },
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:31:35.126695+00:00",
+              "completion": {
+                "invoice": "CLEAR",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "6b05e6df-2109-4f33-836e-9ec01edaa8e6"
+          },
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:31:35.031315+00:00",
+              "completion": {
+                "invoice": "CLEAR",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "81b4313e-09db-4675-824a-7659b8d90645"
+          }
+        ],
+        "pause": "f3608675-7ac3-4164-8b94-8f441d88b0dc",
+        "purpose": "MAINTENANCE",
+        "scope": {
+          "brand": 4,
+          "company_guid": "f5aa985d-f877-4be8-8c89-beea2721dcc1",
+          "connection": 4,
+          "dataset": 4,
+          "revision": 1
+        },
+        "state": "DRAIN_BLOCKED"
+      },
+      "legacy_claim": {
+        "blockers": [
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "158eba11-ea3c-48d4-91f1-aef12856216a",
+            "record": null
+          },
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "6b05e6df-2109-4f33-836e-9ec01edaa8e6",
+            "record": null
+          },
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "81b4313e-09db-4675-824a-7659b8d90645",
+            "record": null
+          },
+          {
+            "code": "LEGACY_MASTER_CLAIM",
+            "installation": null,
+            "record": 4
+          }
+        ],
+        "guidance": [
+          "Bring the enrolled installation online to acknowledge this pause.",
+          "Account for the original legacy worker through the approved isolation process."
+        ],
+        "installations": [
+          {
+            "acknowledgment": null,
+            "active_window": false,
+            "enrolled": true,
+            "id": "158eba11-ea3c-48d4-91f1-aef12856216a"
+          },
+          {
+            "acknowledgment": null,
+            "active_window": false,
+            "enrolled": true,
+            "id": "6b05e6df-2109-4f33-836e-9ec01edaa8e6"
+          },
+          {
+            "acknowledgment": null,
+            "active_window": false,
+            "enrolled": true,
+            "id": "81b4313e-09db-4675-824a-7659b8d90645"
+          }
+        ],
+        "pause": "707a9c67-923e-4ccf-989e-119accf43a49",
+        "purpose": "MAINTENANCE",
+        "scope": {
+          "brand": 4,
+          "company_guid": "f5aa985d-f877-4be8-8c89-beea2721dcc1",
+          "connection": 4,
+          "dataset": 4,
+          "revision": 1
+        },
+        "state": "DRAIN_BLOCKED"
+      },
+      "next_pause": "707a9c67-923e-4ccf-989e-119accf43a49",
+      "recovered": {
+        "blockers": [],
+        "guidance": [],
+        "installations": [
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:31:35.235893+00:00",
+              "completion": {
+                "invoice": "CLEAR",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "158eba11-ea3c-48d4-91f1-aef12856216a"
+          },
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:31:35.126695+00:00",
+              "completion": {
+                "invoice": "CLEAR",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "6b05e6df-2109-4f33-836e-9ec01edaa8e6"
+          },
+          {
+            "acknowledgment": {
+              "at": "2026-12-01T09:31:35.031315+00:00",
+              "completion": {
+                "invoice": "CLEAR",
+                "ledger": "CLEAR",
+                "provider_idle": true
+              }
+            },
+            "active_window": false,
+            "enrolled": true,
+            "id": "81b4313e-09db-4675-824a-7659b8d90645"
+          }
+        ],
+        "pause": "f3608675-7ac3-4164-8b94-8f441d88b0dc",
+        "purpose": "MAINTENANCE",
+        "scope": {
+          "brand": 4,
+          "company_guid": "f5aa985d-f877-4be8-8c89-beea2721dcc1",
+          "connection": 4,
+          "dataset": 4,
+          "revision": 1
+        },
+        "state": "DRAINED"
+      },
+      "resume": {
+        "blockers": [],
+        "guidance": [],
+        "installations": [
+          {
+            "acknowledgment": null,
+            "active_window": false,
+            "enrolled": true,
+            "id": "158eba11-ea3c-48d4-91f1-aef12856216a"
+          },
+          {
+            "acknowledgment": null,
+            "active_window": false,
+            "enrolled": true,
+            "id": "6b05e6df-2109-4f33-836e-9ec01edaa8e6"
+          },
+          {
+            "acknowledgment": null,
+            "active_window": false,
+            "enrolled": true,
+            "id": "81b4313e-09db-4675-824a-7659b8d90645"
+          }
+        ],
+        "pause": null,
+        "purpose": null,
+        "scope": {
+          "brand": 4,
+          "company_guid": "f5aa985d-f877-4be8-8c89-beea2721dcc1",
+          "connection": 4,
+          "dataset": 4,
+          "revision": 1
+        },
+        "state": "ACTIVE"
+      },
+      "rollback": 500
+    },
+    "mixed_workload": {
+      "approval_sha256": "9eca02337f7b504b6f9a288743bcded10eff918732c8f8d1c5f3dd2de6ee372f",
+      "endpoints": 9,
+      "incidents": 4,
+      "outbound_accounting_operations": 0,
+      "pending_work": 9,
+      "real_push": 0,
+      "stock_before_after": [
+        37,
+        37
+      ],
+      "waves": [
+        {
+          "operations": {
+            "claim": {
+              "brand_lock_acquire_ms": 0,
+              "brand_lock_entries": 0,
+              "bytes": null,
+              "first_lock_return_to_response_ms": null,
+              "first_sql_to_commit_ms": [
+                317.925
+              ],
+              "lock_return_to_commit_ms": [],
+              "ms": 416.093,
+              "queries": 4,
+              "response_sha256": null,
+              "sql_groups": {
+                "SELECT business_commercialdataset": 1,
+                "SELECT notification_devicetoken": 1,
+                "SELECT tally_diagnosticdelivery": 1,
+                "UPDATE tally_diagnosticdelivery": 1
+              }
+            },
+            "diagnostics": {
+              "brand_lock_acquire_ms": 0,
+              "brand_lock_entries": 0,
+              "bytes": 22303,
+              "first_lock_return_to_response_ms": null,
+              "first_sql_to_commit_ms": [
+                4984.684
+              ],
+              "lock_return_to_commit_ms": [],
+              "ms": 5204.468,
+              "queries": 61,
+              "response_sha256": "6ed311ffa66bec1f155688c2f9fbb3cb7289f5cab80893f70ee890f9fa222047",
+              "sql_groups": {
+                "SELECT accounts_user": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 15,
+                "SELECT customers_customer": 1,
+                "SELECT items_item": 1,
+                "SELECT orders_dispatchinvoice": 2,
+                "SELECT orders_order": 2,
+                "SELECT orders_orderitem": 1,
+                "SELECT tally_diagnosticacknowledgment": 1,
+                "SELECT tally_diagnosticdelivery": 1,
+                "SELECT tally_diagnosticincident": 1,
+                "SELECT tally_diagnosticwork": 2,
+                "SELECT tally_tallyagent": 1,
+                "SELECT tally_tallycompanyconnection": 1,
+                "SELECT tally_tallyfleetstate": 3,
+                "SELECT tally_tallygstrate": 1,
+                "SELECT tally_tallyinvoicesyncjob": 1,
+                "SELECT tally_tallyledger": 2,
+                "SELECT tally_tallyledgersyncjob": 1,
+                "SELECT tally_tallymanagementaudit": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 8,
+                "SELECT tally_tallystockmaster": 1,
+                "SELECT tally_tallystockmasterconfiguration": 1,
+                "SELECT tally_tallysyncrequest": 7,
+                "SELECT tally_tallysyncrun": 2,
+                "SELECT tally_tallyvouchertype": 1,
+                "SET (transaction)": 1
+              }
+            },
+            "discovery": {
+              "brand_lock_acquire_ms": 6491.821,
+              "brand_lock_entries": 1,
+              "bytes": null,
+              "first_lock_return_to_response_ms": 394.623,
+              "first_sql_to_commit_ms": [
+                6901.926
+              ],
+              "lock_return_to_commit_ms": [
+                394.521
+              ],
+              "ms": 7090.477,
+              "queries": 19,
+              "response_sha256": null,
+              "sql_groups": {
+                "INSERT tally_diagnosticincident": 1,
+                "INSERT tally_diagnosticrevision": 1,
+                "SELECT (transaction)": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 1,
+                "SELECT items_item": 3,
+                "SELECT tally_diagnosticincident": 3,
+                "SELECT tally_diagnosticwork": 2,
+                "SELECT tally_tallyagent": 1,
+                "SELECT tally_tallycompanyconnection": 1,
+                "SELECT tally_tallystockmaster": 1,
+                "SELECT tally_tallysyncrun": 1,
+                "UPDATE tally_diagnosticincident": 1,
+                "UPDATE tally_diagnosticwork": 1
+              }
+            },
+            "finance_publish": {
+              "brand_lock_acquire_ms": 6783.703,
+              "brand_lock_entries": 2,
+              "bytes": 507,
+              "first_lock_return_to_response_ms": 527.47,
+              "first_sql_to_commit_ms": [
+                7404.551
+              ],
+              "lock_return_to_commit_ms": [
+                507.479
+              ],
+              "ms": 7650.706,
+              "queries": 38,
+              "response_sha256": "5a8bdff13c3bd54318540ccc4192a6239cee87efd28a05ecc528f8e9c0c34f65",
+              "sql_groups": {
+                "INSERT sync_change": 1,
+                "INSERT tally_diagnosticwork": 1,
+                "RELEASE (transaction)": 2,
+                "SAVEPOINT (transaction)": 2,
+                "SELECT (transaction)": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 3,
+                "SELECT customers_customer": 1,
+                "SELECT sync_sequence": 2,
+                "SELECT tally_diagnosticwork": 1,
+                "SELECT tally_tallyagent": 3,
+                "SELECT tally_tallycompanyconnection": 2,
+                "SELECT tally_tallycustomeroutstanding": 1,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallyledgergroup": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 4,
+                "SELECT tally_tallysyncbatch": 2,
+                "SELECT tally_tallysyncrequest": 2,
+                "SELECT tally_tallysyncrun": 2,
+                "UPDATE sync_sequence": 1,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallyoutstandingsnapshot": 1,
+                "UPDATE tally_tallysyncrun": 1
+              }
+            },
+            "finance_reader_a": {
+              "brand_lock_acquire_ms": 1.318,
+              "brand_lock_entries": 1,
+              "bytes": 1050,
+              "first_lock_return_to_response_ms": 5503.465,
+              "first_sql_to_commit_ms": [
+                5556.976
+              ],
+              "lock_return_to_commit_ms": [
+                5502.139
+              ],
+              "ms": 5701.553,
+              "queries": 14,
+              "response_sha256": "d08fae936b0068cf266f6d7d56ae552f8a15c88245f2c14afa9b475b20ff0cbe",
+              "sql_groups": {
+                "SELECT accounts_user": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 3,
+                "SELECT customers_customer": 1,
+                "SELECT orders_dispatchinvoice": 1,
+                "SELECT tally_tallybilloutstanding": 1,
+                "SELECT tally_tallyinvoicesyncjob": 1,
+                "SELECT tally_tallyledger": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 1,
+                "SELECT tally_tallyvoucherversion": 2,
+                "SET (transaction)": 1
+              }
+            },
+            "finance_reader_b": {
+              "brand_lock_acquire_ms": 0.797,
+              "brand_lock_entries": 1,
+              "bytes": 1032,
+              "first_lock_return_to_response_ms": 5282.215,
+              "first_sql_to_commit_ms": [
+                5335.017
+              ],
+              "lock_return_to_commit_ms": [
+                5281.66
+              ],
+              "ms": 5470.616,
+              "queries": 16,
+              "response_sha256": "9979e5344d9309e7c66912e6c4a154804c88e992af01906d5cb4d1650d530200",
+              "sql_groups": {
+                "SELECT accounts_user": 1,
+                "SELECT agents_agent": 2,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 3,
+                "SELECT customers_customer": 2,
+                "SELECT tally_tallyagentgroupassignment": 1,
+                "SELECT tally_tallybilloutstanding": 1,
+                "SELECT tally_tallyledger": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 1,
+                "SELECT tally_tallyvoucherversion": 2,
+                "SET (transaction)": 1
+              }
+            },
+            "master_publish": {
+              "brand_lock_acquire_ms": 7235.582,
+              "brand_lock_entries": 2,
+              "bytes": 507,
+              "first_lock_return_to_response_ms": 1059.053,
+              "first_sql_to_commit_ms": [
+                8440.574
+              ],
+              "lock_return_to_commit_ms": [
+                1035.792
+              ],
+              "ms": 8665.847,
+              "queries": 70,
+              "response_sha256": "782e4ea8a2b7f9d7ff7c4dedeb0cdff96e0a15f92cc1d595078d16ad35eb1a07",
+              "sql_groups": {
+                "INSERT sync_change": 1,
+                "INSERT tally_diagnosticwork": 1,
+                "INSERT tally_tallymanagementaudit": 1,
+                "RELEASE (transaction)": 4,
+                "SAVEPOINT (transaction)": 4,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT customers_customer": 2,
+                "SELECT sync_sequence": 2,
+                "SELECT tally_diagnosticwork": 2,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallyagentgroupassignment": 1,
+                "SELECT tally_tallycompanyconnection": 2,
+                "SELECT tally_tallycustomeroutstanding": 3,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallygstrate": 1,
+                "SELECT tally_tallygstregistration": 1,
+                "SELECT tally_tallyledger": 1,
+                "SELECT tally_tallyledgergroup": 1,
+                "SELECT tally_tallyledgersyncjob": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 4,
+                "SELECT tally_tallystockmaster": 5,
+                "SELECT tally_tallystockmasterconfiguration": 2,
+                "SELECT tally_tallysyncbatch": 2,
+                "SELECT tally_tallysyncrequest": 2,
+                "SELECT tally_tallysyncrun": 2,
+                "SELECT tally_tallyunitofmeasure": 1,
+                "SELECT tally_tallyvoucher": 2,
+                "SELECT tally_tallyvoucherbatch": 1,
+                "SELECT tally_tallyvouchertype": 1,
+                "UPDATE customers_customer": 2,
+                "UPDATE sync_sequence": 1,
+                "UPDATE tally_diagnosticwork": 1,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallycompanyconnection": 2,
+                "UPDATE tally_tallyoutstandingsnapshot": 2,
+                "UPDATE tally_tallysyncrun": 2
+              }
+            },
+            "order": {
+              "brand_lock_acquire_ms": 5457.386,
+              "brand_lock_entries": 1,
+              "bytes": 637,
+              "first_lock_return_to_response_ms": 679.289,
+              "first_sql_to_commit_ms": [
+                6105.522
+              ],
+              "lock_return_to_commit_ms": [
+                648.124
+              ],
+              "ms": 6325.336,
+              "queries": 24,
+              "response_sha256": "891f07fa4beb5a0b2d99cedd6789525d2214e514461b52a877fd1817a1a8f792",
+              "sql_groups": {
+                "INSERT orders_order": 1,
+                "INSERT sync_change": 1,
+                "INSERT tally_diagnosticwork": 1,
+                "RELEASE (transaction)": 2,
+                "SAVEPOINT (transaction)": 2,
+                "SELECT accounts_user": 1,
+                "SELECT agents_agent": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 2,
+                "SELECT customers_customer": 2,
+                "SELECT orders_dispatchinvoice": 1,
+                "SELECT orders_order": 1,
+                "SELECT orders_orderitem": 3,
+                "SELECT sync_sequence": 2,
+                "SELECT tally_diagnosticwork": 1,
+                "SELECT tally_tallyledger": 1,
+                "UPDATE sync_sequence": 1
+              }
+            },
+            "packing": {
+              "brand_lock_acquire_ms": 6091.626,
+              "brand_lock_entries": 1,
+              "bytes": 433,
+              "first_lock_return_to_response_ms": 417.543,
+              "first_sql_to_commit_ms": [
+                6497.791
+              ],
+              "lock_return_to_commit_ms": [
+                406.167
+              ],
+              "ms": 6721.858,
+              "queries": 25,
+              "response_sha256": "e90024b52cb2a088b9b96acaaf8ee6eba467ded268f2d9961674f84163fc4f86",
+              "sql_groups": {
+                "INSERT sync_change": 1,
+                "INSERT tally_diagnosticwork": 1,
+                "RELEASE (transaction)": 4,
+                "SAVEPOINT (transaction)": 4,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 2,
+                "SELECT customers_customer": 1,
+                "SELECT items_itemvariant": 1,
+                "SELECT orders_order": 2,
+                "SELECT orders_orderitem": 3,
+                "SELECT sync_sequence": 2,
+                "SELECT tally_diagnosticwork": 1,
+                "UPDATE orders_orderitem": 1,
+                "UPDATE sync_sequence": 1
+              }
+            },
+            "reminder": {
+              "brand_lock_acquire_ms": 8265.47,
+              "brand_lock_entries": 1,
+              "bytes": null,
+              "first_lock_return_to_response_ms": 207.84,
+              "first_sql_to_commit_ms": [
+                8636.722
+              ],
+              "lock_return_to_commit_ms": [
+                207.657
+              ],
+              "ms": 8815.211,
+              "queries": 9,
+              "response_sha256": null,
+              "sql_groups": {
+                "INSERT tally_diagnosticdelivery": 1,
+                "SELECT (transaction)": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 1,
+                "SELECT notification_devicetoken": 1,
+                "SELECT tally_diagnosticnotice": 2,
+                "SELECT tally_tallycompanyconnection": 1,
+                "UPDATE tally_diagnosticnotice": 1
+              }
+            },
+            "unrelated": {
+              "brand_lock_acquire_ms": 0,
+              "brand_lock_entries": 0,
+              "bytes": 18039,
+              "first_lock_return_to_response_ms": null,
+              "first_sql_to_commit_ms": [
+                5068.192
+              ],
+              "lock_return_to_commit_ms": [],
+              "ms": 5433.171,
+              "queries": 53,
+              "response_sha256": "e0f11f6d327f3674479fb8d9eec8c83cafb3bd60e67a1177aede80553b702866",
+              "sql_groups": {
+                "SELECT accounts_user": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 15,
+                "SELECT customers_customer": 1,
+                "SELECT items_item": 1,
+                "SELECT orders_dispatchinvoice": 2,
+                "SELECT orders_order": 1,
+                "SELECT tally_tallyagent": 1,
+                "SELECT tally_tallycompanyconnection": 1,
+                "SELECT tally_tallyfleetstate": 3,
+                "SELECT tally_tallygstrate": 1,
+                "SELECT tally_tallyinvoicesyncjob": 1,
+                "SELECT tally_tallyledger": 2,
+                "SELECT tally_tallyledgersyncjob": 1,
+                "SELECT tally_tallymanagementaudit": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 8,
+                "SELECT tally_tallystockmasterconfiguration": 1,
+                "SELECT tally_tallysyncrequest": 7,
+                "SELECT tally_tallysyncrun": 2,
+                "SELECT tally_tallyvouchertype": 1,
+                "SET (transaction)": 1
+              }
+            }
+          },
+          "pending_source_work": 5,
+          "staging": {
+            "ledger": {
+              "brand_lock_acquire_ms": 0.742,
+              "brand_lock_entries": 1,
+              "bytes": 82,
+              "first_lock_return_to_response_ms": 250.205,
+              "first_sql_to_commit_ms": [
+                269.821
+              ],
+              "lock_return_to_commit_ms": [
+                249.656
+              ],
+              "ms": 286.242,
+              "queries": 33,
+              "response_sha256": "6ea50ca6851bb02223db967d45b42ea85dd61be3718c101e72ef37e72eabb366",
+              "sql_groups": {
+                "INSERT tally_tallycustomeroutstanding": 1,
+                "INSERT tally_tallysyncbatch": 1,
+                "RELEASE (transaction)": 2,
+                "SAVEPOINT (transaction)": 2,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallycompanyconnection": 3,
+                "SELECT tally_tallycustomeroutstanding": 2,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallyledger": 2,
+                "SELECT tally_tallyledgergroup": 2,
+                "SELECT tally_tallyoutstandingsnapshot": 1,
+                "SELECT tally_tallysyncbatch": 2,
+                "SELECT tally_tallysyncrequest": 1,
+                "SELECT tally_tallysyncrun": 2,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallyledger": 1,
+                "UPDATE tally_tallysyncrun": 1
+              }
+            },
+            "ledger_groups": {
+              "brand_lock_acquire_ms": 1.168,
+              "brand_lock_entries": 1,
+              "bytes": 12,
+              "first_lock_return_to_response_ms": 526.945,
+              "first_sql_to_commit_ms": [
+                551.704
+              ],
+              "lock_return_to_commit_ms": [
+                525.792
+              ],
+              "ms": 563.168,
+              "queries": 47,
+              "response_sha256": "7ae3af931674ce7a328064dc1ca91a558fe58a5189e6ae76341c8c4e8336783e",
+              "sql_groups": {
+                "INSERT tally_tallyledgergroup": 3,
+                "RELEASE (transaction)": 8,
+                "SAVEPOINT (transaction)": 8,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallyledgergroup": 7,
+                "SELECT tally_tallysyncrequest": 1,
+                "SELECT tally_tallysyncrun": 1,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallyledger": 8,
+                "UPDATE tally_tallyledgergroup": 1
+              }
+            },
+            "master_extraction": {
+              "brand_lock_acquire_ms": 1.122,
+              "brand_lock_entries": 1,
+              "bytes": 68,
+              "first_lock_return_to_response_ms": 173.069,
+              "first_sql_to_commit_ms": [
+                210.673
+              ],
+              "lock_return_to_commit_ms": [
+                172.638
+              ],
+              "ms": 238.0,
+              "queries": 28,
+              "response_sha256": "623e27c6e996eb5a40480a3c9870039f9d4e9bc1d772206fa09550b16d8f4034",
+              "sql_groups": {
+                "INSERT tally_tallystockgroup": 1,
+                "INSERT tally_tallyunitofmeasure": 1,
+                "INSERT tally_tallyvouchertype": 1,
+                "RELEASE (transaction)": 5,
+                "SAVEPOINT (transaction)": 5,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallystockgroup": 1,
+                "SELECT tally_tallysyncrequest": 1,
+                "SELECT tally_tallysyncrun": 1,
+                "SELECT tally_tallyunitofmeasure": 1,
+                "SELECT tally_tallyvouchertype": 1,
+                "UPDATE tally_tallyagent": 1
+              }
+            },
+            "stock": {
+              "brand_lock_acquire_ms": 1.545,
+              "brand_lock_entries": 1,
+              "bytes": 14,
+              "first_lock_return_to_response_ms": 106.325,
+              "first_sql_to_commit_ms": [
+                121.77
+              ],
+              "lock_return_to_commit_ms": [
+                105.131
+              ],
+              "ms": 139.923,
+              "queries": 18,
+              "response_sha256": "cb6544fc48297b96656f398f4c23a1200134bf2635ad221e210c116c87ed55d4",
+              "sql_groups": {
+                "DELETE tally_tallygstrate": 1,
+                "INSERT tally_tallystockmaster": 1,
+                "RELEASE (transaction)": 1,
+                "SAVEPOINT (transaction)": 1,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallycompanyconnection": 1,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallystockmaster": 1,
+                "SELECT tally_tallysyncrequest": 1,
+                "SELECT tally_tallysyncrun": 1,
+                "UPDATE tally_tallyagent": 1
+              }
+            }
+          },
+          "wall_ms": 8983.942,
+          "wave": 1
+        },
+        {
+          "operations": {
+            "claim": {
+              "brand_lock_acquire_ms": 0,
+              "brand_lock_entries": 0,
+              "bytes": null,
+              "first_lock_return_to_response_ms": null,
+              "first_sql_to_commit_ms": [
+                302.997
+              ],
+              "lock_return_to_commit_ms": [],
+              "ms": 369.246,
+              "queries": 4,
+              "response_sha256": null,
+              "sql_groups": {
+                "SELECT business_commercialdataset": 1,
+                "SELECT notification_devicetoken": 1,
+                "SELECT tally_diagnosticdelivery": 1,
+                "UPDATE tally_diagnosticdelivery": 1
+              }
+            },
+            "diagnostics": {
+              "brand_lock_acquire_ms": 0,
+              "brand_lock_entries": 0,
+              "bytes": 22901,
+              "first_lock_return_to_response_ms": null,
+              "first_sql_to_commit_ms": [
+                4496.882
+              ],
+              "lock_return_to_commit_ms": [],
+              "ms": 4709.111,
+              "queries": 63,
+              "response_sha256": "9b4431f92f6d8811d345aab73474580067f475b2e33f9b244319a8f1bd61a5ef",
+              "sql_groups": {
+                "SELECT accounts_user": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 16,
+                "SELECT customers_customer": 2,
+                "SELECT items_item": 1,
+                "SELECT orders_dispatchinvoice": 2,
+                "SELECT orders_order": 2,
+                "SELECT orders_orderitem": 1,
+                "SELECT tally_diagnosticacknowledgment": 1,
+                "SELECT tally_diagnosticdelivery": 1,
+                "SELECT tally_diagnosticincident": 1,
+                "SELECT tally_diagnosticwork": 2,
+                "SELECT tally_tallyagent": 1,
+                "SELECT tally_tallycompanyconnection": 1,
+                "SELECT tally_tallyfleetstate": 3,
+                "SELECT tally_tallygstrate": 1,
+                "SELECT tally_tallyinvoicesyncjob": 1,
+                "SELECT tally_tallyledger": 2,
+                "SELECT tally_tallyledgersyncjob": 1,
+                "SELECT tally_tallymanagementaudit": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 8,
+                "SELECT tally_tallystockmaster": 1,
+                "SELECT tally_tallystockmasterconfiguration": 1,
+                "SELECT tally_tallysyncrequest": 7,
+                "SELECT tally_tallysyncrun": 2,
+                "SELECT tally_tallyvouchertype": 1,
+                "SET (transaction)": 1
+              }
+            },
+            "discovery": {
+              "brand_lock_acquire_ms": 6432.199,
+              "brand_lock_entries": 1,
+              "bytes": null,
+              "first_lock_return_to_response_ms": 331.88,
+              "first_sql_to_commit_ms": [
+                6880.277
+              ],
+              "lock_return_to_commit_ms": [
+                331.757
+              ],
+              "ms": 7072.805,
+              "queries": 17,
+              "response_sha256": null,
+              "sql_groups": {
+                "SELECT (transaction)": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 1,
+                "SELECT items_item": 3,
+                "SELECT tally_diagnosticincident": 3,
+                "SELECT tally_diagnosticwork": 2,
+                "SELECT tally_tallyagent": 1,
+                "SELECT tally_tallycompanyconnection": 1,
+                "SELECT tally_tallystockmaster": 1,
+                "SELECT tally_tallysyncrun": 1,
+                "UPDATE tally_diagnosticincident": 1,
+                "UPDATE tally_diagnosticwork": 1
+              }
+            },
+            "finance_publish": {
+              "brand_lock_acquire_ms": 5952.4,
+              "brand_lock_entries": 2,
+              "bytes": 507,
+              "first_lock_return_to_response_ms": 510.733,
+              "first_sql_to_commit_ms": [
+                6626.712
+              ],
+              "lock_return_to_commit_ms": [
+                492.494
+              ],
+              "ms": 6775.944,
+              "queries": 38,
+              "response_sha256": "bd77f4c0920ccebc5baaa18628d2e874ce3b08f62d7f89c1cf368b01b85c01e0",
+              "sql_groups": {
+                "INSERT sync_change": 1,
+                "RELEASE (transaction)": 1,
+                "SAVEPOINT (transaction)": 1,
+                "SELECT (transaction)": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 3,
+                "SELECT customers_customer": 1,
+                "SELECT sync_sequence": 2,
+                "SELECT tally_diagnosticwork": 1,
+                "SELECT tally_tallyagent": 3,
+                "SELECT tally_tallycompanyconnection": 2,
+                "SELECT tally_tallycustomeroutstanding": 1,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallyledgergroup": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 4,
+                "SELECT tally_tallysyncbatch": 2,
+                "SELECT tally_tallysyncrequest": 2,
+                "SELECT tally_tallysyncrun": 2,
+                "UPDATE sync_sequence": 1,
+                "UPDATE tally_diagnosticwork": 1,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallyoutstandingsnapshot": 2,
+                "UPDATE tally_tallysyncrun": 2
+              }
+            },
+            "finance_reader_a": {
+              "brand_lock_acquire_ms": 0.586,
+              "brand_lock_entries": 1,
+              "bytes": 1993,
+              "first_lock_return_to_response_ms": 4037.957,
+              "first_sql_to_commit_ms": [
+                4070.743
+              ],
+              "lock_return_to_commit_ms": [
+                4036.894
+              ],
+              "ms": 4154.122,
+              "queries": 15,
+              "response_sha256": "5509ecbc01cc478454ff3976c4a3aa54c80564a7631fdde60968d8b46856bd93",
+              "sql_groups": {
+                "SELECT accounts_user": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 3,
+                "SELECT customers_customer": 1,
+                "SELECT orders_dispatchinvoice": 1,
+                "SELECT tally_tallybilloutstanding": 1,
+                "SELECT tally_tallycustomeroutstanding": 1,
+                "SELECT tally_tallyinvoicesyncjob": 1,
+                "SELECT tally_tallyledger": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 1,
+                "SELECT tally_tallyvoucherversion": 2,
+                "SET (transaction)": 1
+              }
+            },
+            "finance_reader_b": {
+              "brand_lock_acquire_ms": 0.526,
+              "brand_lock_entries": 1,
+              "bytes": 1975,
+              "first_lock_return_to_response_ms": 4281.728,
+              "first_sql_to_commit_ms": [
+                4312.307
+              ],
+              "lock_return_to_commit_ms": [
+                4280.846
+              ],
+              "ms": 4389.313,
+              "queries": 17,
+              "response_sha256": "db00b14e9d9c5a7ea443fd9be965a06559ca47d7415373ea8b6397df854b41ae",
+              "sql_groups": {
+                "SELECT accounts_user": 1,
+                "SELECT agents_agent": 2,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 3,
+                "SELECT customers_customer": 2,
+                "SELECT tally_tallyagentgroupassignment": 1,
+                "SELECT tally_tallybilloutstanding": 1,
+                "SELECT tally_tallycustomeroutstanding": 1,
+                "SELECT tally_tallyledger": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 1,
+                "SELECT tally_tallyvoucherversion": 2,
+                "SET (transaction)": 1
+              }
+            },
+            "master_publish": {
+              "brand_lock_acquire_ms": 5012.543,
+              "brand_lock_entries": 2,
+              "bytes": 507,
+              "first_lock_return_to_response_ms": 970.962,
+              "first_sql_to_commit_ms": [
+                6182.794
+              ],
+              "lock_return_to_commit_ms": [
+                954.73
+              ],
+              "ms": 6313.185,
+              "queries": 68,
+              "response_sha256": "ded82c8279769c7983e19265f567d8dcfad416e7593f2be6d57b64eddd214cb1",
+              "sql_groups": {
+                "INSERT sync_change": 1,
+                "INSERT tally_tallymanagementaudit": 1,
+                "RELEASE (transaction)": 3,
+                "SAVEPOINT (transaction)": 3,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT customers_customer": 2,
+                "SELECT sync_sequence": 2,
+                "SELECT tally_diagnosticwork": 2,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallyagentgroupassignment": 1,
+                "SELECT tally_tallycompanyconnection": 2,
+                "SELECT tally_tallycustomeroutstanding": 3,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallygstrate": 1,
+                "SELECT tally_tallygstregistration": 1,
+                "SELECT tally_tallyledger": 1,
+                "SELECT tally_tallyledgergroup": 1,
+                "SELECT tally_tallyledgersyncjob": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 4,
+                "SELECT tally_tallystockmaster": 5,
+                "SELECT tally_tallystockmasterconfiguration": 2,
+                "SELECT tally_tallysyncbatch": 2,
+                "SELECT tally_tallysyncrequest": 2,
+                "SELECT tally_tallysyncrun": 2,
+                "SELECT tally_tallyunitofmeasure": 1,
+                "SELECT tally_tallyvoucher": 2,
+                "SELECT tally_tallyvoucherbatch": 1,
+                "SELECT tally_tallyvouchertype": 1,
+                "UPDATE customers_customer": 2,
+                "UPDATE sync_sequence": 1,
+                "UPDATE tally_diagnosticwork": 2,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallycompanyconnection": 2,
+                "UPDATE tally_tallyoutstandingsnapshot": 2,
+                "UPDATE tally_tallysyncrun": 2
+              }
+            },
+            "order": {
+              "brand_lock_acquire_ms": 4255.962,
+              "brand_lock_entries": 1,
+              "bytes": 637,
+              "first_lock_return_to_response_ms": 489.164,
+              "first_sql_to_commit_ms": [
+                4732.646
+              ],
+              "lock_return_to_commit_ms": [
+                476.682
+              ],
+              "ms": 4878.802,
+              "queries": 24,
+              "response_sha256": "93261a961a9acc3cc8217ee809208e073b0d28b074c9795b259f2b0c9196910b",
+              "sql_groups": {
+                "INSERT orders_order": 1,
+                "INSERT sync_change": 1,
+                "INSERT tally_diagnosticwork": 1,
+                "RELEASE (transaction)": 2,
+                "SAVEPOINT (transaction)": 2,
+                "SELECT accounts_user": 1,
+                "SELECT agents_agent": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 2,
+                "SELECT customers_customer": 2,
+                "SELECT orders_dispatchinvoice": 1,
+                "SELECT orders_order": 1,
+                "SELECT orders_orderitem": 3,
+                "SELECT sync_sequence": 2,
+                "SELECT tally_diagnosticwork": 1,
+                "SELECT tally_tallyledger": 1,
+                "UPDATE sync_sequence": 1
+              }
+            },
+            "packing": {
+              "brand_lock_acquire_ms": 4534.858,
+              "brand_lock_entries": 1,
+              "bytes": 433,
+              "first_lock_return_to_response_ms": 511.92,
+              "first_sql_to_commit_ms": [
+                5028.725
+              ],
+              "lock_return_to_commit_ms": [
+                493.864
+              ],
+              "ms": 5334.717,
+              "queries": 25,
+              "response_sha256": "5420600f7b1f4d2924a68d2ca07ae70f1bb44fb3cd33db05127cca4b6d1f7874",
+              "sql_groups": {
+                "INSERT sync_change": 1,
+                "INSERT tally_diagnosticwork": 1,
+                "RELEASE (transaction)": 4,
+                "SAVEPOINT (transaction)": 4,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 2,
+                "SELECT customers_customer": 1,
+                "SELECT items_itemvariant": 1,
+                "SELECT orders_order": 2,
+                "SELECT orders_orderitem": 3,
+                "SELECT sync_sequence": 2,
+                "SELECT tally_diagnosticwork": 1,
+                "UPDATE orders_orderitem": 1,
+                "UPDATE sync_sequence": 1
+              }
+            },
+            "reminder": {
+              "brand_lock_acquire_ms": 6730.105,
+              "brand_lock_entries": 1,
+              "bytes": null,
+              "first_lock_return_to_response_ms": 326.19,
+              "first_sql_to_commit_ms": [
+                7110.957
+              ],
+              "lock_return_to_commit_ms": [
+                326.063
+              ],
+              "ms": 7455.813,
+              "queries": 9,
+              "response_sha256": null,
+              "sql_groups": {
+                "INSERT tally_diagnosticdelivery": 1,
+                "SELECT (transaction)": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 1,
+                "SELECT notification_devicetoken": 1,
+                "SELECT tally_diagnosticnotice": 2,
+                "SELECT tally_tallycompanyconnection": 1,
+                "UPDATE tally_diagnosticnotice": 1
+              }
+            },
+            "unrelated": {
+              "brand_lock_acquire_ms": 0,
+              "brand_lock_entries": 0,
+              "bytes": 18039,
+              "first_lock_return_to_response_ms": null,
+              "first_sql_to_commit_ms": [
+                3950.253
+              ],
+              "lock_return_to_commit_ms": [],
+              "ms": 4285.76,
+              "queries": 53,
+              "response_sha256": "e0f11f6d327f3674479fb8d9eec8c83cafb3bd60e67a1177aede80553b702866",
+              "sql_groups": {
+                "SELECT accounts_user": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 15,
+                "SELECT customers_customer": 1,
+                "SELECT items_item": 1,
+                "SELECT orders_dispatchinvoice": 2,
+                "SELECT orders_order": 1,
+                "SELECT tally_tallyagent": 1,
+                "SELECT tally_tallycompanyconnection": 1,
+                "SELECT tally_tallyfleetstate": 3,
+                "SELECT tally_tallygstrate": 1,
+                "SELECT tally_tallyinvoicesyncjob": 1,
+                "SELECT tally_tallyledger": 2,
+                "SELECT tally_tallyledgersyncjob": 1,
+                "SELECT tally_tallymanagementaudit": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 8,
+                "SELECT tally_tallystockmasterconfiguration": 1,
+                "SELECT tally_tallysyncrequest": 7,
+                "SELECT tally_tallysyncrun": 2,
+                "SELECT tally_tallyvouchertype": 1,
+                "SET (transaction)": 1
+              }
+            }
+          },
+          "pending_source_work": 7,
+          "staging": {
+            "ledger": {
+              "brand_lock_acquire_ms": 0.699,
+              "brand_lock_entries": 1,
+              "bytes": 82,
+              "first_lock_return_to_response_ms": 133.249,
+              "first_sql_to_commit_ms": [
+                147.834
+              ],
+              "lock_return_to_commit_ms": [
+                132.695
+              ],
+              "ms": 154.361,
+              "queries": 33,
+              "response_sha256": "6ea50ca6851bb02223db967d45b42ea85dd61be3718c101e72ef37e72eabb366",
+              "sql_groups": {
+                "INSERT tally_tallycustomeroutstanding": 1,
+                "INSERT tally_tallysyncbatch": 1,
+                "RELEASE (transaction)": 2,
+                "SAVEPOINT (transaction)": 2,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallycompanyconnection": 3,
+                "SELECT tally_tallycustomeroutstanding": 2,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallyledger": 2,
+                "SELECT tally_tallyledgergroup": 2,
+                "SELECT tally_tallyoutstandingsnapshot": 1,
+                "SELECT tally_tallysyncbatch": 2,
+                "SELECT tally_tallysyncrequest": 1,
+                "SELECT tally_tallysyncrun": 2,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallyledger": 1,
+                "UPDATE tally_tallysyncrun": 1
+              }
+            },
+            "ledger_groups": {
+              "brand_lock_acquire_ms": 0.687,
+              "brand_lock_entries": 1,
+              "bytes": 12,
+              "first_lock_return_to_response_ms": 146.744,
+              "first_sql_to_commit_ms": [
+                174.576
+              ],
+              "lock_return_to_commit_ms": [
+                146.296
+              ],
+              "ms": 190.797,
+              "queries": 41,
+              "response_sha256": "7ae3af931674ce7a328064dc1ca91a558fe58a5189e6ae76341c8c4e8336783e",
+              "sql_groups": {
+                "RELEASE (transaction)": 5,
+                "SAVEPOINT (transaction)": 5,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallyledgergroup": 7,
+                "SELECT tally_tallysyncrequest": 1,
+                "SELECT tally_tallysyncrun": 1,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallyledger": 8,
+                "UPDATE tally_tallyledgergroup": 4
+              }
+            },
+            "master_extraction": {
+              "brand_lock_acquire_ms": 3.912,
+              "brand_lock_entries": 1,
+              "bytes": 68,
+              "first_lock_return_to_response_ms": 91.369,
+              "first_sql_to_commit_ms": [
+                123.299
+              ],
+              "lock_return_to_commit_ms": [
+                90.875
+              ],
+              "ms": 137.905,
+              "queries": 28,
+              "response_sha256": "623e27c6e996eb5a40480a3c9870039f9d4e9bc1d772206fa09550b16d8f4034",
+              "sql_groups": {
+                "RELEASE (transaction)": 5,
+                "SAVEPOINT (transaction)": 5,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallystockgroup": 1,
+                "SELECT tally_tallysyncrequest": 1,
+                "SELECT tally_tallysyncrun": 1,
+                "SELECT tally_tallyunitofmeasure": 1,
+                "SELECT tally_tallyvouchertype": 1,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallystockgroup": 1,
+                "UPDATE tally_tallyunitofmeasure": 1,
+                "UPDATE tally_tallyvouchertype": 1
+              }
+            },
+            "stock": {
+              "brand_lock_acquire_ms": 0.658,
+              "brand_lock_entries": 1,
+              "bytes": 14,
+              "first_lock_return_to_response_ms": 73.457,
+              "first_sql_to_commit_ms": [
+                96.876
+              ],
+              "lock_return_to_commit_ms": [
+                72.758
+              ],
+              "ms": 106.311,
+              "queries": 18,
+              "response_sha256": "cb6544fc48297b96656f398f4c23a1200134bf2635ad221e210c116c87ed55d4",
+              "sql_groups": {
+                "DELETE tally_tallygstrate": 1,
+                "RELEASE (transaction)": 1,
+                "SAVEPOINT (transaction)": 1,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallycompanyconnection": 1,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallystockmaster": 1,
+                "SELECT tally_tallysyncrequest": 1,
+                "SELECT tally_tallysyncrun": 1,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallystockmaster": 1
+              }
+            }
+          },
+          "wall_ms": 7512.126,
+          "wave": 2
+        },
+        {
+          "operations": {
+            "claim": {
+              "brand_lock_acquire_ms": 0,
+              "brand_lock_entries": 0,
+              "bytes": null,
+              "first_lock_return_to_response_ms": null,
+              "first_sql_to_commit_ms": [
+                170.342
+              ],
+              "lock_return_to_commit_ms": [],
+              "ms": 226.626,
+              "queries": 4,
+              "response_sha256": null,
+              "sql_groups": {
+                "SELECT business_commercialdataset": 1,
+                "SELECT notification_devicetoken": 1,
+                "SELECT tally_diagnosticdelivery": 1,
+                "UPDATE tally_diagnosticdelivery": 1
+              }
+            },
+            "diagnostics": {
+              "brand_lock_acquire_ms": 0,
+              "brand_lock_entries": 0,
+              "bytes": 23135,
+              "first_lock_return_to_response_ms": null,
+              "first_sql_to_commit_ms": [
+                2763.888
+              ],
+              "lock_return_to_commit_ms": [],
+              "ms": 2909.73,
+              "queries": 63,
+              "response_sha256": "ef245c341e4182554da70dcca0f02f93310ed38e4bbc27ee12379ef53fddaed0",
+              "sql_groups": {
+                "SELECT accounts_user": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 16,
+                "SELECT customers_customer": 2,
+                "SELECT items_item": 1,
+                "SELECT orders_dispatchinvoice": 2,
+                "SELECT orders_order": 2,
+                "SELECT orders_orderitem": 1,
+                "SELECT tally_diagnosticacknowledgment": 1,
+                "SELECT tally_diagnosticdelivery": 1,
+                "SELECT tally_diagnosticincident": 1,
+                "SELECT tally_diagnosticwork": 2,
+                "SELECT tally_tallyagent": 1,
+                "SELECT tally_tallycompanyconnection": 1,
+                "SELECT tally_tallyfleetstate": 3,
+                "SELECT tally_tallygstrate": 1,
+                "SELECT tally_tallyinvoicesyncjob": 1,
+                "SELECT tally_tallyledger": 2,
+                "SELECT tally_tallyledgersyncjob": 1,
+                "SELECT tally_tallymanagementaudit": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 8,
+                "SELECT tally_tallystockmaster": 1,
+                "SELECT tally_tallystockmasterconfiguration": 1,
+                "SELECT tally_tallysyncrequest": 7,
+                "SELECT tally_tallysyncrun": 2,
+                "SELECT tally_tallyvouchertype": 1,
+                "SET (transaction)": 1
+              }
+            },
+            "discovery": {
+              "brand_lock_acquire_ms": 5154.397,
+              "brand_lock_entries": 1,
+              "bytes": null,
+              "first_lock_return_to_response_ms": 310.396,
+              "first_sql_to_commit_ms": [
+                5488.825
+              ],
+              "lock_return_to_commit_ms": [
+                310.203
+              ],
+              "ms": 5659.96,
+              "queries": 17,
+              "response_sha256": null,
+              "sql_groups": {
+                "SELECT (transaction)": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 1,
+                "SELECT items_item": 3,
+                "SELECT tally_diagnosticincident": 3,
+                "SELECT tally_diagnosticwork": 2,
+                "SELECT tally_tallyagent": 1,
+                "SELECT tally_tallycompanyconnection": 1,
+                "SELECT tally_tallystockmaster": 1,
+                "SELECT tally_tallysyncrun": 1,
+                "UPDATE tally_diagnosticincident": 1,
+                "UPDATE tally_diagnosticwork": 1
+              }
+            },
+            "finance_publish": {
+              "brand_lock_acquire_ms": 5443.123,
+              "brand_lock_entries": 2,
+              "bytes": 507,
+              "first_lock_return_to_response_ms": 526.734,
+              "first_sql_to_commit_ms": [
+                6065.1
+              ],
+              "lock_return_to_commit_ms": [
+                509.031
+              ],
+              "ms": 6184.484,
+              "queries": 38,
+              "response_sha256": "f8c22ed0a7f56f852c2e90eb782802affaa82704b1089b53332c312e727e2994",
+              "sql_groups": {
+                "INSERT sync_change": 1,
+                "RELEASE (transaction)": 1,
+                "SAVEPOINT (transaction)": 1,
+                "SELECT (transaction)": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 3,
+                "SELECT customers_customer": 1,
+                "SELECT sync_sequence": 2,
+                "SELECT tally_diagnosticwork": 1,
+                "SELECT tally_tallyagent": 3,
+                "SELECT tally_tallycompanyconnection": 2,
+                "SELECT tally_tallycustomeroutstanding": 1,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallyledgergroup": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 4,
+                "SELECT tally_tallysyncbatch": 2,
+                "SELECT tally_tallysyncrequest": 2,
+                "SELECT tally_tallysyncrun": 2,
+                "UPDATE sync_sequence": 1,
+                "UPDATE tally_diagnosticwork": 1,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallyoutstandingsnapshot": 2,
+                "UPDATE tally_tallysyncrun": 2
+              }
+            },
+            "finance_reader_a": {
+              "brand_lock_acquire_ms": 300.328,
+              "brand_lock_entries": 1,
+              "bytes": 1993,
+              "first_lock_return_to_response_ms": 2236.824,
+              "first_sql_to_commit_ms": [
+                2586.406
+              ],
+              "lock_return_to_commit_ms": [
+                2236.197
+              ],
+              "ms": 2681.993,
+              "queries": 15,
+              "response_sha256": "287fdb02057ee50fd16f4375d2d460cf119dc6d63baa57c5d073edb21c2cb8d4",
+              "sql_groups": {
+                "SELECT accounts_user": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 3,
+                "SELECT customers_customer": 1,
+                "SELECT orders_dispatchinvoice": 1,
+                "SELECT tally_tallybilloutstanding": 1,
+                "SELECT tally_tallycustomeroutstanding": 1,
+                "SELECT tally_tallyinvoicesyncjob": 1,
+                "SELECT tally_tallyledger": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 1,
+                "SELECT tally_tallyvoucherversion": 2,
+                "SET (transaction)": 1
+              }
+            },
+            "finance_reader_b": {
+              "brand_lock_acquire_ms": 2829.401,
+              "brand_lock_entries": 1,
+              "bytes": 1975,
+              "first_lock_return_to_response_ms": 2333.831,
+              "first_sql_to_commit_ms": [
+                5191.413
+              ],
+              "lock_return_to_commit_ms": [
+                2331.07
+              ],
+              "ms": 5338.582,
+              "queries": 17,
+              "response_sha256": "8b7c66f9718dc69bdb5b4a40a467ee5c3a18c5a477ad1c06c7ca1c0f1bf106eb",
+              "sql_groups": {
+                "SELECT accounts_user": 1,
+                "SELECT agents_agent": 2,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 3,
+                "SELECT customers_customer": 2,
+                "SELECT tally_tallyagentgroupassignment": 1,
+                "SELECT tally_tallybilloutstanding": 1,
+                "SELECT tally_tallycustomeroutstanding": 1,
+                "SELECT tally_tallyledger": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 1,
+                "SELECT tally_tallyvoucherversion": 2,
+                "SET (transaction)": 1
+              }
+            },
+            "master_publish": {
+              "brand_lock_acquire_ms": 6303.835,
+              "brand_lock_entries": 2,
+              "bytes": 507,
+              "first_lock_return_to_response_ms": 995.461,
+              "first_sql_to_commit_ms": [
+                7346.154
+              ],
+              "lock_return_to_commit_ms": [
+                983.748
+              ],
+              "ms": 7497.219,
+              "queries": 68,
+              "response_sha256": "9c043914edf2a51ffa62e0c149c90c7b4d32698e43617baf0d6cfbfd5e29b899",
+              "sql_groups": {
+                "INSERT sync_change": 1,
+                "INSERT tally_tallymanagementaudit": 1,
+                "RELEASE (transaction)": 3,
+                "SAVEPOINT (transaction)": 3,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT customers_customer": 2,
+                "SELECT sync_sequence": 2,
+                "SELECT tally_diagnosticwork": 2,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallyagentgroupassignment": 1,
+                "SELECT tally_tallycompanyconnection": 2,
+                "SELECT tally_tallycustomeroutstanding": 3,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallygstrate": 1,
+                "SELECT tally_tallygstregistration": 1,
+                "SELECT tally_tallyledger": 1,
+                "SELECT tally_tallyledgergroup": 1,
+                "SELECT tally_tallyledgersyncjob": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 4,
+                "SELECT tally_tallystockmaster": 5,
+                "SELECT tally_tallystockmasterconfiguration": 2,
+                "SELECT tally_tallysyncbatch": 2,
+                "SELECT tally_tallysyncrequest": 2,
+                "SELECT tally_tallysyncrun": 2,
+                "SELECT tally_tallyunitofmeasure": 1,
+                "SELECT tally_tallyvoucher": 2,
+                "SELECT tally_tallyvoucherbatch": 1,
+                "SELECT tally_tallyvouchertype": 1,
+                "UPDATE customers_customer": 2,
+                "UPDATE sync_sequence": 1,
+                "UPDATE tally_diagnosticwork": 2,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallycompanyconnection": 2,
+                "UPDATE tally_tallyoutstandingsnapshot": 2,
+                "UPDATE tally_tallysyncrun": 2
+              }
+            },
+            "order": {
+              "brand_lock_acquire_ms": 2486.484,
+              "brand_lock_entries": 1,
+              "bytes": 637,
+              "first_lock_return_to_response_ms": 418.032,
+              "first_sql_to_commit_ms": [
+                2840.41
+              ],
+              "lock_return_to_commit_ms": [
+                353.96
+              ],
+              "ms": 3052.168,
+              "queries": 24,
+              "response_sha256": "093db48a9532ea2ee0a0b79126fee5b38796fdc4f9d9ad89978ecd5d60271c4e",
+              "sql_groups": {
+                "INSERT orders_order": 1,
+                "INSERT sync_change": 1,
+                "INSERT tally_diagnosticwork": 1,
+                "RELEASE (transaction)": 2,
+                "SAVEPOINT (transaction)": 2,
+                "SELECT accounts_user": 1,
+                "SELECT agents_agent": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 2,
+                "SELECT customers_customer": 2,
+                "SELECT orders_dispatchinvoice": 1,
+                "SELECT orders_order": 1,
+                "SELECT orders_orderitem": 3,
+                "SELECT sync_sequence": 2,
+                "SELECT tally_diagnosticwork": 1,
+                "SELECT tally_tallyledger": 1,
+                "UPDATE sync_sequence": 1
+              }
+            },
+            "packing": {
+              "brand_lock_acquire_ms": 4.238,
+              "brand_lock_entries": 1,
+              "bytes": 433,
+              "first_lock_return_to_response_ms": 366.775,
+              "first_sql_to_commit_ms": [
+                349.782
+              ],
+              "lock_return_to_commit_ms": [
+                345.545
+              ],
+              "ms": 441.886,
+              "queries": 25,
+              "response_sha256": "09c0027b20929821869c4fee01ec6d45fc9744612afdc6ef1c36e094e940599a",
+              "sql_groups": {
+                "INSERT sync_change": 1,
+                "INSERT tally_diagnosticwork": 1,
+                "RELEASE (transaction)": 4,
+                "SAVEPOINT (transaction)": 4,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 2,
+                "SELECT customers_customer": 1,
+                "SELECT items_itemvariant": 1,
+                "SELECT orders_order": 2,
+                "SELECT orders_orderitem": 3,
+                "SELECT sync_sequence": 2,
+                "SELECT tally_diagnosticwork": 1,
+                "UPDATE orders_orderitem": 1,
+                "UPDATE sync_sequence": 1
+              }
+            },
+            "reminder": {
+              "brand_lock_acquire_ms": 5948.41,
+              "brand_lock_entries": 1,
+              "bytes": null,
+              "first_lock_return_to_response_ms": 363.535,
+              "first_sql_to_commit_ms": [
+                6362.822
+              ],
+              "lock_return_to_commit_ms": [
+                363.255
+              ],
+              "ms": 6531.61,
+              "queries": 9,
+              "response_sha256": null,
+              "sql_groups": {
+                "INSERT tally_diagnosticdelivery": 1,
+                "SELECT (transaction)": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 1,
+                "SELECT notification_devicetoken": 1,
+                "SELECT tally_diagnosticnotice": 2,
+                "SELECT tally_tallycompanyconnection": 1,
+                "UPDATE tally_diagnosticnotice": 1
+              }
+            },
+            "unrelated": {
+              "brand_lock_acquire_ms": 0,
+              "brand_lock_entries": 0,
+              "bytes": 18039,
+              "first_lock_return_to_response_ms": null,
+              "first_sql_to_commit_ms": [
+                2264.091
+              ],
+              "lock_return_to_commit_ms": [],
+              "ms": 2328.23,
+              "queries": 53,
+              "response_sha256": "e0f11f6d327f3674479fb8d9eec8c83cafb3bd60e67a1177aede80553b702866",
+              "sql_groups": {
+                "SELECT accounts_user": 1,
+                "SELECT business_brand": 1,
+                "SELECT business_commercialdataset": 15,
+                "SELECT customers_customer": 1,
+                "SELECT items_item": 1,
+                "SELECT orders_dispatchinvoice": 2,
+                "SELECT orders_order": 1,
+                "SELECT tally_tallyagent": 1,
+                "SELECT tally_tallycompanyconnection": 1,
+                "SELECT tally_tallyfleetstate": 3,
+                "SELECT tally_tallygstrate": 1,
+                "SELECT tally_tallyinvoicesyncjob": 1,
+                "SELECT tally_tallyledger": 2,
+                "SELECT tally_tallyledgersyncjob": 1,
+                "SELECT tally_tallymanagementaudit": 1,
+                "SELECT tally_tallyoutstandingsnapshot": 8,
+                "SELECT tally_tallystockmasterconfiguration": 1,
+                "SELECT tally_tallysyncrequest": 7,
+                "SELECT tally_tallysyncrun": 2,
+                "SELECT tally_tallyvouchertype": 1,
+                "SET (transaction)": 1
+              }
+            }
+          },
+          "pending_source_work": 9,
+          "staging": {
+            "ledger": {
+              "brand_lock_acquire_ms": 1.031,
+              "brand_lock_entries": 1,
+              "bytes": 82,
+              "first_lock_return_to_response_ms": 109.14,
+              "first_sql_to_commit_ms": [
+                123.11
+              ],
+              "lock_return_to_commit_ms": [
+                108.657
+              ],
+              "ms": 129.337,
+              "queries": 33,
+              "response_sha256": "6ea50ca6851bb02223db967d45b42ea85dd61be3718c101e72ef37e72eabb366",
+              "sql_groups": {
+                "INSERT tally_tallycustomeroutstanding": 1,
+                "INSERT tally_tallysyncbatch": 1,
+                "RELEASE (transaction)": 2,
+                "SAVEPOINT (transaction)": 2,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallycompanyconnection": 3,
+                "SELECT tally_tallycustomeroutstanding": 2,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallyledger": 2,
+                "SELECT tally_tallyledgergroup": 2,
+                "SELECT tally_tallyoutstandingsnapshot": 1,
+                "SELECT tally_tallysyncbatch": 2,
+                "SELECT tally_tallysyncrequest": 1,
+                "SELECT tally_tallysyncrun": 2,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallyledger": 1,
+                "UPDATE tally_tallysyncrun": 1
+              }
+            },
+            "ledger_groups": {
+              "brand_lock_acquire_ms": 1.186,
+              "brand_lock_entries": 1,
+              "bytes": 12,
+              "first_lock_return_to_response_ms": 105.336,
+              "first_sql_to_commit_ms": [
+                121.178
+              ],
+              "lock_return_to_commit_ms": [
+                104.854
+              ],
+              "ms": 128.535,
+              "queries": 41,
+              "response_sha256": "7ae3af931674ce7a328064dc1ca91a558fe58a5189e6ae76341c8c4e8336783e",
+              "sql_groups": {
+                "RELEASE (transaction)": 5,
+                "SAVEPOINT (transaction)": 5,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallyledgergroup": 7,
+                "SELECT tally_tallysyncrequest": 1,
+                "SELECT tally_tallysyncrun": 1,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallyledger": 8,
+                "UPDATE tally_tallyledgergroup": 4
+              }
+            },
+            "master_extraction": {
+              "brand_lock_acquire_ms": 0.844,
+              "brand_lock_entries": 1,
+              "bytes": 68,
+              "first_lock_return_to_response_ms": 65.408,
+              "first_sql_to_commit_ms": [
+                77.633
+              ],
+              "lock_return_to_commit_ms": [
+                64.742
+              ],
+              "ms": 83.539,
+              "queries": 28,
+              "response_sha256": "623e27c6e996eb5a40480a3c9870039f9d4e9bc1d772206fa09550b16d8f4034",
+              "sql_groups": {
+                "RELEASE (transaction)": 5,
+                "SAVEPOINT (transaction)": 5,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallystockgroup": 1,
+                "SELECT tally_tallysyncrequest": 1,
+                "SELECT tally_tallysyncrun": 1,
+                "SELECT tally_tallyunitofmeasure": 1,
+                "SELECT tally_tallyvouchertype": 1,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallystockgroup": 1,
+                "UPDATE tally_tallyunitofmeasure": 1,
+                "UPDATE tally_tallyvouchertype": 1
+              }
+            },
+            "stock": {
+              "brand_lock_acquire_ms": 0.927,
+              "brand_lock_entries": 1,
+              "bytes": 14,
+              "first_lock_return_to_response_ms": 76.9,
+              "first_sql_to_commit_ms": [
+                91.929
+              ],
+              "lock_return_to_commit_ms": [
+                76.397
+              ],
+              "ms": 98.991,
+              "queries": 18,
+              "response_sha256": "cb6544fc48297b96656f398f4c23a1200134bf2635ad221e210c116c87ed55d4",
+              "sql_groups": {
+                "DELETE tally_tallygstrate": 1,
+                "RELEASE (transaction)": 1,
+                "SAVEPOINT (transaction)": 1,
+                "SELECT business_brand": 2,
+                "SELECT business_commercialdataset": 3,
+                "SELECT tally_tallyagent": 2,
+                "SELECT tally_tallycompanyconnection": 1,
+                "SELECT tally_tallyfleetstate": 2,
+                "SELECT tally_tallystockmaster": 1,
+                "SELECT tally_tallysyncrequest": 1,
+                "SELECT tally_tallysyncrun": 1,
+                "UPDATE tally_tallyagent": 1,
+                "UPDATE tally_tallystockmaster": 1
+              }
+            }
+          },
+          "wall_ms": 7564.781,
+          "wave": 3
+        }
+      ]
+    }
+  },
+  "compound": {
+    "A": {
+      "archive_notice": "SUPERSEDED",
+      "archives_while_B_active": {
+        "bills": {
+          "availability": "VERIFIED",
+          "component": "VOUCHER_HISTORY",
+          "count": 1,
+          "generation": {
+            "company_guid": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+            "connection_id": 31,
+            "dataset_id": 24,
+            "dataset_name": "Accounting",
+            "name": "Shared company label",
+            "retired_at": "2026-12-01 10:06:05.653113+00:00"
+          },
+          "held_count": 0,
+          "historical": true,
+          "latest_attempt": {
+            "completeness": "COMPLETE",
+            "diagnostic": "capture_failed",
+            "source_as_of": "2026-12-01 09:55:51.569642+00:00",
+            "status": "FAILED",
+            "transport": "XML"
+          },
+          "next": null,
+          "previous": null,
+          "read_only": true,
+          "results": [
+            {
+              "aging_bucket": "UNAVAILABLE",
+              "aging_status": "UNVERIFIED",
+              "as_of": "2026-12-01",
+              "bill_date": "2026-12-01",
+              "bill_guid": "407798dd-0227-4124-ba1e-f2820170a326",
+              "bill_reference": "Integrated invoice bill",
+              "currency": "INR",
+              "customer_id": 69,
+              "due_date": null,
+              "due_date_status": "MISSING",
+              "ledger_guid": "d0f8d7eb-18ba-4778-8238-f4d823dc3f54",
+              "ledger_id": 199,
+              "pending_amount": "639.50",
+              "status": "PENDING"
+            }
+          ],
+          "source": {
+            "accounting_as_of": "2026-12-01",
+            "capture_id": "ed4ab79a-1cd5-4464-8ad5-792aca26eff4",
+            "company_guid": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+            "connection_id": 31,
+            "dataset_id": 24,
+            "freshness": "UNKNOWN",
+            "period_end": "2026-12-01",
+            "period_start": "2026-12-01",
+            "published_at": "2026-12-01 10:05:48.903095+00:00",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-12-01 09:55:50.569642+00:00",
+            "source_completeness": "COMPLETE",
+            "transport": "XML",
+            "verification": "VERIFIED",
+            "workspace_revision": 1
+          },
+          "workspace": "25:dataset:25@3"
+        },
+        "closing": {
+          "availability": "VERIFIED",
+          "component": "LEDGER_BALANCE",
+          "count": 1,
+          "generation": {
+            "company_guid": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+            "connection_id": 31,
+            "dataset_id": 24,
+            "dataset_name": "Accounting",
+            "name": "Shared company label",
+            "retired_at": "2026-12-01 10:06:05.653113+00:00"
+          },
+          "held_count": 0,
+          "historical": true,
+          "latest_attempt": {
+            "completeness": "COMPLETE",
+            "diagnostic": null,
+            "source_as_of": "2026-12-01 09:55:49.569642+00:00",
+            "status": "COMPLETED",
+            "transport": "XML"
+          },
+          "next": null,
+          "previous": null,
+          "read_only": true,
+          "results": [
+            {
+              "classification": "DEBIT",
+              "credit": null,
+              "currency": "INR",
+              "customer_id": 69,
+              "ledger_guid": "d0f8d7eb-18ba-4778-8238-f4d823dc3f54",
+              "ledger_id": 199,
+              "opening_amount": "120.00",
+              "receivable": null,
+              "signed_amount": "700.00"
+            }
+          ],
+          "source": {
+            "accounting_as_of": null,
+            "capture_id": "34ffcf1a-6339-414a-9187-ff35a387a19c",
+            "company_guid": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+            "connection_id": 31,
+            "dataset_id": 24,
+            "freshness": "UNKNOWN",
+            "period_end": null,
+            "period_start": null,
+            "published_at": "2026-12-01 10:05:48.302357+00:00",
+            "report": "LEDGER_BALANCE",
+            "source_as_of": "2026-12-01 09:55:49.569642+00:00",
+            "source_completeness": "COMPLETE",
+            "transport": "XML",
+            "verification": "VERIFIED",
+            "workspace_revision": 1
+          },
+          "workspace": "25:dataset:25@3"
+        },
+        "denied": {
+          "agent": 403,
+          "foreign": 404
+        },
+        "execution": {
+          "attempt_count": 1,
+          "connection_id": 31,
+          "error_code": "",
+          "external_identifier": "91ebd02a-8225-c807-3b3c-d82e7c06c07d",
+          "job_id": 45,
+          "kind": "INVOICE",
+          "status": "SYNCED",
+          "workspace_revision": 1
+        },
+        "incident": "1f457bea-6882-442b-9ca7-4356f41477b1",
+        "outstanding": {
+          "availability": "VERIFIED",
+          "component": "OUTSTANDING",
+          "count": 2,
+          "generation": {
+            "company_guid": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+            "connection_id": 31,
+            "dataset_id": 24,
+            "dataset_name": "Accounting",
+            "name": "Shared company label",
+            "retired_at": "2026-12-01 10:06:05.653113+00:00"
+          },
+          "held_count": 0,
+          "historical": true,
+          "latest_attempt": {
+            "completeness": "COMPLETE",
+            "diagnostic": "capture_failed",
+            "source_as_of": "2026-12-01 09:55:52.569642+00:00",
+            "status": "FAILED",
+            "transport": "XML"
+          },
+          "next": null,
+          "previous": null,
+          "read_only": true,
+          "results": [
+            {
+              "classification": "DEBIT",
+              "credit": "0.00",
+              "currency": "INR",
+              "customer_id": 69,
+              "ledger_guid": "d0f8d7eb-18ba-4778-8238-f4d823dc3f54",
+              "ledger_id": 199,
+              "opening_amount": null,
+              "receivable": "680.00",
+              "signed_amount": "680.00"
+            },
+            {
+              "classification": "ZERO",
+              "credit": "0.00",
+              "currency": "USD",
+              "customer_id": 70,
+              "ledger_guid": "3f97750c-be0f-4345-a4b3-5f5bd780fc23",
+              "ledger_id": 200,
+              "opening_amount": null,
+              "receivable": "0.00",
+              "signed_amount": "0.00"
+            }
+          ],
+          "source": {
+            "accounting_as_of": null,
+            "capture_id": "150de268-5ee0-435f-b20f-cccdd718a92d",
+            "company_guid": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+            "connection_id": 31,
+            "dataset_id": 24,
+            "freshness": "UNKNOWN",
+            "period_end": null,
+            "period_start": null,
+            "published_at": "2026-12-01 10:05:47.947492+00:00",
+            "report": "OUTSTANDING",
+            "source_as_of": "2026-12-01 09:55:48.569642+00:00",
+            "source_completeness": "COMPLETE",
+            "transport": "XML",
+            "verification": "VERIFIED",
+            "workspace_revision": 1
+          },
+          "workspace": "25:dataset:25@3"
+        },
+        "retained_acknowledgments": 2,
+        "voucher": {
+          "availability": "VERIFIED",
+          "component": "VOUCHER_HISTORY",
+          "count": 1,
+          "generation": {
+            "company_guid": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+            "connection_id": 31,
+            "dataset_id": 24,
+            "dataset_name": "Accounting",
+            "name": "Shared company label",
+            "retired_at": "2026-12-01 10:06:05.653113+00:00"
+          },
+          "held_count": 0,
+          "historical": true,
+          "latest_attempt": {
+            "completeness": "COMPLETE",
+            "diagnostic": "capture_failed",
+            "source_as_of": "2026-12-01 09:55:51.569642+00:00",
+            "status": "FAILED",
+            "transport": "XML"
+          },
+          "next": null,
+          "previous": null,
+          "read_only": true,
+          "results": [
+            {
+              "allocation_coverage": "COMPLETE",
+              "allocations": [
+                {
+                  "amount": "1039.50",
+                  "bill_guid": "407798dd-0227-4124-ba1e-f2820170a326",
+                  "classification": "NEW_BILL",
+                  "source_id": "6b959c8e-69ee-4460-a1aa-8b5f73a92705"
+                }
+              ],
+              "category": "SALES",
+              "currency": "INR",
+              "customer_id": 69,
+              "customer_posting_amount": "1039.50",
+              "ledger_guid": "d0f8d7eb-18ba-4778-8238-f4d823dc3f54",
+              "ledger_id": 199,
+              "source_voucher_amount": "1039.50",
+              "state": "REGULAR",
+              "version_id": 110,
+              "voucher_date": "2026-12-01",
+              "voucher_guid": "91ebd02a-8225-c807-3b3c-d82e7c06c07d",
+              "voucher_id": 142,
+              "voucher_number": "MOCK-REGULAR-89"
+            }
+          ],
+          "source": {
+            "accounting_as_of": "2026-12-01",
+            "capture_id": "ed4ab79a-1cd5-4464-8ad5-792aca26eff4",
+            "company_guid": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+            "connection_id": 31,
+            "dataset_id": 24,
+            "freshness": "UNKNOWN",
+            "period_end": "2026-12-01",
+            "period_start": "2026-12-01",
+            "published_at": "2026-12-01 10:05:48.903095+00:00",
+            "report": "VOUCHER_HISTORY",
+            "source_as_of": "2026-12-01 09:55:50.569642+00:00",
+            "source_completeness": "COMPLETE",
+            "transport": "XML",
+            "verification": "VERIFIED",
+            "workspace_revision": 1
+          },
+          "workspace": "25:dataset:25@3"
+        }
+      },
+      "customer": 69,
+      "dataset": 24,
+      "fleet": {
+        "drained_master_path": "/api/tally/sync/9ecf2d31-dde0-4fdf-af19-1298c67c9a3d/",
+        "enrollments": [
+          "5021e156-4c6c-42bf-a468-30dea73f7cb1",
+          "c3fb42c7-4e21-49ab-a255-88d2b87d9a58",
+          "46456aeb-53fa-43c3-9446-a7ea30b0b539"
+        ],
+        "first_pause": "0ba3a1ce-da17-4c8d-8278-f2084a056c16",
+        "grant": {
+          "actor_id": 96,
+          "authorized_at": "2026-12-01T10:06:03.556900+00:00",
+          "brand_id": 25,
+          "challenge_id": "8168f482-ddc7-42ca-8413-f8c6ea3a5c4b",
+          "fleet_digest": "0fc989eb7e19929412b8c13f6ef96988a4b338eedafc0e99377a335667fed7d0",
+          "fleet_pause": "9f013b8f-72f6-4b8e-81ae-fc24e01f0bbc",
+          "operation_id": "6e3f24bd-cc6c-41e6-b74c-534ce971128c",
+          "previous_revision": 1,
+          "production_findings": [
+            "CLIENT_COMPATIBILITY_EVIDENCE_UNAVAILABLE",
+            "LIVE_TALLY_EVIDENCE_OUTSIDE_ANALYSIS_SCOPE",
+            "SCHEDULER_AND_CONNECTOR_DRAIN_UNVERIFIED"
+          ],
+          "purpose": "DISCONNECT",
+          "readiness_fingerprint": "a1840d20c31bde313caf2dca7719f56851df02733946df0895c6a12f55623a7c",
+          "reason": "Disposable compound lifecycle",
+          "scope": "SYNTHETIC",
+          "source_connection_id": 31,
+          "source_dataset_id": 24,
+          "synthetic_drain_reference": ""
+        },
+        "lost_publication_ack_http": 200,
+        "other_actor_rejected": true,
+        "pre_drain_blockers": [
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "46456aeb-53fa-43c3-9446-a7ea30b0b539",
+            "record": null
+          },
+          {
+            "code": "PROVIDER_WINDOW_OPEN",
+            "installation": "c3fb42c7-4e21-49ab-a255-88d2b87d9a58",
+            "record": null
+          },
+          {
+            "code": "INSTALLATION_ACK_MISSING",
+            "installation": "c3fb42c7-4e21-49ab-a255-88d2b87d9a58",
+            "record": null
+          },
+          {
+            "code": "MASTER_IN_FLIGHT",
+            "installation": "c3fb42c7-4e21-49ab-a255-88d2b87d9a58",
+            "record": 25
+          }
+        ],
+        "replay_identical": true,
+        "retired_revision": 2,
+        "retirement_audit_rollback": true,
+        "stale_ack_http": 401,
+        "stale_and_conflicting_ack": [
+          409,
+          409
+        ],
+        "stale_financial_reader_http": 409,
+        "stale_window_completion_http": 401,
+        "superseded_grant": true,
+        "unrelated_tenant_http": 201,
+        "verified_company": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+        "wrong_purpose_and_expiry_rejected": true
+      },
+      "generation": 31,
+      "guid": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+      "historical": {
+        "customer_ids": [
+          68,
+          69,
+          70
+        ],
+        "dataset_id": 24,
+        "invoice_snapshots": [
+          {
+            "approved_sha256": "277d07cb5c644dcecc8f7be3e9bb7d3e8eb24366a4c010d210e262329d299a4c",
+            "id": 44,
+            "items_sha256": "8bb36ef2ef40ebc052df51f72aacc94f9e142aa8ffca0e50ec1217d1f09c0ad0"
+          },
+          {
+            "approved_sha256": "cc3792ef6307a248a3cbe83ada14f2e3b8fd24eec2c07fb5b2a00f3d0d79d4f9",
+            "id": 45,
+            "items_sha256": "73af391613ad73b9c458177839342f0f697bd7bca8ffd5aa946e97750d2bed3d"
+          },
+          {
+            "approved_sha256": "0ed48054d31163d4b1abfe3d45cb3816f7103859545514d39ee84863fa44a2d9",
+            "id": 46,
+            "items_sha256": "a88b93c07892d6f192f58cb4e88e2314fdaadaf4a7dc11c8cc5d1d87a85057c0"
+          }
+        ],
+        "order_ids": [
+          71,
+          72,
+          73,
+          74,
+          75
+        ]
+      },
+      "optional": {
+        "claim_sha256": "83a620baf75bf67b4b2de62974a09b6c968dbd577186d03bd1cc6c1b1d15c4bb",
+        "conflicting_identity_rejected": true,
+        "lost_ack_exact_replay": true,
+        "projection_id": 142,
+        "readback": {
+          "accounting": {
+            "discount": "0",
+            "invoice_date": "2026-12-01",
+            "ledger_guid": "d0f8d7eb-18ba-4778-8238-f4d823dc3f54",
+            "ledger_name": "Integrated wholesale buyer",
+            "lines": [
+              {
+                "amount": "990.00",
+                "gst_rate": "5.00",
+                "hsn": "6105",
+                "quantity_pieces": 3,
+                "rate": "330.00",
+                "sales_ledger": "",
+                "tally_stock_item_name": "Synthetic Shirts",
+                "unit": "pcs",
+                "verified_tally_stock_identity": "60b21d54-af42-4b1e-a60a-110735fd3987"
+              }
+            ],
+            "reference": "stockflow-invoice-45",
+            "representation": "ACCOUNTING",
+            "sales_ledger": "Synthetic garment sales",
+            "subtotal": "990.00",
+            "tax": "49.50",
+            "tax_allocations": [
+              {
+                "amount": "24.75",
+                "ledger": "Synthetic CGST",
+                "rate": "2.5"
+              },
+              {
+                "amount": "24.75",
+                "ledger": "Synthetic SGST",
+                "rate": "2.5"
+              }
+            ],
+            "total": "1039.50",
+            "voucher_type": "Synthetic automatic voucher"
+          },
+          "company_guid": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+          "master_id": 116,
+          "optional": true,
+          "voucher_guid": "91ebd02a-8225-c807-3b3c-d82e7c06c07d",
+          "voucher_number": "MOCK-52"
+        },
+        "receipt": {
+          "altered": 0,
+          "company_guid": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+          "created": 1,
+          "deleted": 0,
+          "errors": 0,
+          "exceptions": 0,
+          "master_id": 116
+        },
+        "report_sha256": "4c5c4ad44f09d0f61d85ccd35dfcece267a08a4682843c1a9d454caf9346e6ef",
+        "same_voucher_regular": {
+          "accounting": {
+            "discount": "0",
+            "invoice_date": "2026-12-01",
+            "ledger_guid": "d0f8d7eb-18ba-4778-8238-f4d823dc3f54",
+            "ledger_name": "Integrated wholesale buyer",
+            "lines": [],
+            "party_classification": {
+              "customer_country": "IN",
+              "customer_gst_registration_type": "UNREGISTERED",
+              "customer_gstin": "",
+              "customer_pan": "",
+              "customer_state": "Maharashtra",
+              "customer_state_code": "27",
+              "group_guid": "4164f562-7424-45ac-92fb-fc82eae85350",
+              "group_path": "Sundry Debtors",
+              "gst_treatment": "UNREGISTERED",
+              "place_of_supply": "Maharashtra",
+              "place_of_supply_code": "27",
+              "supplier_gstin": "27ABCDE1234F1Z5",
+              "supplier_state": "Maharashtra",
+              "supplier_state_code": "27",
+              "supply_classification": "DOMESTIC"
+            },
+            "reference": "stockflow-invoice-45",
+            "representation": "ACCOUNTING",
+            "rounding": "0.00",
+            "sales_ledger": "Synthetic garment sales",
+            "subtotal": "990.00",
+            "tax": "49.50",
+            "tax_allocations": [
+              {
+                "amount": "24.75",
+                "ledger": "Synthetic CGST",
+                "rate": "2.5"
+              },
+              {
+                "amount": "24.75",
+                "ledger": "Synthetic SGST",
+                "rate": "2.5"
+              }
+            ],
+            "total": "1039.50",
+            "voucher_type": "Synthetic automatic voucher",
+            "voucher_type_guid": "f6c88098-77a0-4a8d-8f67-3a8efd1c06e5"
+          },
+          "cancelled": false,
+          "deleted": false,
+          "master_id": 116,
+          "optional": false,
+          "voucher_guid": "91ebd02a-8225-c807-3b3c-d82e7c06c07d",
+          "voucher_number": "MOCK-REGULAR-89"
+        },
+        "windows_mock": {
+          "additional_create_requests": 0,
+          "alter_requests": 0,
+          "delete_requests": 0,
+          "export_requests": 5,
+          "scoped_recovery_exports": 0
+        }
+      },
+      "order": 74,
+      "original_available_sets": 8,
+      "settlement": {
+        "acknowledged_by": [
+          96,
+          100
+        ],
+        "conflicting_decision_http": 409,
+        "corrected_observation_sha256": "aa659135b32116cb57dbfdc313e58595d080bc38d4cfb8879ab0282304c018c8",
+        "discrepancy": {
+          "discount": "0",
+          "invoice_date": "2026-12-01",
+          "ledger_guid": "d0f8d7eb-18ba-4778-8238-f4d823dc3f54",
+          "ledger_name": "Integrated wholesale buyer",
+          "lines": [],
+          "party_classification": {
+            "customer_country": "IN",
+            "customer_gst_registration_type": "UNREGISTERED",
+            "customer_gstin": "",
+            "customer_pan": "",
+            "customer_state": "Maharashtra",
+            "customer_state_code": "27",
+            "group_guid": "4164f562-7424-45ac-92fb-fc82eae85350",
+            "group_path": "Sundry Debtors",
+            "gst_treatment": "UNREGISTERED",
+            "place_of_supply": "Maharashtra",
+            "place_of_supply_code": "27",
+            "supplier_gstin": "27ABCDE1234F1Z5",
+            "supplier_state": "Maharashtra",
+            "supplier_state_code": "27",
+            "supply_classification": "DOMESTIC"
+          },
+          "reference": "stockflow-invoice-45",
+          "representation": "ACCOUNTING",
+          "rounding": "0.01",
+          "sales_ledger": "Synthetic garment sales",
+          "subtotal": "990.00",
+          "tax": "49.50",
+          "tax_allocations": [
+            {
+              "amount": "24.75",
+              "ledger": "Synthetic CGST",
+              "rate": "2.5"
+            },
+            {
+              "amount": "24.75",
+              "ledger": "Synthetic SGST",
+              "rate": "2.5"
+            }
+          ],
+          "total": "1039.50",
+          "voucher_type": "Synthetic automatic voucher",
+          "voucher_type_guid": "f6c88098-77a0-4a8d-8f67-3a8efd1c06e5"
+        },
+        "finding_audit": 174,
+        "incident": "1f457bea-6882-442b-9ca7-4356f41477b1",
+        "investigation": 173,
+        "invoice": 45,
+        "job": 45,
+        "material_revision": {
+          "discount": "0",
+          "invoice_date": "2026-12-01",
+          "ledger_guid": "d0f8d7eb-18ba-4778-8238-f4d823dc3f54",
+          "ledger_name": "Integrated wholesale buyer",
+          "lines": [],
+          "party_classification": {
+            "customer_country": "IN",
+            "customer_gst_registration_type": "UNREGISTERED",
+            "customer_gstin": "",
+            "customer_pan": "",
+            "customer_state": "Maharashtra",
+            "customer_state_code": "27",
+            "group_guid": "4164f562-7424-45ac-92fb-fc82eae85350",
+            "group_path": "Sundry Debtors",
+            "gst_treatment": "UNREGISTERED",
+            "place_of_supply": "Maharashtra",
+            "place_of_supply_code": "27",
+            "supplier_gstin": "27ABCDE1234F1Z5",
+            "supplier_state": "Maharashtra",
+            "supplier_state_code": "27",
+            "supply_classification": "DOMESTIC"
+          },
+          "reference": "stockflow-invoice-45",
+          "representation": "ACCOUNTING",
+          "rounding": "0.02",
+          "sales_ledger": "Synthetic garment sales",
+          "subtotal": "990.00",
+          "tax": "49.50",
+          "tax_allocations": [
+            {
+              "amount": "24.75",
+              "ledger": "Synthetic CGST",
+              "rate": "2.5"
+            },
+            {
+              "amount": "24.75",
+              "ledger": "Synthetic SGST",
+              "rate": "2.5"
+            }
+          ],
+          "total": "1039.50",
+          "voucher_type": "Synthetic automatic voucher",
+          "voucher_type_guid": "f6c88098-77a0-4a8d-8f67-3a8efd1c06e5"
+        },
+        "original_approved": {
+          "discount": "0",
+          "invoice_date": "2026-12-01",
+          "ledger_guid": "d0f8d7eb-18ba-4778-8238-f4d823dc3f54",
+          "ledger_name": "Integrated wholesale buyer",
+          "lines": [],
+          "party_classification": {
+            "customer_country": "IN",
+            "customer_gst_registration_type": "UNREGISTERED",
+            "customer_gstin": "",
+            "customer_pan": "",
+            "customer_state": "Maharashtra",
+            "customer_state_code": "27",
+            "group_guid": "4164f562-7424-45ac-92fb-fc82eae85350",
+            "group_path": "Sundry Debtors",
+            "gst_treatment": "UNREGISTERED",
+            "place_of_supply": "Maharashtra",
+            "place_of_supply_code": "27",
+            "supplier_gstin": "27ABCDE1234F1Z5",
+            "supplier_state": "Maharashtra",
+            "supplier_state_code": "27",
+            "supply_classification": "DOMESTIC"
+          },
+          "reference": "stockflow-invoice-45",
+          "representation": "ACCOUNTING",
+          "rounding": "0.00",
+          "sales_ledger": "Synthetic garment sales",
+          "subtotal": "990.00",
+          "tax": "49.50",
+          "tax_allocations": [
+            {
+              "amount": "24.75",
+              "ledger": "Synthetic CGST",
+              "rate": "2.5"
+            },
+            {
+              "amount": "24.75",
+              "ledger": "Synthetic SGST",
+              "rate": "2.5"
+            }
+          ],
+          "total": "1039.50",
+          "voucher_type": "Synthetic automatic voucher",
+          "voucher_type_guid": "f6c88098-77a0-4a8d-8f67-3a8efd1c06e5"
+        },
+        "recurrence": null,
+        "requested_decision": 175,
+        "resolved_proof": {
+          "brand_id": 25,
+          "company_guid": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+          "condition": "ACCOUNTING_DISCREPANCY",
+          "connection_id": 31,
+          "dataset_id": 24,
+          "entity_id": "45",
+          "entity_type": "invoice",
+          "evaluated_at": "2026-12-01T10:05:58.231Z",
+          "finding_audit_id": 174,
+          "outcome": "CLEARED",
+          "settlement_audit_id": 177,
+          "workspace_revision": 1
+        },
+        "settlement": 177,
+        "unauthorized_settlement_http": 400,
+        "unknown": null,
+        "work_id": {
+          "id": 250,
+          "queued_by_source": true
+        }
+      }
+    },
+    "A_restored": {
+      "activation": {
+        "activation_rollback": true,
+        "bad_projections": 3,
+        "exact_activation_replay": true,
+        "other_actor_preparation_rejected": true
+      },
+      "availability_before_capture": "UNAVAILABLE",
+      "customer": 69,
+      "dataset": 24,
+      "financial_rejected_before_fresh_master": {
+        "http": 400,
+        "reason": "ledger_attribution_unverified"
+      },
+      "fleet": {
+        "enrollments": [
+          "cb416182-069c-46a9-9938-33de1422e0b3",
+          "1c24e8a9-c6f2-464e-9896-bcf19e10e934"
+        ],
+        "first_pause": "4448c9e1-2d60-4a40-8ad7-f18ad9a33b5f",
+        "grant": {
+          "actor_id": 96,
+          "authorized_at": "2026-12-01T10:06:38.109385+00:00",
+          "brand_id": 25,
+          "challenge_id": "c3235950-d8ed-4cdb-a314-a079a4e39f5d",
+          "fleet_digest": "7fb63320698feeee8e87432ad0f1c50225a67b207a97189e25d871bba3c2f118",
+          "fleet_pause": "4448c9e1-2d60-4a40-8ad7-f18ad9a33b5f",
+          "operation_id": "7cebfa4c-250a-40ef-bb8a-73db335cf1b3",
+          "previous_revision": 5,
+          "production_findings": [
+            "CLIENT_COMPATIBILITY_EVIDENCE_UNAVAILABLE",
+            "LIVE_TALLY_EVIDENCE_OUTSIDE_ANALYSIS_SCOPE",
+            "SCHEDULER_AND_CONNECTOR_DRAIN_UNVERIFIED"
+          ],
+          "purpose": "DISCONNECT",
+          "readiness_fingerprint": "b700fe5ab9041a1461b8049f1d3c78bfad631f3f50c34b10cfd0077ce701f2c4",
+          "reason": "Disposable compound lifecycle",
+          "scope": "SYNTHETIC",
+          "source_connection_id": 33,
+          "source_dataset_id": 24,
+          "synthetic_drain_reference": ""
+        },
+        "other_actor_rejected": true,
+        "replay_identical": true,
+        "retired_revision": 6,
+        "verified_company": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+        "wrong_purpose_and_expiry_rejected": true
+      },
+      "fresh_capture": "60899d83-9f09-4f2d-a35f-773ca941c102",
+      "fresh_ledger": 213,
+      "fresh_outstanding": "540.00",
+      "generation": 33,
+      "guid": "5b367b79-4030-49b8-9fa0-1dca0fe44604",
+      "master_refresh": "/api/tally/sync/0afde757-7fc0-4415-acfd-73eec1876e09/",
+      "old_ledger": 199,
+      "revision": 5
+    },
+    "B": {
+      "activation": {
+        "activation_rollback": true,
+        "bad_projections": 3,
+        "exact_activation_replay": true,
+        "other_actor_preparation_rejected": true
+      },
+      "dataset": 25,
+      "fleet": {
+        "enrollments": [
+          "aa48a5aa-9a5d-481e-b79b-bf1afae32a42",
+          "59925263-7769-4d0b-902e-56b1eb57c66a"
+        ],
+        "first_pause": "754b83d8-f5a0-4118-862c-0e307e840217",
+        "grant": {
+          "actor_id": 96,
+          "authorized_at": "2026-12-01T10:06:16.904486+00:00",
+          "brand_id": 25,
+          "challenge_id": "d4e20e7d-f99e-4058-a202-549808ad3a0a",
+          "fleet_digest": "ffd5a90aa61caf362b1316740ad25ea51cba97cf89bd74a18d118cdc0c17464d",
+          "fleet_pause": "754b83d8-f5a0-4118-862c-0e307e840217",
+          "operation_id": "aaba3c84-6b97-45fe-ae6c-8d45f7c252ea",
+          "previous_revision": 3,
+          "production_findings": [
+            "CLIENT_COMPATIBILITY_EVIDENCE_UNAVAILABLE",
+            "LIVE_TALLY_EVIDENCE_OUTSIDE_ANALYSIS_SCOPE",
+            "SCHEDULER_AND_CONNECTOR_DRAIN_UNVERIFIED"
+          ],
+          "purpose": "DISCONNECT",
+          "readiness_fingerprint": "cc9cc4d39d1f6af9a01b35abc0009e428309282d3871f1265031db8b4f33f448",
+          "reason": "Disposable compound lifecycle",
+          "scope": "SYNTHETIC",
+          "source_connection_id": 32,
+          "source_dataset_id": 25,
+          "synthetic_drain_reference": ""
+        },
+        "other_actor_rejected": true,
+        "replay_identical": true,
+        "retired_revision": 4,
+        "verified_company": "10b4a5da-ce42-4e82-a04f-9a52e2991b9b",
+        "wrong_purpose_and_expiry_rejected": true
+      },
+      "generation": 32,
+      "guid": "10b4a5da-ce42-4e82-a04f-9a52e2991b9b",
+      "outstanding": "220.00",
+      "revision": 3,
+      "sale": {
+        "before_configuration_http": 409,
+        "before_operational_identity_http": 409,
+        "customer": 73,
+        "invoice": 47,
+        "job": 47,
+        "master": "/api/tally/sync/474ac497-c4d4-4842-a35b-bfae70345a68/",
+        "order": 76
+      },
+      "same_display_name": true
+    },
+    "available_stock_before_and_after": [
+      {
+        "61": 37,
+        "62": 8,
+        "63": 9,
+        "64": 9,
+        "65": 9
+      },
+      {
+        "61": 37,
+        "62": 5,
+        "63": 9,
+        "64": 9,
+        "65": 9
+      }
+    ],
+    "old_exact_accounting_replay_rejected": true,
+    "old_notification_superseded": true,
+    "old_realtime_ticket_rejected": true,
+    "permanent": {
+      "agents": [
+        {
+          "is_active": true,
+          "pk": 13,
+          "user_id": 97
+        }
+      ],
+      "items": [
+        {
+          "category": "Shirts",
+          "name": "Inventory sample",
+          "pk": 41,
+          "price": "25.00"
+        },
+        {
+          "category": "Shirts",
+          "name": "Integrated Shirts",
+          "pk": 42,
+          "price": "330.00"
+        },
+        {
+          "category": "Trousers",
+          "name": "Integrated Trousers",
+          "pk": 43,
+          "price": "470.00"
+        }
+      ],
+      "variants": [
+        {
+          "image": "synthetic/fixture.jpg",
+          "item_id": 41,
+          "pk": 37,
+          "qr_code": "8189eab6-fbe9-4372-8af9-843aed43c80f"
+        },
+        {
+          "image": "",
+          "item_id": 42,
+          "pk": 38,
+          "qr_code": "27dbf18b-1d65-45e3-baf6-fce1a926f6a5"
+        },
+        {
+          "image": "",
+          "item_id": 43,
+          "pk": 39,
+          "qr_code": "13466326-34ad-4dba-8b25-b56b1adc7ea0"
+        }
+      ]
+    },
+    "permanent_before_and_after_sha256": "df5574b4d31b4054b70d3d4ebd8b9dfdb70af6459ab5c78f5eddeea4cc5dca46",
+    "protected": {
+      "archive_bills": {
+        "ids": [
+          14
+        ],
+        "sha256": "df996f134679b2c77110e29cdabdeb3cd5c4a2121bc09ccc3ec80f5cdeb8fe60"
+      },
+      "archive_versions": {
+        "ids": [
+          110,
+          111,
+          112,
+          113,
+          114,
+          115,
+          116,
+          117,
+          118
+        ],
+        "sha256": "75ee14f256fe2ec9d78f65e06f97e98c4d4154b733088c8bc9c2f3531095bb95"
+      },
+      "customers": [
+        {
+          "contact": "",
+          "dataset_id": 24,
+          "name": "A Buyer",
+          "pk": 68,
+          "source": "TALLY"
+        },
+        {
+          "contact": "5550101",
+          "dataset_id": 24,
+          "name": "Integrated wholesale buyer",
+          "pk": 69,
+          "source": "LEGACY"
+        },
+        {
+          "contact": "",
+          "dataset_id": 24,
+          "name": "Imported wholesale buyer",
+          "pk": 70,
+          "source": "TALLY"
+        }
+      ],
+      "financial_captures": {
+        "ids": [
+          130,
+          131,
+          132,
+          133,
+          134
+        ],
+        "sha256": "5a719a04dcf552aefe6bf0708f61f884720bb1a8bad73959566129d6335749d3"
+      },
+      "invoice_jobs": {
+        "ids": [
+          44,
+          45,
+          46
+        ],
+        "sha256": "eeaec4efa1c80245fe7a9fcc5a63fa3a3a3413fbeea03d9cbb2559fd893c3e79"
+      },
+      "invoices": [
+        {
+          "approval": "cc3792ef6307a248a3cbe83ada14f2e3b8fd24eec2c07fb5b2a00f3d0d79d4f9",
+          "customer": 69,
+          "id": 45,
+          "items": "73af391613ad73b9c458177839342f0f697bd7bca8ffd5aa946e97750d2bed3d",
+          "shipment": 74
+        },
+        {
+          "approval": "0ed48054d31163d4b1abfe3d45cb3816f7103859545514d39ee84863fa44a2d9",
+          "customer": 69,
+          "id": 46,
+          "items": "a88b93c07892d6f192f58cb4e88e2314fdaadaf4a7dc11c8cc5d1d87a85057c0",
+          "shipment": 75
+        }
+      ],
+      "ledger_job": {
+        "ids": [
+          13
+        ],
+        "sha256": "e97976f1119f74767d5fd9ae89290f027139841e3ef5ed360f7b0ad349092cb7"
+      },
+      "orders": [
+        {
+          "agent_id": 13,
+          "customer_id": 69,
+          "dataset_id": 24,
+          "pk": 74,
+          "split_from_id": null,
+          "status": "DISPATCHED"
+        },
+        {
+          "agent_id": 13,
+          "customer_id": 69,
+          "dataset_id": 24,
+          "pk": 75,
+          "split_from_id": 74,
+          "status": "DISPATCHED"
+        }
+      ],
+      "reconciliation": {
+        "ids": [
+          166,
+          167,
+          168,
+          169,
+          170,
+          171,
+          172,
+          173,
+          174,
+          175,
+          176,
+          177
+        ],
+        "sha256": "78e7f665a28d58a507f64f773be577f05e382fad2ecdbb9426d153ef9da4a8ea"
+      }
+    },
+    "protected_before_and_after_sha256": "7a9ce5bae6fc51238a1de45b89c11e554ba1458544da7d6751609e0085847ba9",
+    "real_pushes": 0,
+    "restored_current_history": {
+      "bill_guid": "5a59fa6b-3a64-46f6-9079-a4a1f0ee5a65",
+      "closing": "580.00",
+      "currency_totals": {
+        "aging_unavailable": "90.00",
+        "credit": "0.00",
+        "currency": "INR",
+        "pending_bills": "90.00",
+        "receipt": "10.00",
+        "receivable": "540.00"
+      },
+      "history_run": "bc00702d-90a2-4101-8f0d-dc15bc54e419",
+      "opening": "123.00",
+      "receipt_guid": "1bf45c71-20fc-406d-afad-069b1b63d1e7"
+    },
+    "stale_operations": {
+      "draft": 409,
+      "financial_finalize": 401,
+      "invoice_report": 401,
+      "ledger_report": 401,
+      "master_batch": 401,
+      "old_capture_by_current_installation": 404,
+      "workspace": 401
+    },
+    "standalone": {
+      "customer": 74,
+      "dataset": 26,
+      "invoices": [
+        48,
+        49
+      ],
+      "order": 77,
+      "remainder": 78,
+      "revision": 7
+    },
+    "stock_sets": {
+      "A_before_retire": 8,
+      "B_after_sale": 7,
+      "restored_A": 7,
+      "standalone_after_sale": 5
+    },
+    "unauthorized_external_accounting_operations": 0
+  },
+  "environment": "disposable loopback PostgreSQL, temporary Windows journals and mocked transports",
+  "historical": {
+    "changed_evidence_rejected": {
+      "approval_id": "4d0ae4d1-34b9-4614-bc47-b190c7ceda6c",
+      "approved_root_count": 5,
+      "assigned_root_count": 0,
+      "outcome": "REJECTED_SOURCE_DRIFT",
+      "ownership_unchanged": true
+    },
+    "different_company_initial_cutover": {
+      "after": {
+        "active_customers": [
+          7
+        ],
+        "agent_ids": [
+          2,
+          3
+        ],
+        "agent_item_assignment_ids": [
+          2
+        ],
+        "connection_ownership": {
+          "2": 3,
+          "3": 5
+        },
+        "customer_ownership": {
+          "4": 3,
+          "5": 4,
+          "7": 5
+        },
+        "datasets": {
+          "3": "ARCHIVED",
+          "4": "ARCHIVED",
+          "5": "ACTIVE"
+        },
+        "invoice_ownership": {
+          "2": 3
+        },
+        "invoice_snapshot_sha256": "b4b2d67ccedd474895f5d6bb92d89f3be96ac1317b7d082fe35939e26c8d87f5",
+        "order_ownership": {
+          "3": 3,
+          "4": 3
+        },
+        "stock": 52,
+        "workspace": {
+          "commercial_maintenance": false,
+          "commercial_protocol": 2,
+          "company_id": 3,
+          "dataset_id": 5,
+          "operating_mode": "TALLY",
+          "workspace": "dataset:5@1",
+          "workspace_managed": true,
+          "workspace_revision": 1
+        }
+      },
+      "audit": {
+        "active_dataset_id": 5,
+        "after_preservation_digest": "40f113eb71c788d38f9b3b10509ade231856f7a632a03d80b2c61302920dea05",
+        "approval_id": "3246ba25-f0bf-4b20-911b-3bc2608a9c2b",
+        "archived_dataset_ids": [
+          3,
+          4
+        ],
+        "assignments": [
+          {
+            "component": "85410204c068fa857a0181353115743b9c50304a63c7b08680d883a26a6d6a4c",
+            "dataset_id": 3,
+            "evidence_ids": [],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 4,
+            "mode": "TALLY",
+            "model": "customers.Customer"
+          },
+          {
+            "component": "85410204c068fa857a0181353115743b9c50304a63c7b08680d883a26a6d6a4c",
+            "dataset_id": 3,
+            "evidence_ids": [],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 2,
+            "mode": "TALLY",
+            "model": "orders.DispatchInvoice"
+          },
+          {
+            "component": "85410204c068fa857a0181353115743b9c50304a63c7b08680d883a26a6d6a4c",
+            "dataset_id": 3,
+            "evidence_ids": [],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 3,
+            "mode": "TALLY",
+            "model": "orders.Order"
+          },
+          {
+            "component": "85410204c068fa857a0181353115743b9c50304a63c7b08680d883a26a6d6a4c",
+            "dataset_id": 3,
+            "evidence_ids": [],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 4,
+            "mode": "TALLY",
+            "model": "orders.Order"
+          },
+          {
+            "component": "0e7c5b22dfefa1ed7339fc7cf724a3bf74abdfb732ed180172493e0ae39ac0a6",
+            "dataset_id": 3,
+            "evidence_ids": [
+              2
+            ],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 2,
+            "mode": "TALLY",
+            "model": "tally.TallyCompanyConnection"
+          }
+        ],
+        "before_preservation_digest": "40f113eb71c788d38f9b3b10509ade231856f7a632a03d80b2c61302920dea05",
+        "brand_id": 3,
+        "completed_at": "2026-12-01T09:47:49.684721+00:00",
+        "current_workspace_revision": 1,
+        "cutover": {
+          "active_id": 5,
+          "archive_ids": [
+            3,
+            4
+          ],
+          "client_protocol": 2,
+          "operation_id": "f0e01018-3d0d-4671-87f5-df9913beec31",
+          "readiness": {
+            "attribution": [],
+            "cutover": [],
+            "informational": [],
+            "production": [
+              {
+                "code": "CLIENT_COMPATIBILITY_EVIDENCE_UNAVAILABLE",
+                "record": null
+              },
+              {
+                "code": "LIVE_TALLY_EVIDENCE_OUTSIDE_ANALYSIS_SCOPE",
+                "record": null
+              },
+              {
+                "code": "UNANCHORED_CENSUS_REQUIRED"
+              },
+              {
+                "code": "NOTIFICATION_DRAIN_UNVERIFIED"
+              },
+              {
+                "code": "TENANT_SQL_WRITE_FENCE_UNVERIFIED"
+              }
+            ]
+          },
+          "scoped_checkpoint": "8e87368125647ea2924c6ce9df646054d0f9556ab2ba2c1336a2c3dd88b1a523",
+          "source_workspace": "legacy"
+        },
+        "database_login": "phase2b_executor",
+        "execution_id": "afd5b03f-1df3-408d-b94c-abb88239ef97",
+        "first_reviewer": "phase2b_reviewer_a",
+        "manifest_digest": "118463504d3dc369b89bf7aba0504549fe2cb1563ceee9ba508c3197910a8afa",
+        "outcome": "SYNTHETIC_COMMITTED",
+        "preservation_checkpoint_digest": "5b83059e1a48d421284d9a43782c1143bab92521998569107013bd8d841f202a",
+        "second_reviewer": "phase2b_reviewer_b",
+        "started_at": "2026-12-01T09:47:49.54667+00:00",
+        "transaction": "2133040",
+        "workspace_revision": 0
+      },
+      "before": {
+        "active_customers": [
+          4
+        ],
+        "agent_ids": [
+          2,
+          3
+        ],
+        "agent_item_assignment_ids": [
+          2
+        ],
+        "connection_ownership": {
+          "2": null,
+          "3": 5
+        },
+        "customer_ownership": {
+          "4": null,
+          "5": 4,
+          "7": 5
+        },
+        "datasets": {
+          "3": "PREPARING",
+          "4": "PREPARING",
+          "5": "PREPARING"
+        },
+        "invoice_ownership": {
+          "2": null
+        },
+        "invoice_snapshot_sha256": "b4b2d67ccedd474895f5d6bb92d89f3be96ac1317b7d082fe35939e26c8d87f5",
+        "order_ownership": {
+          "3": null,
+          "4": null
+        },
+        "stock": 52,
+        "workspace": {
+          "commercial_maintenance": false,
+          "commercial_protocol": 2,
+          "company_id": 3,
+          "dataset_id": null,
+          "operating_mode": "TALLY",
+          "workspace": "legacy",
+          "workspace_managed": false,
+          "workspace_revision": 0
+        }
+      }
+    },
+    "executed_attribution": {
+      "after_preservation_digest": "091d53d9dc3e204c6e3692daa416955ec7fd920c1a887595306919c978b6001f",
+      "approval_id": "745cdc11-e705-40f8-9dc4-3246ee1570ee",
+      "assignments": [
+        {
+          "component": "c0ad7696da5cd1716bcf6aab28a56aad564ddbce7cf3b983e9fc7d0e4f07ec31",
+          "dataset_id": 5,
+          "evidence_ids": [],
+          "guid": "abcdef01-2345-4678-9abc-def012345678",
+          "id": 1017,
+          "mode": "TALLY",
+          "model": "customers.Customer"
+        },
+        {
+          "component": "c0ad7696da5cd1716bcf6aab28a56aad564ddbce7cf3b983e9fc7d0e4f07ec31",
+          "dataset_id": 5,
+          "evidence_ids": [],
+          "guid": "abcdef01-2345-4678-9abc-def012345678",
+          "id": 9,
+          "mode": "TALLY",
+          "model": "orders.DispatchInvoice"
+        },
+        {
+          "component": "c0ad7696da5cd1716bcf6aab28a56aad564ddbce7cf3b983e9fc7d0e4f07ec31",
+          "dataset_id": 5,
+          "evidence_ids": [],
+          "guid": "abcdef01-2345-4678-9abc-def012345678",
+          "id": 2018,
+          "mode": "TALLY",
+          "model": "orders.Order"
+        },
+        {
+          "component": "c0ad7696da5cd1716bcf6aab28a56aad564ddbce7cf3b983e9fc7d0e4f07ec31",
+          "dataset_id": 5,
+          "evidence_ids": [],
+          "guid": "abcdef01-2345-4678-9abc-def012345678",
+          "id": 2019,
+          "mode": "TALLY",
+          "model": "orders.Order"
+        },
+        {
+          "component": "185099dcd2baf110c7684500ff6b10fb6fa0796d48536a8ba28a87b056c2b547",
+          "dataset_id": 5,
+          "evidence_ids": [
+            10
+          ],
+          "guid": "abcdef01-2345-4678-9abc-def012345678",
+          "id": 11,
+          "mode": "TALLY",
+          "model": "tally.TallyCompanyConnection"
+        }
+      ],
+      "before_preservation_digest": "091d53d9dc3e204c6e3692daa416955ec7fd920c1a887595306919c978b6001f",
+      "brand_id": 14,
+      "completed_at": "2026-12-01T09:48:42.619572+00:00",
+      "database_login": "phase2b_executor",
+      "execution_id": "f30000e2-fa56-46dc-8cc3-64be60de3c66",
+      "first_reviewer": "phase2b_reviewer_a",
+      "manifest_digest": "7e34898ea0d9c239ad47726b5321983f48bdd3de6dc676a8475b4bcfa41b6d1d",
+      "outcome": "SYNTHETIC_COMMITTED",
+      "preservation_checkpoint_digest": "5df0ab891b08c4fbf161c3b61f68eef605ac93c62998d1a663029039b31e7fc2",
+      "second_reviewer": "phase2b_reviewer_b",
+      "started_at": "2026-12-01T09:48:42.468308+00:00",
+      "transaction": "2134785",
+      "workspace_revision": 0
+    },
+    "initial_cutover_rollback_and_recovery": {
+      "after": {
+        "active_customers": [
+          13
+        ],
+        "agent_ids": [
+          5
+        ],
+        "agent_item_assignment_ids": [
+          4
+        ],
+        "connection_ownership": {
+          "5": 8
+        },
+        "customer_ownership": {
+          "13": 8,
+          "14": 9
+        },
+        "datasets": {
+          "8": "ACTIVE",
+          "9": "ARCHIVED"
+        },
+        "invoice_ownership": {
+          "4": 8
+        },
+        "invoice_snapshot_sha256": "f259b9c33d85ac6e70f1a4ae978e92d4039a4094340b451a26ce8454a84754f4",
+        "order_ownership": {
+          "7": 8,
+          "8": 8
+        },
+        "stock": 52,
+        "workspace": {
+          "commercial_maintenance": false,
+          "commercial_protocol": 2,
+          "company_id": 7,
+          "dataset_id": 8,
+          "operating_mode": "TALLY",
+          "workspace": "dataset:8@1",
+          "workspace_managed": true,
+          "workspace_revision": 1
+        }
+      },
+      "audit": {
+        "active_dataset_id": 8,
+        "after_preservation_digest": "85d93dec3522cac4f1cce799ce94db2f01dfd722fa4df74897952a9184187e2a",
+        "approval_id": "74eca433-f6cb-4683-b3df-14414baa4378",
+        "archived_dataset_ids": [
+          9
+        ],
+        "assignments": [
+          {
+            "component": "ad89b35e52a987348428cb8037dd2bc3c6e296b30817d0cd98cfe38372c093b4",
+            "dataset_id": 8,
+            "evidence_ids": [],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 13,
+            "mode": "TALLY",
+            "model": "customers.Customer"
+          },
+          {
+            "component": "ad89b35e52a987348428cb8037dd2bc3c6e296b30817d0cd98cfe38372c093b4",
+            "dataset_id": 8,
+            "evidence_ids": [],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 4,
+            "mode": "TALLY",
+            "model": "orders.DispatchInvoice"
+          },
+          {
+            "component": "ad89b35e52a987348428cb8037dd2bc3c6e296b30817d0cd98cfe38372c093b4",
+            "dataset_id": 8,
+            "evidence_ids": [],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 7,
+            "mode": "TALLY",
+            "model": "orders.Order"
+          },
+          {
+            "component": "ad89b35e52a987348428cb8037dd2bc3c6e296b30817d0cd98cfe38372c093b4",
+            "dataset_id": 8,
+            "evidence_ids": [],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 8,
+            "mode": "TALLY",
+            "model": "orders.Order"
+          },
+          {
+            "component": "5b9ed162e771ef80f01d49e3e55e4885c7432c32a7c09fe08cbbdfd919f13040",
+            "dataset_id": 8,
+            "evidence_ids": [
+              5
+            ],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 5,
+            "mode": "TALLY",
+            "model": "tally.TallyCompanyConnection"
+          }
+        ],
+        "before_preservation_digest": "85d93dec3522cac4f1cce799ce94db2f01dfd722fa4df74897952a9184187e2a",
+        "brand_id": 7,
+        "completed_at": "2026-12-01T09:47:54.633134+00:00",
+        "current_workspace_revision": 1,
+        "cutover": {
+          "active_id": 8,
+          "archive_ids": [
+            9
+          ],
+          "client_protocol": 2,
+          "operation_id": "6d2b6a24-6360-43aa-a28d-01a0d9c42cf3",
+          "readiness": {
+            "attribution": [],
+            "cutover": [],
+            "informational": [],
+            "production": [
+              {
+                "code": "CLIENT_COMPATIBILITY_EVIDENCE_UNAVAILABLE",
+                "record": null
+              },
+              {
+                "code": "LIVE_TALLY_EVIDENCE_OUTSIDE_ANALYSIS_SCOPE",
+                "record": null
+              },
+              {
+                "code": "UNANCHORED_CENSUS_REQUIRED"
+              },
+              {
+                "code": "NOTIFICATION_DRAIN_UNVERIFIED"
+              },
+              {
+                "code": "TENANT_SQL_WRITE_FENCE_UNVERIFIED"
+              }
+            ]
+          },
+          "scoped_checkpoint": "c5b9c1a0465d815251f3a01d77611b776f062d267fc79270edde6ceb33c09c68",
+          "source_workspace": "legacy"
+        },
+        "database_login": "phase2b_executor",
+        "execution_id": "a4bc24bf-d539-4dd1-be04-c23e2590c44f",
+        "first_reviewer": "phase2b_reviewer_a",
+        "manifest_digest": "bcd95b80df06b4e81325870a63c9ecfb134ecc01ea970ff19abcdead781d5b6e",
+        "outcome": "SYNTHETIC_COMMITTED",
+        "preservation_checkpoint_digest": "f4f046f71088b2819b21b459397d2ad8a43eac5b0bb7565519396197f85c5e60",
+        "second_reviewer": "phase2b_reviewer_b",
+        "started_at": "2026-12-01T09:47:54.479214+00:00",
+        "transaction": "2133198",
+        "workspace_revision": 0
+      },
+      "before": {
+        "active_customers": [
+          13
+        ],
+        "agent_ids": [
+          5
+        ],
+        "agent_item_assignment_ids": [
+          4
+        ],
+        "connection_ownership": {
+          "5": null
+        },
+        "customer_ownership": {
+          "13": null,
+          "14": 9
+        },
+        "datasets": {
+          "8": "PREPARING",
+          "9": "PREPARING"
+        },
+        "invoice_ownership": {
+          "4": null
+        },
+        "invoice_snapshot_sha256": "f259b9c33d85ac6e70f1a4ae978e92d4039a4094340b451a26ce8454a84754f4",
+        "order_ownership": {
+          "7": null,
+          "8": null
+        },
+        "stock": 52,
+        "workspace": {
+          "commercial_maintenance": true,
+          "commercial_protocol": 2,
+          "company_id": 7,
+          "dataset_id": null,
+          "operating_mode": "TALLY",
+          "workspace": "legacy",
+          "workspace_managed": false,
+          "workspace_revision": 0
+        }
+      },
+      "recovery": {
+        "draft_id": 9,
+        "draft_retained": true,
+        "fresh_approval_committed": true,
+        "maintenance_code": "commercial_maintenance",
+        "prior_failure_rolled_back": true,
+        "revision": 1
+      }
+    },
+    "read_only_analysis": {
+      "analyzer_version": "2A.2",
+      "brand_id": 13,
+      "brand_is_active": true,
+      "components": [
+        {
+          "classification": "DETERMINISTIC",
+          "destination": {
+            "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+            "kind": "PROPOSED_TALLY_DATASET"
+          },
+          "id": "ac026c2dd6cace3a6427637f2ccda3db253acf48dd611e8327f5615a92736bfe",
+          "member_count": 5,
+          "reason_codes": [
+            "CORROBORATED_TALLY_HISTORY"
+          ]
+        },
+        {
+          "classification": "INSUFFICIENT_EVIDENCE",
+          "destination": {
+            "kind": "INHERITED_ONLY"
+          },
+          "id": "ba3f50bee652f3aa9a28618c2b54f9255b6afdd7a075168bb9f055e2836f8fef",
+          "member_count": 1,
+          "reason_codes": [
+            "TECHNICAL_EVIDENCE_ONLY"
+          ]
+        },
+        {
+          "classification": "INSUFFICIENT_EVIDENCE",
+          "destination": {
+            "kind": "INHERITED_ONLY"
+          },
+          "id": "0058a2e3f84bee8d61714e3f6492c6a2840f4af811bb23429907521a3df64051",
+          "member_count": 1,
+          "reason_codes": [
+            "TECHNICAL_EVIDENCE_ONLY"
+          ]
+        },
+        {
+          "classification": "INSUFFICIENT_EVIDENCE",
+          "destination": {
+            "kind": "INHERITED_ONLY"
+          },
+          "id": "a6445f1e2642d7da0ce699fc9088e0a6b37bc3e6acdfa0909ce36422a1b8cefe",
+          "member_count": 1,
+          "reason_codes": [
+            "TECHNICAL_EVIDENCE_ONLY"
+          ]
+        },
+        {
+          "classification": "DETERMINISTIC",
+          "destination": {
+            "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+            "kind": "PROPOSED_TALLY_DATASET"
+          },
+          "id": "8a5f74af38f153b212c6b538e0cd3d2f3fe32fca8eb286a0fea3a93a9eae4273",
+          "member_count": 1,
+          "reason_codes": [
+            "CORROBORATED_TALLY_HISTORY"
+          ]
+        }
+      ],
+      "connection_histories": [
+        {
+          "classification": "DETERMINISTIC",
+          "connection_id": 10,
+          "counts_by_model": {
+            "tally.CompanyIdentityChallenge": 1,
+            "tally.CompanyIdentityEvidence": 1,
+            "tally.TallyAgent": 1,
+            "tally.TallyCompanyConnection": 1,
+            "tally.TallyLedger": 1
+          },
+          "dataset_id": null,
+          "display_name_fingerprint": "cf3148f1e076077f0da1a76022c69570ce9692f867de0671574611fa590f135a",
+          "evidence_ids": [
+            9
+          ],
+          "external_identity_fingerprint": "b19f45fd77c5415533ad67f044ea3aedfe262f95a5cffc5f3a865cfa4fb90c34",
+          "historical_invoice_ids": [
+            8
+          ],
+          "reasons": [
+            "VERIFIED_SINGLE_COMPANY_HISTORY"
+          ],
+          "retired": false,
+          "trusted_evidence_ids": [
+            9
+          ],
+          "verified_guid": "abcdef01-2345-4678-9abc-def012345678"
+        }
+      ],
+      "counts": {
+        "ambiguous": 0,
+        "blockers": {
+          "attribution": 0,
+          "company_switch": 0,
+          "production": 2
+        },
+        "by_classification": {
+          "DETERMINISTIC": 6,
+          "INSUFFICIENT_EVIDENCE": 3
+        },
+        "by_destination": {
+          "INHERITED_ONLY": 3,
+          "PROPOSED_TALLY_DATASET": 6
+        },
+        "by_model": {
+          "customers.Customer": 1,
+          "orders.DispatchInvoice": 1,
+          "orders.Order": 2,
+          "tally.CompanyIdentityChallenge": 1,
+          "tally.CompanyIdentityEvidence": 1,
+          "tally.TallyAgent": 1,
+          "tally.TallyCompanyConnection": 1,
+          "tally.TallyLedger": 1
+        },
+        "conflicts": 0,
+        "redacted_foreign_records": 0
+      },
+      "datasets": [],
+      "first_managed_at": null,
+      "manifest_digest": "4630bd89cf2c4567670041943db59222d9356a70d89eb9218c6a40030cf3179e",
+      "manifest_schema_version": 1,
+      "preservation": {
+        "checkpoint_digest": "90b8d7e31a0319e8126a9ccba11b01ffaa83bb976cfe16c8e4f7412276da7404",
+        "commercial_counts": {
+          "customers.Customer": 1,
+          "orders.DispatchInvoice": 1,
+          "orders.Order": 2,
+          "tally.CompanyIdentityChallenge": 1,
+          "tally.CompanyIdentityEvidence": 1,
+          "tally.TallyAgent": 1,
+          "tally.TallyCompanyConnection": 1,
+          "tally.TallyLedger": 1
+        },
+        "invoice_snapshots": [
+          {
+            "approved_snapshot_sha256": "b9e86c9e2c5797d426751de89f6caf36ec16e4eb0176623d3a8457ea8528f184",
+            "invoice_business_sha256": "e84bedc7c5d1d059aa39075330d3db0a80cef672f2037fb6fff94ee3c9af0429",
+            "invoice_id": 8,
+            "item_snapshot_sha256": "760f5232a4f70465a88bd407445f46b56332a1072f126c201a182c51c713caee"
+          }
+        ],
+        "job_states": [],
+        "permanent_counts": {
+          "accounts.User": 1,
+          "agents.Agent": 0,
+          "agents.AgentItem": 0,
+          "items.Item": 0,
+          "items.ItemVariant": 0,
+          "items.ItemVariantSize": 0
+        },
+        "permanent_inventory_and_assignments_sha256": "0f2b36f9b90d5fc7e7f64323963f566ba062499a97ccf8eab0ef945702092f0f",
+        "relationship_sha256": "604b8fc968b87cba54cba3b20e434cb18e15dbe8adebfd1b18b00b3324579bf8",
+        "root_ids": {
+          "customers.Customer": [
+            1016
+          ],
+          "orders.DispatchInvoice": [
+            8
+          ],
+          "orders.Order": [
+            2016,
+            2017
+          ],
+          "tally.TallyCompanyConnection": [
+            10
+          ]
+        }
+      },
+      "purpose": "READ_ONLY_DESCRIPTIVE_DRY_RUN",
+      "readiness": {
+        "attribution": [],
+        "company_switch": [],
+        "informational": [],
+        "production": [
+          {
+            "code": "CLIENT_COMPATIBILITY_EVIDENCE_UNAVAILABLE",
+            "record": null
+          },
+          {
+            "code": "LIVE_TALLY_EVIDENCE_OUTSIDE_ANALYSIS_SCOPE",
+            "record": null
+          }
+        ]
+      },
+      "records": [
+        {
+          "classification": "DETERMINISTIC",
+          "component_id": "ac026c2dd6cace3a6427637f2ccda3db253acf48dd611e8327f5615a92736bfe",
+          "destination": {
+            "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+            "kind": "PROPOSED_TALLY_DATASET"
+          },
+          "evidence_fingerprint": "cb9ed1049e30b3c76664cfc8cc7af5b60ee735dc20ca25fa666e71dfb21cc132",
+          "evidence_level": "CORROBORATED",
+          "existing_dataset_id": null,
+          "existing_owner": {
+            "basis": "EXPLICIT_BRAND",
+            "brand_id": 13
+          },
+          "id": 1016,
+          "model": "customers.Customer",
+          "reason_codes": [
+            "CORROBORATED_TALLY_HISTORY"
+          ],
+          "related_parents": {
+            "company_id": [
+              "business.Brand",
+              13
+            ],
+            "tally_ledger_id": [
+              "tally.TallyLedger",
+              8
+            ]
+          }
+        },
+        {
+          "classification": "DETERMINISTIC",
+          "component_id": "ac026c2dd6cace3a6427637f2ccda3db253acf48dd611e8327f5615a92736bfe",
+          "destination": {
+            "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+            "kind": "PROPOSED_TALLY_DATASET"
+          },
+          "evidence_fingerprint": "706b90b2205914844656a58eeb91c00216b461b8e36fdd3404c95619d72b6d72",
+          "evidence_level": "CORROBORATED",
+          "existing_dataset_id": null,
+          "existing_owner": {
+            "basis": "SCOPED_RELATIONSHIPS",
+            "brand_id": null
+          },
+          "id": 8,
+          "model": "orders.DispatchInvoice",
+          "reason_codes": [
+            "CORROBORATED_TALLY_HISTORY"
+          ],
+          "related_parents": {
+            "customer_id": [
+              "customers.Customer",
+              1016
+            ],
+            "dispatch_order_id": [
+              "orders.Order",
+              2017
+            ],
+            "original_order_id": [
+              "orders.Order",
+              2016
+            ],
+            "snapshot_connection_id": [
+              "tally.TallyCompanyConnection",
+              10
+            ],
+            "snapshot_ledger_id": [
+              "tally.TallyLedger",
+              8
+            ]
+          }
+        },
+        {
+          "classification": "DETERMINISTIC",
+          "component_id": "ac026c2dd6cace3a6427637f2ccda3db253acf48dd611e8327f5615a92736bfe",
+          "destination": {
+            "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+            "kind": "PROPOSED_TALLY_DATASET"
+          },
+          "evidence_fingerprint": "a239c8c3e32d6b03e3d51f681fb1cc9bf88128db5df2c1261b347dc2cf3b49f9",
+          "evidence_level": "CORROBORATED",
+          "existing_dataset_id": null,
+          "existing_owner": {
+            "basis": "SCOPED_RELATIONSHIPS",
+            "brand_id": null
+          },
+          "id": 2016,
+          "model": "orders.Order",
+          "reason_codes": [
+            "CORROBORATED_TALLY_HISTORY"
+          ],
+          "related_parents": {
+            "customer_id": [
+              "customers.Customer",
+              1016
+            ]
+          }
+        },
+        {
+          "classification": "DETERMINISTIC",
+          "component_id": "ac026c2dd6cace3a6427637f2ccda3db253acf48dd611e8327f5615a92736bfe",
+          "destination": {
+            "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+            "kind": "PROPOSED_TALLY_DATASET"
+          },
+          "evidence_fingerprint": "45e388a61f0f34dda7d6b58648e44fafdd13057b6d51cb80c0f3ef63bbfc9a48",
+          "evidence_level": "CORROBORATED",
+          "existing_dataset_id": null,
+          "existing_owner": {
+            "basis": "SCOPED_RELATIONSHIPS",
+            "brand_id": null
+          },
+          "id": 2017,
+          "model": "orders.Order",
+          "reason_codes": [
+            "CORROBORATED_TALLY_HISTORY"
+          ],
+          "related_parents": {
+            "customer_id": [
+              "customers.Customer",
+              1016
+            ],
+            "split_from_id": [
+              "orders.Order",
+              2016
+            ]
+          }
+        },
+        {
+          "classification": "INSUFFICIENT_EVIDENCE",
+          "component_id": "ba3f50bee652f3aa9a28618c2b54f9255b6afdd7a075168bb9f055e2836f8fef",
+          "destination": {
+            "kind": "INHERITED_ONLY"
+          },
+          "evidence_fingerprint": "64f248f4562d3beed2704b2e29ed5bc5d23701176719ba2fe10a03e46585c2f2",
+          "evidence_level": "INSUFFICIENT",
+          "existing_dataset_id": null,
+          "existing_owner": {
+            "basis": "EXPLICIT_BRAND",
+            "brand_id": 13
+          },
+          "id": "72fc3f0d-da71-42fc-824b-6cd8b03dde06",
+          "model": "tally.CompanyIdentityChallenge",
+          "reason_codes": [
+            "TECHNICAL_EVIDENCE_ONLY"
+          ],
+          "related_parents": {
+            "brand_id": [
+              "business.Brand",
+              13
+            ],
+            "connection_id": [
+              "tally.TallyCompanyConnection",
+              10
+            ],
+            "connector_id": [
+              "tally.TallyAgent",
+              8
+            ],
+            "requested_by_id": [
+              "accounts.User",
+              15
+            ]
+          }
+        },
+        {
+          "classification": "INSUFFICIENT_EVIDENCE",
+          "component_id": "0058a2e3f84bee8d61714e3f6492c6a2840f4af811bb23429907521a3df64051",
+          "destination": {
+            "kind": "INHERITED_ONLY"
+          },
+          "evidence_fingerprint": "30e0a0eb8b0ce087900893837ca5f1bee8c78920389131548a6224e31312847b",
+          "evidence_level": "VERIFIED",
+          "existing_dataset_id": null,
+          "existing_owner": {
+            "basis": "SCOPED_RELATIONSHIPS",
+            "brand_id": null
+          },
+          "id": 9,
+          "model": "tally.CompanyIdentityEvidence",
+          "reason_codes": [
+            "TECHNICAL_EVIDENCE_ONLY"
+          ],
+          "related_parents": {
+            "challenge_id": [
+              "tally.CompanyIdentityChallenge",
+              "72fc3f0d-da71-42fc-824b-6cd8b03dde06"
+            ]
+          }
+        },
+        {
+          "classification": "INSUFFICIENT_EVIDENCE",
+          "component_id": "a6445f1e2642d7da0ce699fc9088e0a6b37bc3e6acdfa0909ce36422a1b8cefe",
+          "destination": {
+            "kind": "INHERITED_ONLY"
+          },
+          "evidence_fingerprint": "2ba074f0e1462997490293a4430716d7463c95a57fc874360e84e086dacfe91d",
+          "evidence_level": "INSUFFICIENT",
+          "existing_dataset_id": null,
+          "existing_owner": {
+            "basis": "SCOPED_RELATIONSHIPS",
+            "brand_id": null
+          },
+          "id": 8,
+          "model": "tally.TallyAgent",
+          "reason_codes": [
+            "TECHNICAL_EVIDENCE_ONLY"
+          ],
+          "related_parents": {
+            "connection_id": [
+              "tally.TallyCompanyConnection",
+              10
+            ]
+          }
+        },
+        {
+          "classification": "DETERMINISTIC",
+          "component_id": "8a5f74af38f153b212c6b538e0cd3d2f3fe32fca8eb286a0fea3a93a9eae4273",
+          "destination": {
+            "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+            "kind": "PROPOSED_TALLY_DATASET"
+          },
+          "evidence_fingerprint": "0d8a4ec7e6e0a6d7e8f0801780ae586434a3ee6859e64474ff6e55ea2fff4a25",
+          "evidence_level": "CORROBORATED",
+          "existing_dataset_id": null,
+          "existing_owner": {
+            "basis": "EXPLICIT_BRAND",
+            "brand_id": 13
+          },
+          "id": 10,
+          "model": "tally.TallyCompanyConnection",
+          "reason_codes": [
+            "CORROBORATED_TALLY_HISTORY"
+          ],
+          "related_parents": {
+            "company_id": [
+              "business.Brand",
+              13
+            ]
+          }
+        },
+        {
+          "classification": "DETERMINISTIC",
+          "component_id": "ac026c2dd6cace3a6427637f2ccda3db253acf48dd611e8327f5615a92736bfe",
+          "destination": {
+            "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+            "kind": "PROPOSED_TALLY_DATASET"
+          },
+          "evidence_fingerprint": "e553be213b65465e4b2b1fcebcb498df6a01379c7481e74a87b4f877d631615d",
+          "evidence_level": "CORROBORATED",
+          "existing_dataset_id": null,
+          "existing_owner": {
+            "basis": "EXPLICIT_BRAND",
+            "brand_id": 13
+          },
+          "id": 8,
+          "model": "tally.TallyLedger",
+          "reason_codes": [
+            "CORROBORATED_TALLY_HISTORY"
+          ],
+          "related_parents": {
+            "company_id": [
+              "business.Brand",
+              13
+            ],
+            "connection_id": [
+              "tally.TallyCompanyConnection",
+              10
+            ]
+          }
+        }
+      ],
+      "workspace_revision": 0
+    },
+    "same_company_initial_cutover": {
+      "after": {
+        "active_customers": [
+          1
+        ],
+        "agent_ids": [
+          1
+        ],
+        "agent_item_assignment_ids": [
+          1
+        ],
+        "connection_ownership": {
+          "1": 1
+        },
+        "customer_ownership": {
+          "1": 1,
+          "2": 2
+        },
+        "datasets": {
+          "1": "ACTIVE",
+          "2": "ARCHIVED"
+        },
+        "invoice_ownership": {
+          "1": 1
+        },
+        "invoice_snapshot_sha256": "f9f860df792234de4a682c77b06b0125bee2e06828033e506aff97214f72d8e2",
+        "order_ownership": {
+          "1": 1,
+          "2": 1
+        },
+        "stock": 52,
+        "workspace": {
+          "commercial_maintenance": false,
+          "commercial_protocol": 2,
+          "company_id": 1,
+          "dataset_id": 1,
+          "operating_mode": "TALLY",
+          "workspace": "dataset:1@1",
+          "workspace_managed": true,
+          "workspace_revision": 1
+        }
+      },
+      "audit": {
+        "active_dataset_id": 1,
+        "after_preservation_digest": "643e759af4e937de99a04009d731fcff38bce24db3ae91b89d6b477e33da544f",
+        "approval_id": "56ec8f4f-8cd7-456e-96ff-fc6e9edbea11",
+        "archived_dataset_ids": [
+          2
+        ],
+        "assignments": [
+          {
+            "component": "b4975ebd2bd58e26fb8e941840df5ef10a751834e1b9b76c6a2a4f1f6247de17",
+            "dataset_id": 1,
+            "evidence_ids": [],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 1,
+            "mode": "TALLY",
+            "model": "customers.Customer"
+          },
+          {
+            "component": "b4975ebd2bd58e26fb8e941840df5ef10a751834e1b9b76c6a2a4f1f6247de17",
+            "dataset_id": 1,
+            "evidence_ids": [],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 1,
+            "mode": "TALLY",
+            "model": "orders.DispatchInvoice"
+          },
+          {
+            "component": "b4975ebd2bd58e26fb8e941840df5ef10a751834e1b9b76c6a2a4f1f6247de17",
+            "dataset_id": 1,
+            "evidence_ids": [],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 1,
+            "mode": "TALLY",
+            "model": "orders.Order"
+          },
+          {
+            "component": "b4975ebd2bd58e26fb8e941840df5ef10a751834e1b9b76c6a2a4f1f6247de17",
+            "dataset_id": 1,
+            "evidence_ids": [],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 2,
+            "mode": "TALLY",
+            "model": "orders.Order"
+          },
+          {
+            "component": "d57243f4db612a3988da7622ed9aaaa1a301ae2d48636c9e45c7538020abb7fd",
+            "dataset_id": 1,
+            "evidence_ids": [
+              1
+            ],
+            "guid": "abcdef01-2345-4678-9abc-def012345678",
+            "id": 1,
+            "mode": "TALLY",
+            "model": "tally.TallyCompanyConnection"
+          }
+        ],
+        "before_preservation_digest": "643e759af4e937de99a04009d731fcff38bce24db3ae91b89d6b477e33da544f",
+        "brand_id": 1,
+        "completed_at": "2026-12-01T09:47:46.555913+00:00",
+        "current_workspace_revision": 1,
+        "cutover": {
+          "active_id": 1,
+          "archive_ids": [
+            2
+          ],
+          "client_protocol": 2,
+          "operation_id": "bf2f66e5-a6c7-4515-ab7e-c14532ffcf42",
+          "readiness": {
+            "attribution": [],
+            "cutover": [],
+            "informational": [],
+            "production": [
+              {
+                "code": "CLIENT_COMPATIBILITY_EVIDENCE_UNAVAILABLE",
+                "record": null
+              },
+              {
+                "code": "LIVE_TALLY_EVIDENCE_OUTSIDE_ANALYSIS_SCOPE",
+                "record": null
+              },
+              {
+                "code": "UNANCHORED_CENSUS_REQUIRED"
+              },
+              {
+                "code": "NOTIFICATION_DRAIN_UNVERIFIED"
+              },
+              {
+                "code": "TENANT_SQL_WRITE_FENCE_UNVERIFIED"
+              }
+            ]
+          },
+          "scoped_checkpoint": "1dc2347da2addcf54585ec42904ccb39e5aaa71e6950836bce5ec975f14a4014",
+          "source_workspace": "legacy"
+        },
+        "database_login": "phase2b_executor",
+        "execution_id": "74cc9ee4-e4f0-4431-af01-59801c62e8f0",
+        "first_reviewer": "phase2b_reviewer_a",
+        "manifest_digest": "cb62e09f3281041d2d5f60eb6055f8acebad7dd7a19da644e208f389bef7c9e0",
+        "outcome": "SYNTHETIC_COMMITTED",
+        "preservation_checkpoint_digest": "a9f5ebd51c80f4a73e03dd025909c69eed7264e72ebc849741ebf62838dce64d",
+        "second_reviewer": "phase2b_reviewer_b",
+        "started_at": "2026-12-01T09:47:46.40831+00:00",
+        "transaction": "2132945",
+        "workspace_revision": 0
+      },
+      "before": {
+        "active_customers": [
+          1
+        ],
+        "agent_ids": [
+          1
+        ],
+        "agent_item_assignment_ids": [
+          1
+        ],
+        "connection_ownership": {
+          "1": null
+        },
+        "customer_ownership": {
+          "1": null,
+          "2": 2
+        },
+        "datasets": {
+          "1": "PREPARING",
+          "2": "PREPARING"
+        },
+        "invoice_ownership": {
+          "1": null
+        },
+        "invoice_snapshot_sha256": "f9f860df792234de4a682c77b06b0125bee2e06828033e506aff97214f72d8e2",
+        "order_ownership": {
+          "1": null,
+          "2": null
+        },
+        "stock": 52,
+        "workspace": {
+          "commercial_maintenance": false,
+          "commercial_protocol": 2,
+          "company_id": 1,
+          "dataset_id": null,
+          "operating_mode": "TALLY",
+          "workspace": "legacy",
+          "workspace_managed": false,
+          "workspace_revision": 0
+        }
+      }
+    },
+    "unanchored_history_rejected": {
+      "customer_id": 11,
+      "dataset_id": null,
+      "reason": "UNREVIEWED_OWNERSHIP",
+      "unanchored_fixture_retained": true,
+      "workspace": {
+        "commercial_maintenance": true,
+        "commercial_protocol": 2,
+        "company_id": 5,
+        "dataset_id": null,
+        "operating_mode": "TALLY",
+        "workspace": "legacy",
+        "workspace_managed": false,
+        "workspace_revision": 0
+      }
+    }
+  },
+  "negative": {
+    "additional_external_operations": 0,
+    "attempts": 1,
+    "company_guid": "b6ca199a-6c93-4475-bba8-016080b829e5",
+    "connection": 3,
+    "dataset": 3,
+    "fleet_blockers": [
+      "INSTALLATION_ACK_MISSING",
+      "INVOICE_OUTCOME_HELD",
+      "POSSIBLE_SEND",
+      "UNACCOUNTED_INSTALLATION"
+    ],
+    "invoice": 9,
+    "job": 9,
+    "operational_blockers": [
+      {
+        "code": "PACKED_UNDISPATCHED_ORDER",
+        "record": [
+          "orders.Order",
+          17
+        ]
+      },
+      {
+        "code": "UNKNOWN_VOUCHER_OUTCOME",
+        "record": [
+          "tally.TallyInvoiceSyncJob",
+          9
+        ]
+      },
+      {
+        "code": "UNRESOLVED_INVOICE_JOB",
+        "record": [
+          "tally.TallyInvoiceSyncJob",
+          9
+        ]
+      },
+      {
+        "code": "FLEET_DRAIN_REQUIRED",
+        "record": null
+      }
+    ],
+    "real_pushes": 0,
+    "reason": "OUTCOME_UNKNOWN",
+    "receipt": "",
+    "retirement_rejected": [
+      "FLEET_DRAIN_REQUIRED",
+      "PACKED_UNDISPATCHED_ORDER",
+      "UNKNOWN_VOUCHER_OUTCOME",
+      "UNRESOLVED_INVOICE_JOB"
+    ],
+    "state": "NEEDS_REVIEW",
+    "unchanged_claim_sha256": "6e448a84c300220afdb3b5f906774ca8f024a48ad785404b56a89ce3b38696cf",
+    "undispatched_order": 17,
+    "unreachable_installation": "eaad0de5-1183-44f3-8f87-36003d82b0c4",
+    "workspace": {
+      "commercial_maintenance": false,
+      "commercial_protocol": 2,
+      "company_id": 3,
+      "dataset_id": 3,
+      "operating_mode": "TALLY",
+      "workspace": "dataset:3@1",
+      "workspace_managed": true,
+      "workspace_revision": 1
+    }
+  },
+  "phase": "12C",
+  "regressions": {
+    "broad_postgresql": {
+      "discovered": 977,
+      "failed": 0,
+      "passed": 940,
+      "skipped": 37
+    },
+    "broad_sqlite": {
+      "discovered": 977,
+      "failed": 0,
+      "passed": 754,
+      "skipped": 223
+    },
+    "compound_lifecycle": {
+      "discovered": 1,
+      "failed": 0,
+      "passed": 1,
+      "skipped": 0
+    },
+    "cutover_evidence_execution": {
+      "discovered": 4,
+      "failed": 0,
+      "passed": 4,
+      "skipped": 0
+    },
+    "focused_lifecycle_approval_ledger_notification": {
+      "discovered": 110,
+      "failed": 0,
+      "passed": 110,
+      "skipped": 0
+    },
+    "held_unknown_retirement_rejection": {
+      "discovered": 1,
+      "failed": 0,
+      "passed": 1,
+      "skipped": 0
+    },
+    "historical_and_database_roles": {
+      "discovered": 44,
+      "failed": 0,
+      "passed": 44,
+      "skipped": 0
+    },
+    "historical_evidence_execution": {
+      "discovered": 14,
+      "failed": 0,
+      "passed": 14,
+      "skipped": 0
+    },
+    "initial_cutover_and_roles": {
+      "discovered": 15,
+      "failed": 0,
+      "passed": 15,
+      "skipped": 0
+    },
+    "mixed_workload": {
+      "discovered": 1,
+      "failed": 0,
+      "passed": 1,
+      "skipped": 0
+    },
+    "phase12a_equivalence_and_fences": {
+      "discovered": 32,
+      "failed": 0,
+      "passed": 32,
+      "skipped": 0
+    },
+    "phase12b_commercial": {
+      "discovered": 1,
+      "failed": 0,
+      "passed": 1,
+      "skipped": 0
+    },
+    "protected_accounting_and_four_windows_bridges": {
+      "discovered": 40,
+      "failed": 0,
+      "passed": 40,
+      "skipped": 0
+    },
+    "shared_locks_dispatch_overlap": {
+      "discovered": 1,
+      "failed": 0,
+      "passed": 1,
+      "skipped": 0
+    },
+    "windows_fleet_and_scheduling": {
+      "discovered": 13,
+      "failed": 0,
+      "passed": 13,
+      "skipped": 0
+    }
+  }
+}

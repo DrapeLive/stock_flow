@@ -1,0 +1,461 @@
+{
+    "analyzer_version": "2A.1",
+    "brand_id": 21,
+    "brand_is_active": true,
+    "components": [
+        {
+            "classification": "DETERMINISTIC",
+            "destination": {
+                "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+                "kind": "PROPOSED_TALLY_DATASET"
+            },
+            "id": "9543da738440cc936acb3ca55041178e384386fb73ec582e647e10fe3b4d7dfc",
+            "member_count": 5,
+            "reason_codes": [
+                "CORROBORATED_TALLY_HISTORY"
+            ]
+        },
+        {
+            "classification": "INSUFFICIENT_EVIDENCE",
+            "destination": {
+                "kind": "INHERITED_ONLY"
+            },
+            "id": "f56519f0cd67c3264e89b4dfabbecf596bf5c5cd82e85853da3d8e94bd833ade",
+            "member_count": 1,
+            "reason_codes": [
+                "TECHNICAL_EVIDENCE_ONLY"
+            ]
+        },
+        {
+            "classification": "INSUFFICIENT_EVIDENCE",
+            "destination": {
+                "kind": "INHERITED_ONLY"
+            },
+            "id": "c6e906cf97dbda2b3199a0b0a7b14868ee234fe39b9c278c459bfb286822dc02",
+            "member_count": 1,
+            "reason_codes": [
+                "TECHNICAL_EVIDENCE_ONLY"
+            ]
+        },
+        {
+            "classification": "INSUFFICIENT_EVIDENCE",
+            "destination": {
+                "kind": "INHERITED_ONLY"
+            },
+            "id": "4d581e72d0bd7a9090336db584eb7fee82fa1553a32adb1903762810d068ab67",
+            "member_count": 1,
+            "reason_codes": [
+                "TECHNICAL_EVIDENCE_ONLY"
+            ]
+        },
+        {
+            "classification": "DETERMINISTIC",
+            "destination": {
+                "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+                "kind": "PROPOSED_TALLY_DATASET"
+            },
+            "id": "40fd90bd698ed4ea5952ee086065f17e454812800345871bffb7b5e79b3a965d",
+            "member_count": 1,
+            "reason_codes": [
+                "CORROBORATED_TALLY_HISTORY"
+            ]
+        }
+    ],
+    "connection_histories": [
+        {
+            "classification": "DETERMINISTIC",
+            "connection_id": 18,
+            "counts_by_model": {
+                "tally.CompanyIdentityChallenge": 1,
+                "tally.CompanyIdentityEvidence": 1,
+                "tally.TallyAgent": 1,
+                "tally.TallyCompanyConnection": 1,
+                "tally.TallyLedger": 1
+            },
+            "dataset_id": null,
+            "display_name_fingerprint": "cf3148f1e076077f0da1a76022c69570ce9692f867de0671574611fa590f135a",
+            "evidence_ids": [
+                10
+            ],
+            "external_identity_fingerprint": "b19f45fd77c5415533ad67f044ea3aedfe262f95a5cffc5f3a865cfa4fb90c34",
+            "historical_invoice_ids": [
+                12
+            ],
+            "reasons": [
+                "VERIFIED_SINGLE_COMPANY_HISTORY"
+            ],
+            "trusted_evidence_ids": [
+                10
+            ],
+            "verified_guid": "abcdef01-2345-4678-9abc-def012345678"
+        }
+    ],
+    "counts": {
+        "ambiguous": 0,
+        "blockers": {
+            "attribution": 0,
+            "company_switch": 0,
+            "production": 2
+        },
+        "by_classification": {
+            "DETERMINISTIC": 6,
+            "INSUFFICIENT_EVIDENCE": 3
+        },
+        "by_destination": {
+            "INHERITED_ONLY": 3,
+            "PROPOSED_TALLY_DATASET": 6
+        },
+        "by_model": {
+            "customers.Customer": 1,
+            "orders.DispatchInvoice": 1,
+            "orders.Order": 2,
+            "tally.CompanyIdentityChallenge": 1,
+            "tally.CompanyIdentityEvidence": 1,
+            "tally.TallyAgent": 1,
+            "tally.TallyCompanyConnection": 1,
+            "tally.TallyLedger": 1
+        },
+        "conflicts": 0,
+        "redacted_foreign_records": 0
+    },
+    "datasets": [],
+    "first_managed_at": null,
+    "manifest_digest": "8e6222151d5bb1f59bd55370ee26e9428713bf08191f3760254735e73804cad8",
+    "manifest_schema_version": 1,
+    "preservation": {
+        "checkpoint_digest": "2f5134be01dc711f5b77d1826bc3fde448f53dcf9a73916919e701d7718d930e",
+        "commercial_counts": {
+            "customers.Customer": 1,
+            "orders.DispatchInvoice": 1,
+            "orders.Order": 2,
+            "tally.CompanyIdentityChallenge": 1,
+            "tally.CompanyIdentityEvidence": 1,
+            "tally.TallyAgent": 1,
+            "tally.TallyCompanyConnection": 1,
+            "tally.TallyLedger": 1
+        },
+        "invoice_snapshots": [
+            {
+                "approved_snapshot_sha256": "acf4c6fe70fa45cd0a73d026a31bdd3f04bb2c7639cbe1bfbe886843370a52f4",
+                "invoice_id": 12,
+                "item_snapshot_sha256": "760f5232a4f70465a88bd407445f46b56332a1072f126c201a182c51c713caee"
+            }
+        ],
+        "job_states": [],
+        "permanent_counts": {
+            "accounts.User": 1,
+            "agents.Agent": 0,
+            "agents.AgentItem": 0,
+            "items.Item": 0,
+            "items.ItemVariant": 0,
+            "items.ItemVariantSize": 0
+        },
+        "permanent_inventory_and_assignments_sha256": "48a440be0a8a92202fa351d01f75ca978a4877f7cb6975cbe83262df96e120a8",
+        "relationship_sha256": "5dc034bfe86f226064e48342a9f7072aec30537d008cc0e3082961b87dbf4c2f",
+        "root_ids": {
+            "customers.Customer": [
+                1025
+            ],
+            "orders.DispatchInvoice": [
+                12
+            ],
+            "orders.Order": [
+                2021,
+                2022
+            ],
+            "tally.TallyCompanyConnection": [
+                18
+            ]
+        }
+    },
+    "purpose": "READ_ONLY_DESCRIPTIVE_DRY_RUN",
+    "readiness": {
+        "attribution": [],
+        "company_switch": [],
+        "informational": [],
+        "production": [
+            {
+                "code": "CLIENT_COMPATIBILITY_EVIDENCE_UNAVAILABLE",
+                "record": null
+            },
+            {
+                "code": "LIVE_TALLY_EVIDENCE_OUTSIDE_ANALYSIS_SCOPE",
+                "record": null
+            }
+        ]
+    },
+    "records": [
+        {
+            "classification": "DETERMINISTIC",
+            "component_id": "9543da738440cc936acb3ca55041178e384386fb73ec582e647e10fe3b4d7dfc",
+            "destination": {
+                "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+                "kind": "PROPOSED_TALLY_DATASET"
+            },
+            "evidence_fingerprint": "0dd8ccd5b5ebfb2751d016066a7d7134793d35ab4fefc18c6cc8b49e973f0c56",
+            "evidence_level": "CORROBORATED",
+            "existing_dataset_id": null,
+            "existing_owner": {
+                "basis": "EXPLICIT_BRAND",
+                "brand_id": 21
+            },
+            "id": 1025,
+            "model": "customers.Customer",
+            "reason_codes": [
+                "CORROBORATED_TALLY_HISTORY"
+            ],
+            "related_parents": {
+                "company_id": [
+                    "business.Brand",
+                    21
+                ],
+                "tally_ledger_id": [
+                    "tally.TallyLedger",
+                    10
+                ]
+            }
+        },
+        {
+            "classification": "DETERMINISTIC",
+            "component_id": "9543da738440cc936acb3ca55041178e384386fb73ec582e647e10fe3b4d7dfc",
+            "destination": {
+                "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+                "kind": "PROPOSED_TALLY_DATASET"
+            },
+            "evidence_fingerprint": "79e8dc37d932e106f655ce32820277bad5e34abff83e1f4971a88643565f589a",
+            "evidence_level": "CORROBORATED",
+            "existing_dataset_id": null,
+            "existing_owner": {
+                "basis": "SCOPED_RELATIONSHIPS",
+                "brand_id": null
+            },
+            "id": 12,
+            "model": "orders.DispatchInvoice",
+            "reason_codes": [
+                "CORROBORATED_TALLY_HISTORY"
+            ],
+            "related_parents": {
+                "customer_id": [
+                    "customers.Customer",
+                    1025
+                ],
+                "dispatch_order_id": [
+                    "orders.Order",
+                    2022
+                ],
+                "original_order_id": [
+                    "orders.Order",
+                    2021
+                ],
+                "snapshot_connection_id": [
+                    "tally.TallyCompanyConnection",
+                    18
+                ],
+                "snapshot_ledger_id": [
+                    "tally.TallyLedger",
+                    10
+                ]
+            }
+        },
+        {
+            "classification": "DETERMINISTIC",
+            "component_id": "9543da738440cc936acb3ca55041178e384386fb73ec582e647e10fe3b4d7dfc",
+            "destination": {
+                "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+                "kind": "PROPOSED_TALLY_DATASET"
+            },
+            "evidence_fingerprint": "edcc9597aa965b815d3e9a11734072ec6a36a3dfcf41f078a35a13c2784b17e1",
+            "evidence_level": "CORROBORATED",
+            "existing_dataset_id": null,
+            "existing_owner": {
+                "basis": "SCOPED_RELATIONSHIPS",
+                "brand_id": null
+            },
+            "id": 2021,
+            "model": "orders.Order",
+            "reason_codes": [
+                "CORROBORATED_TALLY_HISTORY"
+            ],
+            "related_parents": {
+                "customer_id": [
+                    "customers.Customer",
+                    1025
+                ]
+            }
+        },
+        {
+            "classification": "DETERMINISTIC",
+            "component_id": "9543da738440cc936acb3ca55041178e384386fb73ec582e647e10fe3b4d7dfc",
+            "destination": {
+                "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+                "kind": "PROPOSED_TALLY_DATASET"
+            },
+            "evidence_fingerprint": "6397295cea73371df785503942ae3e343c6348f12adbc2fb07d6f8b1399e0acb",
+            "evidence_level": "CORROBORATED",
+            "existing_dataset_id": null,
+            "existing_owner": {
+                "basis": "SCOPED_RELATIONSHIPS",
+                "brand_id": null
+            },
+            "id": 2022,
+            "model": "orders.Order",
+            "reason_codes": [
+                "CORROBORATED_TALLY_HISTORY"
+            ],
+            "related_parents": {
+                "customer_id": [
+                    "customers.Customer",
+                    1025
+                ],
+                "split_from_id": [
+                    "orders.Order",
+                    2021
+                ]
+            }
+        },
+        {
+            "classification": "INSUFFICIENT_EVIDENCE",
+            "component_id": "f56519f0cd67c3264e89b4dfabbecf596bf5c5cd82e85853da3d8e94bd833ade",
+            "destination": {
+                "kind": "INHERITED_ONLY"
+            },
+            "evidence_fingerprint": "fa1d5044c7a352eeb6ddbd7f2340e5085695b9042b7247085d117531aa31614f",
+            "evidence_level": "INSUFFICIENT",
+            "existing_dataset_id": null,
+            "existing_owner": {
+                "basis": "EXPLICIT_BRAND",
+                "brand_id": 21
+            },
+            "id": "d89c7fb7-637a-4813-947d-bf41f91fee60",
+            "model": "tally.CompanyIdentityChallenge",
+            "reason_codes": [
+                "TECHNICAL_EVIDENCE_ONLY"
+            ],
+            "related_parents": {
+                "brand_id": [
+                    "business.Brand",
+                    21
+                ],
+                "connection_id": [
+                    "tally.TallyCompanyConnection",
+                    18
+                ],
+                "connector_id": [
+                    "tally.TallyAgent",
+                    16
+                ],
+                "requested_by_id": [
+                    "accounts.User",
+                    27
+                ]
+            }
+        },
+        {
+            "classification": "INSUFFICIENT_EVIDENCE",
+            "component_id": "c6e906cf97dbda2b3199a0b0a7b14868ee234fe39b9c278c459bfb286822dc02",
+            "destination": {
+                "kind": "INHERITED_ONLY"
+            },
+            "evidence_fingerprint": "25775a295004849f58859f8fca713369bb8802087cdaa6820717feb21c9f1394",
+            "evidence_level": "VERIFIED",
+            "existing_dataset_id": null,
+            "existing_owner": {
+                "basis": "SCOPED_RELATIONSHIPS",
+                "brand_id": null
+            },
+            "id": 10,
+            "model": "tally.CompanyIdentityEvidence",
+            "reason_codes": [
+                "TECHNICAL_EVIDENCE_ONLY"
+            ],
+            "related_parents": {
+                "challenge_id": [
+                    "tally.CompanyIdentityChallenge",
+                    "d89c7fb7-637a-4813-947d-bf41f91fee60"
+                ]
+            }
+        },
+        {
+            "classification": "INSUFFICIENT_EVIDENCE",
+            "component_id": "4d581e72d0bd7a9090336db584eb7fee82fa1553a32adb1903762810d068ab67",
+            "destination": {
+                "kind": "INHERITED_ONLY"
+            },
+            "evidence_fingerprint": "975da6e09002a5a2eb7d53e505e53d192bea15dbac230612acebf038dcafffbe",
+            "evidence_level": "INSUFFICIENT",
+            "existing_dataset_id": null,
+            "existing_owner": {
+                "basis": "SCOPED_RELATIONSHIPS",
+                "brand_id": null
+            },
+            "id": 16,
+            "model": "tally.TallyAgent",
+            "reason_codes": [
+                "TECHNICAL_EVIDENCE_ONLY"
+            ],
+            "related_parents": {
+                "connection_id": [
+                    "tally.TallyCompanyConnection",
+                    18
+                ]
+            }
+        },
+        {
+            "classification": "DETERMINISTIC",
+            "component_id": "40fd90bd698ed4ea5952ee086065f17e454812800345871bffb7b5e79b3a965d",
+            "destination": {
+                "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+                "kind": "PROPOSED_TALLY_DATASET"
+            },
+            "evidence_fingerprint": "41dcb06e3ce87ee5800292364a07cdce65a3362d6fc216b7bdaed052753d69b1",
+            "evidence_level": "CORROBORATED",
+            "existing_dataset_id": null,
+            "existing_owner": {
+                "basis": "EXPLICIT_BRAND",
+                "brand_id": 21
+            },
+            "id": 18,
+            "model": "tally.TallyCompanyConnection",
+            "reason_codes": [
+                "CORROBORATED_TALLY_HISTORY"
+            ],
+            "related_parents": {
+                "company_id": [
+                    "business.Brand",
+                    21
+                ]
+            }
+        },
+        {
+            "classification": "DETERMINISTIC",
+            "component_id": "9543da738440cc936acb3ca55041178e384386fb73ec582e647e10fe3b4d7dfc",
+            "destination": {
+                "company_guid": "abcdef01-2345-4678-9abc-def012345678",
+                "kind": "PROPOSED_TALLY_DATASET"
+            },
+            "evidence_fingerprint": "be9ffa981849d75c8be751f10fcefe3731d8e11c0800162a15435b0411eb2e43",
+            "evidence_level": "CORROBORATED",
+            "existing_dataset_id": null,
+            "existing_owner": {
+                "basis": "EXPLICIT_BRAND",
+                "brand_id": 21
+            },
+            "id": 10,
+            "model": "tally.TallyLedger",
+            "reason_codes": [
+                "CORROBORATED_TALLY_HISTORY"
+            ],
+            "related_parents": {
+                "company_id": [
+                    "business.Brand",
+                    21
+                ],
+                "connection_id": [
+                    "tally.TallyCompanyConnection",
+                    18
+                ]
+            }
+        }
+    ],
+    "workspace_revision": 0
+}

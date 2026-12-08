@@ -1,0 +1,1240 @@
+using System.Net;
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using StockFlowTallyAgent.Core.Interfaces;
+using StockFlowTallyAgent.Core.Models;
+
+namespace StockFlowTallyAgent.Infrastructure.Http;
+
+public class ConnectorContextResult
+{
+    public bool Success { get; set; }
+    public string BusinessName { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+}
+
+public class ConnectorMapResult
+{
+    public bool Success { get; set; }
+    public string BusinessName { get; set; } = string.Empty;
+    public string Identifier { get; set; } = string.Empty;
+    public string CompanyName { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+}
+
+public sealed record CompanyIdentityChallenge(Guid Id, string CompanySelector);
+
+public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITallyLedgerSyncClient
+{
+    private readonly HttpClient _http;
+    private readonly ILogger<TallyBackendClient> _logger;
+    private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+
+    /// <summary>Total attempts (1 initial + 2 retries) for idempotent calls.</summary>
+    public const int MaxSendAttempts = 3;
+
+    public TallyBackendClient(HttpClient http, ILogger<TallyBackendClient> logger)
+    {
+        _http = http;
+        _logger = logger;
+    }
+
+    private static string Url(ConnectionSettings settings, string path)
+    {
+        if (!Uri.TryCreate(settings.BackendUrl, UriKind.Absolute, out var origin)
+            || (origin.Scheme != Uri.UriSchemeHttps && !(origin.IsLoopback && origin.Scheme == Uri.UriSchemeHttp))
+            || origin.UserInfo.Length != 0 || origin.Query.Length != 0 || origin.Fragment.Length != 0)
+            throw new InvalidOperationException("Configure the XL Apparals backend URL before connecting.");
+        return $"{origin.AbsoluteUri.TrimEnd('/')}/{path.TrimStart('/')}";
+    }
+
+    private static string ConnectorUrlWithCompany(ConnectionSettings settings, string path)
+    {
+        var url = Url(settings, path);
+        var identifier = settings.TallyCompanyIdentifier?.Trim() ?? "";
+        return string.IsNullOrEmpty(identifier)
+            ? url
+            : $"{url}?tally_company_identifier={Uri.EscapeDataString(identifier)}";
+    }
+
+    // ------------------------------------------------------------------
+    // Transport helpers: bounded retries + centralized error parsing.
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// Sends a request, retrying transient failures (network errors, timeouts,
+    /// HTTP 408/500/502/503/504) with exponential backoff -- but only for
+    /// idempotent operations, and never more than <see cref="MaxSendAttempts"/>
+    /// total attempts. Non-idempotent calls (sync start, registration) are sent
+    /// exactly once so a retry can never create duplicate server state.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendWithRetryAsync(
+        Func<CancellationToken, Task<HttpResponseMessage>> send,
+        string operation,
+        bool idempotent,
+        CancellationToken ct,
+        bool pacedCheckpointRead = false)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            HttpResponseMessage response;
+            try
+            {
+                response = await send(ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+                when (idempotent && attempt < MaxSendAttempts &&
+                      ex is HttpRequestException or TaskCanceledException)
+            {
+                _logger.LogWarning("Transient {ErrorType} sending {Operation} (attempt {Attempt}/{Max})",
+                    ex.GetType().Name, operation, attempt, MaxSendAttempts);
+                await Task.Delay(Backoff(attempt), ct);
+                continue;
+            }
+
+            if (pacedCheckpointRead && attempt < MaxSendAttempts && response.StatusCode == HttpStatusCode.TooManyRequests
+                && response.Headers.RetryAfter?.Delta is { } delay && delay >= TimeSpan.Zero && delay <= TimeSpan.FromMinutes(1))
+            {
+                response.Dispose();
+                await Task.Delay(delay, ct);
+                continue;
+            }
+
+            if (idempotent && attempt < MaxSendAttempts && IsTransient(response.StatusCode))
+            {
+                _logger.LogWarning("Transient HTTP {Status} from {Operation} (attempt {Attempt}/{Max})",
+                    (int)response.StatusCode, operation, attempt, MaxSendAttempts);
+                response.Dispose();
+                await Task.Delay(Backoff(attempt), ct);
+                continue;
+            }
+
+            return response;
+        }
+    }
+
+    private static bool IsTransient(HttpStatusCode status)
+        => (int)status is 408 or 500 or 502 or 503 or 504;
+
+    private static TimeSpan Backoff(int attempt)
+        => TimeSpan.FromMilliseconds(250 * Math.Pow(2, attempt - 1) + Random.Shared.Next(0, 120));
+
+    public async Task<ConnectionSettings> PinWorkspaceAsync(ConnectionSettings settings, CancellationToken ct = default)
+    {
+        if (settings.CommercialWorkspace is not null)
+            return settings;
+        using var response = await GetAsync(settings, Url(settings, "/api/tally/connector/workspace/"), ct, preferAgent: true);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return settings;
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+        var company = body.GetProperty("company_id").GetInt64();
+        var workspace = body.GetProperty("workspace").GetString();
+        if (company <= 0 || string.IsNullOrWhiteSpace(workspace))
+            throw new InvalidOperationException("The backend did not identify the authorized workspace.");
+        var intervals = body.TryGetProperty("poll_intervals", out var configured)
+            ? configured.Deserialize<Dictionary<string, int?>>(Json) : null;
+        var pinned = settings.WithCommercialWorkspace($"{company}:{workspace}", intervals);
+        if (Guid.TryParse(settings.PairedCompanyIdentifier, out _) && body.TryGetProperty("connector_id", out var connector))
+        {
+            if (!Guid.TryParse(connector.GetString(), out var registered) || registered == Guid.Empty
+                || (!string.IsNullOrEmpty(settings.AgentIdentifier)
+                    && (!Guid.TryParse(settings.AgentIdentifier, out var saved) || saved != registered)))
+                throw new InvalidDataException("The registered connector identity changed.");
+            pinned.AgentIdentifier = registered.ToString("D");
+        }
+        if (body.TryGetProperty("business", out var business))
+            pinned.BusinessName = business.GetString();
+        if (Guid.TryParse(settings.PairedCompanyIdentifier, out var expected)
+            && (!body.TryGetProperty("company_guid", out var actual) || !Guid.TryParse(actual.GetString(), out var observed)
+                || observed != expected))
+            throw new InvalidDataException("The paired company changed. Ask an administrator to check the XL Apparals workspace.");
+        pinned.ManagedFleet = body.TryGetProperty("managed_fleet", out var managed) && managed.ValueKind == JsonValueKind.True;
+        pinned.ApprovedXmlMaster = pinned.ManagedFleet && body.TryGetProperty("approved_xml_master", out var approved)
+            && approved.ValueKind == JsonValueKind.True;
+        pinned.MasterProfile = body.TryGetProperty("master_profile", out var profile) ? profile.GetString() : null;
+        if (body.TryGetProperty("queued_customer_refresh", out var refresh)
+            && refresh.GetProperty("data_directory").GetString() is { Length: > 0 } directory
+            && refresh.GetProperty("provider_version").GetString() is { Length: > 0 } version)
+            pinned.QueuedCustomerRefresh = new(directory, version);
+        if (body.TryGetProperty("manual_desktop_refresh", out var manual)
+            && manual.GetProperty("data_directory").GetString() is { Length: > 0 } manualDirectory
+            && manual.GetProperty("provider_version").GetString() is { Length: > 0 } manualVersion)
+            pinned.ManualDesktopRefresh = new(manualDirectory, manualVersion);
+        pinned.InstalledOptionalSales = pinned.ManagedFleet && body.TryGetProperty("installed_optional_sales", out var optional)
+            && optional.ValueKind == JsonValueKind.True;
+        pinned.InstalledOptionalRequested = pinned.InstalledOptionalSales
+            && body.TryGetProperty("installed_optional_requested", out var requested) && requested.ValueKind == JsonValueKind.True;
+        pinned.FleetPause = body.TryGetProperty("fleet_pause", out var pause) ? pause.GetString() : null;
+        return pinned;
+    }
+
+    internal async Task<JsonElement> RedeemDeviceAsync(string origin, string code, Guid device, CancellationToken ct)
+    {
+        using var response = await SendAsync(null, HttpMethod.Post,
+            Url(new ConnectionSettings { BackendUrl = origin }, "/api/tally/connector/device-pairing/"),
+            JsonContent.Create(new { code, device }), ct);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+    }
+
+    internal async Task<string[]> ReadSyncStatusAsync(ConnectionSettings settings, CancellationToken ct)
+    {
+        var scoped = await PinWorkspaceAsync(settings, ct);
+        if (scoped.CommercialWorkspace is null) return [];
+        using var response = await GetAsync(scoped, Url(scoped, "/api/tally/connector/workspace/?sync_status=true"), ct, preferAgent: true);
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+        return body.TryGetProperty("synchronization_status", out var lines) ? lines.Deserialize<string[]>() ?? [] : [];
+    }
+
+    internal async Task<JsonElement> FleetAsync(ConnectionSettings settings, object body, CancellationToken ct)
+    {
+        using var response = await PostJsonAsync(settings, Url(settings, "/api/tally/connector/fleet/"),
+            body, ct, preferAgent: true);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+    }
+
+    public async Task<CompanyIdentityChallenge?> ReadIdentityChallengeAsync(ConnectionSettings settings, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(settings.AuthToken))
+            return null;
+        using var response = await GetAsync(settings, Url(settings, "/api/tally/connector/identity-challenges/"), ct, preferAgent: true);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return null;
+        response.EnsureSuccessStatusCode();
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+        var challenge = body.GetProperty("challenge");
+        return challenge.ValueKind == JsonValueKind.Null ? null : new CompanyIdentityChallenge(
+            challenge.GetProperty("id").GetGuid(), challenge.GetProperty("company_selector").GetString() ?? "");
+    }
+
+    public async Task ReportIdentityAsync(ConnectionSettings settings, Guid id, CompanyXmlObservation observation, CancellationToken ct)
+    {
+        using var response = await PostJsonAsync(settings, Url(settings, $"/api/tally/connector/identity-challenges/{id}/"),
+            new
+            {
+                observed_guid = observation.Guid,
+                observed_company = observation.Company,
+                payload_sha256 = observation.PayloadSha256,
+            }, ct, preferAgent: true);
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task<SyncRequestResult> ClaimSyncRequestAsync(ConnectionSettings settings, CancellationToken ct = default)
+    {
+        try
+        {
+
+            var url = ConnectorUrlWithCompany(settings, "/api/tally/connector/sync-requests/");
+            if (settings.QueuedCustomerRefresh is null)
+                url += (url.Contains('?') ? "&" : "?") + "supports_master_schedule=true";
+            using var response = await SendWithRetryAsync(
+                token => GetAsync(settings, url, token, preferAgent: IsManaged(settings)),
+                "sync request claim", idempotent: false, ct);
+            if (!response.IsSuccessStatusCode)
+                return new SyncRequestResult { Message = await ReadMessageAsync(response, "sync request claim", ct) };
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+            if (!json.TryGetProperty("request", out var request) || request.ValueKind == JsonValueKind.Null)
+                return new SyncRequestResult { Message = json.TryGetProperty("scheduling", out var state)
+                    && state.TryGetProperty("action", out var action) && action.ValueKind == JsonValueKind.String
+                    ? action.GetString()! : "" };
+            return new SyncRequestResult
+            {
+                Found = true,
+                RequestId = request.GetProperty("id").GetInt64(),
+                Lease = request.TryGetProperty("lease", out var lease) ? lease.GetString() : null,
+                Status = request.GetProperty("status").GetString() ?? ""
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Tally sync request claim failed ({ErrorType})", ex.GetType().Name);
+            return new SyncRequestResult { Message = "Backend request failed. See connector diagnostics." };
+        }
+    }
+
+    public async Task<bool> ReportSyncRequestAsync(ConnectionSettings settings, long requestId, bool success, string? error = null, CancellationToken ct = default)
+    {
+
+        var body = new
+        {
+            status = success ? "COMPLETED" : "FAILED",
+            error_message = string.IsNullOrEmpty(error) ? "" : "Connector operation unsuccessful.",
+            tally_company_identifier = settings.TallyCompanyIdentifier ?? "",
+            failure = error is "identity_mismatch" or "provider_unavailable" or "reference_changed" ? error : null,
+            provider_finished = error is "identity_mismatch" or "provider_unavailable" or "reference_changed",
+        };
+        using var response = await SendWithRetryAsync(
+            token => PostJsonAsync(settings, Url(settings, $"/api/tally/connector/sync-requests/{requestId}/report/"), body, token, preferAgent: IsManaged(settings)),
+            "sync request report", idempotent: true, ct);
+        return response.IsSuccessStatusCode;
+    }
+
+    public async Task<InvoiceSyncJobResult> ClaimInvoiceJobAsync(ConnectionSettings settings, CancellationToken ct = default)
+    {
+
+        var claimUrl = ConnectorUrlWithCompany(settings, "/api/tally/connector/invoice-sync/");
+        claimUrl += (claimUrl.Contains('?') ? "&" : "?") + "supports_invoice_reconciliation=true";
+        using var response = await SendWithRetryAsync(
+            token => GetAsync(settings, claimUrl, token, preferAgent: true),
+            "invoice job claim", idempotent: false, ct);
+        if (!response.IsSuccessStatusCode)
+            return new InvoiceSyncJobResult { Message = await ReadMessageAsync(response, "invoice job claim", ct) };
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+        if (!json.TryGetProperty("job", out var job) || job.ValueKind == JsonValueKind.Null)
+            return new InvoiceSyncJobResult();
+        return new InvoiceSyncJobResult
+        {
+            Found = true,
+            JobId = job.GetProperty("id").GetInt64(),
+            ClaimAttempt = job.TryGetProperty("attempt_count", out var attempt) ? attempt.GetInt32() : 0,
+            WritesEnabled = job.TryGetProperty("outbound_writes_enabled", out var enabled) && enabled.GetBoolean(),
+            InvoiceNumber = job.TryGetProperty("invoice_number", out var number) ? number.GetString() ?? "" : "",
+            LedgerName = job.TryGetProperty("ledger_name", out var ledger) ? ledger.GetString() ?? "" : "",
+            Invoice = ParseOutboundInvoice(job),
+            ReconciliationOnly = job.TryGetProperty("reconciliation_only", out var reconcile) && reconcile.GetBoolean(),
+            JobType = job.TryGetProperty("job_type", out var jobType)
+                ? jobType.GetString() ?? "STANDARD" : "STANDARD",
+            TestImportEnabled = job.TryGetProperty("test_import_enabled", out var testEnabled)
+                && testEnabled.GetBoolean(),
+            TestCompanyVerified = job.TryGetProperty("test_company", out var testCompany)
+                && testCompany.TryGetProperty("verified_identifier", out var verified)
+                && !string.IsNullOrWhiteSpace(verified.GetString())
+                && testCompany.TryGetProperty("authorized", out var authorized)
+                && authorized.GetBoolean(),
+            OptionalVoucherEnabled = job.TryGetProperty("optional_voucher_enabled", out var optionalEnabled)
+                && optionalEnabled.GetBoolean(),
+            SyncIntent = job.TryGetProperty("sync_intent", out var syncIntent)
+                ? syncIntent.GetString() ?? "REGULAR" : "REGULAR",
+            VoucherState = job.TryGetProperty("voucher_state", out var voucherState)
+                ? voucherState.GetString() ?? "UNKNOWN" : "UNKNOWN",
+            TallyVoucherIdentifier = job.TryGetProperty("tally_voucher_identifier", out var voucherIdentifier)
+                ? voucherIdentifier.GetString() ?? string.Empty : string.Empty,
+        };
+    }
+
+    private static string TallyRegistrationType(string value) => value.ToUpperInvariant() switch
+    {
+        "REGULAR" or "TAXABLE" => "Regular",
+        "COMPOSITION" => "Composition",
+        "UNREGISTERED" or "COMPOSITION_UNREGISTERED" => "Unregistered",
+        "CONSUMER" => "Consumer",
+        "OTHER" => "Others",
+        _ => value,
+    };
+
+    internal static OutboundInvoice? ParseOutboundInvoice(JsonElement job)
+    {
+        if (!job.TryGetProperty("invoice_snapshot", out var snapshot) ||
+            snapshot.ValueKind != JsonValueKind.Object)
+            return null;
+        var invoice = new OutboundInvoice
+        {
+            TallyCompanyName = snapshot.TryGetProperty("tally_company_name", out var companyName) ? companyName.GetString() ?? "" : "",
+            TallyCompanyIdentifier = snapshot.TryGetProperty("tally_company_identifier", out var companyId) ? companyId.GetString() ?? "" : "",
+            TallyCompanyGuid = snapshot.TryGetProperty("tally_company_guid", out var companyGuid) ? companyGuid.GetString() ?? "" : "",
+            GstRegistrationType = snapshot.TryGetProperty("customer_gst_registration_type", out var registration)
+                ? TallyRegistrationType(registration.GetString() ?? "") : "",
+            SupplyClassification = snapshot.TryGetProperty("supply_classification", out var supply) ? supply.GetString() ?? "" : "",
+            InvoiceNumber = snapshot.GetProperty("invoice_number").GetString() ?? "",
+            InvoiceDate = snapshot.GetProperty("invoice_date").GetString() ?? "",
+            InvoiceRepresentation = snapshot.TryGetProperty("invoice_representation", out var representation)
+                ? representation.GetString() ?? "" : "",
+            InvoiceTaxMode = snapshot.TryGetProperty("invoice_tax_mode", out var taxMode)
+                ? taxMode.GetString() ?? "NORMAL_GST" : "NORMAL_GST",
+            SyncIntent = job.TryGetProperty("sync_intent", out var syncIntent)
+                ? syncIntent.GetString() ?? "REGULAR" : "REGULAR",
+            CustomerName = snapshot.GetProperty("customer_name").GetString() ?? "",
+            LedgerName = snapshot.GetProperty("ledger_name").GetString() ?? "",
+            ExternalReference = snapshot.GetProperty("external_reference").GetString() ?? "",
+            CustomerGstin = snapshot.TryGetProperty("customer_gstin", out var gstin) ? gstin.GetString() ?? "" : "",
+            PlaceOfSupply = snapshot.TryGetProperty("place_of_supply", out var pos) ? pos.GetString() ?? "" : "",
+            Total = decimal.Parse(snapshot.GetProperty("total").GetString() ?? "0", CultureInfo.InvariantCulture),
+        };
+        if (snapshot.TryGetProperty("accounting_config", out var config))
+        {
+            invoice.VoucherClass = config.TryGetProperty("voucher_class", out var voucherClass) ? voucherClass.GetString() ?? "" : "";
+            invoice.VoucherType = config.TryGetProperty("voucher_type", out var type)
+                ? type.GetString() ?? "" : "";
+            invoice.SalesLedger = config.TryGetProperty("sales_ledger", out var sales)
+                ? sales.GetString() ?? "" : "";
+            invoice.VoucherMode = config.TryGetProperty("voucher_mode", out var mode)
+                ? mode.GetString() ?? "" : invoice.InvoiceRepresentation;
+            invoice.Unit = config.TryGetProperty("unit", out var unit)
+                ? unit.GetString() ?? "" : "";
+            invoice.AccountingVoucherVerified = config.TryGetProperty("accounting_voucher_verified", out var avv)
+                && avv.GetBoolean();
+            invoice.TallyStockDeductionAllowed = config.TryGetProperty("tally_stock_deduction_allowed", out var tsd)
+                && tsd.GetBoolean();
+        }
+        if (snapshot.TryGetProperty("installed_gst_item_invoice", out var contract))
+        {
+            invoice.PartyBillWise = contract.GetProperty("bill_wise").GetBoolean();
+            invoice.Godown = contract.GetProperty("godown").GetString() ?? "";
+            invoice.BatchName = contract.GetProperty("batch").GetString() ?? "";
+            invoice.TrackingNumber = contract.GetProperty("tracking").GetString() ?? "";
+        }
+        if (snapshot.TryGetProperty("grouped_lines", out var lines))
+        {
+            foreach (var line in lines.EnumerateArray())
+                invoice.Lines.Add(new OutboundInvoiceLine
+                {
+                    Rate = decimal.Parse(line.GetProperty("rate").GetString() ?? "0", CultureInfo.InvariantCulture),
+                    QuantityPieces = line.GetProperty("quantity_pieces").GetDecimal(),
+                    Amount = decimal.Parse(line.GetProperty("amount").GetString() ?? "0", CultureInfo.InvariantCulture),
+                    SalesLedger = line.TryGetProperty("sales_ledger", out var lineLedger)
+                        ? lineLedger.GetString() ?? invoice.SalesLedger : invoice.SalesLedger,
+                    StockItemName = line.TryGetProperty("tally_stock_item_name", out var stockName)
+                        ? stockName.GetString() ?? ""
+                        : line.TryGetProperty("verified_tally_stock_identity", out var stockItem)
+                            ? stockItem.GetString() ?? "" : "",
+                    Unit = line.TryGetProperty("unit", out var lineUnit)
+                        ? lineUnit.GetString() ?? "" : invoice.Unit,
+                    Hsn = line.TryGetProperty("hsn", out var hsn)
+                        ? hsn.GetString() ?? "" : "",
+                    GstRate = line.TryGetProperty("gst_rate", out var gstRate)
+                        ? gstRate.GetString() ?? "" : "",
+                });
+        }
+        if (snapshot.TryGetProperty("tax_allocations", out var taxes))
+            foreach (var tax in taxes.EnumerateArray())
+                invoice.TaxAllocations.Add(new OutboundTaxAllocation {
+                    Ledger = tax.GetProperty("ledger").GetString() ?? "",
+                    Rate = decimal.Parse(tax.GetProperty("rate").GetString() ?? "0", CultureInfo.InvariantCulture),
+                    Amount = decimal.Parse(tax.GetProperty("amount").GetString() ?? "0", CultureInfo.InvariantCulture),
+                });
+        return invoice;
+    }
+
+    public async Task<bool> ReportInvoiceJobAsync(
+        ConnectionSettings settings,
+        long jobId,
+        string status,
+        string? error = null,
+        string? voucherIdentifier = null,
+        string? tallyVoucherNumber = null,
+        string? tallyVoucherDate = null,
+        object? reconciliationDetails = null,
+        CancellationToken ct = default,
+        bool? isOptional = null,
+        string? voucherState = null)
+    {
+
+        var body = new
+        {
+            status,
+            error_message = string.IsNullOrEmpty(error) ? "" : "Connector operation unsuccessful.",
+            tally_voucher_identifier = voucherIdentifier ?? "",
+            tally_voucher_number = tallyVoucherNumber ?? "",
+            tally_voucher_date = tallyVoucherDate ?? "",
+            reconciliation_details = reconciliationDetails,
+            is_optional = isOptional,
+            voucher_state = voucherState ?? "",
+            reconciliation_status = status == "SYNCED" ? "VERIFIED" : status == "NEEDS_REVIEW" ? "REQUIRED" : "",
+            error_code = status == "FAILED" ? "VALIDATION_FAILED" : status == "NEEDS_REVIEW" ? "OUTCOME_UNKNOWN" : "",
+            tally_company_identifier = settings.TallyCompanyIdentifier ?? "",
+        };
+        using var response = await SendWithRetryAsync(
+            token => PostJsonAsync(settings, Url(settings, $"/api/tally/connector/invoice-sync/{jobId}/report/"), body, token, preferAgent: true),
+            "invoice job report", idempotent: true, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException(await ReadMessageAsync(response, "invoice job report", ct));
+        return true;
+    }
+
+    public async Task<LedgerSyncJobResult> ClaimLedgerJobAsync(ConnectionSettings settings, CancellationToken ct = default)
+    {
+
+        using var response = await SendWithRetryAsync(
+            token => GetAsync(settings, ConnectorUrlWithCompany(settings, "/api/tally/connector/ledger-sync/"), token),
+            "ledger job claim", idempotent: false, ct);
+        if (!response.IsSuccessStatusCode)
+            return new LedgerSyncJobResult { Message = await ReadMessageAsync(response, "ledger job claim", ct) };
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+        if (!json.TryGetProperty("job", out var job) || job.ValueKind == JsonValueKind.Null)
+            return new LedgerSyncJobResult();
+        return new LedgerSyncJobResult
+        {
+            Found = true,
+            JobId = job.GetProperty("id").GetInt64(),
+            BrandId = job.TryGetProperty("company_id", out var brand) && brand.TryGetInt64(out var brandId) ? brandId : 0,
+            ConnectionId = job.TryGetProperty("connection", out var connection) && connection.TryGetInt64(out var connectionId) ? connectionId : 0,
+            WorkspaceRevision = job.TryGetProperty("workspace_revision", out var revision) && revision.ValueKind == JsonValueKind.Number
+                ? revision.GetInt64() : null,
+            SnapshotDigest = job.TryGetProperty("snapshot_sha256", out var digest) ? digest.GetString() ?? "" : "",
+            ClaimAttempt = job.TryGetProperty("attempt_count", out var attempt) ? attempt.GetInt32() : 0,
+            WritesEnabled = job.TryGetProperty("outbound_writes_enabled", out var enabled) && enabled.GetBoolean(),
+            Operation = job.TryGetProperty("operation", out var operation) ? operation.GetString() ?? "" : "",
+            CustomerName = job.TryGetProperty("customer_name", out var name) ? name.GetString() ?? "" : "",
+            Ledger = ParseOutboundLedger(job),
+            JobType = job.TryGetProperty("job_type", out var jobType)
+                ? jobType.GetString() ?? "STANDARD" : "STANDARD",
+            TestImportEnabled = job.TryGetProperty("test_import_enabled", out var testEnabled)
+                && testEnabled.GetBoolean(),
+            TestCompanyVerified = job.TryGetProperty("test_company", out var testCompany)
+                && testCompany.TryGetProperty("verified_identifier", out var verified)
+                && !string.IsNullOrWhiteSpace(verified.GetString()),
+        };
+    }
+
+    private static OutboundLedger? ParseOutboundLedger(JsonElement job)
+    {
+        if (!job.TryGetProperty("ledger_snapshot", out var snapshot) ||
+            snapshot.ValueKind != JsonValueKind.Object)
+            return null;
+        string Str(string key) => snapshot.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
+            ? v.GetString() ?? "" : "";
+        return new OutboundLedger
+        {
+            Name = Str("name"),
+            Group = Str("group"),
+            GroupGuid = Str("group_guid"),
+            CompanyGuid = Str("company_guid"),
+            Gstin = Str("gstin"),
+            Address = Str("address"),
+            State = Str("state"),
+            Country = Str("country"),
+            Pincode = Str("pincode"),
+            Pan = Str("pan"),
+            GstRegistrationType = Str("gst_registration_type"),
+            ExistingIdentifier = Str("existing_identifier"),
+            Overwrite = job.TryGetProperty("operation", out var op)
+                && string.Equals(op.GetString(), "UPDATE", StringComparison.OrdinalIgnoreCase),
+        };
+    }
+
+    public async Task<bool> ReportLedgerJobAsync(
+        ConnectionSettings settings,
+        long jobId,
+        string status,
+        string? error = null,
+        string? ledgerIdentifier = null,
+        CancellationToken ct = default)
+    {
+
+        var body = new
+        {
+            status,
+            error_message = string.IsNullOrEmpty(error) ? "" : "Connector operation unsuccessful.",
+            tally_ledger_identifier = ledgerIdentifier ?? "",
+            snapshot_sha256 = settings.LedgerSnapshotDigest,
+            error_code = status == "FAILED" ? "VALIDATION_FAILED" : status == "NEEDS_REVIEW" ? "OUTCOME_UNKNOWN" : "",
+            tally_company_identifier = settings.TallyCompanyIdentifier ?? "",
+        };
+        using var response = await SendWithRetryAsync(
+            token => PostJsonAsync(settings, Url(settings, $"/api/tally/connector/ledger-sync/{jobId}/report/"), body, token),
+            "ledger job report", idempotent: true, ct);
+        return response.IsSuccessStatusCode;
+    }
+
+    /// <summary>Builds a short, HTML-free, secret-redacted error message.</summary>
+    private static Task<string> ReadMessageAsync(HttpResponseMessage response, string operation, CancellationToken ct)
+        => Task.FromResult($"Backend {operation} failed (HTTP {(int)response.StatusCode}).");
+
+    public async Task<ConnectorContextResult> GetContextAsync(ConnectionSettings settings, CancellationToken ct = default)
+    {
+        try
+        {
+
+            using var resp = await SendWithRetryAsync(
+                token => GetAsync(settings, Url(settings, "/api/tally/connector/context/"), token),
+                "connector context", idempotent: true, ct);
+            if (!resp.IsSuccessStatusCode)
+                return new ConnectorContextResult { Success = false, Message = await ReadMessageAsync(resp, "connector context", ct) };
+            var json = await resp.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+            string business = string.Empty;
+            if (json.TryGetProperty("business", out var b) && b.ValueKind == JsonValueKind.Object &&
+                b.TryGetProperty("name", out var bn))
+                business = bn.GetString() ?? string.Empty;
+            return new ConnectorContextResult { Success = true, BusinessName = business };
+        }
+        catch (JsonException)
+        {
+            return new ConnectorContextResult { Success = false, Message = "The backend returned an unexpected response for the connector context." };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Tally connector context fetch failed ({ErrorType})", ex.GetType().Name);
+            return new ConnectorContextResult { Success = false, Message = "Backend request failed. See connector diagnostics." };
+        }
+    }
+
+    public async Task<ConnectorMapResult> MapCompanyAsync(ConnectionSettings settings, string identifier, string name, CancellationToken ct = default)
+    {
+        try
+        {
+
+            var body = new
+            {
+                tally_company_identifier = identifier,
+                tally_company_name = name
+            };
+            using var resp = await SendWithRetryAsync(
+                token => PostJsonAsync(settings, Url(settings, "/api/tally/connector/map/"), body, token),
+                "company mapping", idempotent: true, ct);
+            if (!resp.IsSuccessStatusCode)
+                return new ConnectorMapResult { Success = false, Message = await ReadMessageAsync(resp, "company mapping", ct) };
+            var json = await resp.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+            string business = string.Empty;
+            string cname = string.Empty;
+            string cid = string.Empty;
+            if (json.TryGetProperty("business", out var b) && b.ValueKind == JsonValueKind.Object &&
+                b.TryGetProperty("name", out var bn))
+                business = bn.GetString() ?? string.Empty;
+            if (json.TryGetProperty("connection", out var c) && c.ValueKind == JsonValueKind.Object)
+            {
+                if (c.TryGetProperty("external_id", out var ce)) cid = ce.GetString() ?? string.Empty;
+                if (c.TryGetProperty("name", out var cn)) cname = cn.GetString() ?? string.Empty;
+            }
+            return new ConnectorMapResult { Success = true, BusinessName = business, Identifier = cid, CompanyName = cname };
+        }
+        catch (JsonException)
+        {
+            return new ConnectorMapResult { Success = false, Message = "The backend returned an unexpected response while mapping the company." };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Tally connector map failed ({ErrorType})", ex.GetType().Name);
+            return new ConnectorMapResult { Success = false, Message = "Backend request failed. See connector diagnostics." };
+        }
+    }
+
+    public async Task<SyncRegistrationResult> RegisterAsync(ConnectionSettings settings, CancellationToken ct = default)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(settings.AgentIdentifier) || string.IsNullOrWhiteSpace(settings.TallyCompanyIdentifier))
+                return new SyncRegistrationResult { Success = false, Message = "Missing agent identifier or Tally company identifier." };
+            var body = new
+            {
+                agent_identifier = settings.AgentIdentifier,
+                registration_key = settings.AuthToken ?? string.Empty,
+                tally_company_identifier = settings.TallyCompanyIdentifier,
+                tally_company_name = settings.CompanyName ?? string.Empty,
+                name = Environment.MachineName,
+                machine_name = Environment.MachineName,
+                app_version = settings.AppVersion ?? "1.0.0"
+            };
+            // Registration issues a one-time token, so it must never be retried.
+            using var resp = await SendWithRetryAsync(
+                token => PostJsonAsync(null, Url(settings, "/api/tally/agents/register/"), body, token),
+                "agent registration", idempotent: false, ct);
+            if (!resp.IsSuccessStatusCode)
+                return new SyncRegistrationResult { Success = false, Message = await ReadMessageAsync(resp, "agent registration", ct) };
+            var json = await resp.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+            var token = json.TryGetProperty("token", out var t) ? t.GetString() ?? "" : "";
+            return new SyncRegistrationResult { Success = !string.IsNullOrWhiteSpace(token), Token = token, Message = token.Length > 0 ? "Registered" : "No token" };
+        }
+        catch (JsonException)
+        {
+            return new SyncRegistrationResult { Success = false, Message = "The backend returned an unexpected response during registration." };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Tally backend registration failed ({ErrorType})", ex.GetType().Name);
+            return new SyncRegistrationResult { Success = false, Message = "Backend request failed. See connector diagnostics." };
+        }
+    }
+
+    public Task<SyncStartResult> StartSyncAsync(
+        ConnectionSettings settings,
+        DateTime sourceSnapshotAt,
+        int expectedBatches,
+        int totalLedgerCount,
+        CancellationToken ct = default)
+        => StartSyncCoreAsync(settings, sourceSnapshotAt, expectedBatches, totalLedgerCount, 0, 0, ct);
+
+    public Task<SyncStartResult> StartSyncWithVouchersAsync(
+        ConnectionSettings settings,
+        DateTime sourceSnapshotAt,
+        int expectedBatches,
+        int totalLedgerCount,
+        int expectedVoucherBatches,
+        int totalVoucherCount,
+        CancellationToken ct = default)
+        => StartSyncCoreAsync(
+            settings,
+            sourceSnapshotAt,
+            expectedBatches,
+            totalLedgerCount,
+            expectedVoucherBatches,
+            totalVoucherCount,
+            ct);
+
+    private Task<SyncStartResult> StartSyncCoreAsync(
+        ConnectionSettings settings,
+        DateTime sourceSnapshotAt,
+        int expectedBatches,
+        int totalLedgerCount,
+        int expectedVoucherBatches,
+        int totalVoucherCount,
+        CancellationToken ct) => StartSyncPayloadAsync(settings, new
+            {
+                source_snapshot_at = sourceSnapshotAt.ToUniversalTime().ToString("O"),
+                tally_company_identifier = settings.TallyCompanyIdentifier ?? "",
+                agent_identifier = string.IsNullOrWhiteSpace(settings.AgentIdentifier)
+                    ? null
+                    : settings.AgentIdentifier,
+                sync_request_id = settings.SyncRequestId,
+                expected_batches = expectedBatches,
+                total_ledger_count = totalLedgerCount,
+                expected_voucher_batches = expectedVoucherBatches,
+                total_voucher_count = totalVoucherCount
+            }, ct);
+
+    internal Task<SyncStartResult> StartSyntheticFinancialCaptureAsync(ConnectionSettings settings, SyntheticFinancialCapture capture,
+        CancellationToken ct = default) => StartSyncPayloadAsync(settings, capture.History is { } history ? new
+    {
+        source_snapshot_at = capture.AsOf.ToString("O"),
+        tally_company_identifier = settings.TallyCompanyIdentifier,
+        expected_batches = 0,
+        total_ledger_count = 0,
+        expected_voucher_batches = 1,
+        total_voucher_count = history.Vouchers.Length,
+        financial_capture = new
+        {
+            protocol = "SYNTHETIC_FINANCE_V1", transport = "XML", company_guid = capture.Company,
+            capture_type = capture.Type, completeness = capture.Completeness, envelope_sha256 = capture.EnvelopeSha256,
+            period_start = history.PeriodStart, period_end = history.PeriodEnd, accounting_date = history.AccountingDate,
+            bill_count = history.Bills.Length, voucher_categories = history.Categories,
+        },
+    } : (object)new
+    {
+        source_snapshot_at = capture.AsOf.ToString("O"),
+        tally_company_identifier = settings.TallyCompanyIdentifier,
+        expected_batches = 1,
+        total_ledger_count = capture.Rows.Count,
+        financial_capture = new
+        {
+            protocol = "SYNTHETIC_FINANCE_V1", transport = "XML", company_guid = capture.Company,
+            capture_type = capture.Type, completeness = capture.Completeness, envelope_sha256 = capture.EnvelopeSha256,
+        },
+    }, ct, preferAgent: true);
+
+    internal async Task<bool> UploadSyntheticFinancialCaptureAsync(ConnectionSettings settings, Guid syncId,
+        SyntheticFinancialCapture capture, CancellationToken ct = default)
+    {
+        var section = capture.History is null ? "ledgers" : "vouchers";
+        object body = capture.History is { } history
+            ? new { batch_index = 0, company_guid = capture.Company, envelope_sha256 = capture.EnvelopeSha256,
+                    vouchers = history.Vouchers, bills = history.Bills }
+            : new { batch_index = 0, company_guid = capture.Company, envelope_sha256 = capture.EnvelopeSha256, rows = capture.Rows };
+        using var response = await SendWithRetryAsync(
+            token => PostJsonAsync(settings, Url(settings, $"/api/tally/sync/{syncId}/{section}/"), body, token, preferAgent: true),
+            "financial capture", idempotent: true, ct);
+        return response.IsSuccessStatusCode;
+    }
+
+    private async Task<SyncStartResult> StartSyncPayloadAsync(ConnectionSettings settings, object body,
+        CancellationToken ct, bool preferAgent = false)
+    {
+        try
+        {
+            // Starting a sync creates server state, so a retry could start a
+            // duplicate run: send exactly once, no retries.
+            using var resp = await SendWithRetryAsync(
+                token => PostJsonAsync(settings, Url(settings, "/api/tally/sync/start/"), body, token, preferAgent: preferAgent),
+                "sync start", idempotent: false, ct);
+            if (!resp.IsSuccessStatusCode)
+                return new SyncStartResult { Success = false, Message = await ReadMessageAsync(resp, "sync start", ct) };
+            var json = await resp.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+            var sid = json.TryGetProperty("sync_id", out var s) && Guid.TryParse(s.GetString(), out var g) ? g : Guid.Empty;
+            var st = json.TryGetProperty("status", out var stp) ? stp.GetString() ?? "" : "";
+            return new SyncStartResult { Success = sid != Guid.Empty, SyncId = sid, Status = st };
+        }
+        catch (JsonException)
+        {
+            return new SyncStartResult { Success = false, Message = "The backend returned an unexpected response while starting the sync." };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Tally sync start failed ({ErrorType})", ex.GetType().Name);
+            return new SyncStartResult { Success = false, Message = "Backend request failed. See connector diagnostics." };
+        }
+    }
+
+    public async Task UploadGroupsAsync(ConnectionSettings settings, Guid syncId, IReadOnlyList<LedgerGroup> groups, CancellationToken ct = default)
+    {
+
+        var body = new
+        {
+            groups = groups.Select(GroupFields).ToList()
+        };
+        // Group uploads are upserts on the server, so retries are safe.
+        using var resp = await SendWithRetryAsync(
+            token => PostJsonAsync(settings, Url(settings, $"/api/tally/sync/{syncId}/groups/"), body, token),
+            "group upload", idempotent: true, ct);
+        if (!resp.IsSuccessStatusCode)
+            throw new InvalidOperationException(await ReadMessageAsync(resp, "group upload", ct));
+    }
+
+    public async Task<UploadBatchResult> UploadLedgersAsync(ConnectionSettings settings, Guid syncId, int batchIndex, IReadOnlyList<Ledger> ledgers, CancellationToken ct = default)
+    {
+        try
+        {
+
+            var body = new
+            {
+                batch_index = batchIndex,
+                ledgers = ledgers.Select(LedgerFields).ToList()
+            };
+            // The server deduplicates identical batches by payload hash, so
+            // retrying the same payload cannot double-apply ledgers.
+            using var resp = await SendWithRetryAsync(
+                token => PostJsonAsync(settings, Url(settings, $"/api/tally/sync/{syncId}/ledgers/"), body, token),
+                "ledger upload", idempotent: true, ct);
+            if (!resp.IsSuccessStatusCode)
+                return new UploadBatchResult { Success = false, Message = await ReadMessageAsync(resp, "ledger upload", ct) };
+            var json = await resp.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+            return new UploadBatchResult
+            {
+                Success = true,
+                Received = json.TryGetProperty("received", out var r) ? r.GetInt32() : ledgers.Count,
+                Duplicate = json.TryGetProperty("duplicate", out var d) && d.GetBoolean()
+            };
+        }
+        catch (JsonException)
+        {
+            return new UploadBatchResult { Success = false, Message = "The backend returned an unexpected response while uploading ledgers." };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Tally ledger upload failed ({ErrorType})", ex.GetType().Name);
+            return new UploadBatchResult { Success = false, Message = "Backend request failed. See connector diagnostics." };
+        }
+    }
+
+    public async Task<UploadBatchResult> UploadVouchersAsync(
+        ConnectionSettings settings,
+        Guid syncId,
+        int batchIndex,
+        IReadOnlyList<Voucher> vouchers,
+        CancellationToken ct = default)
+    {
+        try
+        {
+
+            var body = new
+            {
+                batch_index = batchIndex,
+                vouchers = vouchers.Select(v => new
+                {
+                    external_id = v.ExternalId,
+                    alter_id = v.AlterId,
+                    voucher_number = v.VoucherNumber,
+                    voucher_date = v.Date == DateTime.MinValue ? null : v.Date.ToString("yyyy-MM-dd"),
+                    voucher_type = v.VoucherType,
+                    narration = v.Narration,
+                    party_ledger_name = v.PartyLedgerName,
+                    reference_number = v.ReferenceNumber,
+                    is_cancelled = v.IsCancelled,
+                    source_transport = v.SourceTransport,
+                    raw_xml = v.RawXml,
+                    entries = v.LedgerEntries.Select(entry => new
+                    {
+                        ledger_name = entry.LedgerName,
+                        amount = FinancialAmount.ToWire(entry.Amount),
+                        is_deemed_positive = entry.IsDeemedPositive,
+                        bill_name = entry.BillName,
+                        bill_credit_period = entry.BillCreditPeriod,
+                        due_date = entry.DueDate == DateTime.MinValue
+                            ? null
+                            : entry.DueDate.ToString("yyyy-MM-dd"),
+                        bill_allocations = entry.BillAllocations.Select(allocation => new
+                        {
+                            bill_name = allocation.BillName,
+                            bill_type = allocation.BillType,
+                            amount = FinancialAmount.ToWire(allocation.Amount)
+                        }).ToList()
+                    }).ToList()
+                }).ToList()
+            };
+            using var resp = await SendWithRetryAsync(
+                token => PostJsonAsync(settings, Url(settings, $"/api/tally/sync/{syncId}/vouchers/"), body, token),
+                "voucher upload", idempotent: true, ct);
+            if (!resp.IsSuccessStatusCode)
+                return new UploadBatchResult
+                {
+                    Success = false,
+                    Message = await ReadMessageAsync(resp, "voucher upload", ct)
+                };
+            var json = await resp.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+            return new UploadBatchResult
+            {
+                Success = true,
+                Received = json.TryGetProperty("received_voucher_count", out var r)
+                    ? r.GetInt32()
+                    : vouchers.Count,
+                Duplicate = json.TryGetProperty("duplicate", out var d) && d.GetBoolean()
+            };
+        }
+
+        catch (JsonException)
+        {
+            return new UploadBatchResult
+            {
+                Success = false,
+                Message = "The backend returned an unexpected response while uploading vouchers."
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Tally voucher upload failed ({ErrorType})", ex.GetType().Name);
+            return new UploadBatchResult { Success = false, Message = "Backend request failed. See connector diagnostics." };
+        }
+    }
+
+    public async Task<UploadBatchResult> UploadStockMastersAsync(
+        ConnectionSettings settings,
+        Guid syncId,
+        IReadOnlyList<StockMaster> stockMasters,
+        CancellationToken ct = default)
+    {
+        try
+        {
+
+            var body = new
+            {
+                stock_masters = stockMasters.Select(StockMasterFields).ToList(),
+            };
+            using var response = await SendWithRetryAsync(
+                token => PostJsonAsync(settings, 
+                    Url(settings, $"/api/tally/sync/{syncId}/stock-masters/"),
+                    body, token),
+                "stock master upload", idempotent: true, ct);
+            if (!response.IsSuccessStatusCode)
+                return new UploadBatchResult
+                {
+                    Success = false,
+                    Message = await ReadMessageAsync(response, "stock master upload", ct),
+                };
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+            return new UploadBatchResult
+            {
+                Success = true,
+                Received = json.TryGetProperty("received", out var received)
+                    ? received.GetInt32()
+                    : stockMasters.Count,
+                Duplicate = json.TryGetProperty("duplicate", out var duplicate)
+                    && duplicate.GetBoolean(),
+            };
+        }
+        catch (JsonException)
+        {
+            return new UploadBatchResult
+            {
+                Success = false,
+                Message = "The backend returned an unexpected response while uploading stock masters."
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Tally stock master upload failed ({ErrorType})", ex.GetType().Name);
+            return new UploadBatchResult { Success = false, Message = "Backend request failed. See connector diagnostics." };
+        }
+    }
+
+    public async Task<UploadBatchResult> UploadMasterExtrasAsync(
+        ConnectionSettings settings,
+        Guid syncId,
+        IReadOnlyList<StockGroup> stockGroups,
+        IReadOnlyList<UnitOfMeasure> units,
+        IReadOnlyList<VoucherType> voucherTypes,
+        IReadOnlyList<GstRegistration> gstRegistrations,
+        CancellationToken ct = default)
+    {
+        try
+        {
+
+            var body = new
+            {
+                stock_groups = stockGroups.Select(StockGroupFields).ToList(),
+                units = units.Select(UnitFields).ToList(),
+                voucher_types = voucherTypes.Select(VoucherTypeFields).ToList(),
+                gst_registrations = gstRegistrations.Select(GstRegistrationFields).ToList(),
+            };
+            using var response = await SendWithRetryAsync(
+                token => PostJsonAsync(settings, 
+                    Url(settings, $"/api/tally/sync/{syncId}/master-extraction/"),
+                    body, token),
+                "master extraction upload", idempotent: true, ct);
+            if (!response.IsSuccessStatusCode)
+                return new UploadBatchResult
+                {
+                    Success = false,
+                    Message = await ReadMessageAsync(response, "master extraction upload", ct),
+                };
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+            return new UploadBatchResult
+            {
+                Success = true,
+                Received = json.TryGetProperty("received", out var received)
+                    ? received.GetInt32()
+                    : stockGroups.Count + units.Count + voucherTypes.Count,
+                Duplicate = json.TryGetProperty("duplicate", out var duplicate)
+                    && duplicate.GetBoolean(),
+            };
+        }
+        catch (JsonException)
+        {
+            return new UploadBatchResult
+            {
+                Success = false,
+                Message = "The backend returned an unexpected response while uploading master extras."
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Tally master extras upload failed ({ErrorType})", ex.GetType().Name);
+            return new UploadBatchResult { Success = false, Message = "Backend request failed. See connector diagnostics." };
+        }
+    }
+
+    public Task<SyncRunResult> FinalizeAsync(ConnectionSettings settings, Guid syncId, CancellationToken ct = default)
+        => FinalizeCoreAsync(settings, syncId, ct);
+
+    internal static object GroupFields(LedgerGroup g) => new
+    {
+        external_id = g.ExternalId,
+        name = g.Name,
+        parent_external_id = g.ParentExternalId,
+        path = g.Path,
+        depth = g.Depth
+    };
+
+    internal static object LedgerFields(Ledger l) => new
+    {
+        external_id = l.ExternalId,
+        name = l.Name,
+        group_external_id = string.IsNullOrWhiteSpace(l.ParentGroupExternalId)
+            ? (!string.IsNullOrWhiteSpace(l.GroupPath)
+                ? (l.GroupPath.Split('/').LastOrDefault() ?? l.GroupPath)
+                : (l.GroupName ?? l.Name))
+            : l.ParentGroupExternalId,
+        is_customer = l.IsCustomer,
+        party_type = l.PartyType,
+        signed_closing_balance = FinancialAmount.ToWire(l.SignedClosingBalance),
+        opening_balance = FinancialAmount.ToWire(l.OpeningBalance),
+        closing_balance = FinancialAmount.ToWire(l.ClosingBalance),
+        opening_balance_status = l.OpeningBalanceStatus,
+        closing_balance_status = l.ClosingBalanceStatus,
+        alias = l.Alias,
+        mailing_name = l.MailingName,
+        address = l.Address,
+        state = l.State,
+        country = l.Country,
+        pincode = l.Pincode,
+        phone = l.Phone,
+        mobile = l.Mobile,
+        email = l.MailId,
+        pan = l.Pan,
+        gstin = l.Gstin,
+        gst_registration_type = l.GstRegistrationType,
+        bill_credit_period = l.BillCreditPeriod,
+        bank_name = l.BankName,
+        bank_branch = l.BankBranch,
+        bank_account_number = l.BankAccountNumber,
+        ifsc_code = l.IfscCode,
+        swift_code = l.SwiftCode,
+        bank_account_holder = l.BankAccountHolder,
+        source_transport = l.SourceTransport,
+        raw_xml = l.RawXml,
+        raw_json = l.RawJson
+    };
+
+    internal static object StockMasterFields(StockMaster master) => new
+    {
+        external_id = master.ExternalId,
+        name = master.Name,
+        hsn = master.Hsn,
+        hsn_source = master.HsnSource,
+        unit = master.Unit,
+        gst_classification = master.GstClassification,
+        parent_group = master.ParentGroup,
+        guid = master.Guid,
+        alter_id = master.AlterId,
+        opening_balance = master.OpeningBalance,
+        opening_unit = master.OpeningBalanceUnit,
+        closing_balance = master.ClosingBalance,
+        closing_unit = master.ClosingBalanceUnit,
+        gst_rates = master.GstRates.Select(rate => new
+        {
+            component = rate.Component,
+            rate = rate.Rate,
+            effective_from = rate.EffectiveFrom,
+            effective_to = string.IsNullOrWhiteSpace(rate.EffectiveTo) ? null : rate.EffectiveTo,
+            source = rate.Source,
+            source_priority = rate.SourcePriority,
+            supply_classification = rate.SupplyClassification,
+            place_of_supply_code = rate.PlaceOfSupplyCode,
+        }).ToList(),
+        raw_xml = master.RawXml,
+    };
+
+    internal static object StockGroupFields(StockGroup g) => new
+    {
+        external_id = g.ExternalId,
+        name = g.Name,
+        parent_external_id = g.Parent,
+        path = g.Path,
+        depth = g.Depth,
+        guid = g.Guid,
+        hsn = g.Hsn,
+    };
+
+    internal static object UnitFields(UnitOfMeasure u) => new
+    {
+        external_id = u.ExternalId,
+        name = u.Name,
+        formal_name = u.FormalName,
+        decimal_places = u.DecimalPlaces,
+        guid = u.Guid,
+    };
+
+    internal static object VoucherTypeFields(VoucherType v) => new
+    {
+        external_id = v.ExternalId,
+        name = v.Name,
+        numbering_method = v.NumberingMethod,
+        prefix = v.Prefix,
+        suffix = v.Suffix,
+        starting_number = v.StartNumber,
+        width_of_number = v.Width,
+        prevent_duplicates = v.PreventDuplicates,
+        is_inventory_voucher = v.IsInventoryVoucher,
+        guid = v.Guid,
+    };
+
+    internal static object GstRegistrationFields(GstRegistration r) => new
+    {
+        external_id = r.ExternalId,
+        name = r.Name,
+        gstin = r.Gstin,
+        state = r.State,
+        registration_type = r.RegistrationType,
+        effective_from = r.EffectiveFrom?.ToString("yyyy-MM-dd"),
+        is_active = r.IsActive,
+        gstr1_periodicity = r.Gstr1Periodicity,
+    };
+
+    internal async Task<JsonElement> SendCaptureAsync(ConnectionSettings settings, string path, object body, CancellationToken ct)
+    {
+        using var response = await SendWithRetryAsync(
+            token => PostJsonAsync(settings, Url(settings, path), body, token, preferAgent: true),
+            "verified synthetic synchronization", idempotent: true, ct,
+            pacedCheckpointRead: path == "/api/tally/sync/master-checkpoints/");
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+    }
+
+    internal Task<SyncRunResult> FinalizeMasterSyncAsync(ConnectionSettings settings, Guid syncId, CancellationToken ct)
+        => FinalizeCoreAsync(settings, syncId, ct, preferAgent: true);
+
+    internal Task<SyncRunResult> FinalizeSyntheticFinancialCaptureAsync(ConnectionSettings settings, Guid syncId, CancellationToken ct = default)
+        => FinalizeCoreAsync(settings, syncId, ct, preferAgent: true);
+
+    private async Task<SyncRunResult> FinalizeCoreAsync(ConnectionSettings settings, Guid syncId, CancellationToken ct, bool preferAgent = false)
+    {
+        const string operation = "synchronization finalization";
+        try
+        {
+
+            // Finalization is idempotent server-side (re-finalizing a completed
+            // run returns its final state), so transient failures are retried.
+            using var resp = await SendWithRetryAsync(
+                token => SendAsync(settings, HttpMethod.Post, Url(settings, $"/api/tally/sync/{syncId}/finalize/"), null, token, preferAgent),
+                operation, idempotent: true, ct);
+            if (!resp.IsSuccessStatusCode)
+                return new SyncRunResult { Success = false, Message = await ReadMessageAsync(resp, operation, ct) };
+            var json = await resp.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+            return new SyncRunResult { Success = true, Status = json.TryGetProperty("status", out var s) ? s.GetString() ?? "" : "" };
+        }
+        catch (JsonException)
+        {
+            return new SyncRunResult { Success = false, Message = "The backend returned an unexpected response during finalization." };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Tally finalize failed ({ErrorType})", ex.GetType().Name);
+            return new SyncRunResult { Success = false, Message = "Backend request failed. See connector diagnostics." };
+        }
+    }
+
+    public async Task FailAsync(ConnectionSettings settings, Guid syncId, string error, CancellationToken ct = default)
+    {
+        try
+        {
+
+            var body = new { errors = new[] { "Connector synchronization failed." } };
+            // Failure reporting is idempotent, so transient errors are retried.
+            using var resp = await SendWithRetryAsync(
+                token => PostJsonAsync(settings, Url(settings, $"/api/tally/sync/{syncId}/fail/"), body, token),
+                "sync failure report", idempotent: true, ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var message = await ReadMessageAsync(resp, "sync failure report", ct);
+                _logger.LogWarning("Sync failure report rejected with HTTP {Status}: {Message}",
+                    (int)resp.StatusCode, message);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError("Tally fail report failed ({ErrorType})", ex.GetType().Name);
+        }
+    }
+
+    private Task<HttpResponseMessage> GetAsync(ConnectionSettings settings, string url,
+        CancellationToken ct, bool preferAgent = false)
+        => SendAsync(settings, HttpMethod.Get, url, null, ct, preferAgent);
+
+    private Task<HttpResponseMessage> PostJsonAsync<T>(ConnectionSettings? settings, string url,
+        T body, CancellationToken ct, bool preferAgent = false)
+        => SendAsync(settings, HttpMethod.Post, url, JsonContent.Create(body), ct, preferAgent);
+
+    private async Task<HttpResponseMessage> SendAsync(ConnectionSettings? settings, HttpMethod method,
+        string url, HttpContent? content, CancellationToken ct, bool preferAgent = false)
+    {
+        using var request = new HttpRequestMessage(method, url) { Content = content };
+        // The loopback Django WSGI service needs Content-Length to read JSON bodies.
+        if (content is JsonContent && request.RequestUri?.GetLeftPart(UriPartial.Authority) == "http://127.0.0.1:8014")
+            await content.LoadIntoBufferAsync();
+        var agentToken = settings?.AuthToken;
+        var apiKey = settings?.ApiKey;
+        if ((preferAgent || (settings?.SyncRequestId is not null && IsManaged(settings))) && !string.IsNullOrWhiteSpace(agentToken))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", agentToken.Trim());
+        else if (!string.IsNullOrWhiteSpace(apiKey))
+            request.Headers.Add("X-Api-Key", apiKey.Trim());
+        else if (!string.IsNullOrWhiteSpace(agentToken))
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", agentToken.Trim());
+        if (settings is { ClaimAttempt: > 0 })
+            request.Headers.Add("X-Tally-Claim-Attempt",
+                settings.ClaimAttempt.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (settings?.WorkLease is { } lease)
+            request.Headers.Add("X-Tally-Work-Lease", lease);
+        if (settings is { FleetInstallation: { } installation, FleetSecret: { } fleetSecret })
+        {
+            request.Headers.Add("X-Tally-Installation", installation);
+            request.Headers.Add("X-Tally-Installation-Key", fleetSecret);
+        }
+        if (settings?.ProviderWindow is { } window)
+            request.Headers.Add("X-Tally-Provider-Window", window);
+        if (settings?.CommercialWorkspace is { } workspace)
+        {
+            request.Headers.Add("X-StockFlow-Commercial-Protocol", "2");
+            request.Headers.Add("X-StockFlow-Workspace", workspace);
+        }
+        return await _http.SendAsync(request, ct);
+    }
+
+    private static bool IsManaged(ConnectionSettings? settings)
+        => settings?.CommercialWorkspace?.Contains(":dataset:", StringComparison.Ordinal) == true;
+}

@@ -1,0 +1,9 @@
+<ENVELOPE>
+  <HEADER><VERSION>1</VERSION><STATUS>1</STATUS></HEADER>
+  <BODY>
+    <COMPANY>
+      <NAME>Stock_flow</NAME>
+      <GUID>0d8bda67-9326-4c3a-8ce4-8c60862bbd4a</GUID>
+    </COMPANY>
+  </BODY>
+</ENVELOPE>

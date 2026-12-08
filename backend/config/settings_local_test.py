@@ -10,6 +10,11 @@ SECURE_HSTS_PRELOAD = False
 SECURE_PROXY_SSL_HEADER = None
 USE_X_FORWARDED_HOST = False
 
+CHANNEL_LAYERS = {
+    "default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}
+}
+SYNC_REALTIME_ENABLED = True
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",

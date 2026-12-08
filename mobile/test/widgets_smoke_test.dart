@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http_mock_adapter/http_mock_adapter.dart';
 
+import 'package:stock_flow_admin/core/cache/app_cache.dart';
+import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/features/analytics/analytics_screen.dart';
 import 'package:stock_flow_admin/features/auth/login_screen.dart';
 import 'package:stock_flow_admin/features/bulk_import/bulk_import_screen.dart';
@@ -76,20 +78,48 @@ void main() {
     testWidgets('UsersScreen customers tab', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
-      mockGet('/api/customers/',
-          query: const {'page': 1, 'page_size': 50},
-          body: {
-            'count': 1,
-            'next': null,
-            'previous': null,
-            'results': [customerJson()],
-          });
+      mockGet('/api/customers/', query: const {
+        'page': 1,
+        'page_size': 50
+      }, body: {
+        'count': 1,
+        'next': null,
+        'previous': null,
+        'results': [customerJson()],
+      });
 
       await pumpScreen(tester, const UsersScreen(), container);
       await settle(tester);
 
       expect(find.text('Customers'), findsWidgets);
       expect(find.text('XL Fashions'), findsOneWidget);
+    });
+
+    testWidgets('Agents shows current client counts after assignment changes',
+        (tester) async {
+      useTallSurface(tester);
+      seedAdminSession();
+      await tester.runAsync(() async {
+        await AppCache.prefs.put('adminUsersActiveTab', 'Agents');
+        await AppCache.write('agents', 'all', [
+          {...agentJson(), 'total_customers': 0},
+        ]);
+      });
+      mockGet('/api/agents/', body: [
+        {...agentJson(), 'total_customers': 74},
+      ]);
+
+      await pumpScreen(tester, const UsersScreen(), container);
+      await settle(tester);
+      expect(find.text('74'), findsOneWidget);
+
+      mockGet('/api/agents/', body: [
+        {...agentJson(), 'total_customers': 75},
+      ]);
+      SyncSignals.instance.agents.value++;
+      await settle(tester);
+      expect(find.text('75'), findsOneWidget);
+      expect(find.text('74'), findsNothing);
     });
 
     testWidgets('SummaryScreen computes and renders stats', (tester) async {
@@ -153,8 +183,7 @@ void main() {
       mockGet('/api/orders/1/logs/', body: const <Map<String, dynamic>>[]);
       mockGet('/api/transports/active/', body: [transportJson()]);
 
-      await pumpScreen(
-          tester, const OrderStatusScreen(orderId: 1), container);
+      await pumpScreen(tester, const OrderStatusScreen(orderId: 1), container);
       await settle(tester);
 
       expect(find.text('Order #1'), findsOneWidget);
@@ -176,6 +205,48 @@ void main() {
 
       expect(find.text('Customer Profile'), findsOneWidget);
       expect(find.text('XL Fashions'), findsWidgets);
+      expect(find.text('Maharashtra'), findsWidgets);
+      expect(find.text('REGULAR'), findsOneWidget);
+    });
+
+    testWidgets(
+        'customer and linked ledger stay visible when order history is held',
+        (tester) async {
+      useTallSurface(tester);
+      seedAdminSession();
+      mockGet('/api/customers/3/', body: {
+        ...customerJson(),
+        'tally_ledger': 19,
+        'tally_group': {'id': 1},
+      });
+      mockGet('/api/agents/', status: 403);
+      mockGet('/api/orders/',
+          status: 403,
+          query: const {'customer': 3, 'page': 1, 'page_size': 50});
+
+      await pumpScreen(
+          tester, const CustomerDetailScreen(customerId: 3), container);
+      await settle(tester);
+
+      expect(find.text('Customer Profile'), findsOneWidget);
+      expect(find.text('Open Tally ledger'), findsOneWidget);
+      expect(find.text('Order history unavailable'), findsOneWidget);
+      expect(find.text('Customer not found.'), findsNothing);
+    });
+
+    testWidgets('only a missing customer response shows customer not found',
+        (tester) async {
+      seedAdminSession();
+      mockGet('/api/customers/3/', status: 403);
+      await pumpScreen(
+          tester, const CustomerDetailScreen(customerId: 3), container);
+      await settle(tester);
+      expect(find.text('Could not load customer'), findsOneWidget);
+
+      mockGet('/api/customers/3/', status: 404);
+      await tester.tap(find.text('Retry'));
+      await settle(tester);
+      expect(find.text('Customer not found.'), findsOneWidget);
     });
 
     testWidgets('AgentDetailScreen loads agent + variants', (tester) async {
@@ -185,8 +256,7 @@ void main() {
       mockGet('/api/agents/', body: [agentJson()]);
       mockGet('/api/items/variants/all/', body: [variantAllJson()]);
 
-      await pumpScreen(
-          tester, const AgentDetailScreen(agentId: 2), container);
+      await pumpScreen(tester, const AgentDetailScreen(agentId: 2), container);
       await settle(tester);
 
       expect(find.text('Agent Profile'), findsOneWidget);
@@ -199,8 +269,7 @@ void main() {
       mockGet('/api/agents/', body: [agentDetailJson()]);
       mockGet('/api/items/variants/all/', body: [variantAllRealJson()]);
 
-      await pumpScreen(
-          tester, const AgentDetailScreen(agentId: 2), container);
+      await pumpScreen(tester, const AgentDetailScreen(agentId: 2), container);
       await settle(tester);
 
       expect(find.text('Agent Profile'), findsOneWidget);
@@ -246,8 +315,7 @@ void main() {
       mockGet('/api/items/customer-requirements/',
           query: const {'item_id': 10}, body: customerRequirementsJson());
 
-      await pumpScreen(
-          tester, const OrderedItemsScreen(itemId: 10), container);
+      await pumpScreen(tester, const OrderedItemsScreen(itemId: 10), container);
       await settle(tester);
 
       expect(find.text('ITEM-A'), findsWidgets);
@@ -265,16 +333,15 @@ void main() {
       expect(find.text('ITEM-A'), findsWidgets);
     });
 
-    testWidgets('OrderEditScreen (editOrderId) renders edit cart', (tester) async {
+    testWidgets('OrderEditScreen (editOrderId) renders edit cart',
+        (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       mockGet('/api/orders/1/', body: orderJson());
       mockGet('/api/customers/3/', body: customerJson());
 
       await pumpScreen(
-          tester,
-          OrderCreateScreen(customerId: 0, editOrderId: 1),
-          container);
+          tester, OrderCreateScreen(customerId: 0, editOrderId: 1), container);
       await settle(tester);
 
       expect(find.text('Edit Order'), findsOneWidget);
@@ -285,24 +352,25 @@ void main() {
     testWidgets('OrderCreateCustomerScreen lists customers', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
-      mockGet('/api/customers/',
-          query: const {'page': 1, 'page_size': 20},
-          body: {
-            'count': 1,
-            'next': null,
-            'previous': null,
-            'results': [customerJson()],
-          });
+      mockGet('/api/customers/', query: const {
+        'page': 1,
+        'page_size': 20
+      }, body: {
+        'count': 1,
+        'next': null,
+        'previous': null,
+        'results': [customerJson()],
+      });
 
-      await pumpScreen(
-          tester, const OrderCreateCustomerScreen(), container);
+      await pumpScreen(tester, const OrderCreateCustomerScreen(), container);
       await settle(tester);
 
       expect(find.text('Create Order'), findsOneWidget);
       expect(find.text('XL Fashions'), findsOneWidget);
     });
 
-    testWidgets('OrderCreateScreen shows draft details + items', (tester) async {
+    testWidgets('OrderCreateScreen shows draft details + items',
+        (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       OrderDraftSession.start(orderId: 1, customerId: 3);
@@ -341,35 +409,33 @@ void main() {
       seedAdminSession();
       OrderDraftSession.start(orderId: 1, customerId: 3);
       addTearDown(OrderDraftSession.clear);
-      mockGet('/api/items/by-qr/',
-          query: const {'qr_code': 'QRONE'},
-          body: {
-            'id': 10,
-            'name': 'ITEM-A',
-            'type': 'gents',
-            'price': '500',
-            'description': 'Test item',
-            'matched_variant_id': 100,
-            'variants': [
-              {
-                'id': 100,
-                'qr_code': 'QRONE',
-                'image': '',
-                'display_order': '1',
-                'sizes': [
-                  {'size_range': 'S', 'stock': 5},
-                  {'size_range': 'M,L,XL', 'stock': 5},
-                ],
-              },
+      mockGet('/api/items/by-qr/', query: const {
+        'qr_code': 'QRONE'
+      }, body: {
+        'id': 10,
+        'name': 'ITEM-A',
+        'type': 'gents',
+        'price': '500',
+        'description': 'Test item',
+        'matched_variant_id': 100,
+        'variants': [
+          {
+            'id': 100,
+            'qr_code': 'QRONE',
+            'image': '',
+            'display_order': '1',
+            'sizes': [
+              {'size_range': 'S', 'stock': 5},
+              {'size_range': 'M,L,XL', 'stock': 5},
             ],
-          });
+          },
+        ],
+      });
       mockGet('/api/orders/1/', body: orderJson());
       mockGet('/api/items/size-ranges', body: sizeRangesJson());
 
-      await pumpScreen(
-          tester,
-          const OrderCreateItemScreen(customerId: 3, qr: 'QRONE'),
-          container);
+      await pumpScreen(tester,
+          const OrderCreateItemScreen(customerId: 3, qr: 'QRONE'), container);
       await settle(tester);
 
       expect(find.text('Edit Item'), findsOneWidget);
@@ -381,20 +447,24 @@ void main() {
 
 void _mockDashboard() {
   mockGet('/api/agents/', body: [agentJson()]);
-  mockGet('/api/customers/',
-      query: const {'page': 1, 'page_size': 50},
-      body: {
-        'count': 1,
-        'next': null,
-        'previous': null,
-        'results': [customerJson()],
-      });
+  mockGet('/api/customers/', query: const {
+    'page': 1,
+    'page_size': 50
+  }, body: {
+    'count': 1,
+    'next': null,
+    'previous': null,
+    'results': [customerJson()],
+  });
   mockGet('/api/orders/my-viewed-ids/', body: [1]);
-  mockGet('/api/orders/order-ids/',
-      body: [
-        {'id': 1, 'status': 'PENDING'},
-      ]);
+  mockGet('/api/orders/order-ids/', body: [
+    {'id': 1, 'status': 'PENDING'},
+  ]);
   mockGet('/api/orders/',
-      query: const {'page': 1, 'page_size': 50, 'status': ['PENDING']},
+      query: const {
+        'page': 1,
+        'page_size': 50,
+        'status': ['PENDING']
+      },
       body: paginatedOrderJson());
 }

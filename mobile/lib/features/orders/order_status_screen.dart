@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -12,6 +12,8 @@ import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../shared/scan_beep.dart';
+import '../../core/api/api_client.dart';
+import '../../core/utils/tally_invoice_status.dart';
 import '../../shared/widgets.dart';
 import 'order_flow_utils.dart';
 
@@ -32,6 +34,9 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   bool _packingMode = false;
   bool _packingBusy = false;
   bool _completingPacking = false;
+  bool _dispatching = false;
+  int? _remainingOrderId;
+  final Set<int> _savingPacking = {};
   // Row order frozen at the start of a packing session (snapshot of the sorted
   // server list). Ticking boxes updates checkbox state but never reshuffles.
   List<OrderItem>? _packingItems;
@@ -44,9 +49,10 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   int? _dispatchTransport;
   String _lrNumber = '';
   String? _error;
+  Map<String, dynamic>? _invoiceSyncJob;
 
   bool get _anyItemPacked => (_order?.items ?? const [])
-      .any((item) => (item.packedQuantity ?? 0) > 0);
+      .any((item) => (item.packedQuantity ?? 0) >= (item.pieceCount ?? 1));
 
   bool get _isDeletable =>
       _order?.status == 'PENDING' || _order?.status == 'PACKED';
@@ -54,7 +60,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   bool get _isEditable =>
       _order?.status == 'PENDING' || _order?.status == 'PACKED';
 
-@override
+  @override
   void initState() {
     super.initState();
     Perf.start('ostatus');
@@ -74,6 +80,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         _packingMode = false;
         _packingItems = null;
         _logs = const [];
+        _invoiceSyncJob = null;
       });
       _load();
     }
@@ -86,7 +93,8 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         setState(() {
           _transports = transports;
           final pref = _order?.preferredTransport;
-          if (_dispatchTransport == null && pref != null &&
+          if (_dispatchTransport == null &&
+              pref != null &&
               transports.any((t) => t.id == pref)) {
             _dispatchTransport = pref;
           }
@@ -95,13 +103,15 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     } catch (_) {}
   }
 
-Future<void> _load({bool keepTab = false}) async {
+  Future<void> _load({bool keepTab = false}) async {
     try {
       final order = await repos.order.getOne(widget.orderId);
       if (mounted) {
         setState(() {
           _order = order;
-          if (!keepTab && _tab == _OrderTab.packing && order.status == 'PACKED') {
+          if (!keepTab &&
+              _tab == _OrderTab.packing &&
+              order.status == 'PACKED') {
             _tab = _OrderTab.dispatching;
           }
           final pref = order.preferredTransport;
@@ -110,6 +120,7 @@ Future<void> _load({bool keepTab = false}) async {
           }
           _loading = false;
         });
+        _loadInvoiceSync(order);
         Perf.end('ostatus', 'TTC');
       }
     } catch (e) {
@@ -118,6 +129,28 @@ Future<void> _load({bool keepTab = false}) async {
           _error = e.toString();
           _loading = false;
         });
+      }
+    }
+  }
+
+  Future<void> _loadInvoiceSync(Order order) async {
+    if (order.dispatchInvoiceId == null) return;
+    try {
+      final invoice = await repos.invoice.getOne(order.dispatchInvoiceId!);
+      if (mounted && order.id == widget.orderId) {
+        setState(() => _invoiceSyncJob = {
+              ...((invoice['tally_mapping'] as Map?)?.cast<String, dynamic>() ??
+                  {}),
+              'review_status': invoice['review_status'],
+              'operating_mode': invoice['operating_mode'],
+            });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _invoiceSyncJob = {
+              'status': 'NEEDS_REVIEW',
+              'error_message': ApiClient.mapError(e).message
+            });
       }
     }
   }
@@ -131,7 +164,7 @@ Future<void> _load({bool keepTab = false}) async {
     if (mounted) setState(() => _logsLoading = false);
   }
 
-void _togglePackingMode() async {
+  void _togglePackingMode() async {
     if (_packingBusy) return;
     final entering = !_packingMode;
     setState(() => _packingBusy = true);
@@ -158,7 +191,8 @@ void _togglePackingMode() async {
     }
   }
 
-Future<void> _togglePacked(OrderItem item) async {
+  Future<void> _togglePacked(OrderItem item) async {
+    if (_savingPacking.contains(item.id)) return;
     final order = _order;
     if (order == null) return;
     final totalPieces = (item.pieceCount ?? 1) * item.quantity;
@@ -177,6 +211,7 @@ Future<void> _togglePacked(OrderItem item) async {
       if (!ok) return;
     }
 
+    _savingPacking.add(item.id);
     // Optimistic local toggle: the checkbox flips instantly and the list order
     // stays put while the admin keeps ticking. The unpacked-first sort is only
     // recomputed from server state when the packing session is saved/reloaded
@@ -206,20 +241,22 @@ Future<void> _togglePacked(OrderItem item) async {
           _order = order.copyWith(
             status: order.status,
             items: [
-              for (final it in order.items)
+              for (final it in (_order?.items ?? order.items))
                 it.id == item.id
                     ? it.copyWith(packedQuantity: currentPacked)
                     : it,
             ],
           );
         });
-        AppToast.error(context, e.toString());
+        AppToast.error(context, ApiClient.mapError(e).message);
       }
+    } finally {
+      if (mounted) setState(() => _savingPacking.remove(item.id));
     }
   }
 
   Future<void> _completePacking() async {
-    if (_completingPacking) return;
+    if (_completingPacking || _savingPacking.isNotEmpty) return;
     playConfirmBeep();
     HapticFeedback.mediumImpact();
     setState(() => _completingPacking = true);
@@ -241,144 +278,341 @@ Future<void> _togglePacked(OrderItem item) async {
   }
 
   Future<void> _showDispatchDialog() async {
-    var dispatchType = 'full';
-    final order = _order;
-    final hasUnpackedItems = order != null &&
-        order.items.any((item) => !isOrderItemFullyPacked(item));
-    if (hasUnpackedItems) {
-      final selectedType = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Some items are still unpacked'),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Choose whether to dispatch only packed items or dispatch '
-                  'the full order and return unpacked stock.',
-                ),
-                const SizedBox(height: 20),
-                OutlinedButton.icon(
-                  onPressed: () => Navigator.pop(ctx, 'partial'),
-                  icon: const Icon(Icons.inventory_2_outlined),
-                  label: const Text('Partial Dispatch'),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(50),
+    if (_dispatching || _savingPacking.isNotEmpty) return;
+    setState(() => _dispatching = true);
+    try {
+      var dispatchType = 'full';
+      final order = _order;
+      final hasUnpackedItems = order != null &&
+          order.items.any((item) => !isOrderItemFullyPacked(item));
+      if (hasUnpackedItems) {
+        final selectedType = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Some items are still unpacked'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Choose whether to dispatch only packed items or dispatch '
+                    'the full order and return unpacked stock.',
                   ),
-                ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: () => Navigator.pop(ctx, 'full'),
-                  icon: const Icon(Icons.local_shipping_outlined),
-                  label: const Text('Full Dispatch'),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(50),
+                  const SizedBox(height: 20),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.pop(ctx, 'partial'),
+                    icon: const Icon(Icons.inventory_2_outlined),
+                    label: const Text('Partial Dispatch'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(50),
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-          ],
-        ),
-      );
-      if (selectedType == null) return;
-      dispatchType = selectedType;
-    }
-
-    var transport = _dispatchTransport;
-    var lr = _lrNumber;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(
-            dispatchType == 'partial' ? 'Dispatch Packed Items' : 'Dispatch Order',
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                dispatchType == 'partial'
-                    ? 'Packed quantities will be dispatched. Remaining items will stay pending.'
-                    : 'Unpacked items will be returned to the warehouse.',
-                style: TextStyle(fontSize: 13, color: Color(0xFF6B7280)),
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<int?>(
-                value: transport,
-                isExpanded: true,
-                decoration: _fieldDecoration('Transport Company'),
-                hint: const Text('Select Transport',
-                    style: TextStyle(fontSize: 13)),
-                items: [
-                  const DropdownMenuItem<int?>(
-                      value: null, child: Text('Select Transport')),
-                  for (final t in _transports)
-                    DropdownMenuItem<int?>(value: t.id, child: Text(t.name)),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: () => Navigator.pop(ctx, 'full'),
+                    icon: const Icon(Icons.local_shipping_outlined),
+                    label: const Text('Full Dispatch'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(50),
+                    ),
+                  ),
                 ],
-                onChanged: (v) => setDialogState(() => transport = v),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                onChanged: (v) => setDialogState(() => lr = v),
-                decoration: _fieldDecoration('LR Number')
-                    .copyWith(hintText: 'Enter LR number'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(
-                dispatchType == 'partial' ? 'Dispatch Packed Items' : 'Dispatch',
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (confirmed != true) return;
-    setState(() {
-      _dispatchTransport = transport;
-      _lrNumber = lr;
-    });
-    try {
-      final result = await repos.order.dispatch(
-        widget.orderId,
-        transportCompany: transport,
-        lrNumber: lr.isEmpty ? null : lr,
-        dispatchType: dispatchType,
-      );
-      if (mounted) {
-        final remainingOrderId =
-            int.tryParse('${result['remaining_order_id'] ?? ''}');
-        AppToast.success(
-          context,
-          dispatchType == 'partial'
-              ? 'Packed items dispatched; opening the remaining pending order'
-              : 'Order dispatched',
         );
-        if (dispatchType == 'partial' && remainingOrderId != null) {
-          context.push('/admin/order/status/$remainingOrderId');
-        } else {
-          context.go('/admin');
+        if (selectedType == null) return;
+        dispatchType = selectedType;
+      }
+
+      var transport = _dispatchTransport;
+      var lr = _lrNumber;
+      final workspace = ApiClient.workspace;
+      final salesOptions =
+          await repos.order.dispatchSalesLedgers(widget.orderId, workspace);
+      final salesLedgerRequired = salesOptions['required'] == true;
+      final stockFlowOnlyAvailable = salesOptions['stockflow_only_available'] == true;
+      final invoiceHold = salesOptions['invoice_hold_reason'] as String?;
+      final savedLedger = salesOptions['saved_ledger'] as Map?;
+      final salesLedgers = (salesOptions['ledgers'] as List).cast<Map>();
+      final voucherTypes = (salesOptions['voucher_types'] as List? ?? []).cast<Map>();
+      final voucherChoiceRequired = salesLedgerRequired && salesOptions.containsKey('voucher_types');
+      final stockItem = salesOptions['stock_item'] as Map?;
+      var salesLedgerId = (savedLedger?['id'] ?? salesOptions['default_ledger_id']) as int?;
+      var voucherTypeId = ((salesOptions['saved_voucher_type'] as Map?)?['id'] ??
+          salesOptions['default_voucher_type_id']) as int?;
+      final classesReady = salesOptions['voucher_classes_ready'] == true;
+      var voucherClass = salesOptions['default_voucher_class'] as String?;
+      List<Map> voucherClasses() {
+        for (final type in voucherTypes) {
+          if (type['id'] == voucherTypeId) {
+            return (type['classes'] as List? ?? []).cast<Map>();
+          }
         }
+        return [];
+      }
+      String? classSalesLedger() {
+        for (final entry in voucherClasses()) {
+          if (entry['name'] == voucherClass) return entry['sales_ledger'] as String;
+        }
+        return null;
+      }
+      bool classLedgerMatches() => voucherClass == null || salesLedgers.any(
+        (row) => row['id'] == salesLedgerId && row['name'] == classSalesLedger(),
+      );
+      String? defaultsMessage;
+      void selectVoucherClass(String? value) {
+        voucherClass = value;
+        final matches = salesLedgers.where((row) => row['name'] == classSalesLedger());
+        if (matches.length == 1) salesLedgerId = matches.single['id'] as int;
+        defaultsMessage = null;
+      }
+      var savingDefaults = false;
+      if (!mounted) return;
+      final syncInvoice = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text(
+              dispatchType == 'partial'
+                  ? 'Dispatch Packed Items'
+                  : 'Dispatch Order',
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            ),
+            content: SingleChildScrollView(
+                child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (invoiceHold != null) ...[
+                  Text(invoiceHold),
+                  const SizedBox(height: 12),
+                ],
+                if (order != null)
+                  ...order.items
+                      .where((item) =>
+                          (item.packedQuantity ?? 0) >= (item.pieceCount ?? 1))
+                      .map((item) {
+                    final pieces = item.pieceCount ?? 1;
+                    final ready =
+                        ((item.packedQuantity ?? 0) ~/ pieces) * pieces;
+                    return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: Text(item.displayNameWithColor),
+                        subtitle: Text(item.displaySizeGroup ?? ''),
+                        trailing: Text('$ready pcs'));
+                  }),
+                Text(
+                  dispatchType == 'partial'
+                      ? 'Packed quantities will be dispatched. Remaining items will stay pending.'
+                      : 'Unpacked items will be returned to the warehouse.',
+                  style: TextStyle(fontSize: 13, color: Color(0xFF6B7280)),
+                ),
+                const SizedBox(height: 16),
+                if (voucherChoiceRequired) ...[
+                  DropdownButtonFormField<int>(
+                    value: voucherTypeId,
+                    isExpanded: true,
+                    decoration: _fieldDecoration('Sales voucher type'),
+                    items: [
+                      for (final row in voucherTypes)
+                        DropdownMenuItem<int>(value: row['id'] as int,
+                            child: Text(row['name'] as String, overflow: TextOverflow.ellipsis)),
+                    ],
+                    onChanged: savingDefaults ? null : (value) => setDialogState(() {
+                      voucherTypeId = value;
+                      final available = voucherClasses();
+                      selectVoucherClass(classesReady && available.length == 1
+                          ? available.single['name'] as String
+                          : null);
+                    }),
+                  ),
+                  if (voucherClasses().isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey((voucherTypeId, voucherClass)),
+                      value: voucherClass ?? '',
+                      isExpanded: true,
+                      decoration: _fieldDecoration('GST voucher class'),
+                      items: [
+                        const DropdownMenuItem(value: '', child: Text('No class')),
+                        for (final entry in voucherClasses())
+                          DropdownMenuItem(value: entry['name'] as String, child: Text(entry['name'] as String)),
+                      ],
+                      onChanged: savingDefaults || !classesReady ? null : (value) => setDialogState(() {
+                        selectVoucherClass(value == '' ? null : value);
+                      }),
+                    ),
+                    if (!classesReady)
+                      const Text('Choose Item Invoice and Normal GST in Invoice Setup to use a class.'),
+                    if (!classLedgerMatches())
+                      Text('Sales ledger for this class: ${classSalesLedger()}'),
+                  ],
+                  const SizedBox(height: 12),
+                ],
+                if (salesOptions['party_ledger'] case final String party)
+                  Text('Party account: $party'),
+                if (salesLedgerRequired) ...[
+                  if (savedLedger != null && salesLedgers.isEmpty)
+                    Text('Sales ledger: ${savedLedger['name']}')
+                  else
+                  DropdownButtonFormField<int>(
+                    key: ValueKey(salesLedgerId),
+                    value: salesLedgerId,
+                    isExpanded: true,
+                    decoration: _fieldDecoration('Sales ledger'),
+                    items: [
+                      for (final row in salesLedgers)
+                        DropdownMenuItem<int>(
+                          value: row['id'] as int,
+                          child: Text(row['name'] as String,
+                              overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: savingDefaults ? null : (value) => setDialogState(() {
+                      salesLedgerId = value;
+                      defaultsMessage = null;
+                    }),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (voucherChoiceRequired) ...[
+                  TextButton(
+                    onPressed: savingDefaults || salesLedgerId == null || voucherTypeId == null ? null : () async {
+                      setDialogState(() => savingDefaults = true);
+                      try {
+                        await repos.order.saveDispatchDefaults(widget.orderId, salesLedgerId!, voucherTypeId!, workspace);
+                        defaultsMessage = 'Saved for this customer';
+                      } catch (e) {
+                        defaultsMessage = ApiClient.mapError(e).message;
+                      } finally {
+                        if (ctx.mounted) setDialogState(() => savingDefaults = false);
+                      }
+                    },
+                    child: Text(savingDefaults ? 'Saving…' : 'Save for this customer'),
+                  ),
+                  if (defaultsMessage != null) Text(defaultsMessage!),
+                ],
+                if (stockItem != null) ...[
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Invoice stock item: ${stockItem['name']}'
+                        '${stockItem['catalog_draft'] == true ? ' (catalog draft)' : ''}'),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                DropdownButtonFormField<int?>(
+                  value: transport,
+                  isExpanded: true,
+                  decoration: _fieldDecoration('Transport Company'),
+                  hint: const Text('Select Transport',
+                      style: TextStyle(fontSize: 13)),
+                  items: [
+                    const DropdownMenuItem<int?>(
+                        value: null, child: Text('Select Transport')),
+                    for (final t in _transports)
+                      DropdownMenuItem<int?>(value: t.id, child: Text(t.name)),
+                  ],
+                  onChanged: (v) => setDialogState(() => transport = v),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  onChanged: (v) => setDialogState(() => lr = v),
+                  decoration: _fieldDecoration('LR Number')
+                      .copyWith(hintText: 'Enter LR number'),
+                ),
+                if (stockFlowOnlyAvailable) ...[
+                  const SizedBox(height: 12),
+                  const Text('Dispatch without invoice updates the order in StockFlow only. Use it for shipping tests.'),
+                ],
+              ],
+            )),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              if (stockFlowOnlyAvailable && invoiceHold != null)
+                FilledButton(
+                  onPressed: savingDefaults ? null : () => Navigator.pop(ctx, false),
+                  child: const Text('Dispatch without invoice'),
+                )
+              else if (stockFlowOnlyAvailable)
+                OutlinedButton(
+                  onPressed: savingDefaults ? null : () => Navigator.pop(ctx, false),
+                  child: const Text('Dispatch without invoice'),
+                ),
+              if (invoiceHold == null)
+                FilledButton(
+                  onPressed: savingDefaults || (salesLedgerRequired && salesLedgerId == null) ||
+                          (voucherChoiceRequired && voucherTypeId == null) || !classLedgerMatches() ||
+                          (classesReady && voucherClasses().isNotEmpty && voucherClass == null)
+                      ? null
+                      : () => Navigator.pop(ctx, true),
+                  child: Text(salesLedgerRequired
+                      ? 'Dispatch and prepare invoice'
+                      : 'Dispatch'),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || syncInvoice == null) return;
+      if (workspace != ApiClient.workspace) {
+        AppToast.error(context, 'The workspace changed. Open Dispatch again.');
+        return;
+      }
+      setState(() {
+        _dispatchTransport = transport;
+        _lrNumber = lr;
+      });
+      try {
+        final result = await repos.order.dispatch(
+          widget.orderId,
+          transportCompany: transport,
+          lrNumber: lr.isEmpty ? null : lr,
+          dispatchType: dispatchType,
+          salesLedgerId: syncInvoice ? salesLedgerId : null,
+          voucherTypeId: syncInvoice ? voucherTypeId : null,
+          voucherClass: syncInvoice ? voucherClass : null,
+          stockFlowOnly: !syncInvoice,
+          workspace: workspace,
+        );
+        if (mounted) {
+          final remainingOrderId =
+              int.tryParse('${result['remaining_order_id'] ?? ''}');
+          AppToast.success(
+            context,
+            !syncInvoice
+                ? 'Dispatched in StockFlow only'
+                : dispatchType == 'partial'
+                ? 'Packed items dispatched; opening the remaining pending order'
+                : 'Order dispatched',
+          );
+          _remainingOrderId = remainingOrderId;
+          await _load(keepTab: true);
+          if (mounted) {
+            setState(() => _tab = _OrderTab.dispatching);
+            if (result['invoice_id'] case final int invoiceId when salesLedgerRequired) {
+              context.push('/admin/invoice/$invoiceId');
+            }
+          }
+        }
+      } catch (e) {
+        if (mounted) AppToast.error(context, ApiClient.mapError(e).message);
       }
     } catch (e) {
-      if (mounted) AppToast.error(context, e.toString());
+      if (mounted) AppToast.error(context, ApiClient.mapError(e).message);
+    } finally {
+      if (mounted) setState(() => _dispatching = false);
     }
   }
 
@@ -426,7 +660,8 @@ Future<void> _togglePacked(OrderItem item) async {
       await _load();
       if (_packingMode && _tab == _OrderTab.packing) {
         setState(() {
-          _packingItems = sortOrderItemsUnpackedFirst(_order?.items ?? const []);
+          _packingItems =
+              sortOrderItemsUnpackedFirst(_order?.items ?? const []);
         });
       }
     }
@@ -492,28 +727,30 @@ Future<void> _togglePacked(OrderItem item) async {
               child: StockFlowButton(
                 label: 'Retry',
                 onPressed: _load,
-expand: false,
+                expand: false,
               ),
             ),
           ),
         ),
       );
     }
-final shownItems = _shownItems();
+    final shownItems = _shownItems();
 
-return Scaffold(
+    return Scaffold(
       backgroundColor: Colors.white,
       body: Column(
         children: [
-          _OrderDetailHeader(orderId: widget.orderId, onBack: () {
-            context.canPop() ? context.pop() : context.go('/admin');
-          }),
-            OfflineBanner(),
-            Expanded(
+          _OrderDetailHeader(
+              orderId: widget.orderId,
+              onBack: () {
+                context.canPop() ? context.pop() : context.go('/admin');
+              }),
+          OfflineBanner(),
+          Expanded(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
               children: [
-_OrderTabs(
+                _OrderTabs(
                   active: _tab,
                   onChanged: (t) => setState(() {
                     _tab = t;
@@ -521,7 +758,7 @@ _OrderTabs(
                     _packingItems = null;
                   }),
                 ),
-if (_isEditable || _isDeletable)
+                if (_isEditable || _isDeletable)
                   Align(
                     alignment: Alignment.centerRight,
                     child: Padding(
@@ -546,8 +783,32 @@ if (_isEditable || _isDeletable)
                     ),
                   ),
                 _OrderSummaryCard(order: order, transports: _transports),
-_ItemsHeader(
-                  title: 'Items to ${_tab == _OrderTab.packing ? 'Packing' : 'Dispatching'}',
+                Builder(builder: (context) {
+                  final ordered = order.items.fold<int>(
+                      0, (n, i) => n + i.quantity * (i.pieceCount ?? 1));
+                  final packed = order.items
+                      .fold<int>(0, (n, i) => n + (i.packedQuantity ?? 0));
+                  return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Wrap(spacing: 12, runSpacing: 6, children: [
+                        Text('Ordered: $ordered pcs'),
+                        Text('Packed: $packed pcs'),
+                        Text('Remaining: ${ordered - packed} pcs'),
+                        if (_tab == _OrderTab.dispatching)
+                          Text(
+                              'Ready: ${order.status == 'DISPATCHED' ? 0 : packed} pcs'),
+                        if (order.status == 'DISPATCHED')
+                          Text('Dispatched: $packed pcs')
+                      ]));
+                }),
+                if (shownItems.isEmpty)
+                  const Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Text('No items in this order.')),
+                _ItemsHeader(
+                  title: _tab == _OrderTab.packing
+                      ? 'Items to Packing'
+                      : 'Items to Dispatching',
                   activeTab: _tab,
                   status: order.status,
                   isPackingMode: _packingMode,
@@ -558,7 +819,11 @@ _ItemsHeader(
                   (item) => _OrderItemRowView(
                     item: item,
                     isPacking: _packingMode && _tab == _OrderTab.packing,
-                    onTogglePacked: () => _togglePacked(item),
+                    onTogglePacked: () {
+                      if (!_savingPacking.contains(item.id)) {
+                        _togglePacked(item);
+                      }
+                    },
                   ),
                 ),
                 _OrderLogsSection(
@@ -569,7 +834,7 @@ _ItemsHeader(
                     setState(() => _logsExpanded = !_logsExpanded);
                     if (!_logsExpanded) _loadLogs();
                   },
-),
+                ),
               ],
             ),
           ),
@@ -580,13 +845,14 @@ _ItemsHeader(
   }
 
   Widget _footer(Order order) {
-    final canDispatch = _anyItemPacked && order.status == 'PACKED';
+    final canDispatch = _anyItemPacked &&
+        (order.status == 'PACKED' || order.status == 'PENDING');
     Widget? content;
     if (_tab == _OrderTab.packing &&
         _anyItemPacked &&
         order.status == 'PENDING' &&
         !_packingMode) {
-content = StockFlowButton(
+      content = StockFlowButton(
         label: 'Complete Packing',
         loading: _completingPacking,
         icon: const Icon(Icons.assignment_turned_in_outlined,
@@ -596,17 +862,48 @@ content = StockFlowButton(
     } else if (_tab == _OrderTab.dispatching && canDispatch) {
       content = StockFlowButton(
         label: 'Confirm Dispatch',
-        icon:
-            const Icon(Icons.local_shipping_outlined, size: 18, color: Colors.white),
+        loading: _dispatching,
+        icon: const Icon(Icons.local_shipping_outlined,
+            size: 18, color: Colors.white),
         onPressed: _showDispatchDialog,
       );
     } else if (_tab == _OrderTab.dispatching && order.status == 'DISPATCHED') {
-      content = const _FooterPill(
-        color: Color(0xFF16A34A),
-        bg: Color(0xFFF0FDF4),
-        border: Color(0xFFBBF7D0),
-        icon: Icons.check_circle_outline,
-        label: 'Order has been dispatched',
+      final standalone = _invoiceSyncJob?['operating_mode'] == 'STANDALONE';
+      final syncStatus = tallyInvoiceStatus(
+          _invoiceSyncJob?['status']?.toString(),
+          reconciliation: _invoiceSyncJob?['reconciliation_status']?.toString(),
+          review: _invoiceSyncJob?['review_status']?.toString());
+      content = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_remainingOrderId != null)
+            TextButton(
+                onPressed: () =>
+                    context.push('/admin/order/status/$_remainingOrderId'),
+                child: Text('Open remaining order #$_remainingOrderId')),
+          const _FooterPill(
+            color: Color(0xFF16A34A),
+            bg: Color(0xFFF0FDF4),
+            border: Color(0xFFBBF7D0),
+            icon: Icons.check_circle_outline,
+            label: 'Order has been dispatched',
+          ),
+          if (order.dispatchInvoiceId != null) ...[
+            const SizedBox(height: 6),
+            Text(
+                'Invoice ${order.dispatchInvoiceNumber ?? '#${order.dispatchInvoiceId}'}'
+                '${standalone ? '' : ' · Tally: $syncStatus'}'),
+            const SizedBox(height: 6),
+            OutlinedButton.icon(
+              onPressed: () => context.push(
+                '/admin/invoice/${order.dispatchInvoiceId}',
+              ),
+              icon: Icon(standalone ? Icons.receipt_long : Icons.sync),
+              label:
+                  Text(standalone ? 'View Invoice' : 'Review / Sync Invoice'),
+            ),
+          ],
+        ],
       );
     } else if (_tab == _OrderTab.dispatching && order.status == 'PENDING') {
       content = const _FooterPill(
@@ -618,9 +915,7 @@ content = StockFlowButton(
       );
     }
     if (content == null) return const SizedBox.shrink();
-    final child = content is StockFlowButton
-        ? content
-        : Center(child: content);
+    final child = content is StockFlowButton ? content : Center(child: content);
     return SafeArea(
       top: false,
       child: Container(
@@ -630,7 +925,7 @@ content = StockFlowButton(
     );
   }
 
-InputDecoration _fieldDecoration(String label) => InputDecoration(
+  InputDecoration _fieldDecoration(String label) => InputDecoration(
         labelText: label,
         labelStyle: const TextStyle(
           fontSize: 10,
@@ -662,7 +957,7 @@ class _OrderDetailHeader extends StatelessWidget {
   final int orderId;
   final VoidCallback onBack;
 
-@override
+  @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.fromLTRB(6, 14, 16, 10),
@@ -738,9 +1033,10 @@ class _OrderDeleteButton extends StatelessWidget {
                     strokeWidth: 2, color: Color(0xFFEF4444)),
               )
             else
-              const Icon(Icons.delete_outline, size: 16, color: Color(0xFFEF4444)),
+              const Icon(Icons.delete_outline,
+                  size: 16, color: Color(0xFFEF4444)),
             const SizedBox(width: 6),
-const Text(
+            const Text(
               'Delete',
               style: TextStyle(
                 fontSize: 13,
@@ -782,7 +1078,8 @@ class _OrderEditButton extends StatelessWidget {
                     strokeWidth: 2, color: Color(0xFF4F46E5)),
               )
             else
-              const Icon(Icons.edit_outlined, size: 16, color: Color(0xFF4F46E5)),
+              const Icon(Icons.edit_outlined,
+                  size: 16, color: Color(0xFF4F46E5)),
             const SizedBox(width: 6),
             Text(
               'Edit',
@@ -828,9 +1125,8 @@ class _OrderTabs extends StatelessWidget {
                 child: Container(
                   padding: const EdgeInsets.symmetric(vertical: 9),
                   decoration: BoxDecoration(
-                    color: active == tab
-                        ? AppColors.primary
-                        : Colors.transparent,
+                    color:
+                        active == tab ? AppColors.primary : Colors.transparent,
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Row(
@@ -876,8 +1172,9 @@ class _OrderSummaryCard extends StatelessWidget {
   final Order order;
   final List<Transport> transports;
 
-  String _label(int? id) =>
-      transports.firstWhere((t) => t.id == id, orElse: () => Transport(id: -1, name: '')).name;
+  String _label(int? id) => transports
+      .firstWhere((t) => t.id == id, orElse: () => Transport(id: -1, name: ''))
+      .name;
 
   @override
   Widget build(BuildContext context) {
@@ -898,9 +1195,7 @@ class _OrderSummaryCard extends StatelessWidget {
         border: Border.all(color: const Color(0xFFF3F4F6)),
         boxShadow: const [
           BoxShadow(
-              color: Color(0x0D000000),
-              blurRadius: 10,
-              offset: Offset(0, 2)),
+              color: Color(0x0D000000), blurRadius: 10, offset: Offset(0, 2)),
         ],
       ),
       child: Column(
@@ -1019,9 +1314,11 @@ class _OrderSummaryCard extends StatelessWidget {
               Expanded(
                 child: _SummaryColumn(
                   label: 'Order Date',
-                  lines: [order.createdAt.length >= 10
-                      ? order.createdAt.substring(0, 10)
-                      : order.createdAt],
+                  lines: [
+                    order.createdAt.length >= 10
+                        ? order.createdAt.substring(0, 10)
+                        : order.createdAt
+                  ],
                 ),
               ),
               Expanded(
@@ -1042,7 +1339,9 @@ class _OrderSummaryCard extends StatelessWidget {
               Expanded(
                 child: _SummaryColumn(
                   label: 'Expected Delivery',
-                  lines: [expected.isEmpty ? 'Not specified' : formatDate(expected)],
+                  lines: [
+                    expected.isEmpty ? 'Not specified' : formatDate(expected)
+                  ],
                 ),
               ),
               Expanded(
@@ -1065,8 +1364,8 @@ class _OrderSummaryCard extends StatelessWidget {
               decoration: BoxDecoration(
                 color: AppColors.primary.withValues(alpha: 0.05),
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                    color: AppColors.primary.withValues(alpha: 0.2)),
+                border:
+                    Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
               ),
               child: Column(
                 children: [
@@ -1177,7 +1476,9 @@ class _SummaryColumn extends StatelessWidget {
           Text(
             line,
             style: const TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF374151)),
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF374151)),
           ),
       ],
     );
@@ -1230,7 +1531,7 @@ class _ItemsHeader extends StatelessWidget {
               ],
             ),
           ),
-if (activeTab == _OrderTab.packing && status != 'DISPATCHED')
+          if (activeTab == _OrderTab.packing && status != 'DISPATCHED')
             InkWell(
               borderRadius: BorderRadius.circular(10),
               onTap: busy ? null : onTogglePackingMode,
@@ -1314,9 +1615,7 @@ class _OrderItemRowView extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.all(10),
                 child: Icon(
-                  isPacked
-                      ? Icons.check_circle
-                      : Icons.radio_button_unchecked,
+                  isPacked ? Icons.check_circle : Icons.radio_button_unchecked,
                   size: 24,
                   color: isPacked
                       ? const Color(0xFF16A34A)
@@ -1360,10 +1659,18 @@ class _OrderItemRowView extends StatelessWidget {
                 ),
                 Text(
                   'Size: ${item.displaySizeGroup ?? item.sizeGroup ?? 'N/A'}',
-                  style: const TextStyle(
-                      fontSize: 10, color: Color(0xFF9CA3AF)),
+                  style:
+                      const TextStyle(fontSize: 10, color: Color(0xFF9CA3AF)),
                 ),
                 const SizedBox(height: 4),
+                Text('Packed ${item.packedQuantity ?? 0} / $totalPieces pcs',
+                    style: const TextStyle(fontSize: 11)),
+                const SizedBox(height: 4),
+                LinearProgressIndicator(
+                    value: totalPieces == 0
+                        ? 0
+                        : ((item.packedQuantity ?? 0) / totalPieces)
+                            .clamp(0.0, 1.0)),
                 Text.rich(TextSpan(
                   style: TextStyle(
                     fontSize: 11,
@@ -1373,7 +1680,9 @@ class _OrderItemRowView extends StatelessWidget {
                         : const Color(0xFF4B5563),
                   ),
                   children: [
-                    TextSpan(text: '${formatSets(quantity)} $kMultiply ${formatPieces(pieceCount)} = '),
+                    TextSpan(
+                        text:
+                            '${formatSets(quantity)} $kMultiply ${formatPieces(pieceCount)} = '),
                     TextSpan(
                       text: '$totalPieces',
                       style: const TextStyle(fontWeight: FontWeight.w700),
@@ -1417,10 +1726,26 @@ class _OrderItemRowView extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 const Map<String, ({String label, Color bg, Color fg})> _actionStyles = {
-  'ITEM_DELETED': (label: 'Item Deleted', bg: Color(0xFFFEF2F2), fg: Color(0xFFDC2626)),
-  'ORDER_DELETED': (label: 'Order Deleted', bg: Color(0xFFFEF2F2), fg: Color(0xFFDC2626)),
-  'ORDER_EDITED': (label: 'Order Edited', bg: Color(0xFFEFF6FF), fg: Color(0xFF2563EB)),
-  'DISPATCHED': (label: 'Dispatched', bg: Color(0xFFF0FDF4), fg: Color(0xFF16A34A)),
+  'ITEM_DELETED': (
+    label: 'Item Deleted',
+    bg: Color(0xFFFEF2F2),
+    fg: Color(0xFFDC2626)
+  ),
+  'ORDER_DELETED': (
+    label: 'Order Deleted',
+    bg: Color(0xFFFEF2F2),
+    fg: Color(0xFFDC2626)
+  ),
+  'ORDER_EDITED': (
+    label: 'Order Edited',
+    bg: Color(0xFFEFF6FF),
+    fg: Color(0xFF2563EB)
+  ),
+  'DISPATCHED': (
+    label: 'Dispatched',
+    bg: Color(0xFFF0FDF4),
+    fg: Color(0xFF16A34A)
+  ),
 };
 
 class _OrderLogsSection extends StatelessWidget {
@@ -1460,8 +1785,12 @@ class _OrderLogsSection extends StatelessWidget {
                         color: Color(0xFF4B5563)),
                   ),
                   const Spacer(),
-                  Icon(expanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
-                      size: 16, color: Color(0xFF4B5563)),
+                  Icon(
+                      expanded
+                          ? Icons.keyboard_arrow_up
+                          : Icons.keyboard_arrow_down,
+                      size: 16,
+                      color: Color(0xFF4B5563)),
                 ],
               ),
             ),
@@ -1490,7 +1819,11 @@ class _LogTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final style = _actionStyles[log.action] ??
-        (label: log.action ?? '', bg: const Color(0xFFF9FAFB), fg: const Color(0xFF4B5563));
+        (
+          label: log.action ?? '',
+          bg: const Color(0xFFF9FAFB),
+          fg: const Color(0xFF4B5563)
+        );
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),

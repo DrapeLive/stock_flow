@@ -1,0 +1,70 @@
+{
+  "synthetic": true,
+  "currency": "INR",
+  "brand": {"id": 610, "name": "Synthetic Garment Brand"},
+  "dataset": {
+    "id": 620,
+    "mode": "TALLY",
+    "workspace_revision": 3,
+    "company_guid": "10000000-0000-4000-8000-000000000620"
+  },
+  "connection": {"id": 630, "current": true, "credential": "ENROLLED", "transport": "OFFLINE"},
+  "customer_ledger": {"verified_both_directions": true, "registration": "UNREGISTERED", "place_of_supply_code": "27"},
+  "selected_categories": [
+    {"name": "Shirts", "mapping_id": 640, "stock_master_id": 650},
+    {"name": "Casual shirts", "mapping_id": 641, "stock_master_id": 650}
+  ],
+  "verified_stock_masters": [
+    {
+      "id": 650,
+      "connection_id": 630,
+      "guid": "20000000-0000-4000-8000-000000000650",
+      "name": "Synthetic garment stock",
+      "hsn": "6105",
+      "unit": "pcs",
+      "gst_percent": "5.00",
+      "cess_percent": "0.00",
+      "closing_balance": "-80"
+    }
+  ],
+  "original_items": [
+    {"design": "Design A", "category": "Shirts", "dispatched_sets": 10, "pieces_per_set": 1, "pieces": 10, "rate": "330.00"},
+    {"design": "Design B", "category": "Shirts", "dispatched_sets": 20, "pieces_per_set": 1, "pieces": 20, "rate": "330.00"},
+    {"design": "Design C", "category": "Shirts", "dispatched_sets": 5, "pieces_per_set": 3, "pieces": 15, "rate": "350.00"},
+    {"design": "Design D", "category": "Casual shirts", "dispatched_sets": 5, "pieces_per_set": 1, "pieces": 5, "rate": "370.00"}
+  ],
+  "grouped_lines": [
+    {"stock_master_id": 650, "original_designs": ["Design A", "Design B"], "pieces": 30, "rate": "330.00", "taxable_amount": "9900.00"},
+    {"stock_master_id": 650, "original_designs": ["Design C"], "pieces": 15, "rate": "350.00", "taxable_amount": "5250.00"},
+    {"stock_master_id": 650, "original_designs": ["Design D"], "pieces": 5, "rate": "370.00", "taxable_amount": "1850.00"}
+  ],
+  "conservation": {
+    "original_pieces": 50, "grouped_pieces": 50,
+    "original_taxable_amount": "17000.00", "grouped_taxable_amount": "17000.00",
+    "discount": "0.00", "cgst": "425.00", "sgst": "425.00", "tax": "850.00", "invoice_total": "17850.00"
+  },
+  "freshness_policy": {
+    "scope": "fixture only",
+    "company_identity_hours": 24,
+    "master_sync_hours": 24,
+    "customer_ledger_hours": 24,
+    "stock_master_hours": 24,
+    "accounting_config_hours": 24
+  },
+  "rejections": [
+    {"scenario": "No active item or category mapping", "code": "category_mapping_missing"},
+    {"scenario": "Pending customer or reverse-only ledger link", "code": "customer_ledger_not_verified"},
+    {"scenario": "Two stock master records share the normalized GUID", "code": "stock_master_identity_ambiguous"},
+    {"scenario": "Stock mapping verification is older than the supplied fixture limit", "code": "verification_stale"},
+    {"scenario": "No approved freshness limits are supplied", "code": "verification_policy_unavailable"}
+  ],
+  "side_effects": {
+    "physical_stock_before": 37,
+    "physical_stock_after": 37,
+    "orders_changed": 0,
+    "reservations_changed": 0,
+    "invoices_created": 0,
+    "outbound_jobs_created": 0,
+    "outbound_execution": "HELD"
+  }
+}

@@ -9,6 +9,8 @@ import { PageLoading } from "../ui/Loading";
 import { useAuth } from "@/context/AuthContext";
 import { agentApi } from "@/lib/api/agents";
 import { orderApi } from "@/lib/api/order";
+import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
+import { syncClient } from "@/lib/sync/syncClient";
 import { toastError } from "@/lib/toast";
 import Pagination from "../ui/Pagination";
 import { PaginatedResponse } from "@/types/global";
@@ -19,17 +21,19 @@ const CACHE_META_KEY = "customers_cache_meta";
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 interface CacheMeta {
+  workspace: string;
+  userId: number;
   lastSync: number; // timestamp
   totalCount: number;
 }
 
-function readCache(): CustomerAllResponse | null {
+function readCache(userId: number): CustomerAllResponse | null {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
     const meta: CacheMeta | null = JSON.parse(
       localStorage.getItem(CACHE_META_KEY) || "null",
     );
-    if (!raw || !meta) return null;
+    if (!raw || !meta || meta.userId !== userId || !meta.workspace || meta.workspace !== captureCommercialWorkspace()) return null;
     if (Date.now() - meta.lastSync > CACHE_TTL_MS) return null; // expired
     return JSON.parse(raw);
   } catch {
@@ -37,12 +41,12 @@ function readCache(): CustomerAllResponse | null {
   }
 }
 
-function writeCache(data: CustomerAllResponse, totalCount: number) {
+function writeCache(data: CustomerAllResponse, totalCount: number, workspace: string, userId: number) {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify(data));
     localStorage.setItem(
       CACHE_META_KEY,
-      JSON.stringify({ lastSync: Date.now(), totalCount } satisfies CacheMeta),
+      JSON.stringify({ lastSync: Date.now(), totalCount, workspace, userId } satisfies CacheMeta),
     );
   } catch {
     // localStorage full — silently skip caching
@@ -65,6 +69,7 @@ const ListCustomer: React.FC = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [lastSync, setLastSync] = useState<Date | null>(null);
+  const loadedWorkspace = useRef<string | null>(null);
 
   const router = useRouter();
   const hasMounted = useRef(false);
@@ -75,6 +80,7 @@ const ListCustomer: React.FC = () => {
     background?: boolean;
   }) => {
     if (!opts.background) setLoading(true);
+    const workspace = captureCommercialWorkspace();
 
     try {
       const response: PaginatedResponse<CustomerAllResponse[number]> =
@@ -84,14 +90,16 @@ const ListCustomer: React.FC = () => {
           search: opts.search,
         });
 
+      if (workspace !== captureCommercialWorkspace()) return;
+      loadedWorkspace.current = workspace;
       setData(response.results);
       setTotalCount(response.count);
       setTotalPages(Math.ceil(response.count / pageSize));
       setLastSync(new Date());
 
       // Only cache page 1 with no search — that's the "default" view
-      if (opts.page === 1 && !opts.search) {
-        writeCache(response.results, response.count);
+      if (workspace && user && opts.page === 1 && !opts.search) {
+        writeCache(response.results, response.count, workspace, user.id);
       }
     } catch (e) {
       console.error(e);
@@ -117,8 +125,9 @@ const ListCustomer: React.FC = () => {
   }, [currentPage, debouncedSearch]);
 
   useEffect(() => {
-    const cached = readCache();
+    const cached = user ? readCache(user.id) : null;
     if (cached) {
+      loadedWorkspace.current = captureCommercialWorkspace();
       setData(cached);
       const meta: CacheMeta | null = JSON.parse(
         localStorage.getItem(CACHE_META_KEY) || "null",
@@ -135,6 +144,12 @@ const ListCustomer: React.FC = () => {
     }
   }, []);
 
+  useEffect(() => syncClient.onResync(() => {
+    setData([]);
+    setLastSync(null);
+    void fetchCustomers({ page: currentPage, search: debouncedSearch });
+  }), [currentPage, debouncedSearch, pageSize]);
+
   const handlePageChange = (page: number) => {
     setCurrentPage(page);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -148,18 +163,19 @@ const ListCustomer: React.FC = () => {
   const handleSubmit = async (id: number) => {
     try {
       setLoading(true);
-      router.push(`/agent/order/new/${id}`);
+      const workspace = loadedWorkspace.current;
       const res = await agentApi.getProfile(user!.id);
       const res1 = await orderApi.create({
         customer: id,
         status: "DRAFT",
         agent: res.id,
-      });
+      }, workspace);
       clearCache(); // order created — customer data may change, bust cache
 
       if (res1.id) localStorage.setItem("orderKey", String(res1.id));
+      router.push(`/agent/order/new/${id}`);
     } catch {
-      toastError("Error creating order. Please try again.");
+      toastError("Could not create order. Refresh the customer list and review your selection before retrying.");
       setLoading(false);
     }
   };

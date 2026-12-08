@@ -22,9 +22,30 @@ import '../../features/orders/order_create_scanner_screen.dart';
 import '../../features/orders/order_create_search_screen.dart';
 import '../../features/orders/order_create_screen.dart';
 import '../../features/orders/order_status_screen.dart';
+import '../../features/orders/dispatch_invoice_review_screen.dart';
+import '../../features/tally/tally_diagnostics_screen.dart';
+import '../../features/tally/tally_incidents_screen.dart';
+import '../../features/tally/tally_diagnostic_navigation.dart';
+import '../../features/tally/tally_connector_setup_screen.dart';
 import '../../features/profile/item_categories_screen.dart';
 import '../../features/profile/profile_screen.dart';
+import '../../features/profile/tally_settings_screen.dart';
 import '../../features/summary/summary_screen.dart';
+import '../../features/tally/tally_accounting_screen.dart';
+import '../../features/tally/tally_agent_assignment_screen.dart';
+import '../../features/tally/tally_customer_admin_pages.dart';
+import '../../features/tally/tally_data_viewer_screen.dart';
+import '../../features/tally/tally_financial_panel.dart';
+import '../../features/tally/tally_group_settings_screen.dart';
+import '../../features/tally/tally_imported_masters_screen.dart';
+import '../../features/tally/tally_invoice_sync_screen.dart';
+import '../../features/tally/tally_ledger_sync_screen.dart';
+import '../../features/tally/tally_stock_master_page.dart';
+import '../../features/tally/tally_rule_configuration_screen.dart';
+import '../../features/tally/tally_sync_logs_screen.dart';
+import '../../features/tally/tally_sync_status_screen.dart';
+import '../../features/tally/tally_ledger_detail_screen.dart';
+import '../../features/tally/tally_voucher_detail_screen.dart';
 import '../../features/users/agent_detail_screen.dart';
 import '../../features/users/agent_new_screen.dart';
 import '../../features/users/customer_detail_screen.dart';
@@ -49,10 +70,19 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refreshListenable,
     observers: [routeObserver],
     redirect: (context, state) {
-      final loggedIn = ref.read(sessionProvider) != null;
+      final session = ref.read(sessionProvider);
+      final loggedIn = session != null;
       final location = state.matchedLocation;
       if (!loggedIn && location != '/login') return '/login';
-      if (loggedIn && (location == '/login' || location == '/')) return '/admin';
+      if (loggedIn && (location == '/login' || location == '/')) {
+        return '/admin';
+      }
+      if ((location == tallyConnectorSetupPath ||
+              location == '/admin/profile/tally/diagnostics' ||
+              location.startsWith(tallyIncidentsPath)) &&
+          session?.user.role != 'ADMIN') {
+        return '/admin';
+      }
       return null;
     },
     routes: [
@@ -63,7 +93,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/reset-password/:token',
-        builder: (c, s) => ResetScreen(token: Uri.decodeComponent(s.pathParameters['token'] ?? '')),
+        builder: (c, s) => ResetScreen(
+            token: Uri.decodeComponent(s.pathParameters['token'] ?? '')),
       ),
       GoRoute(path: '/admin', builder: (c, s) => const DashboardScreen()),
       GoRoute(
@@ -76,7 +107,111 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/admin/profile/categories',
         builder: (c, s) => const ItemCategoriesScreen(),
       ),
-      GoRoute(path: '/admin/analytics', builder: (c, s) => const AnalyticsScreen()),
+      GoRoute(
+        path: '/admin/profile/tally',
+        builder: (c, s) => const TallySettingsScreen(),
+      ),
+      GoRoute(
+        path: tallyConnectorSetupPath,
+        builder: (c, s) => const TallyConnectorSetupScreen(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/status',
+        builder: (c, s) => const TallySyncStatusScreen(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/diagnostics',
+        builder: (c, s) => const TallyDiagnosticsScreen(),
+      ),
+      GoRoute(
+        path: tallyIncidentsPath,
+        builder: (c, s) => TallyIncidentsScreen(
+          history: s.uri.queryParameters['history'] == 'true',
+        ),
+      ),
+      GoRoute(
+        path: '$tallyIncidentsPath/:incidentId',
+        builder: (c, s) => TallyIncidentsScreen(
+          incidentId: s.pathParameters['incidentId'],
+          history: s.uri.queryParameters['history'] == 'true',
+        ),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/masters',
+        builder: (c, s) => const TallyImportedMastersScreen(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/mapping',
+        builder: (c, s) => const TallyCustomerMappingPage(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/agents',
+        builder: (c, s) => const TallyAgentAssignmentScreen(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/stock',
+        builder: (c, s) => const TallyStockMasterPage(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/accounting',
+        builder: (c, s) => const TallyAccountingScreen(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/rules',
+        builder: (c, s) => TallyRuleConfigurationScreen(
+          connectionId: int.tryParse(s.uri.queryParameters['connection'] ?? ''),
+        ),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/invoices',
+        builder: (c, s) => const TallyInvoiceSyncScreen(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/ledgers',
+        builder: (c, s) => const TallyLedgerSyncScreen(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/migration',
+        builder: (c, s) => const TallyCustomerMigrationPage(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/logs',
+        builder: (c, s) => const TallySyncLogsScreen(),
+      ),
+      GoRoute(
+        path: '/admin/tally',
+        builder: (c, s) => const TallyDataViewerScreen(),
+      ),
+      GoRoute(
+        path: '/admin/tally/ledger',
+        builder: (c, s) {
+          final extra = s.extra as Map<String, dynamic>? ?? {};
+          return TallyFinancialDetailScope(
+            child: TallyLedgerDetailScreen(
+              ledger: extra['ledger'] as Map<String, dynamic>? ?? {},
+              outstanding: extra['outstanding'] as Map<String, dynamic>?,
+            ),
+          );
+        },
+      ),
+      GoRoute(
+        path: '/admin/tally/voucher/:id',
+        builder: (c, s) => TallyFinancialDetailScope(
+          child: TallyVoucherDetailScreen(
+            voucherId: int.parse(s.pathParameters['id'] ?? '0'),
+            postedVersion: int.tryParse(s.uri.queryParameters['postedVersion'] ?? ''),
+            voucher: s.extra as Map<String, dynamic>?,
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/admin/tally/group/:id',
+        builder: (c, s) => TallyGroupSettingsScreen(
+          groupId: int.parse(s.pathParameters['id'] ?? '0'),
+        ),
+      ),
+      GoRoute(
+          path: '/admin/analytics', builder: (c, s) => const AnalyticsScreen()),
       GoRoute(
         path: '/admin/analytics/agents',
         builder: (c, s) => AgentAnalyticsScreen(
@@ -113,8 +248,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/admin/users/agents/:id',
-        builder: (c, s) =>
-            AgentDetailScreen(agentId: int.parse(s.pathParameters['id'] ?? '0')),
+        builder: (c, s) => AgentDetailScreen(
+            agentId: int.parse(s.pathParameters['id'] ?? '0')),
       ),
       GoRoute(path: '/admin/items', builder: (c, s) => const ItemsScreen()),
       GoRoute(
@@ -185,6 +320,12 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/admin/order/status/:id',
         builder: (c, s) => OrderStatusScreen(
           orderId: int.parse(s.pathParameters['id'] ?? '0'),
+        ),
+      ),
+      GoRoute(
+        path: '/admin/invoice/:id',
+        builder: (c, s) => DispatchInvoiceReviewScreen(
+          invoiceId: int.parse(s.pathParameters['id'] ?? '0'),
         ),
       ),
       GoRoute(

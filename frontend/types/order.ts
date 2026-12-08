@@ -78,6 +78,7 @@ export interface Order {
     total_price: string;
   }[];
   has_partial_dispatch_remainder?: boolean;
+  dispatch_invoice_id?: number | null;
 }
 
 export interface OrderItemDisplay {

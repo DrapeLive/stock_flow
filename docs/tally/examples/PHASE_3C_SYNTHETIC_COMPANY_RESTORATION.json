@@ -1,0 +1,77 @@
+{
+  "audit_operations": {
+    "A_restored": "33ceed7e-201e-40d6-bdc4-6f40ff0905c3",
+    "A_retired": "e75c7e40-2ed4-4954-9425-b95cdd89c538",
+    "B_activated": "fc582211-167f-46f2-a126-11faa6023860",
+    "B_retired": "7a3b355c-a5e3-4fc1-9170-343ea7cefdd8"
+  },
+  "connections": {
+    "A_operational": 38,
+    "A_retired": 36,
+    "B_retired": 37,
+    "B_operational_at_revision_3": 37
+  },
+  "datasets": {
+    "A": {
+      "company_guid": "7d6cecd6-7c89-41d6-a7e9-55cdababc506",
+      "dataset_id": 30
+    },
+    "B": {
+      "company_guid": "85d9ad30-6e42-4ff9-88de-ff5ae4520b4f",
+      "dataset_id": 31
+    }
+  },
+  "group_assignments": {
+    "historical_id": 2,
+    "operational_id": 3
+  },
+  "ledger_continuity": [
+    {
+      "customer_id": 42,
+      "operational_ledger_id": 15,
+      "previous_ledger_id": 13
+    }
+  ],
+  "preserved": {
+    "agent_id": 34,
+    "customer_id": 42,
+    "invoice_id": 12,
+    "invoice_snapshot_sha256": "707c73da06014f9cce4cd7bbae9885df8cf9c57a209619d715aee59cdadb3562",
+    "job_id": 2,
+    "order_id": 22,
+    "permanent_assignment_id": 2,
+    "stock_after": 37,
+    "stock_before": 37,
+    "variant_id": 6,
+    "voucher_id": 3,
+    "approved_invoice_sha256_before": "707c73da06014f9cce4cd7bbae9885df8cf9c57a209619d715aee59cdadb3562",
+    "approved_invoice_sha256_after": "707c73da06014f9cce4cd7bbae9885df8cf9c57a209619d715aee59cdadb3562"
+  },
+  "rejected_restoration_examples": [
+    {
+      "reason": "A retained customer is missing an unambiguous current ledger identity.",
+      "scenario": "missing_ledger"
+    },
+    {
+      "reason": "Missing or ambiguous stable master identity.",
+      "scenario": "ambiguous_ledger"
+    },
+    {
+      "reason": "Historical group assignment requires explicit identity or hierarchy review.",
+      "scenario": "missing_group"
+    },
+    {
+      "reason": "A complete synthetic master capture for the exact challenge is required.",
+      "scenario": "different_capture"
+    }
+  ],
+  "workspace_revisions": {
+    "A_active": 1,
+    "A_restored": 5,
+    "A_retired": 2,
+    "B_active": 3,
+    "B_prepared": 2,
+    "B_retired": 4
+  },
+  "fixture": "apps.tally.test_activation.ActivationTests.test_end_to_end_a_to_b_to_a_and_repeat_restore"
+}

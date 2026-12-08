@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/perf.dart';
@@ -10,6 +11,7 @@ import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../shared/admin_shell.dart';
 import '../../shared/widgets.dart';
+import '../tally/tally_financial_panel.dart';
 
 Color _colorFromId(int id) {
   if (id <= 0) return const HSLColor.fromAHSL(1, 0, 0, 0.85).toColor();
@@ -24,20 +26,31 @@ class CustomerDetailScreen extends ConsumerStatefulWidget {
   final int customerId;
 
   @override
-  ConsumerState<CustomerDetailScreen> createState() => _CustomerDetailScreenState();
+  ConsumerState<CustomerDetailScreen> createState() =>
+      _CustomerDetailScreenState();
 }
 
 class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
+  final _workspace = ApiClient.pinWorkspace(ApiClient.workspace);
   final _nameCtrl = TextEditingController();
   final _addressCtrl = TextEditingController();
   final _contactCtrl = TextEditingController();
   final _gstCtrl = TextEditingController();
+  final _stateCtrl = TextEditingController();
+  final _stateCodeCtrl = TextEditingController();
+  final _pincodeCtrl = TextEditingController();
+  final _panCtrl = TextEditingController();
 
   Customer? _customer;
   List<Agent> _agents = const [];
   List<Order> _orders = const [];
   int? _agent;
+  String? _gstRegistrationType;
   bool _loading = true;
+  ApiException? _customerError;
+  bool _loadingAgents = false;
+  bool _loadingOrders = true;
+  bool _orderHistoryUnavailable = false;
   bool _saving = false;
   bool _isEditing = false;
   int _page = 1;
@@ -56,64 +69,110 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     _addressCtrl.dispose();
     _contactCtrl.dispose();
     _gstCtrl.dispose();
+    _stateCtrl.dispose();
+    _stateCodeCtrl.dispose();
+    _pincodeCtrl.dispose();
+    _panCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _customerError = null;
+    });
     try {
-      final results = await Future.wait([
-        repos.customer.getOne(widget.customerId),
-        repos.agent.list(),
-        repos.order.byCustomer(widget.customerId, page: _page),
-      ]);
+      final c = await repos.customer.getOne(widget.customerId);
       if (!mounted) return;
-      final c = results[0] as Customer;
-      final agents = results[1] as List<Agent>;
-      final page = results[2] as Paginated<Order>;
-      final orders = page.results
-          .where((o) => o.status != 'DRAFT')
-          .toList();
       setState(() {
         _customer = c;
-        _agents = agents;
-        _orders = orders;
-        _totalOrders = page.count;
-        _agent = c.agent;
+        _agent = c.agent == 0 ? null : c.agent;
+        _gstRegistrationType = c.gstRegistrationType;
         _nameCtrl.text = c.name;
         _addressCtrl.text = c.address ?? '';
         _contactCtrl.text = c.contact ?? '';
         _gstCtrl.text = c.gst ?? '';
+        _stateCtrl.text = c.state ?? '';
+        _stateCodeCtrl.text = c.stateCode ?? '';
+        _pincodeCtrl.text = c.pincode ?? '';
+        _panCtrl.text = c.pan ?? '';
         _loading = false;
       });
       Perf.end('cust', 'TTC');
+      await _loadOrders();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _customerError = ApiClient.mapError(error);
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _loadOrders() async {
+    setState(() {
+      _loadingOrders = true;
+      _orderHistoryUnavailable = false;
+    });
+    try {
+      final page = await repos.order.byCustomer(widget.customerId, page: _page);
+      if (!mounted) return;
+      setState(() {
+        _orders = page.results.where((o) => o.status != 'DRAFT').toList();
+        _totalOrders = page.count;
+        _loadingOrders = false;
+      });
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (!mounted) return;
+      setState(() {
+        _orderHistoryUnavailable = true;
+        _loadingOrders = false;
+      });
     }
   }
 
   bool get _hasNext => _totalOrders > _page * 50;
 
-  void _startEdit() {
-    setState(() => _isEditing = true);
+  Future<void> _startEdit() async {
+    setState(() => _loadingAgents = true);
+    try {
+      final agents = await repos.agent.list();
+      if (!mounted) return;
+      setState(() {
+        _agents = agents;
+        _isEditing = true;
+      });
+    } catch (error) {
+      if (mounted) AppToast.error(context, ApiClient.mapError(error).message);
+    } finally {
+      if (mounted) setState(() => _loadingAgents = false);
+    }
   }
 
   Future<void> _save() async {
     setState(() => _saving = true);
     try {
-      await repos.customer.update(widget.customerId, {
-        'name': _nameCtrl.text.trim(),
-        'address': _addressCtrl.text.trim(),
-        'contact': _contactCtrl.text.trim(),
-        'agent': _agent,
-        'gst': _gstCtrl.text.trim().toUpperCase(),
-      });
+      await repos.customer.update(
+          widget.customerId,
+          {
+            'name': _nameCtrl.text.trim(),
+            'address': _addressCtrl.text.trim(),
+            'contact': _contactCtrl.text.trim(),
+            'agent': _agent,
+            'gst': _gstCtrl.text.trim().toUpperCase(),
+            'state': _stateCtrl.text.trim(),
+            'state_code': _stateCodeCtrl.text.trim().padLeft(2, '0'),
+            'pincode': _pincodeCtrl.text.trim(),
+            'pan': _panCtrl.text.trim().toUpperCase(),
+            'gst_registration_type': _gstRegistrationType ?? '',
+          },
+          workspace: _workspace);
       if (!mounted) return;
       AppToast.success(context, 'Customer updated successfully');
       context.go('/admin/users');
     } catch (e) {
       if (mounted) {
-        AppToast.error(context,
-            e.toString().replaceFirst('Exception: ', ''));
+        AppToast.error(context, e.toString().replaceFirst('Exception: ', ''));
       }
       setState(() => _saving = false);
     }
@@ -138,14 +197,23 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final missing = _customerError?.statusCode == 404;
     return AdminScaffold(
       activePath: '/admin/users',
       body: _loading
           ? const PageLoading()
           : _customer == null
-              ? const EmptyState(
-                  icon: Icons.person_off_outlined,
-                  title: 'Customer not found.',
+              ? EmptyState(
+                  icon:
+                      missing ? Icons.person_off_outlined : Icons.error_outline,
+                  title: missing
+                      ? 'Customer not found.'
+                      : 'Could not load customer',
+                  subtitle: missing ? null : _customerError?.message,
+                  action: missing
+                      ? null
+                      : TextButton(
+                          onPressed: _load, child: const Text('Retry')),
                 )
               : _body(),
     );
@@ -157,9 +225,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         Row(
           children: [
             IconButton(
-              onPressed: () => context.canPop()
-                  ? context.pop()
-                  : context.go('/admin/users'),
+              onPressed: () =>
+                  context.canPop() ? context.pop() : context.go('/admin/users'),
               icon: const Icon(Icons.arrow_back, color: AppColors.heading),
             ),
             Expanded(
@@ -184,7 +251,9 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
             IconButton(
               onPressed: _isEditing
                   ? () => setState(() => _isEditing = false)
-                  : _startEdit,
+                  : _loadingAgents
+                      ? null
+                      : _startEdit,
               icon: Icon(
                 _isEditing ? Icons.visibility_outlined : Icons.edit_outlined,
                 size: 20,
@@ -238,6 +307,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                       color: Color(0xFF9CA3AF))),
+              if (c.ledgerStatusLabel case final String status)
+                Text(status, style: const TextStyle(fontSize: 12)),
             ],
           ),
         ),
@@ -254,11 +325,28 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
               InfoRow('CONTACT', c.contact ?? kEmDash),
               InfoRow('ADDRESS', c.address ?? kEmDash),
               InfoRow('GST', c.gst ?? kEmDash),
+              InfoRow('STATE', c.state ?? kEmDash),
+              InfoRow('GST REGISTRATION', c.gstRegistrationType ?? kEmDash),
+              InfoRow('PLACE OF SUPPLY', c.placeOfSupply ?? kEmDash),
               InfoRow('AGENT', c.agentName ?? kEmDash),
             ],
           ),
         ),
         const SizedBox(height: 16),
+        if (c.tallyLedgerId case final int id)
+          OutlinedButton.icon(
+            icon: const Icon(Icons.receipt_long_outlined),
+            label: const Text('Open Tally ledger'),
+            onPressed: () => context.push('/admin/tally/ledger', extra: {
+              'ledger': {
+                'id': id,
+                'name': c.name,
+                'expected_customer_id': c.id
+              },
+            }),
+          ),
+        TallyFinancialPanel(
+            key: ValueKey(widget.customerId), customerId: widget.customerId),
         StockFlowButton(
           label: 'Create order',
           icon: const Icon(Icons.add, size: 16, color: Colors.white),
@@ -281,7 +369,15 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
             ],
           ),
         ),
-        if (_orders.isEmpty)
+        if (_loadingOrders)
+          const Center(child: CircularProgressIndicator())
+        else if (_orderHistoryUnavailable)
+          ListTile(
+            title: const Text('Order history unavailable'),
+            trailing:
+                TextButton(onPressed: _loadOrders, child: const Text('Retry')),
+          )
+        else if (_orders.isEmpty)
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -291,20 +387,19 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
             ),
             child: const Center(
               child: Text('No orders yet',
-                  style: TextStyle(
-                      fontSize: 13, color: Color(0xFF9CA3AF))),
+                  style: TextStyle(fontSize: 13, color: Color(0xFF9CA3AF))),
             ),
           )
         else
           for (final o in _orders) _orderTile(o),
-        if (_hasNext)
+        if (!_loadingOrders && !_orderHistoryUnavailable && _hasNext)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Center(
               child: OutlinedButton(
                 onPressed: () {
                   setState(() => _page += 1);
-                  _load();
+                  _loadOrders();
                 },
                 child: const Text('Show More'),
               ),
@@ -319,19 +414,23 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       'DISPATCHED' => (
           const Color(0xFF22C55E),
           const Color(0xFFDCFCE7),
-          const Color(0xFF16A34A)),
+          const Color(0xFF16A34A)
+        ),
       'PACKED' => (
           const Color(0xFF3B82F6),
           const Color(0xFFDBEAFE),
-          const Color(0xFF2563EB)),
+          const Color(0xFF2563EB)
+        ),
       'PENDING' => (
           const Color(0xFFEAB308),
           const Color(0xFFFEF9C3),
-          const Color(0xFFCA8A04)),
+          const Color(0xFFCA8A04)
+        ),
       _ => (
           const Color(0xFFD1D5DB),
           const Color(0xFFF3F4F6),
-          const Color(0xFF4B5563)),
+          const Color(0xFF4B5563)
+        ),
     };
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -352,8 +451,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                 Container(
                   width: 8,
                   height: 8,
-                  decoration: BoxDecoration(
-                      color: dot, shape: BoxShape.circle),
+                  decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -399,10 +497,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         Center(
           child: Column(
             children: [
-              _avatar(
-                  const HSLColor.fromAHSL(1, 150, 0.65, 0.92).toColor(),
-                  Icons.person_outline,
-                  AppColors.primary),
+              _avatar(const HSLColor.fromAHSL(1, 150, 0.65, 0.92).toColor(),
+                  Icons.person_outline, AppColors.primary),
               const SizedBox(height: 10),
               Text(_nameCtrl.text.isEmpty ? 'New Customer' : _nameCtrl.text,
                   style: const TextStyle(
@@ -430,9 +526,13 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
               DropdownButtonFormField<int?>(
                 value: _agent,
                 items: [
-                  for (final a in _agents)
+                  if (_agent case final int id
+                      when !_agents.any((a) => a.id == id))
                     DropdownMenuItem(
-                        value: a.id, child: Text(a.displayName)),
+                        value: id,
+                        child: Text(_customer?.agentName ?? 'Assigned agent')),
+                  for (final a in _agents)
+                    DropdownMenuItem(value: a.id, child: Text(a.displayName)),
                 ],
                 onChanged: (v) => setState(() => _agent = v),
                 decoration: _editDecoration(),
@@ -446,6 +546,38 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
               const SizedBox(height: 14),
               _editLabel('GST'),
               _editField(_gstCtrl),
+              const SizedBox(height: 14),
+              _editLabel('GST REGISTRATION TYPE'),
+              DropdownButtonFormField<String?>(
+                value: _gstRegistrationType,
+                items: const [
+                  DropdownMenuItem(value: '', child: Text('Not set')),
+                  DropdownMenuItem(value: 'REGULAR', child: Text('Regular')),
+                  DropdownMenuItem(
+                      value: 'COMPOSITION', child: Text('Composition')),
+                  DropdownMenuItem(
+                      value: 'UNREGISTERED', child: Text('Unregistered')),
+                  DropdownMenuItem(value: 'CONSUMER', child: Text('Consumer')),
+                  DropdownMenuItem(
+                      value: 'COMPOSITION_UNREGISTERED',
+                      child: Text('Composition (unregistered)')),
+                  DropdownMenuItem(value: 'OTHER', child: Text('Other')),
+                ],
+                onChanged: (v) => setState(() => _gstRegistrationType = v),
+                decoration: _editDecoration(),
+              ),
+              const SizedBox(height: 14),
+              _editLabel('STATE'),
+              _editField(_stateCtrl),
+              const SizedBox(height: 14),
+              _editLabel('STATE CODE'),
+              _editField(_stateCodeCtrl),
+              const SizedBox(height: 14),
+              _editLabel('PINCODE'),
+              _editField(_pincodeCtrl),
+              const SizedBox(height: 14),
+              _editLabel('PAN'),
+              _editField(_panCtrl),
             ],
           ),
         ),

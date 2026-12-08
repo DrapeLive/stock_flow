@@ -1,0 +1,964 @@
+{
+  "phase": "11A",
+  "synthetic_only": true,
+  "workstation_date": "2026-12-01",
+  "provenance": {
+    "disposable_test_log": "11a-bench-final/health-final.log",
+    "retired_scope_log": "11a-retired-scope.log",
+    "capture": "apps.tally.test_admin_health and the opt-in Phase 8C authoritative settlement fixture",
+    "provider": "mocked or synthetic read evidence, no live Tally",
+    "measurement": "Django response with PostgreSQL execute wrapper and independent sessions"
+  },
+  "authorization": {
+    "tenant": 200,
+    "explicit_platform": 200,
+    "unscoped_platform": 400,
+    "assigned_agent": 403,
+    "unassigned_agent": 403,
+    "foreign": 403,
+    "disabled": 403,
+    "revoked": 403,
+    "closed": [
+      {
+        "brand_id": 1,
+        "dataset_id": null,
+        "connection_id": null,
+        "workspace_revision": 2,
+        "feature": "switching",
+        "entity_type": "workspace",
+        "entity_id": 2,
+        "reason": "NO_OPERATIONAL_WORKSPACE",
+        "operation": null,
+        "cycle": null,
+        "id": "cca41b2c89d5bd164c51846e826db45bb12267a34219ae7ed4f41ac1789064e7",
+        "company_guid": null,
+        "severity": "blocking",
+        "operational_effect": "commercial_work",
+        "problem": "There is no active commercial workspace.",
+        "guidance": "Review the current workspace and lifecycle status.",
+        "evidence": {
+          "reference": {},
+          "as_of": null,
+          "verification": "UNVERIFIED",
+          "freshness": "UNKNOWN",
+          "availability": "UNAVAILABLE"
+        },
+        "destination": "connector",
+        "evidence_fingerprint": "a4d07df6197a6f4d24028f6066dff798c6804fd77e188bec74f92510e73eeb45"
+      }
+    ],
+    "archived_dataset": 404,
+    "retired_connection": 404,
+    "maintenance": true
+  },
+  "proactive_readiness": {
+    "findings": [
+      {
+        "brand_id": 6,
+        "dataset_id": 4,
+        "connection_id": 4,
+        "workspace_revision": 1,
+        "feature": "accounting",
+        "entity_type": "connection",
+        "entity_id": 4,
+        "reason": "voucher_numbering_unverified",
+        "operation": null,
+        "cycle": null,
+        "id": "c4dd918ea85087afbac4933cabe3d3ca23b984dd03fc75473bae935adc83b1df",
+        "company_guid": "a9861171-b697-463e-bec9-0862cefb69ef",
+        "severity": "blocking",
+        "operational_effect": "invoice_configuration",
+        "problem": "The selected Sales voucher type has no verified Automatic numbering.",
+        "guidance": "Review the saved setup and its current imported master evidence.",
+        "evidence": {
+          "reference": {
+            "run_id": 10,
+            "audit_id": null,
+            "voucher_type_id": 1,
+            "sales_ledger_id": null,
+            "config_state": ""
+          },
+          "as_of": "2026-12-01T02:02:12.459484+00:00",
+          "verification": "UNVERIFIED",
+          "freshness": "UNKNOWN",
+          "availability": "UNAVAILABLE"
+        },
+        "destination": "accounting",
+        "evidence_fingerprint": "d78c044fe5c91cf17520c0fb288d890c54fa2ec1ceae9806b6575830db68b37b"
+      },
+      {
+        "brand_id": 6,
+        "dataset_id": 4,
+        "connection_id": 4,
+        "workspace_revision": 1,
+        "feature": "accounting",
+        "entity_type": "item",
+        "entity_id": 6,
+        "reason": "stock_master_hsn_invalid",
+        "operation": null,
+        "cycle": null,
+        "id": "49effde560db264e1831dc72fcf7c973566a481fd35972b093057401a0041713",
+        "company_guid": "a9861171-b697-463e-bec9-0862cefb69ef",
+        "severity": "blocking",
+        "operational_effect": "tally_dispatch",
+        "problem": "The HSN is missing, invalid, or differs from the verified stock master.",
+        "guidance": "Open stock configuration and verify the item or category mapping.",
+        "evidence": {
+          "reference": {
+            "category": "Synthetic menswear",
+            "mapping_id": 2,
+            "run_id": 10,
+            "mapping_as_of": "2026-12-01 02:31:42.484331+00:00",
+            "stock_master_id": 2,
+            "stock_evidence_fingerprint": "ff3f69687afac92c686dfbb84d530911ca342884435d7188e4c0d169d2c819da"
+          },
+          "as_of": "2026-12-01T02:01:42.459484+00:00",
+          "verification": "UNVERIFIED",
+          "freshness": "UNKNOWN",
+          "availability": "UNAVAILABLE"
+        },
+        "destination": "stock",
+        "evidence_fingerprint": "65a55af4134c227dd009d6f6fe8078106e2ae977e82b003f967f917c81710a01"
+      },
+      {
+        "brand_id": 6,
+        "dataset_id": 4,
+        "connection_id": 4,
+        "workspace_revision": 1,
+        "feature": "accounting",
+        "entity_type": "connection",
+        "entity_id": 4,
+        "reason": "tax_ledger_unverified",
+        "operation": null,
+        "cycle": null,
+        "id": "6f726d3adebcf72ab94035bc29d493acd18bcfa5632f52b2c344491a735934b1",
+        "company_guid": "a9861171-b697-463e-bec9-0862cefb69ef",
+        "severity": "blocking",
+        "operational_effect": "invoice_configuration",
+        "problem": "A configured tax ledger is missing from the current verified accounting projection.",
+        "guidance": "Review the saved setup and its current imported master evidence.",
+        "evidence": {
+          "reference": {
+            "run_id": 10,
+            "audit_id": null,
+            "voucher_type_id": 1,
+            "sales_ledger_id": null,
+            "config_state": ""
+          },
+          "as_of": "2026-12-01T02:02:12.459484+00:00",
+          "verification": "UNVERIFIED",
+          "freshness": "UNKNOWN",
+          "availability": "UNAVAILABLE"
+        },
+        "destination": "accounting",
+        "evidence_fingerprint": "d78c044fe5c91cf17520c0fb288d890c54fa2ec1ceae9806b6575830db68b37b"
+      },
+      {
+        "brand_id": 6,
+        "dataset_id": 4,
+        "connection_id": 4,
+        "workspace_revision": 1,
+        "feature": "accounting",
+        "entity_type": "item",
+        "entity_id": 7,
+        "reason": "stock_mapping_unverified",
+        "operation": null,
+        "cycle": null,
+        "id": "29b681da2ad0d255353be637ae9673ba854d4e078e04b741e56aad3014e06e02",
+        "company_guid": "a9861171-b697-463e-bec9-0862cefb69ef",
+        "severity": "blocking",
+        "operational_effect": "tally_dispatch",
+        "problem": "The mapping has no current verified stock master.",
+        "guidance": "Open stock configuration and verify the item or category mapping.",
+        "evidence": {
+          "reference": {
+            "category": "Unverified",
+            "mapping_id": 3,
+            "run_id": 10,
+            "mapping_as_of": "2026-12-01 02:31:42.502448+00:00",
+            "stock_master_id": 3,
+            "stock_evidence_fingerprint": "46cc7985455fc9c1d4cec70d3f37214c2ec2b8ba25cdfc8730a8ff63343d2cdb"
+          },
+          "as_of": "2026-12-01T02:01:42.459484+00:00",
+          "verification": "UNVERIFIED",
+          "freshness": "UNKNOWN",
+          "availability": "UNAVAILABLE"
+        },
+        "destination": "stock",
+        "evidence_fingerprint": "012e7a4a8731592d6504f079f716e5f6fa08ef256ee9074f3c978ec4c9df989a"
+      },
+      {
+        "brand_id": 6,
+        "dataset_id": 4,
+        "connection_id": 4,
+        "workspace_revision": 1,
+        "feature": "accounting",
+        "entity_type": "customer",
+        "entity_id": 754,
+        "reason": "customer_ledger_not_verified",
+        "operation": null,
+        "cycle": null,
+        "id": "287273522aed2c90bb83fa2ca5404282128fcb00f99627568940c706395a508d",
+        "company_guid": "a9861171-b697-463e-bec9-0862cefb69ef",
+        "severity": "blocking",
+        "operational_effect": "tally_dispatch",
+        "problem": "This customer has no active verified two-way ledger link.",
+        "guidance": "Verify the customer-to-ledger association and imported accounting facts.",
+        "evidence": {
+          "reference": {
+            "ledger_id": null,
+            "run_id": 10
+          },
+          "as_of": null,
+          "verification": "UNVERIFIED",
+          "freshness": "UNKNOWN",
+          "availability": "UNAVAILABLE"
+        },
+        "destination": "customers",
+        "evidence_fingerprint": "0517efe7766bf73c94e809b289403c051b56ad6d8ab97b876a3a99d942fc5e1b"
+      },
+      {
+        "brand_id": 6,
+        "dataset_id": 4,
+        "connection_id": 4,
+        "workspace_revision": 1,
+        "feature": "invoice",
+        "entity_type": "invoice",
+        "entity_id": 4,
+        "reason": "OUTCOME_UNKNOWN",
+        "operation": "reconciliation",
+        "cycle": "4:0:0",
+        "id": "89ed6fc93d2b306ba48d9970d7339b5c097935e1b7a774134a569ab6b32ee7a1",
+        "company_guid": "a9861171-b697-463e-bec9-0862cefb69ef",
+        "severity": "blocking",
+        "operational_effect": "invoice_reconciliation",
+        "problem": "The original CREATE may have completed.",
+        "guidance": "Preserve the original attempt and verify the external outcome through authorized readback.",
+        "evidence": {
+          "reference": {
+            "job_id": 4,
+            "attempt": 0,
+            "observation_audit_id": null,
+            "voucher_guid": null,
+            "observation_id": null,
+            "last_settlement_id": null
+          },
+          "as_of": "2026-12-01T02:31:42.371741+00:00",
+          "verification": "UNVERIFIED",
+          "freshness": "UNKNOWN",
+          "availability": "UNAVAILABLE"
+        },
+        "destination": "invoice",
+        "evidence_fingerprint": "55404025ad8c43d34410c786640604cbb03b36f0a1bc21db2b1948391d66596e"
+      }
+    ],
+    "original": {
+      "brand_id": 6,
+      "dataset_id": 4,
+      "connection_id": 4,
+      "workspace_revision": 1,
+      "feature": "accounting",
+      "entity_type": "item",
+      "entity_id": 6,
+      "reason": "stock_master_hsn_invalid",
+      "operation": null,
+      "cycle": null,
+      "id": "49effde560db264e1831dc72fcf7c973566a481fd35972b093057401a0041713",
+      "company_guid": "a9861171-b697-463e-bec9-0862cefb69ef",
+      "severity": "blocking",
+      "operational_effect": "tally_dispatch",
+      "problem": "The HSN is missing, invalid, or differs from the verified stock master.",
+      "guidance": "Open stock configuration and verify the item or category mapping.",
+      "evidence": {
+        "reference": {
+          "category": "Synthetic menswear",
+          "mapping_id": 2,
+          "run_id": 10,
+          "mapping_as_of": "2026-12-01 02:31:42.484331+00:00",
+          "stock_master_id": 2,
+          "stock_evidence_fingerprint": "ff3f69687afac92c686dfbb84d530911ca342884435d7188e4c0d169d2c819da"
+        },
+        "as_of": "2026-12-01T02:01:42.459484+00:00",
+        "verification": "UNVERIFIED",
+        "freshness": "UNKNOWN",
+        "availability": "UNAVAILABLE"
+      },
+      "destination": "stock",
+      "evidence_fingerprint": "65a55af4134c227dd009d6f6fe8078106e2ae977e82b003f967f917c81710a01"
+    },
+    "corrected_source_status": 404,
+    "recurrence": {
+      "brand_id": 6,
+      "dataset_id": 4,
+      "connection_id": 4,
+      "workspace_revision": 1,
+      "feature": "accounting",
+      "entity_type": "item",
+      "entity_id": 6,
+      "reason": "stock_master_hsn_invalid",
+      "operation": null,
+      "cycle": null,
+      "id": "49effde560db264e1831dc72fcf7c973566a481fd35972b093057401a0041713",
+      "company_guid": "a9861171-b697-463e-bec9-0862cefb69ef",
+      "severity": "blocking",
+      "operational_effect": "tally_dispatch",
+      "problem": "The HSN is missing, invalid, or differs from the verified stock master.",
+      "guidance": "Open stock configuration and verify the item or category mapping.",
+      "evidence": {
+        "reference": {
+          "category": "Synthetic menswear",
+          "mapping_id": 2,
+          "run_id": 10,
+          "mapping_as_of": "2026-12-01 02:31:42.484331+00:00",
+          "stock_master_id": 2,
+          "stock_evidence_fingerprint": "a56ed1de06e956fb4b9bda3992b9b2328e9cde466d3148966f31aa9181807828"
+        },
+        "as_of": "2026-12-01T02:01:42.459484+00:00",
+        "verification": "UNVERIFIED",
+        "freshness": "UNKNOWN",
+        "availability": "UNAVAILABLE"
+      },
+      "destination": "stock",
+      "evidence_fingerprint": "3223273b078ad06f466f540845956bac026a46c97be6300f5812d5c81f328a17"
+    },
+    "stale_generation": 409,
+    "new_generation_old_finding": 404,
+    "corrective_accounting_preview": {
+      "http": 200,
+      "configuration_and_audits_unchanged": true
+    },
+    "preservation_unchanged": true,
+    "physical_stock": 37,
+    "approval_hash": "9fcdf5a861a12b0773903db99913b26969891205f961d876eda0b2c637c84bd6",
+    "additional_accounting_jobs": 0,
+    "outbound_accounting_operations": 0
+  },
+  "financial_and_fleet": {
+    "failed_retained": {
+      "brand_id": 5,
+      "dataset_id": 3,
+      "connection_id": 3,
+      "workspace_revision": 1,
+      "feature": "financial",
+      "entity_type": "financial_stream",
+      "entity_id": "outstanding",
+      "reason": "capture_failed",
+      "operation": "outstanding",
+      "cycle": null,
+      "id": "c2ec44016560b0cd57babc5fdbef6d4483b3096527aee457bca3e807a4e6b445",
+      "company_guid": "c08762a1-33c5-412a-a34c-6d458b176a4f",
+      "severity": "warning",
+      "operational_effect": null,
+      "problem": "The latest capture failed or is incomplete. The last verified capture is retained.",
+      "guidance": "Review the last synchronization attempt and retry the read-only capture.",
+      "evidence": {
+        "reference": {
+          "attempt_id": "bdcfb7fe-644a-4205-a50e-ea78c6bfdc2e",
+          "attempt_status": "FAILED",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "retained_capture": {
+            "capture_id": "8515e0bb-07ee-43f1-96e5-a593c184a602",
+            "report": "OUTSTANDING",
+            "source_as_of": "2026-12-01 02:01:36.551719+00:00",
+            "published_at": "2026-12-01 02:31:35.839188+00:00",
+            "accounting_as_of": null,
+            "period_start": null,
+            "period_end": null,
+            "freshness": "STALE",
+            "transport": "XML",
+            "company_guid": "c08762a1-33c5-412a-a34c-6d458b176a4f",
+            "dataset_id": 3,
+            "connection_id": 3,
+            "workspace_revision": 1,
+            "verification": "VERIFIED",
+            "source_completeness": "COMPLETE"
+          },
+          "held_count": null
+        },
+        "as_of": "2026-12-01T02:01:37.551719+00:00",
+        "verification": "VERIFIED",
+        "freshness": "STALE",
+        "availability": "VERIFIED"
+      },
+      "destination": "financial",
+      "evidence_fingerprint": "174dba12290f40a6777dbda34a95e2056ceb96042207d74bee4158cd372709ca"
+    },
+    "unsupported": {
+      "brand_id": 5,
+      "dataset_id": 3,
+      "connection_id": 3,
+      "workspace_revision": 1,
+      "feature": "financial",
+      "entity_type": "financial_stream",
+      "entity_id": "ledger_balance",
+      "reason": "unsupported_transport",
+      "operation": "ledger_balance",
+      "cycle": null,
+      "id": "d332243fb0a4277f80375cfb6c8dcca3ecebdc9ea24fa50dde1587bbcb04a69a",
+      "company_guid": "c08762a1-33c5-412a-a34c-6d458b176a4f",
+      "severity": "warning",
+      "operational_effect": null,
+      "problem": "The attempted transport does not support this financial source.",
+      "guidance": "Review the independent financial capture and obtain complete supported evidence.",
+      "evidence": {
+        "reference": {
+          "attempt_id": "80b29047-a58b-4690-9844-4b86c270671c",
+          "attempt_status": "FAILED",
+          "transport": "ODBC",
+          "completeness": "UNSUPPORTED",
+          "retained_capture": null,
+          "held_count": null
+        },
+        "as_of": "2026-12-01T02:01:38.551719+00:00",
+        "verification": "UNVERIFIED",
+        "freshness": "UNKNOWN",
+        "availability": "UNSUPPORTED"
+      },
+      "destination": "financial",
+      "evidence_fingerprint": "c33a86405cdf6cd3f2681be30d079ca376731bfcd2f72375fbc2a9a0a2e73a28"
+    },
+    "missing_ack": {
+      "brand_id": 5,
+      "dataset_id": 3,
+      "connection_id": 3,
+      "workspace_revision": 1,
+      "feature": "fleet",
+      "entity_type": "installation",
+      "entity_id": "1084f142-f409-49bb-b762-9e7d925d933b",
+      "reason": "INSTALLATION_ACK_MISSING",
+      "operation": null,
+      "cycle": "347579e4-cd21-449e-b626-4a6f49e9100f",
+      "id": "ae7ac9137292ca70439967c5287aee43f0108b91427f39a2a85fb3d35670a0f5",
+      "company_guid": "c08762a1-33c5-412a-a34c-6d458b176a4f",
+      "severity": "blocking",
+      "operational_effect": "fleet_drain",
+      "problem": "The current pause is held by installation ack missing.",
+      "guidance": "Bring the enrolled installation online to acknowledge this pause.",
+      "evidence": {
+        "reference": {
+          "pause": "347579e4-cd21-449e-b626-4a6f49e9100f",
+          "purpose": "MAINTENANCE",
+          "installation": "1084f142-f409-49bb-b762-9e7d925d933b",
+          "blocker_record": null,
+          "acknowledgment": null
+        },
+        "as_of": null,
+        "verification": "OBSERVED",
+        "freshness": "UNKNOWN",
+        "availability": "UNAVAILABLE"
+      },
+      "destination": "sync",
+      "evidence_fingerprint": "1316c0a6873029250daa4dc33b81db892252a0fd057e00f21cd4d8f78cf93aa6"
+    },
+    "pending_report": {
+      "brand_id": 5,
+      "dataset_id": 3,
+      "connection_id": 3,
+      "workspace_revision": 1,
+      "feature": "fleet",
+      "entity_type": "installation",
+      "entity_id": "bce37d5f-fbe3-479a-bfad-9a8b7642416b",
+      "reason": "REPORT_PENDING",
+      "operation": "ledger",
+      "cycle": "347579e4-cd21-449e-b626-4a6f49e9100f",
+      "id": "8a4ddfe5854330af4bb91d3b0b3a562bd37d2c09e6dda0b6965b941f812ca9a7",
+      "company_guid": "c08762a1-33c5-412a-a34c-6d458b176a4f",
+      "severity": "blocking",
+      "operational_effect": "fleet_drain",
+      "problem": "The current pause is held by report pending.",
+      "guidance": "Recover the original protected report from its installation.",
+      "evidence": {
+        "reference": {
+          "pause": "347579e4-cd21-449e-b626-4a6f49e9100f",
+          "purpose": "MAINTENANCE",
+          "installation": "bce37d5f-fbe3-479a-bfad-9a8b7642416b",
+          "blocker_record": "ledger",
+          "acknowledgment": {
+            "at": "2026-12-01T02:31:37.865820+00:00",
+            "completion": {
+              "ledger": "REPORT_PENDING",
+              "invoice": "CLEAR",
+              "provider_idle": true
+            }
+          }
+        },
+        "as_of": "2026-12-01T02:31:37.865820+00:00",
+        "verification": "OBSERVED",
+        "freshness": "UNKNOWN",
+        "availability": "UNAVAILABLE"
+      },
+      "destination": "sync",
+      "evidence_fingerprint": "ce2b0fd389a8deb29e98c215d39dcc99958f26834afd11152bce9ab7753daffd"
+    },
+    "original_financial_capture": "8515e0bb-07ee-43f1-96e5-a593c184a602",
+    "financial_publication_overlap": {
+      "writer_ms": 153.715,
+      "writer_brand_lock_ms": [
+        1.131,
+        1.993
+      ],
+      "before": {
+        "brand_id": 5,
+        "dataset_id": 3,
+        "connection_id": 3,
+        "workspace_revision": 1,
+        "feature": "financial",
+        "entity_type": "financial_stream",
+        "entity_id": "outstanding",
+        "reason": "stale",
+        "operation": "outstanding",
+        "cycle": null,
+        "id": "3bd578020c014106627da1f9d6effd9fa5c822adc84c623c94fd33f68f9b3e93",
+        "company_guid": "c08762a1-33c5-412a-a34c-6d458b176a4f",
+        "severity": "warning",
+        "operational_effect": null,
+        "problem": "The last verified capture is stale under the configured freshness policy.",
+        "guidance": "Refresh the published financial evidence.",
+        "evidence": {
+          "reference": {
+            "attempt_id": "4614bcb8-6dcd-47aa-8bcd-4dcf60459971",
+            "attempt_status": "RUNNING",
+            "transport": "XML",
+            "completeness": "COMPLETE",
+            "retained_capture": {
+              "capture_id": "8515e0bb-07ee-43f1-96e5-a593c184a602",
+              "report": "OUTSTANDING",
+              "source_as_of": "2026-12-01 02:01:36.551719+00:00",
+              "published_at": "2026-12-01 02:31:35.839188+00:00",
+              "accounting_as_of": null,
+              "period_start": null,
+              "period_end": null,
+              "freshness": "STALE",
+              "transport": "XML",
+              "company_guid": "c08762a1-33c5-412a-a34c-6d458b176a4f",
+              "dataset_id": 3,
+              "connection_id": 3,
+              "workspace_revision": 1,
+              "verification": "VERIFIED",
+              "source_completeness": "COMPLETE"
+            },
+            "held_count": null
+          },
+          "as_of": "2026-12-01T02:01:36.551719+00:00",
+          "verification": "VERIFIED",
+          "freshness": "STALE",
+          "availability": "VERIFIED"
+        },
+        "destination": "financial",
+        "evidence_fingerprint": "6283845dd240a15b4f0b391483650fe24e164d52556f099826b7d578ad2ba6fb"
+      },
+      "after": {
+        "brand_id": 5,
+        "dataset_id": 3,
+        "connection_id": 3,
+        "workspace_revision": 1,
+        "feature": "financial",
+        "entity_type": "financial_stream",
+        "entity_id": "outstanding",
+        "reason": "stale",
+        "operation": "outstanding",
+        "cycle": null,
+        "id": "3bd578020c014106627da1f9d6effd9fa5c822adc84c623c94fd33f68f9b3e93",
+        "company_guid": "c08762a1-33c5-412a-a34c-6d458b176a4f",
+        "severity": "warning",
+        "operational_effect": null,
+        "problem": "The last verified capture is stale under the configured freshness policy.",
+        "guidance": "Refresh the published financial evidence.",
+        "evidence": {
+          "reference": {
+            "attempt_id": "4614bcb8-6dcd-47aa-8bcd-4dcf60459971",
+            "attempt_status": "COMPLETED",
+            "transport": "XML",
+            "completeness": "COMPLETE",
+            "retained_capture": {
+              "capture_id": "4614bcb8-6dcd-47aa-8bcd-4dcf60459971",
+              "report": "OUTSTANDING",
+              "source_as_of": "2026-12-01 02:01:39.551719+00:00",
+              "published_at": "2026-12-01 02:31:37.175280+00:00",
+              "accounting_as_of": null,
+              "period_start": null,
+              "period_end": null,
+              "freshness": "STALE",
+              "transport": "XML",
+              "company_guid": "c08762a1-33c5-412a-a34c-6d458b176a4f",
+              "dataset_id": 3,
+              "connection_id": 3,
+              "workspace_revision": 1,
+              "verification": "VERIFIED",
+              "source_completeness": "COMPLETE"
+            },
+            "held_count": null
+          },
+          "as_of": "2026-12-01T02:01:39.551719+00:00",
+          "verification": "VERIFIED",
+          "freshness": "STALE",
+          "availability": "VERIFIED"
+        },
+        "destination": "financial",
+        "evidence_fingerprint": "ba92af0e18cef3089c29bd14527fbdd4bb0a15e119e851de58339b551a386ef9"
+      }
+    },
+    "pause_overlap": {
+      "writer_ms": 126.608,
+      "writer_brand_lock_ms": [
+        1.123,
+        1.075
+      ],
+      "old": {
+        "brand_id": 5,
+        "dataset_id": 3,
+        "connection_id": 3,
+        "workspace_revision": 1,
+        "feature": "fleet",
+        "entity_type": "installation",
+        "entity_id": "1084f142-f409-49bb-b762-9e7d925d933b",
+        "reason": "INSTALLATION_ACK_MISSING",
+        "operation": null,
+        "cycle": "347579e4-cd21-449e-b626-4a6f49e9100f",
+        "id": "ae7ac9137292ca70439967c5287aee43f0108b91427f39a2a85fb3d35670a0f5",
+        "company_guid": "c08762a1-33c5-412a-a34c-6d458b176a4f",
+        "severity": "blocking",
+        "operational_effect": "fleet_drain",
+        "problem": "The current pause is held by installation ack missing.",
+        "guidance": "Bring the enrolled installation online to acknowledge this pause.",
+        "evidence": {
+          "reference": {
+            "pause": "347579e4-cd21-449e-b626-4a6f49e9100f",
+            "purpose": "MAINTENANCE",
+            "installation": "1084f142-f409-49bb-b762-9e7d925d933b",
+            "blocker_record": null,
+            "acknowledgment": null
+          },
+          "as_of": null,
+          "verification": "OBSERVED",
+          "freshness": "UNKNOWN",
+          "availability": "UNAVAILABLE"
+        },
+        "destination": "sync",
+        "evidence_fingerprint": "1316c0a6873029250daa4dc33b81db892252a0fd057e00f21cd4d8f78cf93aa6"
+      },
+      "new": {
+        "brand_id": 5,
+        "dataset_id": 3,
+        "connection_id": 3,
+        "workspace_revision": 1,
+        "feature": "fleet",
+        "entity_type": "installation",
+        "entity_id": "1084f142-f409-49bb-b762-9e7d925d933b",
+        "reason": "INSTALLATION_ACK_MISSING",
+        "operation": null,
+        "cycle": "9748a6d6-8a72-44ea-86cc-56d8637d5559",
+        "id": "4fe98e4d78cf458cc435d58914cebd2dbdf6629888eaa176d5c38cd42d7f97c2",
+        "company_guid": "c08762a1-33c5-412a-a34c-6d458b176a4f",
+        "severity": "blocking",
+        "operational_effect": "fleet_drain",
+        "problem": "The current pause is held by installation ack missing.",
+        "guidance": "Bring the enrolled installation online to acknowledge this pause.",
+        "evidence": {
+          "reference": {
+            "pause": "9748a6d6-8a72-44ea-86cc-56d8637d5559",
+            "purpose": "RETIREMENT",
+            "installation": "1084f142-f409-49bb-b762-9e7d925d933b",
+            "blocker_record": null,
+            "acknowledgment": null
+          },
+          "as_of": null,
+          "verification": "OBSERVED",
+          "freshness": "UNKNOWN",
+          "availability": "UNAVAILABLE"
+        },
+        "destination": "sync",
+        "evidence_fingerprint": "d8ce7fbe33984e113d138f9c8bbc27f56bb012a8b8a5a024a766c701cb224d0d"
+      }
+    },
+    "verified_master_retained_after_financial_capture": 4,
+    "preservation_unchanged": true,
+    "outbound_accounting_operations": 0
+  },
+  "reconciliation": {
+    "discrepancy": {
+      "brand_id": 7,
+      "dataset_id": 5,
+      "connection_id": 5,
+      "workspace_revision": 1,
+      "feature": "invoice",
+      "entity_type": "invoice",
+      "entity_id": 6,
+      "reason": "ACCOUNTING_DISCREPANCY",
+      "operation": "reconciliation",
+      "cycle": "6:1:0",
+      "id": "37660a4fe06d3ce924465c7b176564f61ee3b583e69dc9450bef2d336e9bbc20",
+      "company_guid": "05ac9072-0b51-494e-8a47-6afad85f17b2",
+      "severity": "blocking",
+      "operational_effect": "invoice_reconciliation",
+      "problem": "The current voucher review found accounting discrepancy.",
+      "guidance": "Review the approved and observed values with the accountant.",
+      "evidence": {
+        "reference": {
+          "job_id": 6,
+          "attempt": 1,
+          "observation_audit_id": 3,
+          "voucher_guid": "82a35110-0532-4a65-a249-56bbaacc52b7",
+          "observation_id": "3e41aafc-7148-4925-af0d-423065bc504b",
+          "last_settlement_id": null
+        },
+        "as_of": "2026-12-01T02:31:48.706321+00:00",
+        "verification": "OBSERVED",
+        "freshness": "UNKNOWN",
+        "availability": "UNAVAILABLE"
+      },
+      "destination": "invoice",
+      "evidence_fingerprint": "60cf5c298138758b05a4fc53999ec7a2a378d4d02d4b7f33504d06252fe63a83"
+    },
+    "correction": {
+      "brand_id": 7,
+      "dataset_id": 5,
+      "connection_id": 5,
+      "workspace_revision": 1,
+      "feature": "invoice",
+      "entity_type": "invoice",
+      "entity_id": 6,
+      "reason": "correction_evidence_reported",
+      "operation": "reconciliation",
+      "cycle": "6:1:0",
+      "id": "842a7253c57e472a8932033b459faf8e953ba98889d0f39ae2f187d64e3d187c",
+      "company_guid": "05ac9072-0b51-494e-8a47-6afad85f17b2",
+      "severity": "warning",
+      "operational_effect": "invoice_reconciliation",
+      "problem": "A matching readback was reported. The discrepancy remains open pending authorized settlement.",
+      "guidance": "Review the corrected evidence and the existing settlement authority requirements.",
+      "evidence": {
+        "reference": {
+          "job_id": 6,
+          "attempt": 1,
+          "observation_audit_id": 3,
+          "voucher_guid": "82a35110-0532-4a65-a249-56bbaacc52b7",
+          "observation_id": "3e41aafc-7148-4925-af0d-423065bc504b",
+          "last_settlement_id": null,
+          "correction_observation_id": "781f816a-1332-4528-b12f-e27b318b45d8"
+        },
+        "as_of": "2026-12-01T02:31:51.438534+00:00",
+        "verification": "OBSERVED",
+        "freshness": "UNKNOWN",
+        "availability": "UNAVAILABLE"
+      },
+      "destination": "invoice",
+      "evidence_fingerprint": "88c3c9d861b7d36305449082353f8534ecb784c95d896cf5bb7306e9ee4aad51",
+      "source_assessment": {
+        "verification": "VERIFIED",
+        "reason": "settlement_authorization_required",
+        "audit_id": 8,
+        "problem": "Fresh corrected evidence is available. Separate settlement authority is required."
+      }
+    },
+    "settlement_overlap": {
+      "writer_ms": 189.511,
+      "writer_brand_lock_ms": [
+        1.074,
+        25.371,
+        0.818,
+        0.757,
+        0.88
+      ],
+      "snapshot_kept_finding": true,
+      "fresh_detail": 404
+    },
+    "reopened": {
+      "brand_id": 7,
+      "dataset_id": 5,
+      "connection_id": 5,
+      "workspace_revision": 1,
+      "feature": "invoice",
+      "entity_type": "invoice",
+      "entity_id": 6,
+      "reason": "ACCOUNTING_DISCREPANCY",
+      "operation": "reconciliation",
+      "cycle": "6:1:9",
+      "id": "bf145a90396f09ac3fe19dfcd237d54b86f3f6e77a2006052d1cd56cf0b1fc74",
+      "company_guid": "05ac9072-0b51-494e-8a47-6afad85f17b2",
+      "severity": "blocking",
+      "operational_effect": "invoice_reconciliation",
+      "problem": "The current voucher review found accounting discrepancy.",
+      "guidance": "Review the approved and observed values with the accountant.",
+      "evidence": {
+        "reference": {
+          "job_id": 6,
+          "attempt": 1,
+          "observation_audit_id": 10,
+          "voucher_guid": "82a35110-0532-4a65-a249-56bbaacc52b7",
+          "observation_id": "73a4b737-f1e7-46dc-8e9b-40d17a69eaeb",
+          "last_settlement_id": 9
+        },
+        "as_of": "2026-12-01T02:31:55.671593+00:00",
+        "verification": "OBSERVED",
+        "freshness": "UNKNOWN",
+        "availability": "UNAVAILABLE"
+      },
+      "destination": "invoice",
+      "evidence_fingerprint": "1873da3c5268668dd43321e0c63d41cfc664cf11d874889069463cdbeea47c11"
+    },
+    "reopened_status": {
+      "brand_id": 7,
+      "dataset_id": 5,
+      "connection_id": 5,
+      "workspace_revision": 1,
+      "feature": "invoice",
+      "entity_type": "invoice",
+      "entity_id": 6,
+      "reason": "reconciliation_reopened",
+      "operation": "reconciliation",
+      "cycle": "6:1:9",
+      "id": "41cb32b28b71188383a2be7d9dc10018077ece248b6205b1b230a9b4ed71af90",
+      "company_guid": "05ac9072-0b51-494e-8a47-6afad85f17b2",
+      "severity": "warning",
+      "operational_effect": "invoice_reconciliation",
+      "problem": "New evidence reopened the accounting review after a settlement.",
+      "guidance": "Review the newer finding against the prior authorized settlement.",
+      "evidence": {
+        "reference": {
+          "job_id": 6,
+          "attempt": 1,
+          "observation_audit_id": 10,
+          "voucher_guid": "82a35110-0532-4a65-a249-56bbaacc52b7",
+          "observation_id": "73a4b737-f1e7-46dc-8e9b-40d17a69eaeb",
+          "last_settlement_id": 9
+        },
+        "as_of": "2026-12-01T02:31:55.671593+00:00",
+        "verification": "OBSERVED",
+        "freshness": "UNKNOWN",
+        "availability": "UNAVAILABLE"
+      },
+      "destination": "invoice",
+      "evidence_fingerprint": "b7347e7b55be8d559db9af374c97c6dee697879ce3d02fc677f271f125ee3e3f"
+    },
+    "ordinary_snapshot_hash": "42ef2f755dec10cdacbe9620d6e46babc930f2957890d1be656b0fee4c417c33",
+    "additional_accounting_jobs": 0,
+    "outbound_accounting_operations": 0
+  },
+  "performance": {
+    "measurements": [
+      {
+        "customers": 10,
+        "queries": 57,
+        "bytes": 27905,
+        "ms": 638.444,
+        "brand_row_locks": 0,
+        "sample": {
+          "limit_per_source": 24,
+          "truncated_entity_types": [],
+          "independent_switching_authority": "REQUIRES_FULL_SOURCE_ASSESSMENT"
+        }
+      },
+      {
+        "customers": 100,
+        "queries": 57,
+        "bytes": 39283,
+        "ms": 540.991,
+        "brand_row_locks": 0,
+        "sample": {
+          "limit_per_source": 24,
+          "truncated_entity_types": [
+            "customer"
+          ],
+          "independent_switching_authority": "REQUIRES_FULL_SOURCE_ASSESSMENT"
+        }
+      },
+      {
+        "customers": 750,
+        "queries": 57,
+        "bytes": 39283,
+        "ms": 538.655,
+        "brand_row_locks": 0,
+        "sample": {
+          "limit_per_source": 24,
+          "truncated_entity_types": [
+            "customer"
+          ],
+          "independent_switching_authority": "REQUIRES_FULL_SOURCE_ASSESSMENT"
+        }
+      }
+    ],
+    "overlap": {
+      "order": {
+        "writer_ms": 79.964,
+        "writer_brand_lock_ms": [
+          0.892
+        ],
+        "order_created_before_snapshot_release": 201,
+        "diagnostic_status": 200
+      },
+      "revocation": {
+        "writer_ms": 13.771,
+        "writer_brand_lock_ms": [
+          0.769
+        ],
+        "snapshot": 200,
+        "new_request": 403
+      },
+      "changed_source": {
+        "writer_ms": 13.098,
+        "writer_brand_lock_ms": [
+          0.847
+        ],
+        "old_source": {
+          "brand_id": 3,
+          "dataset_id": 2,
+          "connection_id": 2,
+          "workspace_revision": 1,
+          "feature": "accounting",
+          "entity_type": "item",
+          "entity_id": 3,
+          "reason": "stock_master_hsn_invalid",
+          "operation": null,
+          "cycle": null,
+          "id": "c15ed2803a5fbc413db44e04ccaca245e9b285afdaef5ebde04194df5c8d0868",
+          "company_guid": "24e0c7b3-ff7d-4d82-be13-aa1e3aadd4e1",
+          "severity": "blocking",
+          "operational_effect": "tally_dispatch",
+          "problem": "The HSN is missing, invalid, or differs from the verified stock master.",
+          "guidance": "Open stock configuration and verify the item or category mapping.",
+          "evidence": {
+            "reference": {
+              "category": "Synthetic menswear",
+              "mapping_id": 1,
+              "run_id": null,
+              "mapping_as_of": "2026-12-01 02:31:31.339649+00:00",
+              "stock_master_id": 1,
+              "stock_evidence_fingerprint": "8e2cb6253bdd30fe9fbf024dc89ffb713434f9ab20e026f1e01b619960e1fb9c"
+            },
+            "as_of": "2026-12-01T02:01:27.804968+00:00",
+            "verification": "UNVERIFIED",
+            "freshness": "UNKNOWN",
+            "availability": "UNAVAILABLE"
+          },
+          "destination": "stock",
+          "evidence_fingerprint": "8446a03dbf5ab9ebefdd82dff7159be2945732fcfde3272debb0a3eda7a63598"
+        },
+        "new_detail": 404
+      },
+      "workspace": {
+        "writer_ms": 48.064,
+        "writer_brand_lock_ms": [
+          1.068
+        ],
+        "snapshot_generation": 1,
+        "new_stale_request": 409,
+        "independent_brand": 200
+      }
+    }
+  },
+  "protected_lifecycle_evidence": {
+    "invoice_id": 6,
+    "shipment_id": 12,
+    "customer_id": 756,
+    "approval_sha256": "ef7046596b89c3dbbdb5a32d8b73fd72a623032228cdf7da511bdcc32181abdc",
+    "historical_invoice_sha256": "42ef2f755dec10cdacbe9620d6e46babc930f2957890d1be656b0fee4c417c33",
+    "original_report_sha256": "eff2634012b8012698721c2766fe2a196c6cc86385fe0dbebebd4754e61e89d4",
+    "stock_pieces_before_and_after": [
+      50,
+      50
+    ],
+    "additional_outbound_jobs": 0
+  }
+}

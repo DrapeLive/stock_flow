@@ -1,4 +1,5 @@
 from django.utils import timezone
+from django.db import transaction
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -8,6 +9,7 @@ from apps.accounts.permissions import IsSuperuser, check_admin_pin
 from apps.items.models import Item
 from apps.accounts.models import User
 from .models import Brand
+from apps.customers.models import Customer
 from .serializers import BrandSerializer
 
 
@@ -22,6 +24,8 @@ class BrandViewSet(ModelViewSet):
 
     @action(detail=True, methods=["get"])
     def delete_info(self, request, pk=None):
+        if not request.user.is_superuser:
+            return Response(status=status.HTTP_403_FORBIDDEN)
         brand = self.get_object()
         items_count = Item.objects.filter(brand=brand).count()
         users_count = User.objects.filter(brand=brand).count()
@@ -35,6 +39,7 @@ class BrandViewSet(ModelViewSet):
             "transferable_brands": transferable_brands,
         })
 
+    @transaction.atomic
     def destroy(self, request, *args, **kwargs):
         pin_error = check_admin_pin(request)
         if pin_error:
@@ -58,6 +63,14 @@ class BrandViewSet(ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND,
                 )
 
+            list(Brand.objects.select_for_update().filter(pk__in=(brand.pk, target_brand.pk)).order_by("pk"))
+            if (
+                brand.pk == target_brand.pk or brand.commercial_datasets.exists()
+                or brand.tally_connections.exists()
+                or Customer.objects.filter(company=brand).exists()
+                or Customer.objects.filter(company__isnull=True, agent__user__brand=brand).exists()
+            ):
+                return Response({"error": "Commercial ownership requires review before a Brand transfer."}, status=409)
             Item.objects.filter(brand=brand).update(brand=target_brand)
             User.objects.filter(brand=brand).update(brand=target_brand)
             return super().destroy(request, *args, **kwargs)

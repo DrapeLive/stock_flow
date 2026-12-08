@@ -7,8 +7,66 @@ from .models import DeviceToken, PushSubscription
 
 logger = logging.getLogger(__name__)
 
+def submit_web_push(subscription, title, body, data, *, urgency="high", ttl=86400, timeout=None):
+    return webpush(
+        subscription_info={
+            "endpoint": subscription.endpoint,
+            "keys": {"p256dh": subscription.p256dh, "auth": subscription.auth},
+        },
+        data=json.dumps({"title": title, "body": body, **(data or {})}),
+        vapid_private_key=settings.PRIVATE_VAPID_KEY,
+        vapid_claims={"sub": "mailto:muhammedmuflih9605@gmail.com"},
+        ttl=ttl,
+        headers={"Urgency": urgency},
+        **({"timeout": timeout} if timeout is not None else {}),
+    )
+
+
+def submit_fcm(app, token, title, body, data):
+    from firebase_admin import messaging
+
+    message = messaging.Message(
+        notification=messaging.Notification(title=title, body=body),
+        data=data or None,
+    )
+    message.token = token
+    return messaging.send(message, app=app)
+
+
+def _eligible_recipient(user_id, commercial_notice, title="", data=None):
+    if commercial_notice is None:
+        return not ((data or {}).get("order_id") or title in (
+            "New Customer", "New Order", "Order Placed", "Draft Discarded", "Order Dispatched",
+            "Order Partially Dispatched", "Items Out of Stock", "Stock Alert",
+        ))
+    from django.contrib.auth import get_user_model
+    from apps.business.datasets import actor_context
+    from apps.orders.models import Order
+
+    user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+    if user is None or user.brand_id != commercial_notice["brand_id"]:
+        return False
+    context = actor_context(user)
+    if not context.available or context.dataset_id != commercial_notice["dataset_id"]:
+        return False
+    if context.provenance != commercial_notice.get("workspace_revision"):
+        return False
+    if user.role == "ADMIN":
+        return True
+    if user.role != "AGENT" or not getattr(user, "agent", None) or not user.agent.is_active:
+        return False
+    order_id = commercial_notice.get("order_id")
+    if commercial_notice.get("removed"):
+        return user.agent.pk == commercial_notice.get("agent_id")
+    return bool(order_id and Order.objects.filter(
+        pk=order_id, agent__user=user, dataset_id=context.dataset_id,
+    ).exists())
+
+
 @shared_task(bind=True)
-def send_push_to_user(self, user_id, title, body, urgency="high", ttl=86400, data=None):
+def send_push_to_user(self, user_id, title, body, urgency="high", ttl=86400, data=None, commercial_notice=None):
+    if not _eligible_recipient(user_id, commercial_notice, title, data):
+        return
     subscribers = PushSubscription.objects.filter(user_id=user_id)
 
     if not subscribers.exists():
@@ -17,27 +75,14 @@ def send_push_to_user(self, user_id, title, body, urgency="high", ttl=86400, dat
 
     for sub in subscribers:
         try:
-            webpush(
-                subscription_info={
-                    "endpoint": sub.endpoint,
-                    "keys": {
-                        "p256dh": sub.p256dh,
-                        "auth": sub.auth,
-                    },
-                },
-                data=json.dumps({"title": title, "body": body, **(data or {})}),
-                vapid_private_key=settings.PRIVATE_VAPID_KEY,
-                vapid_claims={"sub": "mailto:muhammedmuflih9605@gmail.com"},
-                ttl=ttl,
-                headers={"Urgency": urgency},
-            )
+            submit_web_push(sub, title, body, data, urgency=urgency, ttl=ttl)
             logger.info(f"[PushTask] Sent push to user {user_id} sub={sub.id} (urgency={urgency})")
         except WebPushException as e:
             response = e.response
             if response is not None:
                 logger.error(
                     f"[PushTask] Push rejected (user={user_id}, sub={sub.id}) "
-                    f"status={response.status_code} body={response.text!r}"
+                    f"status={response.status_code}"
                 )
                 if response.status_code in (404, 410):
                     logger.warning(
@@ -46,10 +91,10 @@ def send_push_to_user(self, user_id, title, body, urgency="high", ttl=86400, dat
                     sub.delete()
             else:
                 logger.error(
-                    f"[PushTask] WebPush failed (no response) for user {user_id} sub={sub.id}: {e}"
+                    f"[PushTask] WebPush failed (no response) for user {user_id} sub={sub.id}"
                 )
         except Exception as e:
-            logger.exception(f"[PushTask] Unexpected error for user {user_id} sub={sub.id}: {e}")
+            logger.error("[PushTask] Failed user_id=%s subscription_id=%s error_type=%s", user_id, sub.id, type(e).__name__)
 
 
 _FCM_APP = None
@@ -80,17 +125,18 @@ def _get_fcm_app():
         logger.info("[FCMTask] Firebase Admin initialised")
     except Exception:
         logger.exception("[FCMTask] Failed to initialise Firebase Admin — FCM disabled")
-        _FCM_APP = False
     return _FCM_APP or None
 
 
 @shared_task(bind=True, autoretry_for=(), max_retries=0)
-def send_fcm_to_user(self, user_id, title, body, data=None):
+def send_fcm_to_user(self, user_id, title, body, data=None, commercial_notice=None):
     """Send a push notification to every registered device of ``user_id``.
 
     Best-effort: when FCM is not configured or a token is stale/revoked we
     log and skip/delete rather than raising to the caller.
     """
+    if not _eligible_recipient(user_id, commercial_notice, title, data):
+        return
     app = _get_fcm_app()
     if app is None:
         return
@@ -108,15 +154,9 @@ def send_fcm_to_user(self, user_id, title, body, data=None):
         logger.exception("[FCMTask] firebase_admin unavailable — FCM disabled")
         return
 
-    message = messaging.Message(
-        notification=messaging.Notification(title=title, body=body),
-        data=data or None,
-    )
-
     for token, token_id in tokens:
-        message.token = token
         try:
-            messaging.send(message, app=app)
+            submit_fcm(app, token, title, body, data)
             logger.info(f"[FCMTask] Sent to user {user_id} token_id={token_id}")
         except Exception as e:
             code = getattr(e, "code", None)
@@ -126,6 +166,4 @@ def send_fcm_to_user(self, user_id, title, body, data=None):
                 )
                 DeviceToken.objects.filter(id=token_id).delete()
             else:
-                logger.exception(
-                    f"[FCMTask] Send failed for user {user_id} token_id={token_id}: {e}"
-                )
+                logger.error("[FCMTask] Send failed user_id=%s device_id=%s error_type=%s", user_id, token_id, type(e).__name__)

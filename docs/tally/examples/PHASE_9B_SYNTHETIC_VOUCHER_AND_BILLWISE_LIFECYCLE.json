@@ -1,0 +1,1127 @@
+{
+  "synthetic": true,
+  "transport": "Windows XML parser and mocked HTTP, replayed through Django on disposable PostgreSQL",
+  "test_source": "backend/apps/tally/test_voucher_history.py",
+  "lifecycle": {
+    "windows_generated": true,
+    "original_invoices": [
+      {
+        "company_guid": "a7213f6b-9d57-484f-a46d-9721989e730f",
+        "voucher_guid": "4761bf9a-27dd-4140-935c-bd81f444c335",
+        "master_id": 101,
+        "alter_id": 1,
+        "category": "SALES",
+        "voucher_type": "Configured label",
+        "voucher_date": "2026-10-15",
+        "voucher_number": "INV-001",
+        "reference_number": "INV-001",
+        "party_ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+        "currency": "INR",
+        "amount": "25000.00",
+        "state": "REGULAR",
+        "postings": [
+          {
+            "posting_guid": "631aa6ea-a9ae-4168-92b4-d93635e76954",
+            "ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+            "amount": "25000.00",
+            "balance_type": "DEBIT",
+            "currency": "INR",
+            "allocations": [
+              {
+                "source_id": "2f2476ba-dbc4-460a-bed5-7616353465b3",
+                "classification": "NEW_BILL",
+                "amount": "25000.00",
+                "bill_guid": "3a7b7d9b-350b-495b-95af-31217e6c8f78"
+              }
+            ],
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "posting_guid": "adc3f93b-8f56-4487-acdd-4c70300d2cc4",
+            "ledger_guid": "5b83a57a-2320-4d1d-9ec9-02493b10e174",
+            "amount": "-25000.00",
+            "balance_type": "CREDIT",
+            "currency": "INR",
+            "allocations": [],
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ]
+      },
+      {
+        "company_guid": "a7213f6b-9d57-484f-a46d-9721989e730f",
+        "voucher_guid": "93421cd5-875b-4875-8208-3ff5ea99acaf",
+        "master_id": 102,
+        "alter_id": 1,
+        "category": "SALES",
+        "voucher_type": "Configured label",
+        "voucher_date": "2026-10-15",
+        "voucher_number": "INV-002",
+        "reference_number": "INV-002",
+        "party_ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+        "currency": "INR",
+        "amount": "30000.00",
+        "state": "REGULAR",
+        "postings": [
+          {
+            "posting_guid": "186a42b4-c8a8-42b8-bd7a-920a49e93c54",
+            "ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+            "amount": "30000.00",
+            "balance_type": "DEBIT",
+            "currency": "INR",
+            "allocations": [
+              {
+                "source_id": "a0b9cb9b-4f8a-4112-b0af-c668625cd0c2",
+                "classification": "NEW_BILL",
+                "amount": "30000.00",
+                "bill_guid": "843a46f5-d396-43d5-bc59-463a746e8e97"
+              }
+            ],
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "posting_guid": "4df98955-bbef-4de4-a60e-524e1dc3da77",
+            "ledger_guid": "5b83a57a-2320-4d1d-9ec9-02493b10e174",
+            "amount": "-30000.00",
+            "balance_type": "CREDIT",
+            "currency": "INR",
+            "allocations": [],
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ]
+      },
+      {
+        "company_guid": "a7213f6b-9d57-484f-a46d-9721989e730f",
+        "voucher_guid": "fb8e9b59-438f-4c13-9099-960e739dc70e",
+        "master_id": 103,
+        "alter_id": 1,
+        "category": "SALES",
+        "voucher_type": "Configured label",
+        "voucher_date": "2026-10-15",
+        "voucher_number": "INV-003",
+        "reference_number": "INV-003",
+        "party_ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+        "currency": "INR",
+        "amount": "20000.00",
+        "state": "REGULAR",
+        "postings": [
+          {
+            "posting_guid": "6d75584c-b40a-444f-bdae-79ae12aebffd",
+            "ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+            "amount": "20000.00",
+            "balance_type": "DEBIT",
+            "currency": "INR",
+            "allocations": [
+              {
+                "source_id": "e7a1bf89-b593-4dc0-b606-c1b04bed9535",
+                "classification": "NEW_BILL",
+                "amount": "20000.00",
+                "bill_guid": "8350578b-7841-4f40-a0e0-dcd4583a25f5"
+              }
+            ],
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "posting_guid": "483ee066-961d-4994-8e8f-158217359e4f",
+            "ledger_guid": "5b83a57a-2320-4d1d-9ec9-02493b10e174",
+            "amount": "-20000.00",
+            "balance_type": "CREDIT",
+            "currency": "INR",
+            "allocations": [],
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ]
+      }
+    ],
+    "receipt": {
+      "company_guid": "a7213f6b-9d57-484f-a46d-9721989e730f",
+      "voucher_guid": "d7dcc60e-cc92-45f2-803b-6cf5d3cd7da4",
+      "master_id": 104,
+      "alter_id": 1,
+      "category": "RECEIPT",
+      "voucher_type": "Configured label",
+      "voucher_date": "2026-10-15",
+      "voucher_number": "REC-001",
+      "reference_number": "REC-001",
+      "party_ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+      "currency": "INR",
+      "amount": "-45000.00",
+      "state": "REGULAR",
+      "postings": [
+        {
+          "posting_guid": "26aea2ba-466c-4349-bb66-c066b598a714",
+          "ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+          "amount": "-45000.00",
+          "balance_type": "CREDIT",
+          "currency": "INR",
+          "allocations": [
+            {
+              "source_id": "b9cbdc78-8b86-40fe-94cc-2d05024d7ce0",
+              "classification": "AGAINST_BILL",
+              "amount": "-25000.00",
+              "bill_guid": "3a7b7d9b-350b-495b-95af-31217e6c8f78"
+            },
+            {
+              "source_id": "0b55934d-0190-42f9-a32e-a48bfe7de0c9",
+              "classification": "AGAINST_BILL",
+              "amount": "-20000.00",
+              "bill_guid": "843a46f5-d396-43d5-bc59-463a746e8e97"
+            }
+          ],
+          "allocation_coverage": "COMPLETE"
+        },
+        {
+          "posting_guid": "9c73de1b-e27e-43ac-be91-400e92feb9b1",
+          "ledger_guid": "5b83a57a-2320-4d1d-9ec9-02493b10e174",
+          "amount": "45000.00",
+          "balance_type": "DEBIT",
+          "currency": "INR",
+          "allocations": [],
+          "allocation_coverage": "NOT_APPLICABLE"
+        }
+      ]
+    },
+    "independent_bills": [
+      {
+        "amount": "20000.00",
+        "currency": "INR",
+        "due_date": null,
+        "bill_date": "2026-10-04",
+        "bill_guid": "8350578b-7841-4f40-a0e0-dcd4583a25f5",
+        "ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+        "balance_type": "DEBIT",
+        "company_guid": "a7213f6b-9d57-484f-a46d-9721989e730f",
+        "bill_reference": "INV-003",
+        "due_date_status": "MISSING",
+        "pending_amount": "20000.00",
+        "status": "PENDING",
+        "aging_status": "UNVERIFIED",
+        "as_of": "2026-10-31",
+        "source_as_of": "2026-11-30T07:15:28.847709+00:00"
+      },
+      {
+        "amount": "10000.00",
+        "currency": "INR",
+        "due_date": "2026-10-31",
+        "bill_date": "2026-10-04",
+        "bill_guid": "843a46f5-d396-43d5-bc59-463a746e8e97",
+        "ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+        "balance_type": "DEBIT",
+        "company_guid": "a7213f6b-9d57-484f-a46d-9721989e730f",
+        "bill_reference": "INV-002",
+        "due_date_status": "VERIFIED",
+        "pending_amount": "10000.00",
+        "status": "PENDING",
+        "aging_status": "CURRENT",
+        "as_of": "2026-10-31",
+        "source_as_of": "2026-11-30T07:15:28.847709+00:00"
+      },
+      {
+        "amount": "0.00",
+        "currency": "INR",
+        "due_date": "2026-10-05",
+        "bill_date": "2026-10-04",
+        "bill_guid": "3a7b7d9b-350b-495b-95af-31217e6c8f78",
+        "ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+        "balance_type": "ZERO",
+        "company_guid": "a7213f6b-9d57-484f-a46d-9721989e730f",
+        "bill_reference": "INV-001",
+        "due_date_status": "VERIFIED",
+        "pending_amount": "0.00",
+        "status": "SETTLED",
+        "aging_status": "NOT_APPLICABLE",
+        "as_of": "2026-10-31",
+        "source_as_of": "2026-11-30T07:15:28.847709+00:00"
+      }
+    ],
+    "pending_total": "30000.00",
+    "published": {
+      "id": 17,
+      "external_id": "d7dcc60e-cc92-45f2-803b-6cf5d3cd7da4",
+      "alter_id": 1,
+      "voucher_number": "REC-001",
+      "voucher_date": "2026-10-15",
+      "voucher_type": "Configured label",
+      "narration": "",
+      "party_ledger_name": "A Buyer",
+      "reference_number": "REC-001",
+      "is_cancelled": false,
+      "is_optional": false,
+      "source_transport": "FINANCE",
+      "financial_verification": "VERIFIED_FINANCIAL",
+      "financial_as_of": "2026-11-30 07:15:28.847709+00:00",
+      "connection_name": "Shared company label",
+      "last_seen_at": "2026-11-30T13:15:41.933928+05:30",
+      "entries": [],
+      "raw_xml": "",
+      "latest_voucher_capture": {
+        "status": "COMPLETED",
+        "source_as_of": "2026-11-30 07:15:28.847709+00:00",
+        "transport": "XML",
+        "completeness": "COMPLETE",
+        "diagnostic": null,
+        "transport_complete": true,
+        "held_count": 0,
+        "bill_count": 3,
+        "held_reasons": {}
+      },
+      "versions": [
+        {
+          "id": 16,
+          "as_of": "2026-11-30 07:15:28.847709+00:00",
+          "state": "REGULAR"
+        }
+      ],
+      "legacy_version_ids": [],
+      "financial_evidence": {
+        "state": "REGULAR",
+        "amount": "-45000.00",
+        "alter_id": 1,
+        "category": "RECEIPT",
+        "currency": "INR",
+        "postings": [
+          {
+            "amount": "-45000.00",
+            "currency": "INR",
+            "allocations": [
+              {
+                "amount": "-25000.00",
+                "bill_guid": "3a7b7d9b-350b-495b-95af-31217e6c8f78",
+                "source_id": "b9cbdc78-8b86-40fe-94cc-2d05024d7ce0",
+                "classification": "AGAINST_BILL"
+              },
+              {
+                "amount": "-20000.00",
+                "bill_guid": "843a46f5-d396-43d5-bc59-463a746e8e97",
+                "source_id": "0b55934d-0190-42f9-a32e-a48bfe7de0c9",
+                "classification": "AGAINST_BILL"
+              }
+            ],
+            "ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+            "balance_type": "CREDIT",
+            "posting_guid": "26aea2ba-466c-4349-bb66-c066b598a714",
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "amount": "45000.00",
+            "currency": "INR",
+            "allocations": [],
+            "ledger_guid": "5b83a57a-2320-4d1d-9ec9-02493b10e174",
+            "balance_type": "DEBIT",
+            "posting_guid": "9c73de1b-e27e-43ac-be91-400e92feb9b1",
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ],
+        "master_id": 104,
+        "company_guid": "a7213f6b-9d57-484f-a46d-9721989e730f",
+        "voucher_date": "2026-10-15",
+        "voucher_guid": "d7dcc60e-cc92-45f2-803b-6cf5d3cd7da4",
+        "voucher_type": "Configured label",
+        "voucher_number": "REC-001",
+        "reference_number": "REC-001",
+        "party_ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8"
+      }
+    },
+    "official_outstanding": "31000.00",
+    "ledger_closing_balance": "33000.00",
+    "failed_attempt": {
+      "status": "FAILED",
+      "source_as_of": "2026-11-30 07:15:31.847709+00:00",
+      "transport": "XML",
+      "completeness": "COMPLETE",
+      "diagnostic": null,
+      "transport_complete": true,
+      "held_count": null,
+      "bill_count": null,
+      "held_reasons": {}
+    },
+    "rejected_ambiguous_http": 400,
+    "corrected_amount": {
+      "id": 17,
+      "external_id": "d7dcc60e-cc92-45f2-803b-6cf5d3cd7da4",
+      "alter_id": 2,
+      "voucher_number": "REC-001",
+      "voucher_date": "2026-10-15",
+      "voucher_type": "Configured label",
+      "narration": "",
+      "party_ledger_name": "A Buyer",
+      "reference_number": "REC-001",
+      "is_cancelled": false,
+      "is_optional": false,
+      "source_transport": "FINANCE",
+      "financial_verification": "VERIFIED_FINANCIAL",
+      "financial_as_of": "2026-11-30 07:15:33.847709+00:00",
+      "connection_name": "Shared company label",
+      "last_seen_at": "2026-11-30T13:15:53.567851+05:30",
+      "entries": [],
+      "raw_xml": "",
+      "latest_voucher_capture": {
+        "status": "COMPLETED",
+        "source_as_of": "2026-11-30 07:15:33.847709+00:00",
+        "transport": "XML",
+        "completeness": "COMPLETE",
+        "diagnostic": null,
+        "transport_complete": true,
+        "held_count": 0,
+        "bill_count": 3,
+        "held_reasons": {}
+      },
+      "versions": [
+        {
+          "id": 18,
+          "as_of": "2026-11-30 07:15:33.847709+00:00",
+          "state": "REGULAR"
+        },
+        {
+          "id": 16,
+          "as_of": "2026-11-30 07:15:28.847709+00:00",
+          "state": "REGULAR"
+        }
+      ],
+      "legacy_version_ids": [],
+      "financial_evidence": {
+        "state": "REGULAR",
+        "amount": "-44000.00",
+        "alter_id": 2,
+        "category": "RECEIPT",
+        "currency": "INR",
+        "postings": [
+          {
+            "amount": "-44000.00",
+            "currency": "INR",
+            "allocations": [
+              {
+                "amount": "-25000.00",
+                "bill_guid": "3a7b7d9b-350b-495b-95af-31217e6c8f78",
+                "source_id": "b9cbdc78-8b86-40fe-94cc-2d05024d7ce0",
+                "classification": "AGAINST_BILL"
+              },
+              {
+                "amount": "-19000.00",
+                "bill_guid": "843a46f5-d396-43d5-bc59-463a746e8e97",
+                "source_id": "0b55934d-0190-42f9-a32e-a48bfe7de0c9",
+                "classification": "AGAINST_BILL"
+              }
+            ],
+            "ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+            "balance_type": "CREDIT",
+            "posting_guid": "26aea2ba-466c-4349-bb66-c066b598a714",
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "amount": "44000.00",
+            "currency": "INR",
+            "allocations": [],
+            "ledger_guid": "5b83a57a-2320-4d1d-9ec9-02493b10e174",
+            "balance_type": "DEBIT",
+            "posting_guid": "9c73de1b-e27e-43ac-be91-400e92feb9b1",
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ],
+        "master_id": 104,
+        "company_guid": "a7213f6b-9d57-484f-a46d-9721989e730f",
+        "voucher_date": "2026-10-15",
+        "voucher_guid": "d7dcc60e-cc92-45f2-803b-6cf5d3cd7da4",
+        "voucher_type": "Configured label",
+        "voucher_number": "REC-001",
+        "reference_number": "REC-001",
+        "party_ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8"
+      }
+    },
+    "cancelled": {
+      "id": 17,
+      "external_id": "d7dcc60e-cc92-45f2-803b-6cf5d3cd7da4",
+      "alter_id": 3,
+      "voucher_number": "REC-001-RENAMED",
+      "voucher_date": "2026-10-15",
+      "voucher_type": "Configured label",
+      "narration": "",
+      "party_ledger_name": "A Buyer",
+      "reference_number": "REC-001",
+      "is_cancelled": true,
+      "is_optional": false,
+      "source_transport": "FINANCE",
+      "financial_verification": "VERIFIED_FINANCIAL",
+      "financial_as_of": "2026-11-30 07:15:35.847709+00:00",
+      "connection_name": "Shared company label",
+      "last_seen_at": "2026-11-30T13:15:55.143516+05:30",
+      "entries": [],
+      "raw_xml": "",
+      "latest_voucher_capture": {
+        "status": "COMPLETED",
+        "source_as_of": "2026-11-30 07:15:35.847709+00:00",
+        "transport": "XML",
+        "completeness": "COMPLETE",
+        "diagnostic": null,
+        "transport_complete": true,
+        "held_count": 0,
+        "bill_count": 3,
+        "held_reasons": {}
+      },
+      "versions": [
+        {
+          "id": 20,
+          "as_of": "2026-11-30 07:15:35.847709+00:00",
+          "state": "CANCELLED"
+        },
+        {
+          "id": 18,
+          "as_of": "2026-11-30 07:15:33.847709+00:00",
+          "state": "REGULAR"
+        },
+        {
+          "id": 16,
+          "as_of": "2026-11-30 07:15:28.847709+00:00",
+          "state": "REGULAR"
+        }
+      ],
+      "legacy_version_ids": [],
+      "financial_evidence": {
+        "state": "CANCELLED",
+        "amount": "-44000.00",
+        "alter_id": 3,
+        "category": "RECEIPT",
+        "currency": "INR",
+        "postings": [
+          {
+            "amount": "-44000.00",
+            "currency": "INR",
+            "allocations": [
+              {
+                "amount": "-25000.00",
+                "bill_guid": "3a7b7d9b-350b-495b-95af-31217e6c8f78",
+                "source_id": "b9cbdc78-8b86-40fe-94cc-2d05024d7ce0",
+                "classification": "AGAINST_BILL"
+              },
+              {
+                "amount": "-19000.00",
+                "bill_guid": "843a46f5-d396-43d5-bc59-463a746e8e97",
+                "source_id": "0b55934d-0190-42f9-a32e-a48bfe7de0c9",
+                "classification": "AGAINST_BILL"
+              }
+            ],
+            "ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+            "balance_type": "CREDIT",
+            "posting_guid": "26aea2ba-466c-4349-bb66-c066b598a714",
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "amount": "44000.00",
+            "currency": "INR",
+            "allocations": [],
+            "ledger_guid": "5b83a57a-2320-4d1d-9ec9-02493b10e174",
+            "balance_type": "DEBIT",
+            "posting_guid": "9c73de1b-e27e-43ac-be91-400e92feb9b1",
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ],
+        "master_id": 104,
+        "company_guid": "a7213f6b-9d57-484f-a46d-9721989e730f",
+        "voucher_date": "2026-10-15",
+        "voucher_guid": "d7dcc60e-cc92-45f2-803b-6cf5d3cd7da4",
+        "voucher_type": "Configured label",
+        "voucher_number": "REC-001-RENAMED",
+        "reference_number": "REC-001",
+        "party_ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8"
+      }
+    },
+    "explicit_deletion": {
+      "id": 17,
+      "external_id": "d7dcc60e-cc92-45f2-803b-6cf5d3cd7da4",
+      "alter_id": 4,
+      "voucher_number": "REC-001-RENAMED",
+      "voucher_date": "2026-10-15",
+      "voucher_type": "Configured label",
+      "narration": "",
+      "party_ledger_name": "A Buyer",
+      "reference_number": "REC-001",
+      "is_cancelled": false,
+      "is_optional": false,
+      "source_transport": "FINANCE",
+      "financial_verification": "VERIFIED_FINANCIAL",
+      "financial_as_of": "2026-11-30 07:15:36.847709+00:00",
+      "connection_name": "Shared company label",
+      "last_seen_at": "2026-11-30T13:15:57.305600+05:30",
+      "entries": [],
+      "raw_xml": "",
+      "latest_voucher_capture": {
+        "status": "COMPLETED",
+        "source_as_of": "2026-11-30 07:15:36.847709+00:00",
+        "transport": "XML",
+        "completeness": "COMPLETE",
+        "diagnostic": null,
+        "transport_complete": true,
+        "held_count": 0,
+        "bill_count": 3,
+        "held_reasons": {}
+      },
+      "versions": [
+        {
+          "id": 21,
+          "as_of": "2026-11-30 07:15:36.847709+00:00",
+          "state": "DELETED"
+        },
+        {
+          "id": 20,
+          "as_of": "2026-11-30 07:15:35.847709+00:00",
+          "state": "CANCELLED"
+        },
+        {
+          "id": 18,
+          "as_of": "2026-11-30 07:15:33.847709+00:00",
+          "state": "REGULAR"
+        },
+        {
+          "id": 16,
+          "as_of": "2026-11-30 07:15:28.847709+00:00",
+          "state": "REGULAR"
+        }
+      ],
+      "legacy_version_ids": [],
+      "financial_evidence": {
+        "state": "DELETED",
+        "amount": "-44000.00",
+        "alter_id": 4,
+        "category": "RECEIPT",
+        "currency": "INR",
+        "postings": [
+          {
+            "amount": "-44000.00",
+            "currency": "INR",
+            "allocations": [
+              {
+                "amount": "-25000.00",
+                "bill_guid": "3a7b7d9b-350b-495b-95af-31217e6c8f78",
+                "source_id": "b9cbdc78-8b86-40fe-94cc-2d05024d7ce0",
+                "classification": "AGAINST_BILL"
+              },
+              {
+                "amount": "-19000.00",
+                "bill_guid": "843a46f5-d396-43d5-bc59-463a746e8e97",
+                "source_id": "0b55934d-0190-42f9-a32e-a48bfe7de0c9",
+                "classification": "AGAINST_BILL"
+              }
+            ],
+            "ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8",
+            "balance_type": "CREDIT",
+            "posting_guid": "26aea2ba-466c-4349-bb66-c066b598a714",
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "amount": "44000.00",
+            "currency": "INR",
+            "allocations": [],
+            "ledger_guid": "5b83a57a-2320-4d1d-9ec9-02493b10e174",
+            "balance_type": "DEBIT",
+            "posting_guid": "9c73de1b-e27e-43ac-be91-400e92feb9b1",
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ],
+        "master_id": 104,
+        "company_guid": "a7213f6b-9d57-484f-a46d-9721989e730f",
+        "voucher_date": "2026-10-15",
+        "voucher_guid": "d7dcc60e-cc92-45f2-803b-6cf5d3cd7da4",
+        "voucher_type": "Configured label",
+        "voucher_number": "REC-001-RENAMED",
+        "reference_number": "REC-001",
+        "party_ledger_guid": "bac882d3-1e58-4dd1-ba2e-8ccf54630ff8"
+      }
+    },
+    "duplicate_finalization": {
+      "sync_id": "01767e7a-0e94-4239-88ee-acf3daae1fab",
+      "status": "COMPLETED",
+      "source_snapshot_at": "2026-11-30T12:45:28.847709+05:30",
+      "started_at": "2026-11-30T13:15:40.664284+05:30",
+      "completed_at": "2026-11-30T13:15:41.941956+05:30",
+      "expected_batches": 0,
+      "received_batches": 0,
+      "total_ledger_count": 0,
+      "received_ledger_count": 0,
+      "expected_voucher_batches": 1,
+      "received_voucher_batches": 1,
+      "total_voucher_count": 4,
+      "received_voucher_count": 4,
+      "errors": [],
+      "snapshot_status": "COMPLETE",
+      "connection_name": "Shared company label"
+    },
+    "preservation": {
+      "invoice_sha256": "cd625767de4004c098239bac7be1a7c389488cd7e4113df5ae0d7bea9bccb728",
+      "stock": 37
+    }
+  },
+  "adjustments": {
+    "source_vouchers": [
+      {
+        "company_guid": "c90f4b4c-19e8-4906-a486-6fe00f8b1742",
+        "voucher_guid": "94df292d-8068-4919-baa5-0f1683fad3d9",
+        "master_id": 105,
+        "alter_id": 1,
+        "category": "RECEIPT",
+        "voucher_type": "Configured label",
+        "voucher_date": "2026-10-15",
+        "voucher_number": "REC-002",
+        "reference_number": "REC-002",
+        "party_ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+        "currency": "INR",
+        "amount": "-5100.00",
+        "state": "REGULAR",
+        "postings": [
+          {
+            "posting_guid": "50e49483-742e-4b4e-b6d6-a854e5ab755f",
+            "ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+            "amount": "-5000.00",
+            "balance_type": "CREDIT",
+            "currency": "INR",
+            "allocations": [
+              {
+                "source_id": "c221ebde-20c1-4480-82fb-fac356c913da",
+                "classification": "AGAINST_BILL",
+                "amount": "-5000.00",
+                "bill_guid": "9e512f77-f626-40bb-9324-c3426a99233d"
+              }
+            ],
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "posting_guid": "2f591a46-f3fa-4254-8e12-0b25e8ac327c",
+            "ledger_guid": "dd0cc3f1-0adb-438e-9bd6-230a3aa2199d",
+            "amount": "5000.00",
+            "balance_type": "DEBIT",
+            "currency": "INR",
+            "allocations": [],
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ]
+      },
+      {
+        "company_guid": "c90f4b4c-19e8-4906-a486-6fe00f8b1742",
+        "voucher_guid": "ef2701ef-2070-447d-b750-2d7bdcea7945",
+        "master_id": 106,
+        "alter_id": 1,
+        "category": "RECEIPT",
+        "voucher_type": "Configured label",
+        "voucher_date": "2026-10-15",
+        "voucher_number": "ADVANCE",
+        "reference_number": "ADVANCE",
+        "party_ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+        "currency": "INR",
+        "amount": "-800.00",
+        "state": "REGULAR",
+        "postings": [
+          {
+            "posting_guid": "854a8fd1-544e-4435-a811-5d42883b4dc3",
+            "ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+            "amount": "-800.00",
+            "balance_type": "CREDIT",
+            "currency": "INR",
+            "allocations": [
+              {
+                "source_id": "046a08f8-1a10-48cd-af68-9ba27196c8bf",
+                "classification": "ADVANCE",
+                "amount": "-800.00"
+              }
+            ],
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "posting_guid": "63731c4d-8edf-4e61-9ff8-e9b8574edf3f",
+            "ledger_guid": "dd0cc3f1-0adb-438e-9bd6-230a3aa2199d",
+            "amount": "800.00",
+            "balance_type": "DEBIT",
+            "currency": "INR",
+            "allocations": [],
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ]
+      },
+      {
+        "company_guid": "c90f4b4c-19e8-4906-a486-6fe00f8b1742",
+        "voucher_guid": "6c11a806-0033-4156-abed-4f4b57c39c45",
+        "master_id": 107,
+        "alter_id": 1,
+        "category": "RECEIPT",
+        "voucher_type": "Configured label",
+        "voucher_date": "2026-10-15",
+        "voucher_number": "REC-003",
+        "reference_number": "REC-003",
+        "party_ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+        "currency": "INR",
+        "amount": "-600.00",
+        "state": "REGULAR",
+        "postings": [
+          {
+            "posting_guid": "abaf42a1-3ffc-4d8d-82a7-80a608753c8b",
+            "ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+            "amount": "-600.00",
+            "balance_type": "CREDIT",
+            "currency": "INR",
+            "allocations": [
+              {
+                "source_id": "0456135e-ee0b-409c-bf94-f8ec054fc20a",
+                "classification": "AGAINST_BILL",
+                "amount": "-500.00",
+                "bill_guid": "2b8974c7-fe34-459a-9bf5-deaf96957bc5"
+              },
+              {
+                "source_id": "a33f5339-987c-4fd6-be2e-9dccc9c6faaa",
+                "classification": "ON_ACCOUNT",
+                "amount": "-100.00"
+              }
+            ],
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "posting_guid": "28063708-0aa6-4cad-818e-328b0b53fa51",
+            "ledger_guid": "dd0cc3f1-0adb-438e-9bd6-230a3aa2199d",
+            "amount": "600.00",
+            "balance_type": "DEBIT",
+            "currency": "INR",
+            "allocations": [],
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ]
+      },
+      {
+        "company_guid": "c90f4b4c-19e8-4906-a486-6fe00f8b1742",
+        "voucher_guid": "15bdf107-1221-411c-b315-3fac8ca576fc",
+        "master_id": 108,
+        "alter_id": 1,
+        "category": "CREDIT_NOTE",
+        "voucher_type": "Configured label",
+        "voucher_date": "2026-10-15",
+        "voucher_number": "CN",
+        "reference_number": "CN",
+        "party_ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+        "currency": "INR",
+        "amount": "-30.00",
+        "state": "REGULAR",
+        "postings": [
+          {
+            "posting_guid": "961f3fb0-fa30-4acc-9751-9b730f646fae",
+            "ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+            "amount": "-30.00",
+            "balance_type": "CREDIT",
+            "currency": "INR",
+            "allocations": [
+              {
+                "source_id": "f2467a18-e3e5-421e-b1de-761b1a8d9154",
+                "classification": "AGAINST_BILL",
+                "amount": "-30.00",
+                "bill_guid": "2b8974c7-fe34-459a-9bf5-deaf96957bc5"
+              }
+            ],
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "posting_guid": "7da87746-66bb-4dd2-98d2-b7f799ff1456",
+            "ledger_guid": "dd0cc3f1-0adb-438e-9bd6-230a3aa2199d",
+            "amount": "30.00",
+            "balance_type": "DEBIT",
+            "currency": "INR",
+            "allocations": [],
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ]
+      },
+      {
+        "company_guid": "c90f4b4c-19e8-4906-a486-6fe00f8b1742",
+        "voucher_guid": "9c0fa307-fb94-47bd-b9d4-9d98ded7c8b8",
+        "master_id": 109,
+        "alter_id": 1,
+        "category": "DEBIT_NOTE",
+        "voucher_type": "Configured label",
+        "voucher_date": "2026-10-15",
+        "voucher_number": "DN",
+        "reference_number": "DN",
+        "party_ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+        "currency": "INR",
+        "amount": "20.00",
+        "state": "REGULAR",
+        "postings": [
+          {
+            "posting_guid": "481787c6-5ffd-4a40-b7c1-31e27c0b5872",
+            "ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+            "amount": "20.00",
+            "balance_type": "DEBIT",
+            "currency": "INR",
+            "allocations": [
+              {
+                "source_id": "1b558812-1f83-4ba8-bfaf-98f6e0fc0988",
+                "classification": "AGAINST_BILL",
+                "amount": "20.00",
+                "bill_guid": "2b8974c7-fe34-459a-9bf5-deaf96957bc5"
+              }
+            ],
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "posting_guid": "f55d2cf5-e614-4931-bf8b-066c3cd9aa79",
+            "ledger_guid": "dd0cc3f1-0adb-438e-9bd6-230a3aa2199d",
+            "amount": "-20.00",
+            "balance_type": "CREDIT",
+            "currency": "INR",
+            "allocations": [],
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ]
+      },
+      {
+        "company_guid": "c90f4b4c-19e8-4906-a486-6fe00f8b1742",
+        "voucher_guid": "573aedfa-251a-4bae-b972-4c333dca0454",
+        "master_id": 110,
+        "alter_id": 1,
+        "category": "PAYMENT",
+        "voucher_type": "Configured label",
+        "voucher_date": "2026-10-15",
+        "voucher_number": "PAY-REV",
+        "reference_number": "PAY-REV",
+        "party_ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+        "currency": "INR",
+        "amount": "5000.00",
+        "state": "REGULAR",
+        "postings": [
+          {
+            "posting_guid": "2f50db21-3354-44a3-a0db-f04590f6a8f3",
+            "ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+            "amount": "5000.00",
+            "balance_type": "DEBIT",
+            "currency": "INR",
+            "allocations": [
+              {
+                "source_id": "1bc7760e-8255-4fe8-aa4b-ab07d23203ad",
+                "classification": "REVERSAL",
+                "amount": "5000.00",
+                "reverses_voucher_guid": "94df292d-8068-4919-baa5-0f1683fad3d9",
+                "reverses_allocation_guid": "c221ebde-20c1-4480-82fb-fac356c913da",
+                "bill_guid": "9e512f77-f626-40bb-9324-c3426a99233d"
+              }
+            ],
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "posting_guid": "c122d070-2264-45d1-a55a-7bfcca4d0057",
+            "ledger_guid": "dd0cc3f1-0adb-438e-9bd6-230a3aa2199d",
+            "amount": "-5000.00",
+            "balance_type": "CREDIT",
+            "currency": "INR",
+            "allocations": [],
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ]
+      },
+      {
+        "company_guid": "c90f4b4c-19e8-4906-a486-6fe00f8b1742",
+        "voucher_guid": "d1db5788-8f5d-432c-a95a-df783c832853",
+        "master_id": 111,
+        "alter_id": 1,
+        "category": "RECEIPT",
+        "voucher_type": "Configured label",
+        "voucher_date": "2026-10-15",
+        "voucher_number": "MIXED",
+        "reference_number": "MIXED",
+        "party_ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+        "currency": "INR",
+        "amount": "-100.00",
+        "state": "REGULAR",
+        "postings": [
+          {
+            "posting_guid": "a5bb022a-7e1d-4bbd-be95-be761ec87b1c",
+            "ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+            "amount": "-100.00",
+            "balance_type": "CREDIT",
+            "currency": "INR",
+            "allocations": [
+              {
+                "source_id": "fe182f8b-66fa-45df-bdd9-39dd4eaa9114",
+                "classification": "AGAINST_BILL",
+                "amount": "-50.00",
+                "bill_guid": "2b8974c7-fe34-459a-9bf5-deaf96957bc5"
+              },
+              {
+                "source_id": "17414e22-9311-44b5-a6da-ce4989b9af5b",
+                "classification": "UNSUPPORTED",
+                "amount": "-50.00"
+              }
+            ],
+            "allocation_coverage": "COMPLETE"
+          },
+          {
+            "posting_guid": "dfae1cee-f0a1-468b-a11d-08443253edde",
+            "ledger_guid": "dd0cc3f1-0adb-438e-9bd6-230a3aa2199d",
+            "amount": "100.00",
+            "balance_type": "DEBIT",
+            "currency": "INR",
+            "allocations": [],
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ]
+      },
+      {
+        "company_guid": "c90f4b4c-19e8-4906-a486-6fe00f8b1742",
+        "voucher_guid": "18d2e2d8-d82e-4226-b285-16c9161e029e",
+        "master_id": 112,
+        "alter_id": 1,
+        "category": "SALES",
+        "voucher_type": "Configured label",
+        "voucher_date": "2026-10-15",
+        "voucher_number": "INV-003",
+        "reference_number": "INV-003",
+        "party_ledger_guid": "43d7f2b6-6ace-4944-872a-52142a15946c",
+        "currency": "USD",
+        "amount": "1.00",
+        "state": "REGULAR",
+        "postings": [
+          {
+            "posting_guid": "3820b27b-cbd2-4499-91ff-32a34126cfb2",
+            "ledger_guid": "43d7f2b6-6ace-4944-872a-52142a15946c",
+            "amount": "1.00",
+            "balance_type": "DEBIT",
+            "currency": "USD",
+            "allocations": [
+              {
+                "source_id": "4461451e-b184-4c69-99c2-539e08620021",
+                "classification": "NEW_BILL",
+                "amount": "1.00",
+                "bill_guid": "d7088459-7d7a-479a-acef-5e14c9609817"
+              }
+            ],
+            "allocation_coverage": "COMPLETE",
+            "base_currency": "INR",
+            "base_amount": "85.17"
+          },
+          {
+            "posting_guid": "cc3f5602-136a-4002-914b-3be4c629f1b4",
+            "ledger_guid": "dd0cc3f1-0adb-438e-9bd6-230a3aa2199d",
+            "amount": "-1.00",
+            "balance_type": "CREDIT",
+            "currency": "USD",
+            "allocations": [],
+            "allocation_coverage": "NOT_APPLICABLE"
+          }
+        ]
+      }
+    ],
+    "published_bills": [
+      {
+        "amount": "-11.00",
+        "currency": "INR",
+        "due_date": null,
+        "bill_date": "2026-10-04",
+        "bill_guid": "eeebc670-4c4c-473a-aa7d-2cccf3a48e03",
+        "ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+        "balance_type": "CREDIT",
+        "company_guid": "c90f4b4c-19e8-4906-a486-6fe00f8b1742",
+        "bill_reference": "INV-003",
+        "due_date_status": "UNSUPPORTED",
+        "pending_amount": "-11.00",
+        "status": "CREDIT",
+        "aging_status": "NOT_APPLICABLE",
+        "as_of": "2026-10-31",
+        "source_as_of": "2026-11-30T07:15:14.402103+00:00"
+      },
+      {
+        "amount": "20000.00",
+        "currency": "INR",
+        "due_date": "2026-10-30",
+        "bill_date": "2026-10-04",
+        "bill_guid": "2b8974c7-fe34-459a-9bf5-deaf96957bc5",
+        "ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+        "balance_type": "DEBIT",
+        "company_guid": "c90f4b4c-19e8-4906-a486-6fe00f8b1742",
+        "bill_reference": "INV-003",
+        "due_date_status": "VERIFIED",
+        "pending_amount": "20000.00",
+        "status": "PENDING",
+        "aging_status": "OVERDUE",
+        "as_of": "2026-10-31",
+        "source_as_of": "2026-11-30T07:15:14.402103+00:00"
+      },
+      {
+        "amount": "10000.00",
+        "currency": "INR",
+        "due_date": "2026-10-31",
+        "bill_date": "2026-10-04",
+        "bill_guid": "9e512f77-f626-40bb-9324-c3426a99233d",
+        "ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+        "balance_type": "DEBIT",
+        "company_guid": "c90f4b4c-19e8-4906-a486-6fe00f8b1742",
+        "bill_reference": "RENAMED",
+        "due_date_status": "VERIFIED",
+        "pending_amount": "10000.00",
+        "status": "PENDING",
+        "aging_status": "CURRENT",
+        "as_of": "2026-10-31",
+        "source_as_of": "2026-11-30T07:15:14.402103+00:00"
+      },
+      {
+        "amount": "0.00",
+        "currency": "INR",
+        "due_date": "2026-10-05",
+        "bill_date": "2026-10-04",
+        "bill_guid": "d59a9c33-cec3-4945-aced-4abea44e486d",
+        "ledger_guid": "1aef4724-b453-4d4b-9413-0ab1a8838c79",
+        "balance_type": "ZERO",
+        "company_guid": "c90f4b4c-19e8-4906-a486-6fe00f8b1742",
+        "bill_reference": "INV-001",
+        "due_date_status": "VERIFIED",
+        "pending_amount": "0.00",
+        "status": "SETTLED",
+        "aging_status": "NOT_APPLICABLE",
+        "as_of": "2026-10-31",
+        "source_as_of": "2026-11-30T07:15:14.402103+00:00"
+      }
+    ],
+    "held_count": 1,
+    "separate_official_outstanding": "UNAVAILABLE"
+  },
+  "rejections": {
+    "invalid_allocation_http": 400,
+    "staging_rolled_back": true,
+    "publication_rolled_back": true,
+    "old_scope_http": 409,
+    "duplicate_batch": true,
+    "retained_history_after_failure": "0698a6de-c10b-47b5-9488-987175d3d37f"
+  },
+  "protection": {
+    "before": {
+      "invoice_sha256": "1d2d2f8edbece17a226d815ac3b11a507b9c6904ab11f30b6eb3565bf0be92fb",
+      "stock": 37,
+      "price": "25.00",
+      "customer_id": 6,
+      "shipment_id": 7,
+      "invoice_items": [
+        {
+          "name": "Synthetic stock",
+          "quantity": 1
+        }
+      ],
+      "order_sha256": "5039cf0e993e6826cfc60d03981722f0e55189a78577b8507076a0c17e65259b",
+      "invoice_job_count": 1,
+      "ledger_job_count": 0,
+      "job_sha256": "dc6343dddc94135aad5a56701a708cfe808f7531d0cf8d6aa421335abb28ab1c",
+      "voucher_sha256": "2fc17166b331ef5558fe08804ccba3f2b169b3f2fa88ab31474da1393a92de53",
+      "review_sha256": "0d124c1f13b922bfeedd8ce341f59061a2497379a2c7f9964860a2cd82096660"
+    },
+    "after": {
+      "invoice_sha256": "1d2d2f8edbece17a226d815ac3b11a507b9c6904ab11f30b6eb3565bf0be92fb",
+      "stock": 37,
+      "price": "25.00",
+      "customer_id": 6,
+      "shipment_id": 7,
+      "invoice_items": [
+        {
+          "name": "Synthetic stock",
+          "quantity": 1
+        }
+      ],
+      "order_sha256": "5039cf0e993e6826cfc60d03981722f0e55189a78577b8507076a0c17e65259b",
+      "invoice_job_count": 1,
+      "ledger_job_count": 0,
+      "job_sha256": "dc6343dddc94135aad5a56701a708cfe808f7531d0cf8d6aa421335abb28ab1c",
+      "voucher_sha256": "2fc17166b331ef5558fe08804ccba3f2b169b3f2fa88ab31474da1393a92de53",
+      "review_sha256": "0d124c1f13b922bfeedd8ce341f59061a2497379a2c7f9964860a2cd82096660"
+    },
+    "held": "protected_invoice_conflict",
+    "additional_outbound_accounting_operations": 0
+  }
+}

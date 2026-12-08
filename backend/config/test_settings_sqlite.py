@@ -1,0 +1,34 @@
+from .settings import *  # noqa
+
+SECURE_SSL_REDIRECT = False
+
+CHANNEL_LAYERS = {
+    "default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}
+}
+SYNC_REALTIME_ENABLED = True
+TALLY_RULE_ENGINE_ENABLED = False
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": ":memory:",
+    }
+}
+
+MIGRATION_MODULES = {
+    app: None
+    for app in (
+        "accounts",
+        "agents",
+        "customers",
+        "items",
+        "orders",
+        "dashboard",
+        "admins",
+        "business",
+        "notification",
+        "tally",
+        "transports",
+        "sync",
+    )
+}

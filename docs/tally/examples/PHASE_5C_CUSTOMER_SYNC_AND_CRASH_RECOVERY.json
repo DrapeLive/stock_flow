@@ -1,0 +1,75 @@
+{
+  "synthetic": true,
+  "actual_outbound_writes": "HELD",
+  "customer_workflow": {
+    "creation": "LOCAL_WHILE_TALLY_UNAVAILABLE",
+    "customer_id": 21,
+    "order_id": 16,
+    "order_customer_id_after_verified_association": 21,
+    "order_workflow_before_association": "PLACED_AND_PACKED",
+    "job_id": 12,
+    "approved_snapshot_sha256": "357adae324b0fc356fbaf9cbf598355c860bf8b3ffdd924246a46441e5c38d18",
+    "mocked_create": {
+      "created": 1,
+      "altered": 0,
+      "errors": 0,
+      "acknowledged_master_id": 55
+    },
+    "verified_association": {
+      "status": "SYNCED_VERIFIED",
+      "ledger_guid": "4c502420-dc1f-4906-a987-50f62ee76c5e",
+      "readback_master_id": 55
+    },
+    "stock_before_association": 1,
+    "stock_after_association": 1,
+    "preserved_historical_invoice_sha256": "640e844fa3b294f6f2cca3f0c28051546b78928e079fdfd7e4a885d7f80afadd"
+  },
+  "sqlite_restart_rehearsals": [
+    {
+      "event": "possible-send checkpoint failed before transport",
+      "persisted_stage": "Preflight",
+      "send_may_have_occurred": false,
+      "additional_create_requests": 0,
+      "recovered_report": "NEEDS_REVIEW"
+    },
+    {
+      "event": "restart after possible-send checkpoint before transport",
+      "persisted_stage": "PossibleSend",
+      "send_may_have_occurred": true,
+      "additional_create_requests": 0,
+      "recovered_report": "NEEDS_REVIEW",
+      "retain_for_review": true
+    },
+    {
+      "event": "lost response after mocked send",
+      "persisted_stage": "PossibleSend",
+      "send_may_have_occurred": true,
+      "additional_create_requests": 0,
+      "recovered_report": "NEEDS_REVIEW",
+      "retain_for_review": true
+    },
+    {
+      "event": "restart after verified readback before report submission",
+      "persisted_stage": "Verified",
+      "send_may_have_occurred": true,
+      "additional_create_requests": 0,
+      "recovered_report": "SYNCED",
+      "mock_backend_results_committed": 1
+    },
+    {
+      "event": "lost report acknowledgment",
+      "persisted_stage": "ReportPending",
+      "send_may_have_occurred": true,
+      "report_submissions_including_replay": 2,
+      "mock_backend_results_committed": 1,
+      "additional_create_requests": 0
+    },
+    {
+      "event": "report declined by the original claim boundary",
+      "persisted_stage": "ReportPending",
+      "send_may_have_occurred": true,
+      "additional_create_requests": 0,
+      "retain_for_review": true
+    }
+  ]
+}

@@ -1,0 +1,723 @@
+{
+  "synthetic": true,
+  "capture_tests": [
+    "test_phase8b_complete_correction_and_explicit_settlement",
+    "test_phase8b_replacement_authority_and_unknown_outcomes",
+    "test_phase8b_windows_replacement_connector_exports_only_the_original_voucher"
+  ],
+  "correction_and_settlement": {
+    "original_finding": {
+      "brand_id": 15,
+      "dataset_id": 13,
+      "connection_id": 15,
+      "company_guid": "e346b4e1-f1e6-45ef-b6b7-4ca898d32f58",
+      "workspace_revision": 1,
+      "invoice_id": 26,
+      "shipment_id": 39,
+      "job_id": 26,
+      "approval_sha256": "50c4259ae16cfc6a07d35522631717c8e59f303e1d6e54fca705a57cf9591f1b",
+      "observation_id": "2259a8bd-5af6-41c6-ba4a-98c87da752ae",
+      "voucher_guid": "fc4304c0-4a7d-4e83-a8a4-fd1820e037f7",
+      "master_id": 73,
+      "finding_audit_id": 65,
+      "observation_sha256": "092c471c4fdba13d34cc6b5aa6f84253f624c8e2e5efcd0b7b163ab078f871f0",
+      "observed_at": "2026-11-30T05:05:36.168498+00:00",
+      "capture_complete": true
+    },
+    "settled_finding": {
+      "brand_id": 15,
+      "dataset_id": 13,
+      "connection_id": 15,
+      "company_guid": "e346b4e1-f1e6-45ef-b6b7-4ca898d32f58",
+      "workspace_revision": 1,
+      "invoice_id": 26,
+      "shipment_id": 39,
+      "job_id": 26,
+      "approval_sha256": "50c4259ae16cfc6a07d35522631717c8e59f303e1d6e54fca705a57cf9591f1b",
+      "observation_id": "3a2f121e-4e2b-44b9-9b3b-7701a0daed76",
+      "voucher_guid": "fc4304c0-4a7d-4e83-a8a4-fd1820e037f7",
+      "master_id": 73,
+      "finding_audit_id": 68,
+      "observation_sha256": "f29a1bae0236fa8a45343d1c77bbd667e9331b16cd4933c3bebd26fc272e6179",
+      "observed_at": "2026-11-30T05:05:39.053781+00:00",
+      "capture_complete": true
+    },
+    "original_review": {
+      "id": 66,
+      "decided_at": "2026-11-30T05:05:36.552652+00:00",
+      "evidence": {
+        "brand_id": 15,
+        "dataset_id": 13,
+        "connection_id": 15,
+        "company_guid": "e346b4e1-f1e6-45ef-b6b7-4ca898d32f58",
+        "workspace_revision": 1,
+        "invoice_id": 26,
+        "shipment_id": 39,
+        "job_id": 26,
+        "approval_sha256": "50c4259ae16cfc6a07d35522631717c8e59f303e1d6e54fca705a57cf9591f1b",
+        "observation_id": "2259a8bd-5af6-41c6-ba4a-98c87da752ae",
+        "voucher_guid": "fc4304c0-4a7d-4e83-a8a4-fd1820e037f7",
+        "master_id": 73,
+        "finding_audit_id": 65,
+        "observation_sha256": "092c471c4fdba13d34cc6b5aa6f84253f624c8e2e5efcd0b7b163ab078f871f0",
+        "observed_at": "2026-11-30T05:05:36.168498+00:00",
+        "capture_complete": true
+      },
+      "decision": "REQUEST_TALLY_CORRECTION",
+      "reason": "Review the retained evidence",
+      "actor_id": 27,
+      "authority": "BRAND_ADMIN_INVESTIGATION",
+      "outcome": "UNRESOLVED",
+      "decision_sha256": "c61505a180890c8b8f4b4a9f0dc669f8a0f37d10cb8273496379fb8477bbb95b"
+    },
+    "settlement_review": {
+      "id": 69,
+      "decided_at": "2026-11-30T05:05:40.272530+00:00",
+      "evidence": {
+        "brand_id": 15,
+        "dataset_id": 13,
+        "connection_id": 15,
+        "company_guid": "e346b4e1-f1e6-45ef-b6b7-4ca898d32f58",
+        "workspace_revision": 1,
+        "invoice_id": 26,
+        "shipment_id": 39,
+        "job_id": 26,
+        "approval_sha256": "50c4259ae16cfc6a07d35522631717c8e59f303e1d6e54fca705a57cf9591f1b",
+        "observation_id": "3a2f121e-4e2b-44b9-9b3b-7701a0daed76",
+        "voucher_guid": "fc4304c0-4a7d-4e83-a8a4-fd1820e037f7",
+        "master_id": 73,
+        "finding_audit_id": 68,
+        "observation_sha256": "f29a1bae0236fa8a45343d1c77bbd667e9331b16cd4933c3bebd26fc272e6179",
+        "observed_at": "2026-11-30T05:05:39.053781+00:00",
+        "capture_complete": true
+      },
+      "decision": "KEEP_INVESTIGATING",
+      "reason": "Review the retained evidence",
+      "actor_id": 27,
+      "authority": "BRAND_ADMIN_INVESTIGATION",
+      "outcome": "UNRESOLVED",
+      "decision_sha256": "bf213aee339ad90170695b56a8ed8434570ac2bca964d3e1300268c31bc0a764"
+    },
+    "approved_accounting": {
+      "reference": "stockflow-invoice-26",
+      "invoice_date": "2026-11-30",
+      "voucher_type": "Synthetic automatic voucher",
+      "ledger_name": "Phase 7C buyer 0a6e03e2",
+      "ledger_guid": "5804bc56-44d6-4180-a5a2-17d601d3993a",
+      "representation": "INVENTORY",
+      "sales_ledger": "Synthetic garment sales",
+      "subtotal": "17500.00",
+      "tax": "875.00",
+      "discount": "0",
+      "total": "18375.00",
+      "lines": [
+        {
+          "verified_tally_stock_identity": "b0729e6b-8b18-4845-b79d-5ca3588f5003",
+          "tally_stock_item_name": "Synthetic Shirts",
+          "quantity_pieces": 50,
+          "rate": "350.00",
+          "amount": "17500.00",
+          "hsn": "6105",
+          "unit": "pcs",
+          "gst_rate": "5.00",
+          "sales_ledger": ""
+        }
+      ],
+      "tax_allocations": [
+        {
+          "ledger": "Synthetic CGST",
+          "rate": "2.5",
+          "amount": "437.50"
+        },
+        {
+          "ledger": "Synthetic SGST",
+          "rate": "2.5",
+          "amount": "437.50"
+        }
+      ],
+      "party_classification": {
+        "customer_pan": "",
+        "gst_treatment": "UNREGISTERED",
+        "customer_gstin": "",
+        "customer_state": "Maharashtra",
+        "supplier_gstin": "27ABCDE1234F1Z5",
+        "supplier_state": "Maharashtra",
+        "place_of_supply": "Maharashtra",
+        "customer_country": "IN",
+        "customer_state_code": "27",
+        "supplier_state_code": "27",
+        "place_of_supply_code": "27",
+        "supply_classification": "DOMESTIC",
+        "customer_gst_registration_type": "UNREGISTERED",
+        "group_guid": "09a85231-414b-44ac-bc08-7795dcca1502",
+        "group_path": "Sundry Debtors"
+      },
+      "voucher_type_guid": "a5558871-f05b-4beb-b116-be5489dc48f4",
+      "rounding": "0.00"
+    },
+    "discrepant_accounting": {
+      "reference": "stockflow-invoice-26",
+      "invoice_date": "2026-11-30",
+      "voucher_type": "Synthetic automatic voucher",
+      "ledger_name": "Phase 7C buyer 0a6e03e2",
+      "ledger_guid": "5804bc56-44d6-4180-a5a2-17d601d3993a",
+      "representation": "INVENTORY",
+      "sales_ledger": "Synthetic garment sales",
+      "subtotal": "15750.00",
+      "tax": "787.50",
+      "discount": "0",
+      "total": "16537.50",
+      "lines": [
+        [
+          {
+            "field": "STOCKITEMNAME",
+            "value": "Synthetic Shirts"
+          },
+          {
+            "field": "STOCKITEMGUID",
+            "value": "b0729e6b-8b18-4845-b79d-5ca3588f5003"
+          },
+          {
+            "field": "ACTUALQTY",
+            "value": "45 pcs"
+          },
+          {
+            "field": "BILLEDQTY",
+            "value": "45 pcs"
+          },
+          {
+            "field": "RATE",
+            "value": "350.00/pcs"
+          },
+          {
+            "field": "AMOUNT",
+            "value": "15750.00"
+          },
+          {
+            "field": "GSTHSNNAME",
+            "value": "6105"
+          },
+          {
+            "field": "GSTRATE",
+            "value": "5.00"
+          },
+          {
+            "field": "LEDGERNAME",
+            "value": "Synthetic garment sales"
+          }
+        ]
+      ],
+      "tax_allocations": [
+        {
+          "ledger": "Synthetic CGST",
+          "rate": "2.5",
+          "amount": "393.75"
+        },
+        {
+          "ledger": "Synthetic SGST",
+          "rate": "2.5",
+          "amount": "393.75"
+        }
+      ],
+      "party_classification": {
+        "customer_pan": "",
+        "gst_treatment": "UNREGISTERED",
+        "customer_gstin": "",
+        "customer_state": "Maharashtra",
+        "supplier_gstin": "27ABCDE1234F1Z5",
+        "supplier_state": "Maharashtra",
+        "place_of_supply": "Maharashtra",
+        "customer_country": "IN",
+        "customer_state_code": "27",
+        "supplier_state_code": "27",
+        "place_of_supply_code": "27",
+        "supply_classification": "DOMESTIC",
+        "customer_gst_registration_type": "UNREGISTERED",
+        "group_guid": "09a85231-414b-44ac-bc08-7795dcca1502",
+        "group_path": "Sundry Debtors"
+      },
+      "voucher_type_guid": "a5558871-f05b-4beb-b116-be5489dc48f4",
+      "rounding": "0.00"
+    },
+    "corrected_observation": {
+      "scope": {
+        "job_id": 26,
+        "brand_id": 15,
+        "operation": "OBSERVE_OPTIONAL_SALES",
+        "workspace": "15:dataset:13@1",
+        "dataset_id": 13,
+        "invoice_id": 26,
+        "shipment_id": 39,
+        "company_guid": "e346b4e1-f1e6-45ef-b6b7-4ca898d32f58",
+        "connector_id": "1c9e779e-649b-4531-a87a-e778c4229b41",
+        "claim_attempt": 1,
+        "connection_id": 15,
+        "approval_sha256": "50c4259ae16cfc6a07d35522631717c8e59f303e1d6e54fca705a57cf9591f1b",
+        "installation_id": "df06918d-40b2-4352-b77e-5e0ffcb09ad8",
+        "claim_expires_at": "2026-11-30T05:20:35.125628+00:00",
+        "workspace_revision": 1,
+        "observation_id": "b7b5123c-b617-4271-b27f-5171bb569ab5",
+        "voucher_guid": "fc4304c0-4a7d-4e83-a8a4-fd1820e037f7",
+        "master_id": 73,
+        "finding_audit_id": 68,
+        "issued_at": "2026-11-30T05:05:40.376044+00:00",
+        "expires_at": "2026-11-30T05:10:40.376044+00:00"
+      },
+      "observed_at": "2026-11-30T05:05:40.379337+00:00",
+      "capture": {
+        "company_guid": "e346b4e1-f1e6-45ef-b6b7-4ca898d32f58",
+        "company_name": "Shared company label",
+        "complete": true,
+        "ambiguous": false,
+        "candidates": [
+          {
+            "voucher_guid": "fc4304c0-4a7d-4e83-a8a4-fd1820e037f7",
+            "master_id": 73,
+            "optional": false,
+            "cancelled": false,
+            "deleted": false,
+            "voucher_number": "MOCK-REGULAR-89",
+            "accounting": {
+              "reference": "stockflow-invoice-26",
+              "invoice_date": "2026-11-30",
+              "voucher_type": "Synthetic automatic voucher",
+              "ledger_name": "Phase 7C buyer 0a6e03e2",
+              "ledger_guid": "5804bc56-44d6-4180-a5a2-17d601d3993a",
+              "representation": "INVENTORY",
+              "sales_ledger": "Synthetic garment sales",
+              "subtotal": "17500.00",
+              "tax": "875.00",
+              "discount": "0",
+              "total": "18375.00",
+              "lines": [
+                {
+                  "verified_tally_stock_identity": "b0729e6b-8b18-4845-b79d-5ca3588f5003",
+                  "tally_stock_item_name": "Synthetic Shirts",
+                  "quantity_pieces": 50,
+                  "rate": "350.00",
+                  "amount": "17500.00",
+                  "hsn": "6105",
+                  "unit": "pcs",
+                  "gst_rate": "5.00",
+                  "sales_ledger": ""
+                }
+              ],
+              "tax_allocations": [
+                {
+                  "ledger": "Synthetic CGST",
+                  "rate": "2.5",
+                  "amount": "437.50"
+                },
+                {
+                  "ledger": "Synthetic SGST",
+                  "rate": "2.5",
+                  "amount": "437.50"
+                }
+              ],
+              "party_classification": {
+                "customer_pan": "",
+                "gst_treatment": "UNREGISTERED",
+                "customer_gstin": "",
+                "customer_state": "Maharashtra",
+                "supplier_gstin": "27ABCDE1234F1Z5",
+                "supplier_state": "Maharashtra",
+                "place_of_supply": "Maharashtra",
+                "customer_country": "IN",
+                "customer_state_code": "27",
+                "supplier_state_code": "27",
+                "place_of_supply_code": "27",
+                "supply_classification": "DOMESTIC",
+                "customer_gst_registration_type": "UNREGISTERED",
+                "group_guid": "09a85231-414b-44ac-bc08-7795dcca1502",
+                "group_path": "Sundry Debtors"
+              },
+              "voucher_type_guid": "a5558871-f05b-4beb-b116-be5489dc48f4",
+              "rounding": "0.00"
+            }
+          }
+        ]
+      }
+    },
+    "settlement": {
+      "id": 71,
+      "decided_at": "2026-11-30T05:05:41.647787+00:00",
+      "evidence": {
+        "brand_id": 15,
+        "dataset_id": 13,
+        "connection_id": 15,
+        "company_guid": "e346b4e1-f1e6-45ef-b6b7-4ca898d32f58",
+        "workspace_revision": 1,
+        "invoice_id": 26,
+        "shipment_id": 39,
+        "job_id": 26,
+        "approval_sha256": "50c4259ae16cfc6a07d35522631717c8e59f303e1d6e54fca705a57cf9591f1b",
+        "observation_id": "3a2f121e-4e2b-44b9-9b3b-7701a0daed76",
+        "voucher_guid": "fc4304c0-4a7d-4e83-a8a4-fd1820e037f7",
+        "master_id": 73,
+        "finding_audit_id": 68,
+        "observation_sha256": "f29a1bae0236fa8a45343d1c77bbd667e9331b16cd4933c3bebd26fc272e6179"
+      },
+      "correction": {
+        "brand_id": 15,
+        "dataset_id": 13,
+        "connection_id": 15,
+        "company_guid": "e346b4e1-f1e6-45ef-b6b7-4ca898d32f58",
+        "workspace_revision": 1,
+        "invoice_id": 26,
+        "shipment_id": 39,
+        "job_id": 26,
+        "approval_sha256": "50c4259ae16cfc6a07d35522631717c8e59f303e1d6e54fca705a57cf9591f1b",
+        "observation_id": "b7b5123c-b617-4271-b27f-5171bb569ab5",
+        "voucher_guid": "fc4304c0-4a7d-4e83-a8a4-fd1820e037f7",
+        "master_id": 73,
+        "finding_audit_id": 70,
+        "observation_sha256": "65c476ebc0ff5c8a3047363e7ff419232c81fece6249a8475b63d5ec604a0292",
+        "observation_audit_id": 70
+      },
+      "review_decision_id": 69,
+      "decision": "RESOLVE_VERIFIED_CORRECTION",
+      "reason": "Verified the accountant's correction",
+      "actor_id": 27,
+      "approver_id": 29,
+      "authority": "SETTLE_VERIFIED_INVOICE_CORRECTION",
+      "operation_id": "144e11fc-2f35-493b-8100-3eaa7687d7ed",
+      "authorized_at": "2026-11-30T05:05:40.654669+00:00",
+      "outcome": "VERIFIED_CORRECTION",
+      "decision_sha256": "25b9456ea3cbbaf7e2e23816b4cc28f95f9837869806634bff174e84ae420e58"
+    },
+    "exact_replay": true,
+    "stale_http": 409,
+    "unauthorized_http": 400,
+    "wrong_reviewer_http": 403,
+    "switching_before": [
+      "OPTIONAL_VOUCHER_REVIEW",
+      "OPTIONAL_VOUCHER_REVIEW",
+      "UNRESOLVED_INVOICE_JOB",
+      "VOUCHER_OBSERVATION_REVIEW"
+    ],
+    "switching_after": [],
+    "switching_reopened": [
+      "UNRESOLVED_INVOICE_JOB",
+      "VOUCHER_OBSERVATION_REVIEW"
+    ],
+    "retained_unrelated_blockers": [
+      "UNKNOWN_VOUCHER_OUTCOME",
+      "UNRESOLVED_INVOICE_JOB"
+    ],
+    "stock_pieces_before_and_after": 50,
+    "historical_invoice_sha256": "cd1e861eea5d96f79d811f1b3f2599a0c33f14bf24c612d28dccd630a1a91024",
+    "original_receipt": {
+      "errors": 0,
+      "altered": 0,
+      "created": 1,
+      "deleted": 0,
+      "master_id": 73,
+      "exceptions": 0,
+      "company_guid": "e346b4e1-f1e6-45ef-b6b7-4ca898d32f58"
+    },
+    "original_attempt_count_unchanged": 1,
+    "additional_outbound_jobs": 0
+  },
+  "replacement_recovery_and_held_unknown": {
+    "operation_id": "6162f49d-665a-450c-8186-d7e882eeee7c",
+    "replacement_scope": {
+      "job_id": 28,
+      "brand_id": 16,
+      "operation": "RECOVER_OPTIONAL_SALES",
+      "workspace": "16:dataset:14@1",
+      "dataset_id": 14,
+      "invoice_id": 28,
+      "shipment_id": 42,
+      "company_guid": "5bc599b8-549c-4180-9557-a76e89843772",
+      "connector_id": "38cfc397-b191-46ef-aef6-9cc46dea1547",
+      "claim_attempt": 1,
+      "connection_id": 16,
+      "approval_sha256": "7d459f37045c37e6f84e8c2461b12d57073d9de9c1037502a13d88a6f644dd8d",
+      "installation_id": "0391a140-397d-4e24-a592-e6606a8c019b",
+      "claim_expires_at": "2026-11-30T05:20:51.628750+00:00",
+      "workspace_revision": 1,
+      "recovery_id": "6162f49d-665a-450c-8186-d7e882eeee7c",
+      "observation_id": "857501c3-acfc-4c47-8f5b-cde7605fad47",
+      "voucher_guid": "8e729808-1dad-4886-b2f7-852ab40a774e",
+      "master_id": 73,
+      "finding_audit_id": 75,
+      "issued_at": "2026-11-30T05:05:53.638009+00:00",
+      "expires_at": "2026-11-30T05:10:53.638009+00:00"
+    },
+    "original_claim": {
+      "job_id": 28,
+      "brand_id": 16,
+      "operation": "OPTIONAL_SALES",
+      "workspace": "16:dataset:14@1",
+      "dataset_id": 14,
+      "invoice_id": 28,
+      "shipment_id": 42,
+      "company_guid": "5bc599b8-549c-4180-9557-a76e89843772",
+      "connector_id": "38cfc397-b191-46ef-aef6-9cc46dea1547",
+      "claim_attempt": 1,
+      "connection_id": 16,
+      "approval_sha256": "7d459f37045c37e6f84e8c2461b12d57073d9de9c1037502a13d88a6f644dd8d",
+      "installation_id": "47ff73dc-2b46-4ad7-b8c3-d9cf1c90769c",
+      "claim_expires_at": "2026-11-30T05:20:51.628750+00:00",
+      "workspace_revision": 1
+    },
+    "original_receipt": {
+      "errors": 0,
+      "altered": 0,
+      "created": 1,
+      "deleted": 0,
+      "master_id": 73,
+      "exceptions": 0,
+      "company_guid": "5bc599b8-549c-4180-9557-a76e89843772"
+    },
+    "original_report_sha256": "2305e6ce57824f8d6b57a073ffdd980da0e2f7ca03cf8b274272589051714e4a",
+    "recovered_observation": {
+      "scope": {
+        "job_id": 28,
+        "brand_id": 16,
+        "operation": "RECOVER_OPTIONAL_SALES",
+        "workspace": "16:dataset:14@1",
+        "dataset_id": 14,
+        "invoice_id": 28,
+        "shipment_id": 42,
+        "company_guid": "5bc599b8-549c-4180-9557-a76e89843772",
+        "connector_id": "38cfc397-b191-46ef-aef6-9cc46dea1547",
+        "claim_attempt": 1,
+        "connection_id": 16,
+        "approval_sha256": "7d459f37045c37e6f84e8c2461b12d57073d9de9c1037502a13d88a6f644dd8d",
+        "installation_id": "0391a140-397d-4e24-a592-e6606a8c019b",
+        "claim_expires_at": "2026-11-30T05:20:51.628750+00:00",
+        "workspace_revision": 1,
+        "recovery_id": "6162f49d-665a-450c-8186-d7e882eeee7c",
+        "observation_id": "857501c3-acfc-4c47-8f5b-cde7605fad47",
+        "voucher_guid": "8e729808-1dad-4886-b2f7-852ab40a774e",
+        "master_id": 73,
+        "finding_audit_id": 75,
+        "issued_at": "2026-11-30T05:05:53.638009+00:00",
+        "expires_at": "2026-11-30T05:10:53.638009+00:00"
+      },
+      "observed_at": "2026-11-30T05:05:53.737169+00:00",
+      "capture": {
+        "company_guid": "5bc599b8-549c-4180-9557-a76e89843772",
+        "company_name": "Shared company label",
+        "complete": true,
+        "ambiguous": false,
+        "candidates": [
+          {
+            "voucher_guid": "8e729808-1dad-4886-b2f7-852ab40a774e",
+            "master_id": 73,
+            "voucher_number": "RECOVERED-53",
+            "optional": false,
+            "cancelled": false,
+            "deleted": false,
+            "accounting": {
+              "reference": "stockflow-invoice-28",
+              "invoice_date": "2026-11-30",
+              "voucher_type": "Synthetic automatic voucher",
+              "ledger_name": "A Buyer",
+              "ledger_guid": "e5686daf-752b-4513-a6d6-8581acf01383",
+              "representation": "ACCOUNTING",
+              "sales_ledger": "Synthetic garment sales",
+              "subtotal": "17000.00",
+              "tax": "850.00",
+              "discount": "0",
+              "total": "17850.00",
+              "lines": [],
+              "tax_allocations": [
+                {
+                  "ledger": "Synthetic CGST",
+                  "rate": "2.5",
+                  "amount": "425.00"
+                },
+                {
+                  "ledger": "Synthetic SGST",
+                  "rate": "2.5",
+                  "amount": "425.00"
+                }
+              ],
+              "party_classification": {
+                "customer_pan": "",
+                "gst_treatment": "UNREGISTERED",
+                "customer_gstin": "",
+                "customer_state": "Maharashtra",
+                "supplier_gstin": "27ABCDE1234F1Z5",
+                "supplier_state": "Maharashtra",
+                "place_of_supply": "Maharashtra",
+                "customer_country": "IN",
+                "customer_state_code": "27",
+                "supplier_state_code": "27",
+                "place_of_supply_code": "27",
+                "supply_classification": "DOMESTIC",
+                "customer_gst_registration_type": "UNREGISTERED",
+                "group_guid": "812c4653-f511-4aa1-aeb7-e589be9f3786",
+                "group_path": ""
+              },
+              "voucher_type_guid": "31ed0b38-3744-438e-9276-1c8786610eaf",
+              "rounding": "0.00"
+            }
+          }
+        ]
+      }
+    },
+    "result": {
+      "observation_id": "857501c3-acfc-4c47-8f5b-cde7605fad47",
+      "observed_at": "2026-11-30T05:05:53.737169+00:00",
+      "outcome": "REGULAR_VERIFIED",
+      "observed_optional": false,
+      "fields": [],
+      "observed_number": "RECOVERED-53",
+      "number_verified": true,
+      "review_required": true
+    },
+    "consumed_once": true,
+    "unknown_job_id": 29,
+    "unknown_outcome": "OUTCOME_UNKNOWN",
+    "no_replacement_claim": true
+  },
+  "windows_scoped_recovery": {
+    "original_scope": {
+      "job_id": 35,
+      "invoice_id": 35,
+      "shipment_id": 52,
+      "brand_id": 20,
+      "dataset_id": 17,
+      "connection_id": 19,
+      "workspace_revision": 1,
+      "workspace": "20:dataset:17@1",
+      "connector_id": "824e0aa5-9f19-425b-b5a8-6a455bd78bf5",
+      "installation_id": "01135b9f-fe94-412c-a519-fa4d079068f8",
+      "company_guid": "4515f9fe-cd5c-4ff1-a597-e99a74d01a3f",
+      "approval_sha256": "567191036f55f1e26568964035417df0893c6d56fecc97cf1e29dd2f5d95b84a",
+      "claim_attempt": 1,
+      "claim_expires_at": "2026-11-30T05:21:33.303276+00:00",
+      "operation": "OPTIONAL_SALES"
+    },
+    "recovery_scope": {
+      "job_id": 35,
+      "brand_id": 20,
+      "operation": "RECOVER_OPTIONAL_SALES",
+      "workspace": "20:dataset:17@1",
+      "dataset_id": 17,
+      "invoice_id": 35,
+      "shipment_id": 52,
+      "company_guid": "4515f9fe-cd5c-4ff1-a597-e99a74d01a3f",
+      "connector_id": "824e0aa5-9f19-425b-b5a8-6a455bd78bf5",
+      "claim_attempt": 1,
+      "connection_id": 19,
+      "approval_sha256": "567191036f55f1e26568964035417df0893c6d56fecc97cf1e29dd2f5d95b84a",
+      "installation_id": "20b80a40-24ed-4651-81c2-3dd5f028f28d",
+      "claim_expires_at": "2026-11-30T05:21:33.303276+00:00",
+      "workspace_revision": 1,
+      "recovery_id": "286a265e-4286-437b-b95c-1fd518f55015",
+      "observation_id": "2c162df6-0543-498d-b008-aa28b8f6d0a6",
+      "voucher_guid": "03917156-556f-e2f1-6568-964035417df0",
+      "master_id": 106,
+      "finding_audit_id": null,
+      "issued_at": "2026-11-30T05:06:38.328623+00:00",
+      "expires_at": "2026-11-30T05:11:38.328623+00:00"
+    },
+    "verified_observation": {
+      "scope": {
+        "job_id": 35,
+        "brand_id": 20,
+        "operation": "RECOVER_OPTIONAL_SALES",
+        "workspace": "20:dataset:17@1",
+        "dataset_id": 17,
+        "invoice_id": 35,
+        "shipment_id": 52,
+        "company_guid": "4515f9fe-cd5c-4ff1-a597-e99a74d01a3f",
+        "connector_id": "824e0aa5-9f19-425b-b5a8-6a455bd78bf5",
+        "claim_attempt": 1,
+        "connection_id": 19,
+        "approval_sha256": "567191036f55f1e26568964035417df0893c6d56fecc97cf1e29dd2f5d95b84a",
+        "installation_id": "20b80a40-24ed-4651-81c2-3dd5f028f28d",
+        "claim_expires_at": "2026-11-30T05:21:33.303276+00:00",
+        "workspace_revision": 1,
+        "recovery_id": "286a265e-4286-437b-b95c-1fd518f55015",
+        "observation_id": "2c162df6-0543-498d-b008-aa28b8f6d0a6",
+        "voucher_guid": "03917156-556f-e2f1-6568-964035417df0",
+        "master_id": 106,
+        "finding_audit_id": null,
+        "issued_at": "2026-11-30T05:06:38.328623+00:00",
+        "expires_at": "2026-11-30T05:11:38.328623+00:00"
+      },
+      "observed_at": "2026-11-30T05:06:41.49308+00:00",
+      "capture": {
+        "company_guid": "4515f9fe-cd5c-4ff1-a597-e99a74d01a3f",
+        "company_name": "Shared company label",
+        "complete": true,
+        "ambiguous": false,
+        "candidates": [
+          {
+            "voucher_guid": "03917156-556f-e2f1-6568-964035417df0",
+            "master_id": 106,
+            "voucher_number": "MOCK-REGULAR-89",
+            "optional": false,
+            "cancelled": false,
+            "deleted": false,
+            "accounting": {
+              "reference": "stockflow-invoice-35",
+              "invoice_date": "2026-11-30",
+              "voucher_type": "Synthetic automatic voucher",
+              "ledger_name": "A Buyer",
+              "ledger_guid": "d3525134-1f6a-4c04-9057-57d5bc80fdba",
+              "representation": "ACCOUNTING",
+              "sales_ledger": "Synthetic garment sales",
+              "subtotal": "17000.00",
+              "tax": "850.00",
+              "discount": "0",
+              "total": "17850.00",
+              "lines": [],
+              "tax_allocations": [
+                {
+                  "ledger": "Synthetic CGST",
+                  "rate": "2.5",
+                  "amount": "425.00"
+                },
+                {
+                  "ledger": "Synthetic SGST",
+                  "rate": "2.5",
+                  "amount": "425.00"
+                }
+              ],
+              "party_classification": {
+                "customer_country": "IN",
+                "customer_gst_registration_type": "UNREGISTERED",
+                "customer_gstin": "",
+                "customer_pan": "",
+                "customer_state": "Maharashtra",
+                "customer_state_code": "27",
+                "gst_treatment": "UNREGISTERED",
+                "place_of_supply": "Maharashtra",
+                "place_of_supply_code": "27",
+                "supplier_gstin": "27ABCDE1234F1Z5",
+                "supplier_state": "Maharashtra",
+                "supplier_state_code": "27",
+                "supply_classification": "DOMESTIC",
+                "group_guid": "fdfd0f7f-3a60-4b1e-945c-2e61b0134826",
+                "group_path": ""
+              },
+              "voucher_type_guid": "5d3720d2-3379-47dd-8ef1-e2102a2f3be0",
+              "rounding": "0.00"
+            }
+          }
+        ]
+      }
+    },
+    "verification_result": {
+      "observation_id": "2c162df6-0543-498d-b008-aa28b8f6d0a6",
+      "observed_at": "2026-11-30T05:06:41.493080+00:00",
+      "outcome": "REGULAR_VERIFIED",
+      "observed_optional": false,
+      "fields": [],
+      "observed_number": "MOCK-REGULAR-89",
+      "number_verified": true,
+      "review_required": false
+    },
+    "additional_create_requests": 0,
+    "alter_requests": 0,
+    "delete_requests": 0,
+    "export_requests": 5,
+    "scoped_recovery_exports": 5
+  }
+}

@@ -36,8 +36,15 @@ class IsAdminOrSelfAgent(BasePermission):
 
 
 def admin_business(user):
-    """Return the business string for an admin user, or None for non-admins."""
-    return user.business if getattr(user, "role", None) == "ADMIN" else None
+    """Return the business string for an admin user, or None for non-admins.
+
+    Legacy accounts still store the old "xlapparals" value. Treat any value
+    outside the item business choices as unscoped so those admins keep seeing
+    their orders instead of an empty list.
+    """
+    if getattr(user, "role", None) != "ADMIN":
+        return None
+    return user.business if user.business in ("gents", "kids") else None
 
 
 def check_admin_pin(request):

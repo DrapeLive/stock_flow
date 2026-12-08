@@ -15,8 +15,12 @@ from drf_spectacular.utils import OpenApiTypes, extend_schema
 
 from apps.accounts.permissions import IsAdmin, admin_business, check_admin_pin
 from apps.agents.models import Agent, AgentItem
+from apps.business.commercial_views import CommercialWriteMixin
+from apps.business.datasets import commercial_operation
 from apps.orders.models import OrderItem
 from apps.orders.utils import SIZE_MAPPING
+from apps.sync.events import pruned_through, tail_cursor
+from apps.sync.models import SyncChange
 
 from .models import Item, ItemCategory, ItemVariant, ItemVariantSize
 from .serializers import (
@@ -70,9 +74,9 @@ def get_agent_reservation_boost(user):
     if not hasattr(user, "role") or user.role != "AGENT":
         return boost
 
-    from apps.orders.models import Order
+    from apps.orders.views import tenant_orders
 
-    editing_orders = Order.objects.filter(agent__user=user, status="EDITING")
+    editing_orders = tenant_orders(user).filter(agent__user=user, status="EDITING")
     for order in editing_orders:
         for snap in order.reservation_snapshot:
             item_type = snap["item_type"]
@@ -89,9 +93,29 @@ def get_agent_reservation_boost(user):
     return boost
 
 
+def _tenant_catalog(qs, user):
+    if user.is_superuser and user.role == "ADMIN" and user.brand_id is None:
+        return qs
+    if user.brand_id is None:
+        return qs.none()
+    field = "item__brand_id" if qs.model is ItemVariant else "brand_id"
+    return qs.filter(**{field: user.brand_id})
+
+
 def filter_items_by_business(qs, user):
+    qs = _tenant_catalog(qs, user)
     biz = admin_business(user)
-    return qs.filter(type=biz) if biz else qs
+    field = "item__type" if qs.model is ItemVariant else "type"
+    return qs.filter(**{field: biz}) if biz else qs
+
+
+def _visible_order_lines(user):
+    from apps.orders.views import tenant_orders
+
+    orders = tenant_orders(user)
+    if user.role == "AGENT":
+        orders = orders.filter(agent__user=user)
+    return OrderItem.objects.filter(order__in=orders)
 
 
 def _clamp_int(raw, default, lo, hi):
@@ -159,15 +183,26 @@ def _sync_items_payload(request, qs, page, page_size):
     return items
 
 
-def _sync_stock_payload(since, active_ids):
+def _sync_stock_payload(size_ids, active_ids):
     rows = ItemVariantSize.objects.filter(
-        stock_updated_at__gt=since,
+        id__in=size_ids,
         item_variant__item__in=active_ids,
     ).values_list("id", "size", "stock")
     return [{"id": rid, "size": sz, "stock": st} for rid, sz, st in rows]
 
 
-class ItemViewSet(ModelViewSet):
+class InventoryWriteMixin(CommercialWriteMixin):
+    def commercial_scope(self, request):
+        return commercial_operation(request.user.brand_id, lane="orders", allow_paused=True)
+
+    def commercial_write(self, request):
+        return bool(request.user.brand_id) and super().commercial_write(request)
+
+    def workspace_precondition(self, request):
+        return False  # The physical catalog is Brand-owned across commercial generations.
+
+
+class ItemViewSet(InventoryWriteMixin, ModelViewSet):
     queryset = Item.objects.prefetch_related("variants__sizes").all()
     serializer_class = ItemSerializer
 
@@ -263,9 +298,12 @@ class ItemViewSet(ModelViewSet):
     @extend_schema(
         summary="Incremental sync feed for the mobile Inventory screen",
         description=(
-            "Accepts an opaque cursor (?since=<ISO>) and returns either a delta "
+            "Accepts an opaque cursor (?since=<cursor>) and returns either a delta "
             " (catalog items, stock rows and removed ids since the cursor) or a "
-            "full snapshot (bootstrap / out-of-window / too-many-deltas). "
+            "full snapshot (bootstrap / pruned-log / too-many-deltas). "
+            "The cursor is the durable change-log sequence, which is ordered by "
+            "commit, so concurrent or same-timestamp writes are never skipped. "
+            "A legacy ISO timestamp cursor triggers one full snapshot. "
             "Full snapshots are paged via page/page_size. The response also "
             "carries `server_time` (UTC ISO) so clients can correct for "
             "device-clock skew, `check` (an integrity fingerprint over the "
@@ -281,54 +319,54 @@ class ItemViewSet(ModelViewSet):
         page = _clamp_int(request.query_params.get("page"), 1, 1, 10_000_000)
         page_size = _clamp_int(request.query_params.get("page_size"), 100, 1, 500)
 
+        # Read the fence before any query: sequence allocation is serialized
+        # with commit, so everything with seq <= fence is already committed.
+        company = request.user.brand_id or 0
+        fence = tail_cursor(company)
+
         cutoff = timezone.now() - timedelta(days=settings.ARCHIVE_AFTER_DAYS)
 
-        active = (
-            filter_items_by_business(
-                Item.objects.prefetch_related("variants__sizes"),
-                request.user,
-            )
-            .filter(is_deleted=False)
-            .exclude(
-                out_of_stock_since__isnull=False, out_of_stock_since__lte=cutoff
-            )
+        active = filter_items_by_business(
+            Item.objects.prefetch_related("variants__sizes"),
+            request.user,
+        )
+        # The durable cursor is company-scoped; keep the visible set aligned.
+        if request.user.brand_id:
+            active = active.filter(brand_id=request.user.brand_id)
+        active = active.filter(is_deleted=False).exclude(
+            out_of_stock_since__isnull=False, out_of_stock_since__lte=cutoff
         )
         active_ids = set(active.values_list("id", flat=True))
 
         check = {"items": len(active_ids), "total_stock": _sync_total_stock(active)}
 
-        since = None
-        if since_raw:
-            try:
-                since = timezone.datetime.fromisoformat(since_raw)
-                if timezone.is_aware(since):
-                    since = timezone.localtime(since)
-                else:
-                    since = timezone.make_aware(since)
-            except ValueError:
-                since = None
+        # The cursor is the durable change-log sequence. Legacy ISO cursors
+        # cannot be reconciled with out-of-order commits, so they fall back to
+        # one full snapshot (and receive a sequence cursor back).
+        try:
+            since_seq = int(since_raw) if since_raw else None
+        except ValueError:
+            since_seq = None
 
-        cursor = timezone.now()
-
-        use_full = since is None
-        if since is not None and not use_full:
-            if since < timezone.now() - timedelta(days=settings.ITEM_SYNC_MAX_AGE_DAYS):
-                use_full = True
-
+        cursor = str(fence)
+        window = []
+        use_full = since_seq is None
+        if not use_full and since_seq < pruned_through(company):
+            use_full = True
         if not use_full:
-            catalog_changed = Item.objects.filter(
-                catalog_updated_at__gt=since
-            ).values_list("id", flat=True)
-            stock_rows = ItemVariantSize.objects.filter(
-                stock_updated_at__gt=since,
-                item_variant__item__in=active,
-            ).count()
-            changed_ids = set(catalog_changed)
+            window_qs = SyncChange.objects.filter(
+                company_id=company,
+                seq__gt=since_seq,
+                seq__lte=fence,
+                entity__in=("item", "item_variant", "inventory"),
+            )
             if (
-                len(changed_ids) + stock_rows
+                window_qs.values("entity", "entity_id").distinct().count()
                 > settings.ITEM_SYNC_MAX_DELTA_ITEMS
             ):
                 use_full = True
+            else:
+                window = list(window_qs.values_list("entity", "entity_id"))
 
         if use_full:
             items_data = _sync_items_payload(request, active, page, page_size)
@@ -336,8 +374,8 @@ class ItemViewSet(ModelViewSet):
             return Response(
                 {
                     "mode": "full",
-                    "cursor": cursor.isoformat(),
-                    "server_time": cursor.isoformat(),
+                    "cursor": cursor,
+                    "server_time": timezone.now().isoformat(),
                     "archive_after_days": settings.ARCHIVE_AFTER_DAYS,
                     "items": items_data,
                     "stock": [],
@@ -347,19 +385,36 @@ class ItemViewSet(ModelViewSet):
                 }
             )
 
-        changed_ids = set(catalog_changed)
-        removed_ids = sorted(changed_ids - active_ids)
+        item_ids, variant_ids, inventory_ids = set(), set(), set()
+        for entity, entity_id in window:
+            try:
+                eid = int(entity_id)
+            except (TypeError, ValueError):
+                continue
+            if entity == "item":
+                item_ids.add(eid)
+            elif entity == "item_variant":
+                variant_ids.add(eid)
+            else:
+                inventory_ids.add(eid)
 
-        delta_active = active.filter(id__in=changed_ids & active_ids)
+        if variant_ids:
+            item_ids |= set(
+                ItemVariant.objects.filter(id__in=variant_ids).values_list(
+                    "item_id", flat=True
+                )
+            )
+
+        removed_ids = sorted(item_ids - active_ids)
+        delta_active = active.filter(id__in=item_ids & active_ids)
         delta_items = _sync_items_payload(request, delta_active, 1, 500)
-
-        stock_rows_data = _sync_stock_payload(since, active_ids)
+        stock_rows_data = _sync_stock_payload(inventory_ids, active_ids)
 
         return Response(
             {
                 "mode": "delta",
-                "cursor": cursor.isoformat(),
-                "server_time": cursor.isoformat(),
+                "cursor": cursor,
+                "server_time": timezone.now().isoformat(),
                 "archive_after_days": settings.ARCHIVE_AFTER_DAYS,
                 "items": delta_items,
                 "stock": stock_rows_data,
@@ -378,7 +433,7 @@ class ItemViewSet(ModelViewSet):
 
         try:
             variant = (
-                ItemVariant.objects.select_related("item")
+                _tenant_catalog(ItemVariant.objects.select_related("item"), request.user)
                 .prefetch_related("sizes")
                 .get(qr_code=qr_code, item__is_deleted=False)
             )
@@ -396,7 +451,10 @@ class ItemViewSet(ModelViewSet):
 
         if agent_id:
             try:
-                agent = Agent.objects.get(user_id=agent_id)
+                agents = Agent.objects.filter(user__brand_id=item.brand_id, is_active=True)
+                if request.user.role == "AGENT":
+                    agents = agents.filter(user=request.user)
+                agent = agents.get(user_id=agent_id)
             except Agent.DoesNotExist:
                 return Response({"error": "Agent not found"}, status=404)
 
@@ -472,7 +530,7 @@ class ItemViewSet(ModelViewSet):
 
         try:
             variant = (
-                ItemVariant.objects.select_related("item")
+                _tenant_catalog(ItemVariant.objects.select_related("item"), request.user)
                 .prefetch_related("sizes")
                 .get(qr_code=qr_code, item__is_deleted=False)
             )
@@ -491,7 +549,7 @@ class ItemViewSet(ModelViewSet):
         draft_reserved: dict[str, int] = {}
 
         if order_id:
-            draft_items = OrderItem.objects.filter(
+            draft_items = _visible_order_lines(request.user).filter(
                 order_id=order_id,
                 order__status="DRAFT",
                 variant=variant,
@@ -536,13 +594,14 @@ class ItemViewSet(ModelViewSet):
             )
 
         try:
-            order_item = OrderItem.objects.select_related("item").get(pk=item_id)
+            order_item = _visible_order_lines(request.user).select_related("item").get(pk=item_id)
         except (OrderItem.DoesNotExist, ValueError):
             return Response(
                 {"detail": "OrderItem not found."}, status=status.HTTP_404_NOT_FOUND
             )
 
-        if order_item.item is None or order_item.item.is_deleted:
+        if (order_item.item is None or order_item.item.is_deleted or
+                not _tenant_catalog(Item.objects.filter(pk=order_item.item_id), request.user).exists()):
             return Response(
                 {"detail": "Item not found."}, status=status.HTTP_404_NOT_FOUND
             )
@@ -556,7 +615,7 @@ class ItemViewSet(ModelViewSet):
             )
 
         order_items = (
-            OrderItem.objects.filter(item=item, packed_quantity=0)
+            _visible_order_lines(request.user).filter(item=item, packed_quantity=0)
             .select_related("order__customer", "variant")
             .order_by("-id")
         )
@@ -583,13 +642,16 @@ class ItemCategoryViewSet(ModelViewSet):
         return [IsAuthenticated()]
 
 
-class ItemVariantViewSet(ModelViewSet):
+class ItemVariantViewSet(InventoryWriteMixin, ModelViewSet):
     queryset = (
         ItemVariant.objects.prefetch_related("sizes")
         .filter(item__is_deleted=False)
         .all()
     )
     serializer_class = ItemVariantSerializer
+
+    def get_queryset(self):
+        return filter_items_by_business(super().get_queryset(), self.request.user)
 
     def get_permissions(self):
         if self.request.method in ["POST", "PUT", "PATCH", "DELETE"]:

@@ -42,6 +42,8 @@ Future<void> initTestInfra() async {
       await Hive.openBox(AppCache.cacheBoxName, bytes: Uint8List(0));
   AppCache.itemSyncBox =
       await Hive.openBox(AppCache.itemSyncBoxName, bytes: Uint8List(0));
+  AppCache.syncBox =
+      await Hive.openBox(AppCache.syncBoxName, bytes: Uint8List(0));
   GoogleFonts.config.allowRuntimeFetching = false;
   _hiveInit = true;
 }
@@ -56,6 +58,8 @@ Future<void> resetTestInfra() async {
   await AppCache.sessionBox.clear();
   await AppCache.prefsBox.clear();
   await AppCache.cacheBox.clear();
+  await AppCache.clearSync();
+  AppCache.commercialWorkspaceConfirmed = true;
   AppCache.clearItemSync();
   ApiClient.setToken(null);
   ApiClient.init();
@@ -173,12 +177,18 @@ void seedAdminSession({String? business = 'xlapparals'}) {
   );
 }
 
-/// Larger-than-default surface so admin layouts don't overflow in tests.
+/// Tall surface for data-heavy tests. Compact mode uses a phone width and
+/// extra scroll space for larger text.
 void useTallSurface(WidgetTester tester) {
-  tester.view.physicalSize = const Size(600, 1600);
+  const compact = bool.fromEnvironment('STOCKFLOW_COMPACT_LAYOUT_TEST');
+  tester.view.physicalSize = compact ? const Size(320, 5400) : const Size(600, 1600);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  if (compact) {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  }
 }
 
 /// Pumps [child] inside a ProviderScope backed by [container].
@@ -211,6 +221,14 @@ Map<String, dynamic> customerJson() => {
       'agent': 2,
       'agent_name': 'Agent Alpha',
       'gst': '27AAAAA0000A1Z5',
+      'state': 'Maharashtra',
+      'state_code': '27',
+      'country': 'IN',
+      'pincode': '411001',
+      'pan': 'AAAAA0000A',
+      'gst_registration_type': 'REGULAR',
+      'place_of_supply': 'Maharashtra',
+      'place_of_supply_code': '27',
       'preferred_transport': 1,
       'preferred_transport_name': 'VRL Logistics',
       'total_orders': 4,
@@ -375,6 +393,8 @@ Map<String, dynamic> asSyncItem(Map<String, dynamic> e) => {
       'rev': 'r1',
       'name': e['name'],
       'type': e['type'],
+      'category': e['category'] ?? '',
+      'fabric': e['fabric'] ?? '',
       'price': e['price'],
       'thumb': e['image'],
       'out_of_stock_since': null,
@@ -555,6 +575,7 @@ Map<String, dynamic> loginResponseJson({String? business = 'xlapparals'}) => {
       'username': 'admin',
       'email': 'admin@xlapparals.in',
       'business': business,
+      'brand_id': business == null ? null : 7,
       'is_superuser': true,
       'access': 'mock-access-token',
       'refresh': 'mock-refresh-token',

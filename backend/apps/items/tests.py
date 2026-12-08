@@ -77,7 +77,7 @@ class CustomerRequirementsAPITestBase(TestCase):
             username="agent1",
             email="agent1@test.com",
             password="pass1234",
-            role="AGENT",
+            role="AGENT", brand=self.brand,
         )
 
         self.agent = Agent.objects.create(
@@ -780,7 +780,7 @@ class OrderSnapshotAfterPurgeAPITests(TestCase):
         )
         self.agent = Agent.objects.create(
             user=User.objects.create_user(
-                username="snapshot_agent", password="pass1234"
+                username="snapshot_agent", password="pass1234", role="AGENT", brand=self.brand,
             ),
             contact="1111111111",
         )
@@ -981,9 +981,22 @@ class ItemSyncAPITests(TestCase):
         sizes = {s["size"]: s["stock"] for s in variant["sizes"]}
         self.assertEqual(sizes, {"20-24": 5, "26-30": 7})
 
-        # Cursor must be a parseable, timezone-aware ISO timestamp.
-        from django.utils.dateparse import parse_datetime
-        self.assertIsNotNone(parse_datetime(data["cursor"]))
+        # Cursor is the opaque durable-log sequence.
+        self.assertTrue(data["cursor"].isdigit())
+
+    def test_other_brand_items_are_excluded(self):
+        # The durable sync cursor is brand-scoped, so the visible set is too.
+        other_brand = Brand.objects.create(
+            name="Other Brand",
+            phone="0900000000",
+            email="other@test.com",
+            address_line1="1 St",
+        )
+        Item.objects.create(
+            name="Other Brand Item", price=100.00, type="kids", brand=other_brand
+        )
+        data = self._sync().data
+        self.assertEqual(sorted(i["id"] for i in data["items"]), [self.item.id])
 
     def test_full_pagination(self):
         Item.objects.create(
@@ -1064,6 +1077,48 @@ class ItemSyncAPITests(TestCase):
         self.assertEqual(data["mode"], "delta")
         self.assertEqual(data["items"], [])
         self.assertEqual(data["removed_item_ids"], [self.item.id])
+
+    def test_legacy_iso_cursor_falls_back_to_full(self):
+        resp = self._sync(since="2020-01-01T00:00:00+00:00")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["mode"], "full")
+        self.assertTrue(resp.data["cursor"].isdigit())
+
+    def test_delta_survives_equal_or_stale_timestamps(self):
+        before = self._sync().data["cursor"]
+        stale = timezone.now() - timedelta(days=1)
+        new_size = ItemVariantSize.objects.create(
+            item_variant=self.variant,
+            size="32-36",
+            stock=9,
+            stock_updated_at=stale,
+        )
+        self.item.name = "Stale Timestamp Rename"
+        self.item.save()
+        Item.objects.filter(pk=self.item.pk).update(catalog_updated_at=stale)
+
+        data = self.client.get(self._cursor_url(before)).data
+        self.assertEqual(data["mode"], "delta")
+        self.assertEqual(
+            data["stock"], [{"id": new_size.id, "size": "32-36", "stock": 9}]
+        )
+        self.assertEqual(
+            [i["name"] for i in data["items"]], ["Stale Timestamp Rename"]
+        )
+
+    def test_cursor_advances_and_new_cursor_replays_nothing(self):
+        before = self._sync().data["cursor"]
+        ItemVariantSize.objects.create(
+            item_variant=self.variant, size="38", stock=3
+        )
+        resp = self.client.get(self._cursor_url(before))
+        self.assertGreater(int(resp.data["cursor"]), int(before))
+
+        again = self.client.get(self._cursor_url(resp.data["cursor"])).data
+        self.assertEqual(again["mode"], "delta")
+        self.assertEqual(again["items"], [])
+        self.assertEqual(again["stock"], [])
+        self.assertEqual(again["removed_item_ids"], [])
 
     def test_out_of_window_since_forces_full(self):
         url = f"{SYNC_URL}?since=2020-01-01T00%3A00%3A00%2B00%3A00"
@@ -1263,6 +1318,18 @@ class ItemEditMatrixAPITests(TestCase):
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.variant.refresh_from_db()
         self.assertEqual(self.variant.display_order, "7")
+
+    def test_patch_price_preserves_omitted_variants_and_stock(self):
+        resp = self.client.patch(self._url(), {"price": "399.50"}, format="json")
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.item.refresh_from_db()
+        self.variant.refresh_from_db()
+        self.assertEqual(str(self.item.price), "399.50")
+        self.assertEqual(
+            dict(self.variant.sizes.values_list("pk", "stock")),
+            {self.size_a.pk: 5, self.size_b.pk: 7},
+        )
 
     # ── common fields ────────────────────────────────────────────────────────
     def test_edit_name_and_price_persist(self):

@@ -1,0 +1,274 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Xml.Linq;
+using StockFlowTallyAgent.Core.Models;
+
+namespace StockFlowTallyAgent.Infrastructure.Http;
+
+internal sealed record TallyAlterKey(long Marker, string Identity);
+internal sealed record VoucherAlterRecord(TallyAlterKey Key, long MasterId, DateTime Date, string DetailSha256);
+internal sealed record VoucherAlterWindow(string CompanyName, Guid Company, Guid Epoch, DateTime From, DateTime To,
+    long Lower, long Upper, TallyAlterKey? After, IReadOnlyList<VoucherAlterRecord> Expected, TallyAlterKey? Through = null);
+internal sealed record VoucherCensusRow(TallyAlterKey Key, long MasterId, DateTime Date, bool Cancelled, bool Optional);
+internal sealed record VoucherCensus(Guid Company, Guid Epoch, long Upper,
+    IReadOnlyList<VoucherCensusRow> Candidate, IReadOnlyList<VoucherCensusRow> IndependentCompanyWide);
+internal sealed record VoucherCoverageObservation(Guid Company, Guid Epoch, long Upper, IReadOnlyList<VoucherCensusRow> Rows);
+internal sealed record HybridVoucherCapture(VoucherCoverageObservation Opening, IReadOnlyList<Voucher> Changes,
+    IReadOnlyList<VoucherCensusRow> RetirementCandidates);
+
+public partial class XmlTallyDataSource
+{
+    // Qualification only. An independently frozen census and detail hashes are required for each slice.
+    internal async Task<IReadOnlyList<Voucher>> ReadVoucherAlterWindowAsync(string endpoint, VoucherAlterWindow window,
+        CancellationToken ct, IProgress<SyncProgress>? progress = null)
+    {
+        var request = BuildVoucherAlterWindowRequest(window);
+        await RequireExactCompanyAsync(endpoint, window.CompanyName, window.Company, ct);
+        var headers = await ReadVoucherAlterHeadersAsync(endpoint, request, ct);
+        if (headers.Length != window.Expected.Count)
+            throw new InvalidDataException("The voucher window differs from the independent record count.");
+        var expected = new Dictionary<long, (string Id, long Alter, DateTime Date)>();
+        for (var index = 0; index < headers.Length; index++)
+        {
+            var node = headers[index];
+            var record = window.Expected[index];
+            if (!string.Equals(node.Element("GUID")?.Value.Trim(), record.Key.Identity, StringComparison.OrdinalIgnoreCase)
+                || !long.TryParse(node.Element("ALTERID")?.Value, out var marker) || marker != record.Key.Marker
+                || !long.TryParse(node.Element("MASTERID")?.Value, out var master) || master != record.MasterId
+                || ParseTallyDate(node.Element("DATE")?.Value) != record.Date)
+                throw new InvalidDataException("Voucher headers conflict with the frozen order, identity or revision.");
+            expected.Add(master, (record.Key.Identity, marker, record.Date));
+        }
+        var vouchers = await ReadWholeVouchersAsync(endpoint, window.From, window.To, window.CompanyName,
+            expected, ct, progress, strictWhole: true);
+        for (var index = 0; index < vouchers.Count; index++)
+        {
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(vouchers[index].RawXml)));
+            if (!string.Equals(hash, window.Expected[index].DetailSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Whole voucher detail differs from evidence for the same revision.");
+        }
+        var closingHeaders = await ReadVoucherAlterHeadersAsync(endpoint, request, ct);
+        if (!headers.SequenceEqual(closingHeaders, XNode.EqualityComparer))
+            throw new InvalidDataException("The voucher window changed during traversal. Preserve the committed checkpoint.");
+        await RequireExactCompanyAsync(endpoint, window.CompanyName, window.Company, ct);
+        return vouchers;
+    }
+
+    private async Task<XElement[]> ReadVoucherAlterHeadersAsync(string endpoint, string request, CancellationToken ct)
+    {
+        await Task.Delay(VoucherPagePacingMs(), ct);
+        var reply = await PostXmlAsync(endpoint, request, ct);
+        var collection = reply.Root?.Element("BODY")?.Element("DATA")?.Elements("COLLECTION").SingleOrDefault();
+        if (reply.Root?.Element("HEADER")?.Element("STATUS")?.Value.Trim() != "1" || collection is null)
+            throw new InvalidDataException("The voucher window returned no acknowledged collection.");
+        return collection.Descendants("VOUCHER").ToArray();
+    }
+
+    private static int VoucherPagePacingMs() =>
+        int.TryParse(Environment.GetEnvironmentVariable("STOCKFLOW_TALLY_XML_PACE_MS"), out var configured)
+            ? Math.Clamp(configured, 100, 5000) : 250;
+
+    // Only qualification callers with a separately verified, company-wide reference can supply these observations.
+    internal async Task<HybridVoucherCapture> ReadHybridVoucherWindowAsync(string endpoint, string companyName,
+        DateTime from, DateTime to, VoucherCensus committed,
+        Func<CancellationToken, Task<VoucherCoverageObservation>> observeCoverage,
+        IReadOnlyDictionary<string, string> changedDetailHashes, CancellationToken ct, int pageSize = 500)
+    {
+        if (pageSize is < 1 or > 500 || committed.Company == Guid.Empty || committed.Epoch == Guid.Empty
+            || committed.Upper < 0 || string.IsNullOrWhiteSpace(companyName) || from == DateTime.MinValue || from.Date > to.Date)
+            throw new InvalidDataException("Hybrid accounting requires its exact company, generation, period and page bound.");
+        await RequireExactCompanyAsync(endpoint, companyName, committed.Company, ct);
+        var opening = await observeCoverage(ct);
+        if (opening.Company != committed.Company || opening.Epoch != committed.Epoch || opening.Upper < committed.Upper)
+            throw new InvalidDataException("Accounting source continuity requires reviewed rebaseline evidence.");
+        var first = await ReadCensusAsync(opening);
+        var candidates = ReconcileVoucherRetirementCandidates(committed, first, first);
+        var changes = new List<Voucher>();
+        if (candidates.Count == 0)
+        {
+            var rows = first.Candidate.Where(row => row.Key.Marker > committed.Upper).Select(row =>
+                new VoucherAlterRecord(row.Key, row.MasterId, row.Date,
+                    changedDetailHashes.TryGetValue(row.Key.Identity, out var digest) ? digest
+                        : throw new InvalidDataException("A changed voucher lacks independently supplied detail evidence."))).ToArray();
+            if (rows.Length != changedDetailHashes.Count)
+                throw new InvalidDataException("The independent detail manifest contains an unexpected voucher identity.");
+            TallyAlterKey? after = null;
+            foreach (var slice in rows.Chunk(pageSize))
+            {
+                var window = new VoucherAlterWindow(companyName, committed.Company, committed.Epoch, from.Date, to.Date,
+                    committed.Upper, opening.Upper, after, slice, slice[^1].Key);
+                changes.AddRange(await ReadVoucherAlterWindowAsync(endpoint, window, ct));
+                after = slice[^1].Key;
+            }
+        }
+        var closing = await observeCoverage(ct);
+        if (closing.Company != opening.Company || closing.Epoch != opening.Epoch || closing.Upper != opening.Upper)
+            throw new InvalidDataException("Accounting source or upper anchor moved during extraction.");
+        var last = await ReadCensusAsync(closing);
+        candidates = ReconcileVoucherRetirementCandidates(committed, first, last);
+        await RequireExactCompanyAsync(endpoint, companyName, committed.Company, ct);
+        return new(opening, changes, candidates);
+
+        async Task<VoucherCensus> ReadCensusAsync(VoucherCoverageObservation reference)
+        {
+            var ordered = reference.Rows.OrderBy(row => row.Key.Marker)
+                .ThenBy(row => row.Key.Identity, StringComparer.Ordinal).ToArray();
+            _ = VerifiedCensusRows(new(reference.Company, reference.Epoch, reference.Upper, ordered, reference.Rows));
+            if (ordered.Any(row => row.Date < from.Date || row.Date > to.Date))
+                throw new InvalidDataException("The independent census contains vouchers outside the approved dates.");
+            var checkedRows = new List<VoucherCensusRow>(ordered.Length);
+            TallyAlterKey? after = null;
+            foreach (var expected in ordered.Chunk(pageSize))
+            {
+                var actual = await PageAsync(after, pageSize);
+                if (!actual.SequenceEqual(expected))
+                    throw new InvalidDataException("The paged voucher census differs from the independent coverage.");
+                checkedRows.AddRange(actual);
+                after = actual[^1].Key;
+            }
+            if ((await PageAsync(after, 1)).Length != 0)
+                throw new InvalidDataException("The independently verified voucher census has an unexpected tail.");
+            return new(reference.Company, reference.Epoch, reference.Upper, checkedRows, reference.Rows);
+
+            async Task<VoucherCensusRow[]> PageAsync(TallyAlterKey? afterKey, int max)
+            {
+                var request = BoundAlterCollection(VoucherMetadata(companyName, from, to), 0, reference.Upper, afterKey, max);
+                return (await ReadVoucherAlterHeadersAsync(endpoint, request, ct)).Select(row =>
+                    new VoucherCensusRow(new((long?)row.Element("ALTERID") ?? -1,
+                        row.Element("GUID")?.Value.Trim().ToLowerInvariant() ?? ""),
+                        (long?)row.Element("MASTERID") ?? -1, ParseTallyDate(row.Element("DATE")?.Value),
+                        ReadFlag(row, "ISCANCELLED"), ReadFlag(row, "ISOPTIONAL"))).ToArray();
+            }
+        }
+    }
+
+    private static bool ReadFlag(XElement row, string field) => row.Element(field)?.Value.Trim().ToUpperInvariant() switch
+    {
+        "YES" => true,
+        "NO" => false,
+        _ => throw new InvalidDataException($"Voucher census lacks explicit {field} evidence."),
+    };
+
+    // The independent references are complete company-wide observations. Period or delta slices never enter this contract.
+    internal static IReadOnlyList<VoucherCensusRow> ReconcileVoucherRetirementCandidates(
+        VoucherCensus committed, VoucherCensus opening, VoucherCensus closing)
+    {
+        if (opening.Company == Guid.Empty || opening.Epoch == Guid.Empty || committed.Company != opening.Company
+            || committed.Epoch != opening.Epoch || closing.Company != opening.Company || closing.Epoch != opening.Epoch
+            || committed.Upper < 0 || committed.Upper > opening.Upper || opening.Upper != closing.Upper)
+            throw new InvalidDataException("Census company, generation or upper anchor changed.");
+        var prior = VerifiedCensusRows(committed);
+        var current = VerifiedCensusRows(opening);
+        if (!current.SequenceEqual(VerifiedCensusRows(closing)))
+            throw new InvalidDataException("The company-wide voucher census changed during traversal.");
+        var byIdentity = current.ToDictionary(row => row.Key.Identity, StringComparer.Ordinal);
+        var byMaster = current.ToDictionary(row => row.MasterId);
+        var missing = new List<VoucherCensusRow>();
+        foreach (var row in prior)
+        {
+            if (byIdentity.TryGetValue(row.Key.Identity, out var same))
+            {
+                if (same.MasterId != row.MasterId || same.Key.Marker < row.Key.Marker
+                    || (same.Key.Marker == row.Key.Marker && same != row))
+                    throw new InvalidDataException("A stable voucher census identity or revision conflicts.");
+            }
+            else if (byMaster.ContainsKey(row.MasterId))
+                throw new InvalidDataException("A missing voucher master ID was reused by another source identity.");
+            else
+                missing.Add(row);
+        }
+        var priorIdentities = prior.Select(row => row.Key.Identity).ToHashSet(StringComparer.Ordinal);
+        if (current.Any(row => row.Key.Marker <= committed.Upper && !priorIdentities.Contains(row.Key.Identity)))
+            throw new InvalidDataException("An unrecognized voucher appeared behind the committed cursor.");
+        return missing;
+    }
+
+    private static VoucherCensusRow[] VerifiedCensusRows(VoucherCensus census)
+    {
+        var candidate = census.Candidate.OrderBy(row => row.Key.Identity, StringComparer.Ordinal).ToArray();
+        if (!candidate.SequenceEqual(census.IndependentCompanyWide.OrderBy(row => row.Key.Identity, StringComparer.Ordinal))
+            || candidate.Select(row => row.Key.Identity).Distinct(StringComparer.Ordinal).Count() != candidate.Length
+            || candidate.Select(row => row.MasterId).Distinct().Count() != candidate.Length
+            || candidate.Any(row => !InsideWindow(row.Key, census.Company, 0, census.Upper)
+                || row.MasterId <= 0 || row.Date == DateTime.MinValue || row.Date != row.Date.Date))
+            throw new InvalidDataException("Voucher census disagrees with independent company-wide identities.");
+        return candidate;
+    }
+
+    internal static string BuildVoucherAlterWindowRequest(VoucherAlterWindow window)
+    {
+        if (window.Company == Guid.Empty || window.Epoch == Guid.Empty || string.IsNullOrWhiteSpace(window.CompanyName)
+            || window.From == DateTime.MinValue || window.From > window.To || window.Lower < 0 || window.Upper < window.Lower
+            || window.Expected.Count > 500)
+            throw new InvalidDataException("A bounded voucher slice requires its exact company, epoch, period and census.");
+        var previous = window.After;
+        if (previous is not null && !InsideWindow(previous, window.Company, window.Lower, window.Upper))
+            throw new InvalidDataException("The resume key is outside the authorized voucher window.");
+        if (window.Through is { } end && (window.Expected.Count == 0 || end != window.Expected[^1].Key))
+            throw new InvalidDataException("The closing key differs from the independently expected slice.");
+        var masters = new HashSet<long>();
+        var identities = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in window.Expected)
+        {
+            if (!InsideWindow(row.Key, window.Company, window.Lower, window.Upper)
+                || (previous is not null && CompareAlterKeys(row.Key, previous) <= 0)
+                || row.MasterId <= 0 || !masters.Add(row.MasterId) || !identities.Add(row.Key.Identity)
+                || row.Date < window.From.Date || row.Date > window.To.Date
+                || row.DetailSha256.Length != 64 || !row.DetailSha256.All(Uri.IsHexDigit))
+                throw new InvalidDataException("The independent voucher window contains an invalid or duplicate record.");
+            previous = row.Key;
+        }
+
+        // Fetch one extra row so truncation cannot look like an exact reference match.
+        return BoundAlterCollection(VoucherMetadata(window.CompanyName, window.From, window.To),
+            window.Lower, window.Upper, window.After, window.Expected.Count + 1, window.Through);
+    }
+
+    private static string VoucherMetadata(string companyName, DateTime from, DateTime to) => BuildCollectionRequest(
+        "StockFlowVouchers", "Voucher", companyName,
+        [("SVFROMDATE", from.ToString("yyyyMMdd", CultureInfo.InvariantCulture)),
+         ("SVTODATE", to.ToString("yyyyMMdd", CultureInfo.InvariantCulture))],
+        "GUID", "MasterID", "AlterID", "Date", "IsOptional", "IsCancelled");
+
+    internal static string BuildMasterAlterWindowRequest(string component, string companyName, Guid company, Guid epoch,
+        long lower, long upper, TallyAlterKey? after = null)
+    {
+        if (!MasterObjectTypes.TryGetValue(component, out var type) || string.IsNullOrWhiteSpace(companyName)
+            || company == Guid.Empty || epoch == Guid.Empty || lower < 0 || upper < lower
+            || (after is not null && !InsideWindow(after, company, lower, upper)))
+            throw new InvalidDataException("A bounded master slice requires its exact component, company, epoch and range.");
+        return BoundAlterCollection(BuildCollectionRequest("StockFlowMasterAlterKeys", type, companyName, "GUID", "AlterID"),
+            lower, upper, after);
+    }
+
+    private static string BoundAlterCollection(string collection, long lower, long upper, TallyAlterKey? after, int? max = null,
+        TallyAlterKey? through = null)
+    {
+        var filter = FormattableString.Invariant($"$AlterID > {lower} AND $AlterID <= {upper}");
+        if (after is not null)
+            filter += FormattableString.Invariant(
+                $" AND ($AlterID > {after.Marker} OR ($AlterID = {after.Marker} AND $GUID > \"{after.Identity}\"))");
+        if (through is not null)
+            filter += FormattableString.Invariant(
+                $" AND ($AlterID < {through.Marker} OR ($AlterID = {through.Marker} AND $GUID <= \"{through.Identity}\"))");
+        var request = XDocument.Parse(WithVoucherFilter(collection, filter));
+        var definition = request.Descendants("COLLECTION").Single();
+        definition.Add(new XElement("SORT", "Default : $AlterID, $GUID"));
+        if (max is not null)
+            definition.Add(new XElement("MAX", max.Value));
+        return request.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static bool InsideWindow(TallyAlterKey key, Guid company, long lower, long upper) =>
+        key.Marker > lower && key.Marker <= upper
+        && key.Identity.Length == 45 && key.Identity.StartsWith($"{company:D}-", StringComparison.Ordinal)
+        && uint.TryParse(key.Identity.AsSpan(37), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out _)
+        && key.Identity == key.Identity.ToLowerInvariant();
+
+    private static int CompareAlterKeys(TallyAlterKey left, TallyAlterKey right)
+    {
+        var markers = left.Marker.CompareTo(right.Marker);
+        return markers != 0 ? markers : string.CompareOrdinal(left.Identity, right.Identity);
+    }
+}

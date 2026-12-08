@@ -31,6 +31,15 @@ class ApiClient {
   ApiClient._();
 
   static String? _token;
+  static String? _workspace;
+  static bool _commercialRefreshPending = false;
+  static final commercialReadRevision = ValueNotifier<int>(0);
+  static bool get commercialRefreshPending => _commercialRefreshPending;
+  static set commercialRefreshPending(bool pending) {
+    if (_commercialRefreshPending == pending) return;
+    _commercialRefreshPending = pending;
+    commercialReadRevision.value++;
+  }
   static void Function()? onUnauthorized;
 
   static final Dio dio = Dio(
@@ -53,6 +62,28 @@ class ApiClient {
           if (_token != null && _token!.isNotEmpty) {
             options.headers['Authorization'] = 'Bearer $_token';
           }
+          final workspace = options.extra.containsKey('commercialWorkspace')
+              ? options.extra['commercialWorkspace'] as String?
+              : _workspace;
+          if (workspace != null) {
+            options.headers['X-StockFlow-Workspace'] = workspace;
+            options.headers['X-StockFlow-Commercial-Protocol'] = '2';
+          }
+          if (commercialRefreshPending &&
+              !const {'GET', 'HEAD', 'OPTIONS'}.contains(options.method) &&
+              const ['/api/orders/', '/api/customers/', '/api/tally/']
+                  .any(options.path.startsWith)) {
+            handler.reject(DioException(
+              requestOptions: options,
+              type: DioExceptionType.badResponse,
+              response: Response(
+                requestOptions: options,
+                statusCode: 409,
+                data: {'detail': 'Refresh the commercial workspace before retrying.'},
+              ),
+            ));
+            return;
+          }
           handler.next(options);
         },
         onError: (e, handler) {
@@ -65,7 +96,26 @@ class ApiClient {
     );
   }
 
-  static void setToken(String? token) => _token = token;
+  static void setToken(String? token) {
+    final changed = _token != token;
+    _token = token;
+    if (token == null) {
+      _workspace = null;
+      commercialRefreshPending = false;
+    }
+    if (changed) commercialReadRevision.value++;
+  }
+
+  static void setWorkspace(String key) {
+    if (_workspace == key) return;
+    _workspace = key;
+    commercialReadRevision.value++;
+  }
+
+  static String? get workspace => _workspace;
+
+  static Options pinWorkspace(String? workspace) =>
+      Options(extra: {'commercialWorkspace': workspace});
 
   static bool get hasToken => _token != null && _token!.isNotEmpty;
 

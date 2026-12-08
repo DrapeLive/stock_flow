@@ -293,7 +293,7 @@ final byType =
     try {
       final existing = _existingItem(variant.id, group);
       if (existing != null) {
-        await repos.order.updateItem(existing.id, {'quantity': _quantity});
+        await repos.order.updateItem(existing.id, {'quantity': _quantity}, draftOrderId: orderId);
         if (mounted) AppToast.success(context, 'Item Updated');
       } else {
         await repos.order.addItem(

@@ -1,0 +1,684 @@
+{
+  "synthetic": true,
+  "capture_test": "apps.tally.test_financial_capture.FinancialCaptureTests.test_financial_publication_preserves_last_verified_capture",
+  "financial_lifecycle": {
+    "verified_scope": {
+      "brand_id": 2,
+      "protocol": "SYNTHETIC_FINANCE_V1",
+      "transport": "XML",
+      "dataset_id": 2,
+      "capture_type": "OUTSTANDING",
+      "company_guid": "b493b878-3c7c-429e-9a0d-d785f2438b14",
+      "completeness": "COMPLETE",
+      "connector_id": 2,
+      "connection_id": 2,
+      "envelope_sha256": "13ef96227417cf87c58fc6a9805df9f2d8a8510ea3a6292b2b47261229a157fe",
+      "workspace_revision": 1,
+      "amount_representation": "SIGNED_FIXED_POINT"
+    },
+    "initial_verified": {
+      "totals_by_currency": [
+        {
+          "currency": "INR",
+          "receivable": "75000.00",
+          "credit": "0.00"
+        }
+      ],
+      "total_receivable": "75000.00",
+      "total_credit": "0.00",
+      "currency": "INR",
+      "availability": "VERIFIED",
+      "customer_count": 1,
+      "snapshots": [
+        {
+          "id": 7,
+          "snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+          "status": "COMPLETE",
+          "total_receivable": null,
+          "total_credit": null,
+          "currency": "",
+          "completed_at": "2026-11-30T11:57:24.606879+05:30",
+          "connection_name": "Shared company label"
+        }
+      ],
+      "is_stale": true,
+      "has_current_snapshot": true,
+      "last_verified_as_of": "2026-11-30 05:57:24.722757+00:00",
+      "latest_attempt": {
+        "status": "COMPLETED",
+        "source_as_of": "2026-11-30 05:57:24.722757+00:00",
+        "transport": "XML",
+        "completeness": "COMPLETE",
+        "diagnostic": null,
+        "transport_complete": true
+      },
+      "billwise_status": "UNAVAILABLE"
+    },
+    "failed_attempts": {
+      "failed": {
+        "totals_by_currency": [
+          {
+            "currency": "INR",
+            "receivable": "75000.00",
+            "credit": "0.00"
+          }
+        ],
+        "total_receivable": "75000.00",
+        "total_credit": "0.00",
+        "currency": "INR",
+        "availability": "VERIFIED",
+        "customer_count": 1,
+        "snapshots": [
+          {
+            "id": 7,
+            "snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+            "status": "COMPLETE",
+            "total_receivable": null,
+            "total_credit": null,
+            "currency": "",
+            "completed_at": "2026-11-30T11:57:24.606879+05:30",
+            "connection_name": "Shared company label"
+          }
+        ],
+        "is_stale": null,
+        "has_current_snapshot": true,
+        "last_verified_as_of": "2026-11-30 05:57:24.722757+00:00",
+        "latest_attempt": {
+          "status": "FAILED",
+          "source_as_of": "2026-11-30 05:57:25.722757+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null,
+          "transport_complete": false
+        },
+        "billwise_status": "UNAVAILABLE"
+      },
+      "missing": {
+        "rejected_http": 400,
+        "totals_by_currency": [
+          {
+            "currency": "INR",
+            "receivable": "75000.00",
+            "credit": "0.00"
+          }
+        ],
+        "total_receivable": "75000.00",
+        "total_credit": "0.00",
+        "currency": "INR",
+        "availability": "VERIFIED",
+        "customer_count": 1,
+        "snapshots": [
+          {
+            "id": 7,
+            "snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+            "status": "COMPLETE",
+            "total_receivable": null,
+            "total_credit": null,
+            "currency": "",
+            "completed_at": "2026-11-30T11:57:24.606879+05:30",
+            "connection_name": "Shared company label"
+          }
+        ],
+        "is_stale": null,
+        "has_current_snapshot": true,
+        "last_verified_as_of": "2026-11-30 05:57:24.722757+00:00",
+        "latest_attempt": {
+          "status": "FAILED",
+          "source_as_of": "2026-11-30 05:57:26.722757+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": "invalid_financial_batch",
+          "transport_complete": false
+        },
+        "billwise_status": "UNAVAILABLE"
+      },
+      "malformed": {
+        "rejected_http": 400,
+        "totals_by_currency": [
+          {
+            "currency": "INR",
+            "receivable": "75000.00",
+            "credit": "0.00"
+          }
+        ],
+        "total_receivable": "75000.00",
+        "total_credit": "0.00",
+        "currency": "INR",
+        "availability": "VERIFIED",
+        "customer_count": 1,
+        "snapshots": [
+          {
+            "id": 7,
+            "snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+            "status": "COMPLETE",
+            "total_receivable": null,
+            "total_credit": null,
+            "currency": "",
+            "completed_at": "2026-11-30T11:57:24.606879+05:30",
+            "connection_name": "Shared company label"
+          }
+        ],
+        "is_stale": null,
+        "has_current_snapshot": true,
+        "last_verified_as_of": "2026-11-30 05:57:24.722757+00:00",
+        "latest_attempt": {
+          "status": "FAILED",
+          "source_as_of": "2026-11-30 05:57:27.722757+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": "invalid_financial_batch",
+          "transport_complete": false
+        },
+        "billwise_status": "UNAVAILABLE"
+      },
+      "missing_currency": {
+        "rejected_http": 400,
+        "totals_by_currency": [
+          {
+            "currency": "INR",
+            "receivable": "75000.00",
+            "credit": "0.00"
+          }
+        ],
+        "total_receivable": "75000.00",
+        "total_credit": "0.00",
+        "currency": "INR",
+        "availability": "VERIFIED",
+        "customer_count": 1,
+        "snapshots": [
+          {
+            "id": 7,
+            "snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+            "status": "COMPLETE",
+            "total_receivable": null,
+            "total_credit": null,
+            "currency": "",
+            "completed_at": "2026-11-30T11:57:24.606879+05:30",
+            "connection_name": "Shared company label"
+          }
+        ],
+        "is_stale": null,
+        "has_current_snapshot": true,
+        "last_verified_as_of": "2026-11-30 05:57:24.722757+00:00",
+        "latest_attempt": {
+          "status": "FAILED",
+          "source_as_of": "2026-11-30 05:57:28.722757+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": "currency_unverified",
+          "transport_complete": false
+        },
+        "billwise_status": "UNAVAILABLE"
+      },
+      "sign_conflict": {
+        "rejected_http": 400,
+        "totals_by_currency": [
+          {
+            "currency": "INR",
+            "receivable": "75000.00",
+            "credit": "0.00"
+          }
+        ],
+        "total_receivable": "75000.00",
+        "total_credit": "0.00",
+        "currency": "INR",
+        "availability": "VERIFIED",
+        "customer_count": 1,
+        "snapshots": [
+          {
+            "id": 7,
+            "snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+            "status": "COMPLETE",
+            "total_receivable": null,
+            "total_credit": null,
+            "currency": "",
+            "completed_at": "2026-11-30T11:57:24.606879+05:30",
+            "connection_name": "Shared company label"
+          }
+        ],
+        "is_stale": null,
+        "has_current_snapshot": true,
+        "last_verified_as_of": "2026-11-30 05:57:24.722757+00:00",
+        "latest_attempt": {
+          "status": "FAILED",
+          "source_as_of": "2026-11-30 05:57:29.722757+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": "sign_unverified",
+          "transport_complete": false
+        },
+        "billwise_status": "UNAVAILABLE"
+      },
+      "missing_sign": {
+        "rejected_http": 400,
+        "totals_by_currency": [
+          {
+            "currency": "INR",
+            "receivable": "75000.00",
+            "credit": "0.00"
+          }
+        ],
+        "total_receivable": "75000.00",
+        "total_credit": "0.00",
+        "currency": "INR",
+        "availability": "VERIFIED",
+        "customer_count": 1,
+        "snapshots": [
+          {
+            "id": 7,
+            "snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+            "status": "COMPLETE",
+            "total_receivable": null,
+            "total_credit": null,
+            "currency": "",
+            "completed_at": "2026-11-30T11:57:24.606879+05:30",
+            "connection_name": "Shared company label"
+          }
+        ],
+        "is_stale": null,
+        "has_current_snapshot": true,
+        "last_verified_as_of": "2026-11-30 05:57:24.722757+00:00",
+        "latest_attempt": {
+          "status": "FAILED",
+          "source_as_of": "2026-11-30 05:57:30.722757+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": "sign_unverified",
+          "transport_complete": false
+        },
+        "billwise_status": "UNAVAILABLE"
+      },
+      "invalid_after_complete_transport": {
+        "totals_by_currency": [
+          {
+            "currency": "INR",
+            "receivable": "75000.00",
+            "credit": "0.00"
+          }
+        ],
+        "total_receivable": "75000.00",
+        "total_credit": "0.00",
+        "currency": "INR",
+        "availability": "VERIFIED",
+        "customer_count": 1,
+        "snapshots": [
+          {
+            "id": 7,
+            "snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+            "status": "COMPLETE",
+            "total_receivable": null,
+            "total_credit": null,
+            "currency": "",
+            "completed_at": "2026-11-30T11:57:24.606879+05:30",
+            "connection_name": "Shared company label"
+          }
+        ],
+        "is_stale": null,
+        "has_current_snapshot": true,
+        "last_verified_as_of": "2026-11-30 05:57:24.722757+00:00",
+        "latest_attempt": {
+          "status": "FAILED",
+          "source_as_of": "2026-11-30 05:57:31.722757+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": "invalid_financial_batch",
+          "transport_complete": true
+        },
+        "billwise_status": "UNAVAILABLE"
+      },
+      "incomplete": {
+        "rejected_http": 409,
+        "totals_by_currency": [
+          {
+            "currency": "INR",
+            "receivable": "75000.00",
+            "credit": "0.00"
+          }
+        ],
+        "total_receivable": "75000.00",
+        "total_credit": "0.00",
+        "currency": "INR",
+        "availability": "VERIFIED",
+        "customer_count": 1,
+        "snapshots": [
+          {
+            "id": 7,
+            "snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+            "status": "COMPLETE",
+            "total_receivable": null,
+            "total_credit": null,
+            "currency": "",
+            "completed_at": "2026-11-30T11:57:24.606879+05:30",
+            "connection_name": "Shared company label"
+          }
+        ],
+        "is_stale": null,
+        "has_current_snapshot": true,
+        "last_verified_as_of": "2026-11-30 05:57:24.722757+00:00",
+        "latest_attempt": {
+          "status": "RUNNING",
+          "source_as_of": "2026-11-30 05:57:32.722757+00:00",
+          "transport": "XML",
+          "completeness": "INCOMPLETE",
+          "diagnostic": null,
+          "transport_complete": false
+        },
+        "billwise_status": "UNAVAILABLE"
+      },
+      "ambiguous": {
+        "rejected_http": 409,
+        "totals_by_currency": [
+          {
+            "currency": "INR",
+            "receivable": "75000.00",
+            "credit": "0.00"
+          }
+        ],
+        "total_receivable": "75000.00",
+        "total_credit": "0.00",
+        "currency": "INR",
+        "availability": "VERIFIED",
+        "customer_count": 1,
+        "snapshots": [
+          {
+            "id": 7,
+            "snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+            "status": "COMPLETE",
+            "total_receivable": null,
+            "total_credit": null,
+            "currency": "",
+            "completed_at": "2026-11-30T11:57:24.606879+05:30",
+            "connection_name": "Shared company label"
+          }
+        ],
+        "is_stale": null,
+        "has_current_snapshot": true,
+        "last_verified_as_of": "2026-11-30 05:57:24.722757+00:00",
+        "latest_attempt": {
+          "status": "RUNNING",
+          "source_as_of": "2026-11-30 05:57:33.722757+00:00",
+          "transport": "XML",
+          "completeness": "AMBIGUOUS",
+          "diagnostic": null,
+          "transport_complete": false
+        },
+        "billwise_status": "UNAVAILABLE"
+      },
+      "unsupported_transport": {
+        "rejected_http": 409,
+        "totals_by_currency": [
+          {
+            "currency": "INR",
+            "receivable": "75000.00",
+            "credit": "0.00"
+          }
+        ],
+        "total_receivable": "75000.00",
+        "total_credit": "0.00",
+        "currency": "INR",
+        "availability": "VERIFIED",
+        "customer_count": 1,
+        "snapshots": [
+          {
+            "id": 7,
+            "snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+            "status": "COMPLETE",
+            "total_receivable": null,
+            "total_credit": null,
+            "currency": "",
+            "completed_at": "2026-11-30T11:57:24.606879+05:30",
+            "connection_name": "Shared company label"
+          }
+        ],
+        "is_stale": null,
+        "has_current_snapshot": true,
+        "last_verified_as_of": "2026-11-30 05:57:24.722757+00:00",
+        "latest_attempt": {
+          "status": "RUNNING",
+          "source_as_of": "2026-11-30 05:57:34.722757+00:00",
+          "transport": "ODBC",
+          "completeness": "UNSUPPORTED",
+          "diagnostic": null,
+          "transport_complete": false
+        },
+        "billwise_status": "UNAVAILABLE"
+      },
+      "missing_batch": {
+        "rejected_http": 409,
+        "totals_by_currency": [
+          {
+            "currency": "INR",
+            "receivable": "75000.00",
+            "credit": "0.00"
+          }
+        ],
+        "total_receivable": "75000.00",
+        "total_credit": "0.00",
+        "currency": "INR",
+        "availability": "VERIFIED",
+        "customer_count": 1,
+        "snapshots": [
+          {
+            "id": 7,
+            "snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+            "status": "COMPLETE",
+            "total_receivable": null,
+            "total_credit": null,
+            "currency": "",
+            "completed_at": "2026-11-30T11:57:24.606879+05:30",
+            "connection_name": "Shared company label"
+          }
+        ],
+        "is_stale": null,
+        "has_current_snapshot": true,
+        "last_verified_as_of": "2026-11-30 05:57:24.722757+00:00",
+        "latest_attempt": {
+          "status": "RUNNING",
+          "source_as_of": "2026-11-30 05:57:35.722757+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": null,
+          "transport_complete": false
+        },
+        "billwise_status": "UNAVAILABLE"
+      },
+      "foreign_ledger": {
+        "rejected_http": 400,
+        "totals_by_currency": [
+          {
+            "currency": "INR",
+            "receivable": "75000.00",
+            "credit": "0.00"
+          }
+        ],
+        "total_receivable": "75000.00",
+        "total_credit": "0.00",
+        "currency": "INR",
+        "availability": "VERIFIED",
+        "customer_count": 1,
+        "snapshots": [
+          {
+            "id": 7,
+            "snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+            "status": "COMPLETE",
+            "total_receivable": null,
+            "total_credit": null,
+            "currency": "",
+            "completed_at": "2026-11-30T11:57:24.606879+05:30",
+            "connection_name": "Shared company label"
+          }
+        ],
+        "is_stale": null,
+        "has_current_snapshot": true,
+        "last_verified_as_of": "2026-11-30 05:57:24.722757+00:00",
+        "latest_attempt": {
+          "status": "FAILED",
+          "source_as_of": "2026-11-30 05:57:36.722757+00:00",
+          "transport": "XML",
+          "completeness": "COMPLETE",
+          "diagnostic": "ledger_attribution_unverified",
+          "transport_complete": false
+        },
+        "billwise_status": "UNAVAILABLE"
+      }
+    },
+    "no_prior_evidence": {
+      "customer_id": 4,
+      "customer_name": "Unobserved buyer",
+      "receivable_amount": null,
+      "credit_amount": null,
+      "currency": null,
+      "availability": "UNAVAILABLE",
+      "as_of": null,
+      "billwise_status": "UNAVAILABLE",
+      "lines": []
+    },
+    "explicit_zero_record": {
+      "customer_id": 2,
+      "customer_name": "A Buyer",
+      "receivable_amount": "0.00",
+      "credit_amount": "0.00",
+      "currency": "INR",
+      "availability": "VERIFIED",
+      "as_of": "2026-11-30 05:57:37.722757+00:00",
+      "billwise_status": "UNAVAILABLE",
+      "lines": [
+        {
+          "id": 8,
+          "ledger": 2,
+          "ledger_name": "A Buyer",
+          "ledger_external_id": "cb9d98b4-c999-4c72-9c6b-af18e0e8285b",
+          "group_path": "",
+          "customer": 2,
+          "customer_name": "A Buyer",
+          "existing_agent": {
+            "id": 2,
+            "name": "activation-agent"
+          },
+          "signed_balance": "0.00",
+          "source_classification": "ZERO",
+          "receivable_amount": "0.00",
+          "credit_amount": "0.00",
+          "currency": "INR",
+          "snapshot_at": "2026-11-30T11:27:37.722757+05:30",
+          "connection_name": "Shared company label",
+          "last_synced_at": "2026-11-30T11:57:32.627652+05:30"
+        }
+      ]
+    },
+    "published_currency_groups": {
+      "totals_by_currency": [
+        {
+          "currency": "INR",
+          "receivable": "0.00",
+          "credit": "0.00"
+        },
+        {
+          "currency": "USD",
+          "receivable": "0.00",
+          "credit": "50.25"
+        }
+      ],
+      "total_receivable": null,
+      "total_credit": null,
+      "currency": null,
+      "availability": "VERIFIED",
+      "customer_count": 2,
+      "snapshots": [
+        {
+          "id": 20,
+          "snapshot_at": "2026-11-30T11:27:37.722757+05:30",
+          "status": "COMPLETE",
+          "total_receivable": null,
+          "total_credit": null,
+          "currency": "",
+          "completed_at": "2026-11-30T11:57:33.176046+05:30",
+          "connection_name": "Shared company label"
+        }
+      ],
+      "is_stale": null,
+      "has_current_snapshot": true,
+      "last_verified_as_of": "2026-11-30 05:57:37.722757+00:00",
+      "latest_attempt": {
+        "status": "COMPLETED",
+        "source_as_of": "2026-11-30 05:57:37.722757+00:00",
+        "transport": "XML",
+        "completeness": "COMPLETE",
+        "diagnostic": null,
+        "transport_complete": true
+      },
+      "billwise_status": "UNAVAILABLE"
+    },
+    "debit_source": {
+      "ledger_guid": "cb9d98b4-c999-4c72-9c6b-af18e0e8285b",
+      "amount": "75000.00",
+      "balance_type": "DEBIT",
+      "currency": "INR"
+    },
+    "credit_source": {
+      "ledger_guid": "d44853ce-bf3c-442c-83c8-43d66c5ecc3d",
+      "amount": "-50.25",
+      "balance_type": "CREDIT",
+      "currency": "USD",
+      "base_amount": "-2000.25",
+      "base_currency": "INR"
+    },
+    "assigned_customer_id": 3,
+    "duplicate_finalization": {
+      "sync_id": "b2627340-7a0c-4083-b60b-4dd8964eb9d9",
+      "status": "COMPLETED",
+      "source_snapshot_at": "2026-11-30T11:27:24.722757+05:30",
+      "started_at": "2026-11-30T11:57:24.072390+05:30",
+      "completed_at": "2026-11-30T11:57:24.606879+05:30",
+      "expected_batches": 1,
+      "received_batches": 1,
+      "total_ledger_count": 1,
+      "received_ledger_count": 1,
+      "expected_voucher_batches": 0,
+      "received_voucher_batches": 0,
+      "total_voucher_count": 0,
+      "received_voucher_count": 0,
+      "errors": [],
+      "snapshot_status": "COMPLETE",
+      "connection_name": "Shared company label"
+    },
+    "stale_generation_rejected_http": 409,
+    "preserved": {
+      "stock": 37,
+      "price": "25.00",
+      "customer_id": 2,
+      "shipment_id": 3,
+      "invoice_id": 2,
+      "reservation": [],
+      "invoice_sha256": "40125a36ed556b11278e1b582f2343aa958b4b4b784b4057ef609fdf909fd3b9",
+      "creation_receipt": {
+        "master_id": 73,
+        "synthetic": true
+      },
+      "review": {
+        "decision": "KEEP_INVESTIGATING"
+      },
+      "invoice_attempts": 0,
+      "ledger_jobs": 0
+    },
+    "preserved_after": {
+      "stock": 37,
+      "price": "25.00",
+      "customer_id": 2,
+      "shipment_id": 3,
+      "invoice_id": 2,
+      "reservation": [],
+      "invoice_sha256": "40125a36ed556b11278e1b582f2343aa958b4b4b784b4057ef609fdf909fd3b9",
+      "creation_receipt": {
+        "master_id": 73,
+        "synthetic": true
+      },
+      "review": {
+        "decision": "KEEP_INVESTIGATING"
+      },
+      "invoice_attempts": 0,
+      "ledger_jobs": 0
+    },
+    "additional_outbound_operations": 0
+  }
+}

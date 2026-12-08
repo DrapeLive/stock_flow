@@ -1,0 +1,758 @@
+{
+  "synthetic": true,
+  "capture_sources": [
+    "DispatchAccountingReadinessTests.test_phase7c_complete_windows_lifecycle",
+    "DispatchAccountingReadinessTests.test_phase7c_stock_missing_discrepancy_and_duplicates",
+    "OptionalInvoiceRecoveryTests"
+  ],
+  "lifecycle": [
+    {
+      "invoice_id": 8,
+      "original_order_id": 12,
+      "shipment_id": 12,
+      "local_invoice_number": "INV-12-01",
+      "approval_sha256": "11c475bc509fd19fb4ba5ca32d2528301ab6adc74bc54087b47b193c8154dddc",
+      "customer_id": 5,
+      "verified_ledger_guid": "ccc64faa-c97d-4f3b-a03e-890654a866b8",
+      "grouped_accounting": {
+        "reference": "stockflow-invoice-8",
+        "invoice_date": "2026-11-30",
+        "voucher_type": "Synthetic automatic voucher",
+        "ledger_name": "Phase 7C buyer 98561fbf",
+        "ledger_guid": "ccc64faa-c97d-4f3b-a03e-890654a866b8",
+        "representation": "ACCOUNTING",
+        "sales_ledger": "Synthetic garment sales",
+        "subtotal": "17000.00",
+        "tax": "850.00",
+        "discount": "0",
+        "total": "17850.00",
+        "lines": [
+          {
+            "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+            "tally_stock_item_name": "Synthetic Shirts",
+            "quantity_pieces": 30,
+            "rate": "330.00",
+            "amount": "9900.00",
+            "hsn": "6105",
+            "unit": "pcs",
+            "gst_rate": "5.00",
+            "sales_ledger": ""
+          },
+          {
+            "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+            "tally_stock_item_name": "Synthetic Shirts",
+            "quantity_pieces": 15,
+            "rate": "350.00",
+            "amount": "5250.00",
+            "hsn": "6105",
+            "unit": "pcs",
+            "gst_rate": "5.00",
+            "sales_ledger": ""
+          },
+          {
+            "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+            "tally_stock_item_name": "Synthetic Shirts",
+            "quantity_pieces": 5,
+            "rate": "370.00",
+            "amount": "1850.00",
+            "hsn": "6105",
+            "unit": "pcs",
+            "gst_rate": "5.00",
+            "sales_ledger": ""
+          }
+        ],
+        "tax_allocations": [
+          {
+            "ledger": "Synthetic CGST",
+            "rate": "2.5",
+            "amount": "425.00"
+          },
+          {
+            "ledger": "Synthetic SGST",
+            "rate": "2.5",
+            "amount": "425.00"
+          }
+        ]
+      },
+      "original_receipt_and_readback": {
+        "scope": {
+          "job_id": 8,
+          "invoice_id": 8,
+          "shipment_id": 12,
+          "brand_id": 5,
+          "dataset_id": 4,
+          "connection_id": 5,
+          "workspace_revision": 1,
+          "workspace": "5:dataset:4@1",
+          "connector_id": "e9288d56-4b9a-4a45-8d5d-417401080d2d",
+          "installation_id": "c962ad39-57a9-41e9-a160-71c2d8939227",
+          "company_guid": "e9a7fd3c-f729-4b07-9aa1-18ece2a4a5fc",
+          "approval_sha256": "11c475bc509fd19fb4ba5ca32d2528301ab6adc74bc54087b47b193c8154dddc",
+          "claim_attempt": 1,
+          "claim_expires_at": "2026-11-30T03:35:48.449799+00:00",
+          "operation": "OPTIONAL_SALES"
+        },
+        "status": "OPTIONAL_PENDING",
+        "receipt": {
+          "company_guid": "e9a7fd3c-f729-4b07-9aa1-18ece2a4a5fc",
+          "master_id": 79,
+          "created": 1,
+          "altered": 0,
+          "deleted": 0,
+          "exceptions": 0,
+          "errors": 0
+        },
+        "readback": {
+          "company_guid": "e9a7fd3c-f729-4b07-9aa1-18ece2a4a5fc",
+          "master_id": 79,
+          "voucher_guid": "bc75c411-9f50-9fd1-b4ba-5ca32d252830",
+          "voucher_number": "MOCK-52",
+          "optional": true,
+          "accounting": {
+            "reference": "stockflow-invoice-8",
+            "invoice_date": "2026-11-30",
+            "voucher_type": "Synthetic automatic voucher",
+            "ledger_name": "Phase 7C buyer 98561fbf",
+            "ledger_guid": "ccc64faa-c97d-4f3b-a03e-890654a866b8",
+            "representation": "ACCOUNTING",
+            "sales_ledger": "Synthetic garment sales",
+            "subtotal": "17000.00",
+            "tax": "850.00",
+            "discount": "0",
+            "total": "17850.00",
+            "lines": [
+              {
+                "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+                "tally_stock_item_name": "Synthetic Shirts",
+                "quantity_pieces": 30,
+                "rate": "330.00",
+                "amount": "9900.00",
+                "hsn": "6105",
+                "unit": "pcs",
+                "gst_rate": "5.00",
+                "sales_ledger": ""
+              },
+              {
+                "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+                "tally_stock_item_name": "Synthetic Shirts",
+                "quantity_pieces": 15,
+                "rate": "350.00",
+                "amount": "5250.00",
+                "hsn": "6105",
+                "unit": "pcs",
+                "gst_rate": "5.00",
+                "sales_ledger": ""
+              },
+              {
+                "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+                "tally_stock_item_name": "Synthetic Shirts",
+                "quantity_pieces": 5,
+                "rate": "370.00",
+                "amount": "1850.00",
+                "hsn": "6105",
+                "unit": "pcs",
+                "gst_rate": "5.00",
+                "sales_ledger": ""
+              }
+            ],
+            "tax_allocations": [
+              {
+                "ledger": "Synthetic CGST",
+                "rate": "2.5",
+                "amount": "425.00"
+              },
+              {
+                "ledger": "Synthetic SGST",
+                "rate": "2.5",
+                "amount": "425.00"
+              }
+            ]
+          }
+        }
+      },
+      "voucher_projection_id": 9,
+      "observation": {
+        "scope": {
+          "job_id": 8,
+          "brand_id": 5,
+          "operation": "OBSERVE_OPTIONAL_SALES",
+          "workspace": "5:dataset:4@1",
+          "dataset_id": 4,
+          "invoice_id": 8,
+          "shipment_id": 12,
+          "company_guid": "e9a7fd3c-f729-4b07-9aa1-18ece2a4a5fc",
+          "connector_id": "e9288d56-4b9a-4a45-8d5d-417401080d2d",
+          "claim_attempt": 1,
+          "connection_id": 5,
+          "approval_sha256": "11c475bc509fd19fb4ba5ca32d2528301ab6adc74bc54087b47b193c8154dddc",
+          "installation_id": "c962ad39-57a9-41e9-a160-71c2d8939227",
+          "claim_expires_at": "2026-11-30T03:35:48.449799+00:00",
+          "workspace_revision": 1,
+          "observation_id": "669807df-2525-4aa7-9e3b-7e65b6617ade",
+          "voucher_guid": "bc75c411-9f50-9fd1-b4ba-5ca32d252830",
+          "master_id": 79,
+          "issued_at": "2026-11-30T03:20:56.101732+00:00",
+          "expires_at": "2026-11-30T03:25:56.101732+00:00"
+        },
+        "observed_at": "2026-11-30T03:21:01.3095368+00:00",
+        "capture": {
+          "company_guid": "e9a7fd3c-f729-4b07-9aa1-18ece2a4a5fc",
+          "company_name": "Shared company label",
+          "complete": true,
+          "ambiguous": false,
+          "candidates": [
+            {
+              "voucher_guid": "bc75c411-9f50-9fd1-b4ba-5ca32d252830",
+              "master_id": 79,
+              "voucher_number": "MOCK-REGULAR-89",
+              "optional": false,
+              "cancelled": false,
+              "deleted": false,
+              "accounting": {
+                "reference": "stockflow-invoice-8",
+                "invoice_date": "2026-11-30",
+                "voucher_type": "Synthetic automatic voucher",
+                "ledger_name": "Phase 7C buyer 98561fbf",
+                "ledger_guid": "ccc64faa-c97d-4f3b-a03e-890654a866b8",
+                "representation": "ACCOUNTING",
+                "sales_ledger": "Synthetic garment sales",
+                "subtotal": "17000.00",
+                "tax": "850.00",
+                "discount": "0",
+                "total": "17850.00",
+                "lines": [],
+                "tax_allocations": [
+                  {
+                    "ledger": "Synthetic CGST",
+                    "rate": "2.5",
+                    "amount": "425.00"
+                  },
+                  {
+                    "ledger": "Synthetic SGST",
+                    "rate": "2.5",
+                    "amount": "425.00"
+                  }
+                ],
+                "party_classification": {
+                  "customer_country": "IN",
+                  "customer_gst_registration_type": "UNREGISTERED",
+                  "customer_gstin": "",
+                  "customer_pan": "",
+                  "customer_state": "Maharashtra",
+                  "customer_state_code": "27",
+                  "gst_treatment": "UNREGISTERED",
+                  "place_of_supply": "Maharashtra",
+                  "place_of_supply_code": "27",
+                  "supplier_gstin": "27ABCDE1234F1Z5",
+                  "supplier_state": "Maharashtra",
+                  "supplier_state_code": "27",
+                  "supply_classification": "DOMESTIC",
+                  "group_guid": "7b8439a0-e9cc-4d51-ad39-42f5b9bbe8b9",
+                  "group_path": "Sundry Debtors"
+                },
+                "voucher_type_guid": "98f0917a-bfd8-45e0-ba8a-4c39b3405974",
+                "rounding": "0.00"
+              }
+            }
+          ]
+        }
+      },
+      "result": {
+        "observation_id": "669807df-2525-4aa7-9e3b-7e65b6617ade",
+        "observed_at": "2026-11-30T03:21:01.309536+00:00",
+        "outcome": "REGULAR_VERIFIED",
+        "observed_optional": false,
+        "fields": [],
+        "observed_number": "MOCK-REGULAR-89",
+        "number_verified": true,
+        "review_required": false
+      },
+      "idempotent_replay": true,
+      "stale_optional_rejected": true,
+      "switching_blockers_before": [
+        "OPTIONAL_VOUCHER_REVIEW",
+        "OPTIONAL_VOUCHER_REVIEW",
+        "UNRESOLVED_INVOICE_JOB"
+      ],
+      "switching_blockers_after": [],
+      "physical_stock_before_and_after": 169,
+      "historical_invoice_digest_before_and_after": "bd285fb2f38d8c788a7728b3f7feaf6daa68ae8e7ad8908ada5bb31a376f11c9",
+      "additional_create_requests": 0,
+      "alter_requests": 0,
+      "export_requests": 5
+    },
+    {
+      "invoice_id": 9,
+      "original_order_id": 13,
+      "shipment_id": 13,
+      "local_invoice_number": "INV-13-01",
+      "approval_sha256": "f866380af4509ccb50ab15e897532521f695119fad17bfc663273477deec8b02",
+      "customer_id": 6,
+      "verified_ledger_guid": "1be3f9ff-c1bc-4533-ad55-abaf94e53545",
+      "grouped_accounting": {
+        "reference": "stockflow-invoice-9",
+        "invoice_date": "2026-11-30",
+        "voucher_type": "Synthetic automatic voucher",
+        "ledger_name": "Phase 7C buyer 169c7db0",
+        "ledger_guid": "1be3f9ff-c1bc-4533-ad55-abaf94e53545",
+        "representation": "INVENTORY",
+        "sales_ledger": "Synthetic garment sales",
+        "subtotal": "17000.00",
+        "tax": "850.00",
+        "discount": "0",
+        "total": "17850.00",
+        "lines": [
+          {
+            "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+            "tally_stock_item_name": "Synthetic Shirts",
+            "quantity_pieces": 30,
+            "rate": "330.00",
+            "amount": "9900.00",
+            "hsn": "6105",
+            "unit": "pcs",
+            "gst_rate": "5.00",
+            "sales_ledger": ""
+          },
+          {
+            "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+            "tally_stock_item_name": "Synthetic Shirts",
+            "quantity_pieces": 15,
+            "rate": "350.00",
+            "amount": "5250.00",
+            "hsn": "6105",
+            "unit": "pcs",
+            "gst_rate": "5.00",
+            "sales_ledger": ""
+          },
+          {
+            "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+            "tally_stock_item_name": "Synthetic Shirts",
+            "quantity_pieces": 5,
+            "rate": "370.00",
+            "amount": "1850.00",
+            "hsn": "6105",
+            "unit": "pcs",
+            "gst_rate": "5.00",
+            "sales_ledger": ""
+          }
+        ],
+        "tax_allocations": [
+          {
+            "ledger": "Synthetic CGST",
+            "rate": "2.5",
+            "amount": "425.00"
+          },
+          {
+            "ledger": "Synthetic SGST",
+            "rate": "2.5",
+            "amount": "425.00"
+          }
+        ]
+      },
+      "original_receipt_and_readback": {
+        "scope": {
+          "job_id": 9,
+          "invoice_id": 9,
+          "shipment_id": 13,
+          "brand_id": 5,
+          "dataset_id": 4,
+          "connection_id": 5,
+          "workspace_revision": 1,
+          "workspace": "5:dataset:4@1",
+          "connector_id": "e9288d56-4b9a-4a45-8d5d-417401080d2d",
+          "installation_id": "2173e7c6-09db-4ff3-86b9-6e89343f142e",
+          "company_guid": "e9a7fd3c-f729-4b07-9aa1-18ece2a4a5fc",
+          "approval_sha256": "f866380af4509ccb50ab15e897532521f695119fad17bfc663273477deec8b02",
+          "claim_attempt": 1,
+          "claim_expires_at": "2026-11-30T03:36:06.347200+00:00",
+          "operation": "OPTIONAL_SALES"
+        },
+        "status": "OPTIONAL_PENDING",
+        "receipt": {
+          "company_guid": "e9a7fd3c-f729-4b07-9aa1-18ece2a4a5fc",
+          "master_id": 80,
+          "created": 1,
+          "altered": 0,
+          "deleted": 0,
+          "exceptions": 0,
+          "errors": 0
+        },
+        "readback": {
+          "company_guid": "e9a7fd3c-f729-4b07-9aa1-18ece2a4a5fc",
+          "master_id": 80,
+          "voucher_guid": "0a3866f8-50f4-cb9c-50ab-15e897532521",
+          "voucher_number": "MOCK-52",
+          "optional": true,
+          "accounting": {
+            "reference": "stockflow-invoice-9",
+            "invoice_date": "2026-11-30",
+            "voucher_type": "Synthetic automatic voucher",
+            "ledger_name": "Phase 7C buyer 169c7db0",
+            "ledger_guid": "1be3f9ff-c1bc-4533-ad55-abaf94e53545",
+            "representation": "INVENTORY",
+            "sales_ledger": "Synthetic garment sales",
+            "subtotal": "17000.00",
+            "tax": "850.00",
+            "discount": "0",
+            "total": "17850.00",
+            "lines": [
+              {
+                "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+                "tally_stock_item_name": "Synthetic Shirts",
+                "quantity_pieces": 30,
+                "rate": "330.00",
+                "amount": "9900.00",
+                "hsn": "6105",
+                "unit": "pcs",
+                "gst_rate": "5.00",
+                "sales_ledger": ""
+              },
+              {
+                "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+                "tally_stock_item_name": "Synthetic Shirts",
+                "quantity_pieces": 15,
+                "rate": "350.00",
+                "amount": "5250.00",
+                "hsn": "6105",
+                "unit": "pcs",
+                "gst_rate": "5.00",
+                "sales_ledger": ""
+              },
+              {
+                "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+                "tally_stock_item_name": "Synthetic Shirts",
+                "quantity_pieces": 5,
+                "rate": "370.00",
+                "amount": "1850.00",
+                "hsn": "6105",
+                "unit": "pcs",
+                "gst_rate": "5.00",
+                "sales_ledger": ""
+              }
+            ],
+            "tax_allocations": [
+              {
+                "ledger": "Synthetic CGST",
+                "rate": "2.5",
+                "amount": "425.00"
+              },
+              {
+                "ledger": "Synthetic SGST",
+                "rate": "2.5",
+                "amount": "425.00"
+              }
+            ]
+          }
+        }
+      },
+      "voucher_projection_id": 10,
+      "observation": {
+        "scope": {
+          "job_id": 9,
+          "brand_id": 5,
+          "operation": "OBSERVE_OPTIONAL_SALES",
+          "workspace": "5:dataset:4@1",
+          "dataset_id": 4,
+          "invoice_id": 9,
+          "shipment_id": 13,
+          "company_guid": "e9a7fd3c-f729-4b07-9aa1-18ece2a4a5fc",
+          "connector_id": "e9288d56-4b9a-4a45-8d5d-417401080d2d",
+          "claim_attempt": 1,
+          "connection_id": 5,
+          "approval_sha256": "f866380af4509ccb50ab15e897532521f695119fad17bfc663273477deec8b02",
+          "installation_id": "2173e7c6-09db-4ff3-86b9-6e89343f142e",
+          "claim_expires_at": "2026-11-30T03:36:06.347200+00:00",
+          "workspace_revision": 1,
+          "observation_id": "aa5f3273-21a0-4000-b525-baf923875621",
+          "voucher_guid": "0a3866f8-50f4-cb9c-50ab-15e897532521",
+          "master_id": 80,
+          "issued_at": "2026-11-30T03:21:14.398564+00:00",
+          "expires_at": "2026-11-30T03:26:14.398564+00:00"
+        },
+        "observed_at": "2026-11-30T03:21:20.0822381+00:00",
+        "capture": {
+          "company_guid": "e9a7fd3c-f729-4b07-9aa1-18ece2a4a5fc",
+          "company_name": "Shared company label",
+          "complete": true,
+          "ambiguous": false,
+          "candidates": [
+            {
+              "voucher_guid": "0a3866f8-50f4-cb9c-50ab-15e897532521",
+              "master_id": 80,
+              "voucher_number": "MOCK-REGULAR-89",
+              "optional": false,
+              "cancelled": false,
+              "deleted": false,
+              "accounting": {
+                "reference": "stockflow-invoice-9",
+                "invoice_date": "2026-11-30",
+                "voucher_type": "Synthetic automatic voucher",
+                "ledger_name": "Phase 7C buyer 169c7db0",
+                "ledger_guid": "1be3f9ff-c1bc-4533-ad55-abaf94e53545",
+                "representation": "INVENTORY",
+                "sales_ledger": "Synthetic garment sales",
+                "subtotal": "17000.00",
+                "tax": "850.00",
+                "discount": "0",
+                "total": "17850.00",
+                "lines": [
+                  {
+                    "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+                    "tally_stock_item_name": "Synthetic Shirts",
+                    "quantity_pieces": 30,
+                    "rate": "330.00",
+                    "amount": "9900.00",
+                    "hsn": "6105",
+                    "unit": "pcs",
+                    "gst_rate": "5.00",
+                    "sales_ledger": ""
+                  },
+                  {
+                    "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+                    "tally_stock_item_name": "Synthetic Shirts",
+                    "quantity_pieces": 15,
+                    "rate": "350.00",
+                    "amount": "5250.00",
+                    "hsn": "6105",
+                    "unit": "pcs",
+                    "gst_rate": "5.00",
+                    "sales_ledger": ""
+                  },
+                  {
+                    "verified_tally_stock_identity": "005920a4-65fc-4efe-8904-2aa4bf95c06f",
+                    "tally_stock_item_name": "Synthetic Shirts",
+                    "quantity_pieces": 5,
+                    "rate": "370.00",
+                    "amount": "1850.00",
+                    "hsn": "6105",
+                    "unit": "pcs",
+                    "gst_rate": "5.00",
+                    "sales_ledger": ""
+                  }
+                ],
+                "tax_allocations": [
+                  {
+                    "ledger": "Synthetic CGST",
+                    "rate": "2.5",
+                    "amount": "425.00"
+                  },
+                  {
+                    "ledger": "Synthetic SGST",
+                    "rate": "2.5",
+                    "amount": "425.00"
+                  }
+                ],
+                "party_classification": {
+                  "customer_country": "IN",
+                  "customer_gst_registration_type": "UNREGISTERED",
+                  "customer_gstin": "",
+                  "customer_pan": "",
+                  "customer_state": "Maharashtra",
+                  "customer_state_code": "27",
+                  "gst_treatment": "UNREGISTERED",
+                  "place_of_supply": "Maharashtra",
+                  "place_of_supply_code": "27",
+                  "supplier_gstin": "27ABCDE1234F1Z5",
+                  "supplier_state": "Maharashtra",
+                  "supplier_state_code": "27",
+                  "supply_classification": "DOMESTIC",
+                  "group_guid": "7b8439a0-e9cc-4d51-ad39-42f5b9bbe8b9",
+                  "group_path": "Sundry Debtors"
+                },
+                "voucher_type_guid": "98f0917a-bfd8-45e0-ba8a-4c39b3405974",
+                "rounding": "0.00"
+              }
+            }
+          ]
+        }
+      },
+      "result": {
+        "observation_id": "aa5f3273-21a0-4000-b525-baf923875621",
+        "observed_at": "2026-11-30T03:21:20.082238+00:00",
+        "outcome": "REGULAR_VERIFIED",
+        "observed_optional": false,
+        "fields": [],
+        "observed_number": "MOCK-REGULAR-89",
+        "number_verified": true,
+        "review_required": false
+      },
+      "idempotent_replay": true,
+      "stale_optional_rejected": true,
+      "switching_blockers_before": [
+        "OPTIONAL_VOUCHER_REVIEW",
+        "OPTIONAL_VOUCHER_REVIEW",
+        "UNRESOLVED_INVOICE_JOB"
+      ],
+      "switching_blockers_after": [],
+      "physical_stock_before_and_after": 169,
+      "historical_invoice_digest_before_and_after": "bd285fb2f38d8c788a7728b3f7feaf6daa68ae8e7ad8908ada5bb31a376f11c9",
+      "additional_create_requests": 0,
+      "alter_requests": 0,
+      "export_requests": 5
+    }
+  ],
+  "physical_inventory_and_review": {
+    "invoice_id": 11,
+    "order_id": 16,
+    "physical_stock_fixture_initial": 500,
+    "physical_stock_after_shipment_and_observation": 400,
+    "tally_stock_fixture_optional": 0,
+    "observed_synthetic_tally_stock_regular": "-100.000000",
+    "switched_back_to_review": [
+      "UNRESOLVED_INVOICE_JOB",
+      "VOUCHER_OBSERVATION_REVIEW"
+    ],
+    "partial_capture": {
+      "observation_id": "1de728c3-73e2-42c2-a977-d260b96778c8",
+      "observed_at": "2026-11-30T03:21:30.263202+00:00",
+      "outcome": "INCOMPLETE_CAPTURE",
+      "observed_optional": null,
+      "fields": [],
+      "observed_number": "",
+      "number_verified": false,
+      "review_required": false
+    },
+    "regular_without_number": {
+      "observation_id": "08990a62-0bf6-422c-90b3-9a3ca99c8c6a",
+      "observed_at": "2026-11-30T03:21:30.372055+00:00",
+      "outcome": "REGULAR_VERIFIED",
+      "observed_optional": false,
+      "fields": [],
+      "observed_number": "",
+      "number_verified": false,
+      "review_required": false
+    },
+    "discrepancy": {
+      "observation_id": "5401c3fd-012a-430d-8810-0645813ad7b7",
+      "observed_at": "2026-11-30T03:21:30.558230+00:00",
+      "outcome": "ACCOUNTING_DISCREPANCY",
+      "observed_optional": false,
+      "fields": [
+        "rounding"
+      ],
+      "observed_number": "MOCK-REGULAR-89",
+      "number_verified": false,
+      "review_required": true
+    },
+    "missing": {
+      "observation_id": "053e43ee-05c2-4e0d-8e75-f6edd57bff6e",
+      "observed_at": "2026-11-30T03:21:30.667386+00:00",
+      "outcome": "VOUCHER_MISSING",
+      "observed_optional": null,
+      "fields": [],
+      "observed_number": "",
+      "number_verified": false,
+      "review_required": true
+    },
+    "duplicate": {
+      "observation_id": "630de46e-4ce6-4877-9e33-3e5e0227046a",
+      "observed_at": "2026-11-30T03:21:30.773403+00:00",
+      "outcome": "DUPLICATE_VOUCHER",
+      "observed_optional": null,
+      "fields": [],
+      "observed_number": "",
+      "number_verified": false,
+      "review_required": true
+    }
+  },
+  "windows_invoice_restart_rehearsal": [
+    {
+      "event_name": "Claimed",
+      "persisted_stage": "Claimed",
+      "possible_send": false,
+      "previous_create_requests": 0,
+      "additional_create_requests": 0,
+      "additional_reports": 1,
+      "committed_verifications": 0
+    },
+    {
+      "event_name": "Preflight",
+      "persisted_stage": "Preflight",
+      "possible_send": false,
+      "previous_create_requests": 0,
+      "additional_create_requests": 0,
+      "additional_reports": 1,
+      "committed_verifications": 0
+    },
+    {
+      "event_name": "PossibleSend",
+      "persisted_stage": "PossibleSend",
+      "possible_send": true,
+      "previous_create_requests": 0,
+      "additional_create_requests": 0,
+      "additional_reports": 1,
+      "committed_verifications": 0
+    },
+    {
+      "event_name": "Receipt",
+      "persisted_stage": "Receipt",
+      "possible_send": true,
+      "previous_create_requests": 1,
+      "additional_create_requests": 0,
+      "additional_reports": 1,
+      "committed_verifications": 0
+    },
+    {
+      "event_name": "Verified",
+      "persisted_stage": "Verified",
+      "possible_send": true,
+      "previous_create_requests": 1,
+      "additional_create_requests": 0,
+      "additional_reports": 1,
+      "committed_verifications": 1
+    },
+    {
+      "event_name": "ReportPending",
+      "persisted_stage": "ReportPending",
+      "possible_send": true,
+      "previous_create_requests": 1,
+      "additional_create_requests": 0,
+      "additional_reports": 1,
+      "committed_verifications": 1
+    },
+    {
+      "event_name": "Acknowledged",
+      "persisted_stage": "Acknowledged",
+      "possible_send": true,
+      "previous_create_requests": 1,
+      "additional_create_requests": 0,
+      "additional_reports": 0,
+      "committed_verifications": 1
+    },
+    {
+      "event_name": "ack_lost",
+      "persisted_stage": "ReportPending",
+      "possible_send": true,
+      "additional_create_requests": 0,
+      "report_submissions": 2,
+      "committed_verifications": 1,
+      "evidence_retained": false
+    },
+    {
+      "event_name": "ack_persistence_failed",
+      "persisted_stage": "ReportPending",
+      "possible_send": true,
+      "additional_create_requests": 0,
+      "report_submissions": 2,
+      "committed_verifications": 1,
+      "evidence_retained": false
+    },
+    {
+      "event_name": "expired_report",
+      "persisted_stage": "ReportPending",
+      "possible_send": true,
+      "additional_create_requests": 0,
+      "report_submissions": 2,
+      "committed_verifications": 0,
+      "evidence_retained": true
+    }
+  ],
+  "windows_ledger_and_invoice_journal_isolation": {
+    "same_numeric_job_id": 1,
+    "installation_preserved": true,
+    "protected_evidence_read_after_reopen": true,
+    "original_ledger_retained": true,
+    "competing_worker_blocked": true,
+    "old_workspace_preserved": true
+  }
+}

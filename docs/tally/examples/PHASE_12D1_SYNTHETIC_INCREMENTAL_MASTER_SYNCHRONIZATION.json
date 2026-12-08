@@ -1,0 +1,950 @@
+{
+  "phase": "12D1",
+  "date": "2026-12-01",
+  "status": "CONDITIONAL PASS (synthetic development)",
+  "production_readiness": "NO-GO",
+  "source_profile": {
+    "name": "StockFlow isolated fixture",
+    "version": "1",
+    "transport": "synthetic",
+    "installed_xml_native": "UNVERIFIED_DISABLED",
+    "installed_xml_complete_pagination": "UNVERIFIED",
+    "installed_odbc_verified_company_vouchers_allocations": "UNSUPPORTED"
+  },
+  "scenario_results": {
+    "complete_components": [
+      "gst_registrations",
+      "ledger_groups",
+      "ledgers",
+      "stock_groups",
+      "stock_masters",
+      "units",
+      "voucher_types"
+    ],
+    "baseline_cursor": 7,
+    "recovered_epoch_cursor": 1,
+    "two_same_marker_pages": true,
+    "same_name_distinct_guid": true,
+    "publication_replay": true,
+    "ambiguous_omission_rejected": true,
+    "explicit_retirement_retained": true,
+    "unchanged_detail_not_uploaded": true,
+    "rollback": true,
+    "missing_conflicting_reordered_pages": true,
+    "inventory_hash": "b916f883528bb4b28467d27cdb8ffebda6a882c8b157bcbf04775052b655b9a4",
+    "approval_hash": "fb7be02daef9715c359df31eeb0fd40b7e4fe14adc9372871288e6e00876d384",
+    "reference_projection_matched": true,
+    "second_tenant_isolated": true
+  },
+  "interrupted_window": {
+    "interrupted_window_recovered": true,
+    "protected_journal_rejected": true,
+    "other_installation_cannot_recover": true,
+    "old_finalize_rejected": true,
+    "committed_before": 7,
+    "committed_after_retry": 8,
+    "interruption_recovery_ms": 58.299,
+    "retry_publication_and_close_ms": 314.637
+  },
+  "restoration": {
+    "old_generation_rejected": true,
+    "archived_checkpoint_cursor": 3,
+    "baseline": true,
+    "ledger_delta": true,
+    "wrong_guid_rejected": true,
+    "scoped_restoration_queries": [
+      {
+        "additional_unpermitted_ledgers": 0,
+        "sql": 2,
+        "elapsed_ms": 62.557
+      },
+      {
+        "additional_unpermitted_ledgers": 50,
+        "sql": 1,
+        "elapsed_ms": 72.22
+      },
+      {
+        "additional_unpermitted_ledgers": 200,
+        "sql": 1,
+        "elapsed_ms": 83.291
+      }
+    ]
+  },
+  "protected_accounting": {
+    "archive_bills_sha256": "80ab56bf7a936cea2492449ccbf7a44cdedcb12ef18357d5818047d5c540de62",
+    "restored_closing": "580.00",
+    "protected_sha256": "fbcbf947e4bb418e99b65389f2c58eb4a01ed1153aa26edfa7c5b74bfbf08664",
+    "restored_opening": "123.00",
+    "unauthorized_external_accounting_operations": 0,
+    "inventory_permanent_sha256": "8163d9c445f4cbde5c4f829bc5371d7680b4fb2a757510878aeda1a048cf6171",
+    "invoice_jobs_sha256": "714868494e5c6f61e8dff4937557b0afdff93d03ce38ff255d067ad42c712215",
+    "reconciliation_sha256": "bbd0e3cdac4f17a4094f03dc3cc9b877b5c77c1988cb9972ae048e5f52d41f29",
+    "before_restored_master": {
+      "http": 400,
+      "reason": "ledger_attribution_unverified"
+    },
+    "archive_voucher_versions_sha256": "46ef97ca04b98fd8850cd8d408c0182a3ff93d942418a06c462ca859814cd664",
+    "ledger_create_receipt_sha256": "01098927875a79e294b8d9d69cd9854b459aa49b1cd07ee4802840e20b086e4b",
+    "real_pushes": 0,
+    "finance_capture_history_sha256": "a2a0489f3a3f5b8dc572dfe2d8950a26db431f4e4a81abd34de705ccb6ce9126",
+    "restored_current_currency_totals": {
+      "currency": "INR",
+      "aging_unavailable": "90.00",
+      "credit": "0.00",
+      "pending_bills": "90.00",
+      "receipt": "10.00",
+      "receivable": "540.00"
+    }
+  },
+  "matched_master_workloads": {
+    "measurement_scope": "Disposable PostgreSQL, generated frozen source data. Upload bytes count compact staged JSON and do not include checkpoint reads, HTTP headers or physical transport. Provider request latency and connector peak memory were not measured.",
+    "wave_order": [
+      "full",
+      "native unchanged",
+      "native 1%",
+      "native 5%",
+      "native 10%",
+      "fingerprint unchanged",
+      "fingerprint 1%",
+      "fingerprint 5%",
+      "fingerprint 10%"
+    ],
+    "500_per_component": [
+      {
+        "strategy": "FULL",
+        "size_each": 500,
+        "staging_ms": 1541.382,
+        "finalization_ms": 28474.102,
+        "total_ms": 30015.65,
+        "staging_sql": 260,
+        "publication_sql": 5150,
+        "publication_brand_acquire_ms": 3.644,
+        "publication_brand_to_commit_ms": [
+          22050.43
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 1003,
+          "INSERT tally_tallyledger": 499,
+          "INSERT tally_tallystockmaster": 500,
+          "INSERT tally_tallymastercheckpoint": 7
+        },
+        "pages_uploaded": 7,
+        "dto_rows_uploaded": 1006,
+        "upload_json_bytes": 234082,
+        "fixture_records_extracted": 1006,
+        "fixture_response_json_bytes": 231655
+      },
+      {
+        "strategy": "NATIVE",
+        "size_each": 500,
+        "staging_ms": 493.197,
+        "finalization_ms": 357.258,
+        "total_ms": 850.577,
+        "staging_sql": 100,
+        "publication_sql": 46,
+        "publication_brand_acquire_ms": 3.283,
+        "publication_brand_to_commit_ms": [
+          334.548
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 0,
+        "upload_json_bytes": 1103,
+        "fixture_records_extracted": 0,
+        "fixture_response_json_bytes": 33
+      },
+      {
+        "strategy": "NATIVE",
+        "size_each": 500,
+        "staging_ms": 581.139,
+        "finalization_ms": 973.041,
+        "total_ms": 1554.36,
+        "staging_sql": 100,
+        "publication_sql": 107,
+        "publication_brand_acquire_ms": 6.735,
+        "publication_brand_to_commit_ms": [
+          855.423
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 5,
+          "UPDATE tally_tallystockmaster": 5,
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 10,
+        "upload_json_bytes": 3538,
+        "fixture_records_extracted": 10,
+        "fixture_response_json_bytes": 2468
+      },
+      {
+        "strategy": "NATIVE",
+        "size_each": 500,
+        "staging_ms": 649.199,
+        "finalization_ms": 1736.903,
+        "total_ms": 2386.279,
+        "staging_sql": 100,
+        "publication_sql": 247,
+        "publication_brand_acquire_ms": 3.94,
+        "publication_brand_to_commit_ms": [
+          1398.625
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 25,
+          "UPDATE tally_tallystockmaster": 25,
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 50,
+        "upload_json_bytes": 13208,
+        "fixture_records_extracted": 50,
+        "fixture_response_json_bytes": 12136
+      },
+      {
+        "strategy": "NATIVE",
+        "size_each": 500,
+        "staging_ms": 725.631,
+        "finalization_ms": 4088.02,
+        "total_ms": 4813.773,
+        "staging_sql": 100,
+        "publication_sql": 422,
+        "publication_brand_acquire_ms": 6.347,
+        "publication_brand_to_commit_ms": [
+          2769.626
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 50,
+          "UPDATE tally_tallystockmaster": 50,
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 100,
+        "upload_json_bytes": 25783,
+        "fixture_records_extracted": 100,
+        "fixture_response_json_bytes": 24711
+      },
+      {
+        "strategy": "FINGERPRINT",
+        "size_each": 500,
+        "staging_ms": 1070.73,
+        "finalization_ms": 577.37,
+        "total_ms": 1648.208,
+        "staging_sql": 100,
+        "publication_sql": 46,
+        "publication_brand_acquire_ms": 3.495,
+        "publication_brand_to_commit_ms": [
+          539.805
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 0,
+        "upload_json_bytes": 1325,
+        "fixture_records_extracted": 1000,
+        "fixture_response_json_bytes": 232059
+      },
+      {
+        "strategy": "FINGERPRINT",
+        "size_each": 500,
+        "staging_ms": 888.166,
+        "finalization_ms": 1013.482,
+        "total_ms": 1901.806,
+        "staging_sql": 100,
+        "publication_sql": 107,
+        "publication_brand_acquire_ms": 5.771,
+        "publication_brand_to_commit_ms": [
+          825.312
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 5,
+          "UPDATE tally_tallystockmaster": 5,
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 10,
+        "upload_json_bytes": 4110,
+        "fixture_records_extracted": 1000,
+        "fixture_response_json_bytes": 232199
+      },
+      {
+        "strategy": "FINGERPRINT",
+        "size_each": 500,
+        "staging_ms": 1427.561,
+        "finalization_ms": 2493.364,
+        "total_ms": 3921.216,
+        "staging_sql": 100,
+        "publication_sql": 247,
+        "publication_brand_acquire_ms": 13.323,
+        "publication_brand_to_commit_ms": [
+          1888.771
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 25,
+          "UPDATE tally_tallystockmaster": 25,
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 50,
+        "upload_json_bytes": 14820,
+        "fixture_records_extracted": 1000,
+        "fixture_response_json_bytes": 232899
+      },
+      {
+        "strategy": "FINGERPRINT",
+        "size_each": 500,
+        "staging_ms": 950.941,
+        "finalization_ms": 3629.744,
+        "total_ms": 4580.845,
+        "staging_sql": 100,
+        "publication_sql": 422,
+        "publication_brand_acquire_ms": 3.607,
+        "publication_brand_to_commit_ms": [
+          2862.064
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 50,
+          "UPDATE tally_tallystockmaster": 50,
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 100,
+        "upload_json_bytes": 28345,
+        "fixture_records_extracted": 1000,
+        "fixture_response_json_bytes": 234399
+      }
+    ],
+    "2500_per_component": [
+      {
+        "strategy": "FULL",
+        "size_each": 2500,
+        "staging_ms": 3491.052,
+        "finalization_ms": 142064.495,
+        "total_ms": 145555.697,
+        "staging_sql": 516,
+        "publication_sql": 25157,
+        "publication_brand_acquire_ms": 2.34,
+        "publication_brand_to_commit_ms": [
+          114849.091
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 5003,
+          "INSERT tally_tallyledger": 2499,
+          "INSERT tally_tallystockmaster": 2500,
+          "INSERT tally_tallymastercheckpoint": 7
+        },
+        "pages_uploaded": 15,
+        "dto_rows_uploaded": 5006,
+        "upload_json_bytes": 1160139,
+        "fixture_records_extracted": 5006,
+        "fixture_response_json_bytes": 1156653
+      },
+      {
+        "strategy": "NATIVE",
+        "size_each": 2500,
+        "staging_ms": 483.09,
+        "finalization_ms": 632.681,
+        "total_ms": 1115.976,
+        "staging_sql": 100,
+        "publication_sql": 46,
+        "publication_brand_acquire_ms": 2.795,
+        "publication_brand_to_commit_ms": [
+          607.569
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 0,
+        "upload_json_bytes": 1103,
+        "fixture_records_extracted": 0,
+        "fixture_response_json_bytes": 33
+      },
+      {
+        "strategy": "NATIVE",
+        "size_each": 2500,
+        "staging_ms": 584.799,
+        "finalization_ms": 2219.506,
+        "total_ms": 2804.453,
+        "staging_sql": 100,
+        "publication_sql": 247,
+        "publication_brand_acquire_ms": 3.086,
+        "publication_brand_to_commit_ms": [
+          1882.857
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 25,
+          "UPDATE tally_tallystockmaster": 25,
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 50,
+        "upload_json_bytes": 13108,
+        "fixture_records_extracted": 50,
+        "fixture_response_json_bytes": 12036
+      },
+      {
+        "strategy": "NATIVE",
+        "size_each": 2500,
+        "staging_ms": 530.076,
+        "finalization_ms": 6486.023,
+        "total_ms": 7016.302,
+        "staging_sql": 100,
+        "publication_sql": 947,
+        "publication_brand_acquire_ms": 2.78,
+        "publication_brand_to_commit_ms": [
+          5504.176
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 125,
+          "UPDATE tally_tallystockmaster": 125,
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 250,
+        "upload_json_bytes": 61558,
+        "fixture_records_extracted": 250,
+        "fixture_response_json_bytes": 60484
+      },
+      {
+        "strategy": "NATIVE",
+        "size_each": 2500,
+        "staging_ms": 635.765,
+        "finalization_ms": 13399.271,
+        "total_ms": 14035.15,
+        "staging_sql": 100,
+        "publication_sql": 1822,
+        "publication_brand_acquire_ms": 6.491,
+        "publication_brand_to_commit_ms": [
+          10462.999
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 250,
+          "UPDATE tally_tallystockmaster": 250,
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 500,
+        "upload_json_bytes": 124683,
+        "fixture_records_extracted": 500,
+        "fixture_response_json_bytes": 123609
+      },
+      {
+        "strategy": "FINGERPRINT",
+        "size_each": 2500,
+        "staging_ms": 680.301,
+        "finalization_ms": 979.209,
+        "total_ms": 1659.756,
+        "staging_sql": 100,
+        "publication_sql": 46,
+        "publication_brand_acquire_ms": 7.826,
+        "publication_brand_to_commit_ms": [
+          943.952
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 0,
+        "upload_json_bytes": 1327,
+        "fixture_records_extracted": 5000,
+        "fixture_response_json_bytes": 1163857
+      },
+      {
+        "strategy": "FINGERPRINT",
+        "size_each": 2500,
+        "staging_ms": 686.447,
+        "finalization_ms": 2159.355,
+        "total_ms": 2845.978,
+        "staging_sql": 100,
+        "publication_sql": 247,
+        "publication_brand_acquire_ms": 4.262,
+        "publication_brand_to_commit_ms": [
+          1964.135
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 25,
+          "UPDATE tally_tallystockmaster": 25,
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 50,
+        "upload_json_bytes": 15082,
+        "fixture_records_extracted": 5000,
+        "fixture_response_json_bytes": 1164557
+      },
+      {
+        "strategy": "FINGERPRINT",
+        "size_each": 2500,
+        "staging_ms": 522.174,
+        "finalization_ms": 6410.648,
+        "total_ms": 6933.033,
+        "staging_sql": 100,
+        "publication_sql": 947,
+        "publication_brand_acquire_ms": 3.606,
+        "publication_brand_to_commit_ms": [
+          4905.619
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 125,
+          "UPDATE tally_tallystockmaster": 125,
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 250,
+        "upload_json_bytes": 68732,
+        "fixture_records_extracted": 5000,
+        "fixture_response_json_bytes": 1168057
+      },
+      {
+        "strategy": "FINGERPRINT",
+        "size_each": 2500,
+        "staging_ms": 791.828,
+        "finalization_ms": 13218.268,
+        "total_ms": 14010.223,
+        "staging_sql": 100,
+        "publication_sql": 1822,
+        "publication_brand_acquire_ms": 6.561,
+        "publication_brand_to_commit_ms": [
+          9937.106
+        ],
+        "master_and_checkpoint_writes": {
+          "UPDATE tally_tallyledger": 250,
+          "UPDATE tally_tallystockmaster": 250,
+          "UPDATE tally_tallymastercheckpoint": 2
+        },
+        "pages_uploaded": 2,
+        "dto_rows_uploaded": 500,
+        "upload_json_bytes": 136607,
+        "fixture_records_extracted": 5000,
+        "fixture_response_json_bytes": 1175557
+      }
+    ],
+    "legacy_500_ledger_batch_sweep": [
+      {
+        "batch_size": 100,
+        "full_publication_ms": 1261.777,
+        "exact_replay": 200,
+        "full_publication_sql": 1058,
+        "size": 500,
+        "conflicting_replay": 409,
+        "wave": 1
+      },
+      {
+        "batch_size": 250,
+        "full_publication_ms": 1298.802,
+        "exact_replay": 200,
+        "full_publication_sql": 1058,
+        "size": 500,
+        "conflicting_replay": 409,
+        "wave": 1
+      },
+      {
+        "batch_size": 500,
+        "full_publication_ms": 1302.525,
+        "exact_replay": 200,
+        "full_publication_sql": 1058,
+        "size": 500,
+        "conflicting_replay": 409,
+        "wave": 1
+      },
+      {
+        "batch_size": 100,
+        "full_publication_ms": 1296.999,
+        "exact_replay": 200,
+        "full_publication_sql": 1058,
+        "size": 500,
+        "conflicting_replay": 409,
+        "wave": 2
+      },
+      {
+        "batch_size": 250,
+        "full_publication_ms": 3180.758,
+        "exact_replay": 200,
+        "full_publication_sql": 1058,
+        "size": 500,
+        "conflicting_replay": 409,
+        "wave": 2
+      },
+      {
+        "batch_size": 500,
+        "full_publication_ms": 2821.861,
+        "exact_replay": 200,
+        "full_publication_sql": 1058,
+        "size": 500,
+        "conflicting_replay": 409,
+        "wave": 2
+      },
+      {
+        "batch_size": 100,
+        "full_publication_ms": 2895.703,
+        "exact_replay": 200,
+        "full_publication_sql": 1058,
+        "size": 500,
+        "conflicting_replay": 409,
+        "wave": 3
+      },
+      {
+        "batch_size": 250,
+        "full_publication_ms": 2954.779,
+        "exact_replay": 200,
+        "full_publication_sql": 1058,
+        "size": 500,
+        "conflicting_replay": 409,
+        "wave": 3
+      },
+      {
+        "batch_size": 500,
+        "full_publication_ms": 2827.209,
+        "exact_replay": 200,
+        "full_publication_sql": 1058,
+        "size": 500,
+        "conflicting_replay": 409,
+        "wave": 3
+      }
+    ],
+    "concurrent_run_comparison_full_2500": {
+      "strategy": "FULL",
+      "size_each": 2500,
+      "staging_ms": 1544.465,
+      "finalization_ms": 60388.016,
+      "total_ms": 61932.608,
+      "staging_sql": 516,
+      "publication_sql": 25157,
+      "publication_brand_acquire_ms": 2.078,
+      "publication_brand_to_commit_ms": [
+        51602.123
+      ],
+      "master_and_checkpoint_writes": {
+        "UPDATE tally_tallyledger": 5003,
+        "INSERT tally_tallyledger": 2499,
+        "INSERT tally_tallystockmaster": 2500,
+        "INSERT tally_tallymastercheckpoint": 7
+      },
+      "pages_uploaded": 15,
+      "dto_rows_uploaded": 5006,
+      "upload_json_bytes": 1160139,
+      "fixture_records_extracted": 5006,
+      "fixture_response_json_bytes": 1156653
+    }
+  },
+  "commercial_overlap": {
+    "order": {
+      "idle": {
+        "ms": 71.364,
+        "queries": 21,
+        "bytes": 637,
+        "brand_lock_acquire_ms": 0.966,
+        "brand_lock_entries": 1,
+        "first_lock_return_to_response_ms": 60.367,
+        "sql_groups": {
+          "SELECT business_commercialdataset": 3,
+          "SELECT business_brand": 1,
+          "SELECT customers_customer": 2,
+          "SELECT tally_tallyledger": 1,
+          "SELECT agents_agent": 1,
+          "SELECT accounts_user": 1,
+          "INSERT orders_order": 1,
+          "SAVEPOINT (transaction)": 1,
+          "SELECT sync_sequence": 2,
+          "UPDATE sync_sequence": 1,
+          "INSERT sync_change": 1,
+          "RELEASE (transaction)": 1,
+          "SELECT orders_orderitem": 3,
+          "SELECT orders_order": 1,
+          "SELECT orders_dispatchinvoice": 1
+        },
+        "lock_return_to_commit_ms": [
+          51.617
+        ],
+        "first_sql_to_commit_ms": [
+          57.476
+        ],
+        "response_sha256": "32baef19333635a25c355730095d85e1cee9908ef032751f8fb69d07ca5c8144"
+      },
+      "during": {
+        "holder": {
+          "ms": 442.496,
+          "queries": 64,
+          "bytes": 509,
+          "brand_lock_acquire_ms": 2.291,
+          "brand_lock_entries": 1,
+          "first_lock_return_to_response_ms": 287.069,
+          "sql_groups": {
+            "SELECT tally_tallyagent": 5,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 9,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 3,
+            "SELECT tally_tallymastercheckpoint": 2,
+            "SELECT tally_tallysyncbatch": 1,
+            "SELECT tally_tallyledgergroup": 3,
+            "SELECT tally_tallyledger": 2,
+            "SELECT business_brand": 1,
+            "UPDATE tally_tallyledger": 1,
+            "UPDATE tally_tallysyncrun": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "SAVEPOINT (transaction)": 3,
+            "UPDATE tally_tallymastercheckpoint": 1,
+            "RELEASE (transaction)": 3,
+            "SELECT tally_tallyagentgroupassignment": 1,
+            "SELECT customers_customer": 2,
+            "SELECT tally_tallyledgersyncjob": 1,
+            "UPDATE customers_customer": 1,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallycompanyconnection": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [],
+          "first_sql_to_commit_ms": [],
+          "response_sha256": "92bc25480b6687cd0d555fd2c78f2b7940477d6298454ea4e9ac73121e595538",
+          "held_through_commit_ms": 577.135
+        },
+        "contender": {
+          "ms": 730.242,
+          "queries": 21,
+          "bytes": 637,
+          "brand_lock_acquire_ms": 446.25,
+          "brand_lock_entries": 1,
+          "first_lock_return_to_response_ms": 168.883,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT business_brand": 1,
+            "SELECT customers_customer": 2,
+            "SELECT tally_tallyledger": 1,
+            "SELECT agents_agent": 1,
+            "SELECT accounts_user": 1,
+            "INSERT orders_order": 1,
+            "SAVEPOINT (transaction)": 1,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "RELEASE (transaction)": 1,
+            "SELECT orders_orderitem": 3,
+            "SELECT orders_order": 1,
+            "SELECT orders_dispatchinvoice": 1
+          },
+          "lock_return_to_commit_ms": [
+            160.252
+          ],
+          "first_sql_to_commit_ms": [
+            637.522
+          ],
+          "response_sha256": "76ce3ad9768d2453c134f850688b2fa42898b3d0f288a00a3aea13f62c1719b9"
+        },
+        "status": 201
+      }
+    },
+    "packing": {
+      "idle": {
+        "ms": 116.937,
+        "queries": 22,
+        "bytes": 433,
+        "brand_lock_acquire_ms": 1.102,
+        "brand_lock_entries": 1,
+        "first_lock_return_to_response_ms": 102.46,
+        "sql_groups": {
+          "SELECT business_commercialdataset": 3,
+          "SELECT business_brand": 1,
+          "SAVEPOINT (transaction)": 3,
+          "SELECT orders_orderitem": 3,
+          "SELECT orders_order": 2,
+          "RELEASE (transaction)": 3,
+          "UPDATE orders_orderitem": 1,
+          "SELECT customers_customer": 1,
+          "SELECT sync_sequence": 2,
+          "UPDATE sync_sequence": 1,
+          "INSERT sync_change": 1,
+          "SELECT items_itemvariant": 1
+        },
+        "lock_return_to_commit_ms": [
+          96.561
+        ],
+        "first_sql_to_commit_ms": [
+          105.024
+        ],
+        "response_sha256": "5a09b0d1ac364900ccf14982de1ccf0774fa26508f8fe8e604915f0f09a569dc"
+      },
+      "during": {
+        "holder": {
+          "ms": 723.703,
+          "queries": 64,
+          "bytes": 509,
+          "brand_lock_acquire_ms": 1.722,
+          "brand_lock_entries": 1,
+          "first_lock_return_to_response_ms": 492.521,
+          "sql_groups": {
+            "SELECT tally_tallyagent": 5,
+            "UPDATE tally_tallyagent": 1,
+            "SELECT tally_tallyfleetstate": 7,
+            "SELECT tally_tallycompanyconnection": 9,
+            "SELECT tally_tallysyncrun": 3,
+            "SELECT tally_tallysyncrequest": 2,
+            "SELECT accounts_user": 2,
+            "SELECT (transaction)": 2,
+            "SELECT tally_tallyoutstandingsnapshot": 3,
+            "SELECT tally_tallymastercheckpoint": 2,
+            "SELECT tally_tallysyncbatch": 1,
+            "SELECT tally_tallyledgergroup": 3,
+            "SELECT tally_tallyledger": 2,
+            "SELECT business_brand": 1,
+            "UPDATE tally_tallyledger": 1,
+            "UPDATE tally_tallysyncrun": 1,
+            "UPDATE tally_tallyoutstandingsnapshot": 1,
+            "SAVEPOINT (transaction)": 3,
+            "UPDATE tally_tallymastercheckpoint": 1,
+            "RELEASE (transaction)": 3,
+            "SELECT tally_tallyagentgroupassignment": 1,
+            "SELECT customers_customer": 2,
+            "SELECT tally_tallyledgersyncjob": 1,
+            "UPDATE customers_customer": 1,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "UPDATE tally_tallycompanyconnection": 1,
+            "UPDATE tally_tallysyncrequest": 1
+          },
+          "lock_return_to_commit_ms": [],
+          "first_sql_to_commit_ms": [],
+          "response_sha256": "8838ecdac6c45820f064260e64899fd4ae4426b7ae6f40bedb4ff4bb3b2f75b4",
+          "held_through_commit_ms": 938.39
+        },
+        "contender": {
+          "ms": 1100.869,
+          "queries": 22,
+          "bytes": 433,
+          "brand_lock_acquire_ms": 728.198,
+          "brand_lock_entries": 1,
+          "first_lock_return_to_response_ms": 198.511,
+          "sql_groups": {
+            "SELECT business_commercialdataset": 3,
+            "SELECT business_brand": 1,
+            "SAVEPOINT (transaction)": 3,
+            "SELECT orders_orderitem": 3,
+            "SELECT orders_order": 2,
+            "RELEASE (transaction)": 3,
+            "UPDATE orders_orderitem": 1,
+            "SELECT customers_customer": 1,
+            "SELECT sync_sequence": 2,
+            "UPDATE sync_sequence": 1,
+            "INSERT sync_change": 1,
+            "SELECT items_itemvariant": 1
+          },
+          "lock_return_to_commit_ms": [
+            183.494
+          ],
+          "first_sql_to_commit_ms": [
+            945.515
+          ],
+          "response_sha256": "5a09b0d1ac364900ccf14982de1ccf0774fa26508f8fe8e604915f0f09a569dc"
+        },
+        "status": 200
+      }
+    }
+  },
+  "regression": {
+    "focused_master": {
+      "discovered": 8,
+      "passed": 7,
+      "failed": 0,
+      "skipped": 1
+    },
+    "sqlite": {
+      "discovered": 985,
+      "passed": 754,
+      "failed": 0,
+      "skipped": 231
+    },
+    "scoped_runs": [
+      [
+        "historical and database role",
+        44
+      ],
+      [
+        "initial cutover",
+        15
+      ],
+      [
+        "lifecycle readiness and notification",
+        110
+      ],
+      [
+        "financial and protected accounting with four Windows bridges",
+        40
+      ],
+      [
+        "fleet scheduler with fifth Windows bridge",
+        13
+      ],
+      [
+        "backend equivalence and compatibility",
+        32
+      ],
+      [
+        "commercial overlap",
+        1
+      ],
+      [
+        "Phase 12B",
+        1
+      ],
+      [
+        "Phase 12C",
+        1
+      ],
+      [
+        "unknown accounting retirement rejection",
+        1
+      ],
+      [
+        "Phase 12C lifecycle with prior and restored 12D1 checkpoints",
+        1
+      ],
+      [
+        "interrupted-window timing rerun",
+        1
+      ]
+    ],
+    "windows": {
+      "discovered": 342,
+      "passed": 340,
+      "failed": 0,
+      "skipped": 2,
+      "protected_subset": 117
+    },
+    "browser": {
+      "discovered": 88,
+      "passed": 88,
+      "failed": 0,
+      "skipped": 0
+    },
+    "flutter": {
+      "discovered": 73,
+      "passed": 73,
+      "failed": 0,
+      "skipped": 0
+    },
+    "desktop_build": "PASSED",
+    "migration_consistency": "No changes detected",
+    "postgres": {
+      "discovered": 985,
+      "passed": 947,
+      "failed": 0,
+      "skipped": 38
+    },
+    "graphify": "Code graph updated",
+    "git_diff_check": "PASSED"
+  },
+  "release_blockers": [
+    "Installed native stable bounded ordering, tombstones, pagination, completeness, restart and reset guarantees remain unverified.",
+    "Large full Brand lock holds, Phase 12A financial computation and retained-version costs, notification claim latency and sustained queue capacity.",
+    "Phase 12D2 accounting change implementation, Phase 12D3 representative larger workloads and final lifecycle regression."
+  ]
+}

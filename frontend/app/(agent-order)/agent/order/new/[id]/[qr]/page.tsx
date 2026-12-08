@@ -312,11 +312,11 @@ export default function ProductDetailPage() {
                 // ── Update quantity for duplicate variant+size ────────────────────────
                 await orderApi.updateItem(existingSameVariant.id, {
                     quantity: existingSameVariant.quantity + quantity,
-                });
+                }, orderId);
                 toastSuccess("Quantity Updated");
             } else if (isEditMode && editingItemId) {
                 // ── Edit existing item ───────────────────────────────────────────────
-                await orderApi.updateItem(editingItemId, { quantity });
+                await orderApi.updateItem(editingItemId, { quantity }, orderId);
                 toastSuccess("Item Updated");
             } else {
                 // ── Add new item — no extra getOne() round-trip ──────────────────────

@@ -1,0 +1,12 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  StockFlowTallyAgent.Core -> C:\Users\Lenovo\OneDrive\Desktop\xlclt\stock_flow\tally-agent\src\StockFlowTallyAgent.Core\bin\Debug\net8.0\StockFlowTallyAgent.Core.dll
+  StockFlowTallyAgent.Infrastructure -> C:\Users\Lenovo\OneDrive\Desktop\xlclt\stock_flow\tally-agent\src\StockFlowTallyAgent.Infrastructure\bin\Debug\net8.0\StockFlowTallyAgent.Infrastructure.dll
+  StockFlowTallyAgent.Tests -> C:\Users\Lenovo\OneDrive\Desktop\xlclt\stock_flow\tally-agent\tests\StockFlowTallyAgent.Tests\bin\Debug\net8.0\StockFlowTallyAgent.Tests.dll
+  StockFlowTallyAgent.Desktop -> C:\Users\Lenovo\OneDrive\Desktop\xlclt\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Debug\net8.0-windows\StockFlowTallyAgent.Desktop.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:01.55

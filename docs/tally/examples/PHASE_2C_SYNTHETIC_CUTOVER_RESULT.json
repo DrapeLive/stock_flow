@@ -1,0 +1,190 @@
+{
+  "after": {
+    "active_customers": [
+      3
+    ],
+    "agent_ids": [
+      1
+    ],
+    "agent_item_assignment_ids": [
+      1
+    ],
+    "connection_ownership": {
+      "1": 1
+    },
+    "customer_ownership": {
+      "3": 1,
+      "4": 2
+    },
+    "datasets": {
+      "1": "ACTIVE",
+      "2": "ARCHIVED"
+    },
+    "invoice_ownership": {
+      "1": 1
+    },
+    "invoice_snapshot_sha256": "64150b2061d7da2d37f3adad7e3cbd6694749f5a36026255a7fc46e3e7c51047",
+    "order_ownership": {
+      "1": 1,
+      "2": 1
+    },
+    "stock": 52,
+    "workspace": {
+      "commercial_protocol": 2,
+      "company_id": 3,
+      "dataset_id": 1,
+      "workspace": "dataset:1@1",
+      "workspace_managed": true,
+      "workspace_revision": 1
+    }
+  },
+  "audit": {
+    "active_dataset_id": 1,
+    "after_preservation_digest": "f943caff7f295db68e051ea4f5194c294368502172df47c383c841c408af939b",
+    "approval_id": "9c7fd6cc-2396-4387-a826-7280bec84d15",
+    "archived_dataset_ids": [
+      2
+    ],
+    "assignments": [
+      {
+        "component": "6c6d191f0c8a8c3b9a4b39b981f1de0e335f2b3d4029afb255428469ca53d69c",
+        "dataset_id": 1,
+        "evidence_ids": [],
+        "guid": "abcdef01-2345-4678-9abc-def012345678",
+        "id": 3,
+        "mode": "TALLY",
+        "model": "customers.Customer"
+      },
+      {
+        "component": "6c6d191f0c8a8c3b9a4b39b981f1de0e335f2b3d4029afb255428469ca53d69c",
+        "dataset_id": 1,
+        "evidence_ids": [],
+        "guid": "abcdef01-2345-4678-9abc-def012345678",
+        "id": 1,
+        "mode": "TALLY",
+        "model": "orders.DispatchInvoice"
+      },
+      {
+        "component": "6c6d191f0c8a8c3b9a4b39b981f1de0e335f2b3d4029afb255428469ca53d69c",
+        "dataset_id": 1,
+        "evidence_ids": [],
+        "guid": "abcdef01-2345-4678-9abc-def012345678",
+        "id": 1,
+        "mode": "TALLY",
+        "model": "orders.Order"
+      },
+      {
+        "component": "6c6d191f0c8a8c3b9a4b39b981f1de0e335f2b3d4029afb255428469ca53d69c",
+        "dataset_id": 1,
+        "evidence_ids": [],
+        "guid": "abcdef01-2345-4678-9abc-def012345678",
+        "id": 2,
+        "mode": "TALLY",
+        "model": "orders.Order"
+      },
+      {
+        "component": "d57243f4db612a3988da7622ed9aaaa1a301ae2d48636c9e45c7538020abb7fd",
+        "dataset_id": 1,
+        "evidence_ids": [
+          1
+        ],
+        "guid": "abcdef01-2345-4678-9abc-def012345678",
+        "id": 1,
+        "mode": "TALLY",
+        "model": "tally.TallyCompanyConnection"
+      }
+    ],
+    "before_preservation_digest": "f943caff7f295db68e051ea4f5194c294368502172df47c383c841c408af939b",
+    "brand_id": 3,
+    "completed_at": "2026-11-28T17:04:30.308844+00:00",
+    "current_workspace_revision": 1,
+    "cutover": {
+      "active_id": 1,
+      "archive_ids": [
+        2
+      ],
+      "client_protocol": 2,
+      "operation_id": "fd6433b8-0762-4ad5-a49a-eb4b91adcee2",
+      "readiness": {
+        "attribution": [],
+        "cutover": [],
+        "informational": [],
+        "production": [
+          {
+            "code": "CLIENT_COMPATIBILITY_EVIDENCE_UNAVAILABLE",
+            "record": null
+          },
+          {
+            "code": "LIVE_TALLY_EVIDENCE_OUTSIDE_ANALYSIS_SCOPE",
+            "record": null
+          },
+          {
+            "code": "UNANCHORED_CENSUS_REQUIRED"
+          },
+          {
+            "code": "NOTIFICATION_DRAIN_UNVERIFIED"
+          },
+          {
+            "code": "TENANT_SQL_WRITE_FENCE_UNVERIFIED"
+          }
+        ]
+      },
+      "scoped_checkpoint": "e7a84b273449d5c3237bb1c1e81d21ba8ca3df011e5c2f6c92df2acc42a6cb8a",
+      "source_workspace": "legacy"
+    },
+    "database_login": "phase2b_executor",
+    "execution_id": "86eae902-8495-4a57-8780-4291e325fe0f",
+    "first_reviewer": "phase2b_reviewer_a",
+    "manifest_digest": "9a68c2c185e76475727374db4e665dbe636b9a4598dcafccca787245fc4c55a5",
+    "outcome": "SYNTHETIC_COMMITTED",
+    "preservation_checkpoint_digest": "a2f4a89ab868317fbea556d2d7319f1e9322920afb7da2eb5ea1804c0dce3e3e",
+    "second_reviewer": "phase2b_reviewer_b",
+    "started_at": "2026-11-28T17:04:30.092541+00:00",
+    "transaction": "6238",
+    "workspace_revision": 0
+  },
+  "before": {
+    "active_customers": [
+      3
+    ],
+    "agent_ids": [
+      1
+    ],
+    "agent_item_assignment_ids": [
+      1
+    ],
+    "connection_ownership": {
+      "1": null
+    },
+    "customer_ownership": {
+      "3": null,
+      "4": 2
+    },
+    "datasets": {
+      "1": "PREPARING",
+      "2": "PREPARING"
+    },
+    "invoice_ownership": {
+      "1": null
+    },
+    "invoice_snapshot_sha256": "64150b2061d7da2d37f3adad7e3cbd6694749f5a36026255a7fc46e3e7c51047",
+    "order_ownership": {
+      "1": null,
+      "2": null
+    },
+    "stock": 52,
+    "workspace": {
+      "commercial_protocol": 2,
+      "company_id": 3,
+      "dataset_id": null,
+      "workspace": "legacy",
+      "workspace_managed": false,
+      "workspace_revision": 0
+    }
+  },
+  "environment": {
+    "kind": "disposable_synthetic_test",
+    "live_tally_used": false,
+    "postgresql": "18.6"
+  }
+}

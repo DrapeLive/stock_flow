@@ -62,6 +62,8 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   StockTab _tab = StockTab.inStock;
   String _search = '';
   String? _qrFilter;
+  ItemCategory? _category;
+  List<ItemCategory> _categories = const [];
   final Set<int> _expanded = {};
   int _visibleCount = 40;
   bool _loading = true;
@@ -175,6 +177,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                 id: i.id,
                 name: i.name,
                 type: i.type,
+                category: i.category,
                 price: i.price,
                 image: i.image,
                 variants: [
@@ -202,6 +205,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                 id: i.id,
                 name: i.name,
                 type: i.type,
+                category: i.category,
                 price: i.price,
                 image: i.image,
                 variants: [
@@ -218,6 +222,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                 ],
               ))
           .toList();
+    }
+    if (_tab == StockTab.inStock && _category != null) {
+      filtered = filtered.where((i) => i.category == _category!.name).toList();
     }
     if (_search.trim().isNotEmpty) {
       final q = _search.trim().toLowerCase();
@@ -255,12 +262,60 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       }).length;
 
   bool get _hasActiveFilters =>
-      _search.trim().isNotEmpty || (_qrFilter?.isNotEmpty ?? false);
+      _search.trim().isNotEmpty ||
+      (_qrFilter?.isNotEmpty ?? false) ||
+      (_tab == StockTab.inStock && _category != null);
+
+  String get _filterSummary => [
+        if (_tab == StockTab.inStock && _category != null)
+          'Category: ${_category!.name}',
+        if (_qrFilter != null)
+          'QR: ${_qrFilter!.length > 12 ? _qrFilter!.substring(0, 12) : _qrFilter!}...',
+        if (_search.isNotEmpty) 'Name: $_search',
+      ].join(' • ');
 
   void _clearFilters() => setState(() {
         _search = '';
         _qrFilter = null;
+        if (_tab == StockTab.inStock) _category = null;
+        _visibleCount = 40;
       });
+
+  Future<List<ItemCategory>> _fetchCategories() async {
+    final categories = await repos.item.categories();
+    if (mounted) setState(() => _categories = categories);
+    return categories;
+  }
+
+  Future<void> _openCategorySelector() async {
+    final id = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (_) => _CategoryPickerSheet(
+        selectedId: _category?.id,
+        load: _fetchCategories,
+      ),
+    );
+    if (!mounted || id == null) return;
+    ItemCategory? picked;
+    if (id != 0) {
+      for (final category in _categories) {
+        if (category.id == id) {
+          picked = category;
+          break;
+        }
+      }
+      if (picked == null) return;
+    }
+    setState(() {
+      _category = picked;
+      _visibleCount = 40;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -350,7 +405,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                 children: [
                   Expanded(
                     child: Text(
-                      '${_qrFilter != null ? 'QR: ${_qrFilter!.length > 12 ? _qrFilter!.substring(0, 12) : _qrFilter!}...' : ''}${_qrFilter != null && _search.isNotEmpty ? ' • ' : ''}${_search.isNotEmpty ? 'Name: $_search' : ''}',
+                      _filterSummary,
                       style: const TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
@@ -378,7 +433,13 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                   _TabChip(
                     label: 'Stock In ($_inStockCount)',
                     active: _tab == StockTab.inStock,
-                    onTap: () => setState(() => _tab = StockTab.inStock),
+                    onTap: () {
+                      if (_tab == StockTab.inStock) {
+                        _openCategorySelector();
+                      } else {
+                        setState(() => _tab = StockTab.inStock);
+                      }
+                    },
                   ),
                   _TabChip(
                     label: 'Stock Out ($_outOfStockCount)',
@@ -595,6 +656,136 @@ class _TabChip extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _CategoryPickerSheet extends StatefulWidget {
+  const _CategoryPickerSheet({
+    required this.selectedId,
+    required this.load,
+  });
+
+  final int? selectedId;
+  final Future<List<ItemCategory>> Function() load;
+
+  @override
+  State<_CategoryPickerSheet> createState() => _CategoryPickerSheetState();
+}
+
+class _CategoryPickerSheetState extends State<_CategoryPickerSheet> {
+  List<ItemCategory> _categories = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final categories = await widget.load();
+      if (!mounted) return;
+      setState(() {
+        _categories = categories;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Could not load categories';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: SizedBox(
+        height: 360,
+        child: Column(
+          children: [
+            Container(
+              width: 40,
+              height: 4,
+              margin: const EdgeInsets.only(top: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE5E7EB),
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Filter by category',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF111827),
+                  ),
+                ),
+              ),
+            ),
+            Expanded(child: _body()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _body() {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return EmptyState(
+        icon: Icons.cloud_off,
+        title: _error!,
+        subtitle: 'Check your connection and try again.',
+        action: TextButton(
+          onPressed: _load,
+          child: const Text('Retry'),
+        ),
+      );
+    }
+    if (_categories.isEmpty) {
+      return const EmptyState(
+        icon: Icons.category_outlined,
+        title: 'No categories yet',
+        subtitle: 'Add a category when creating or editing an item.',
+      );
+    }
+    return ListView(
+      children: [
+        ListTile(
+          leading: const Icon(Icons.grid_view, size: 20),
+          title: const Text('All Categories', style: TextStyle(fontSize: 14)),
+          trailing: widget.selectedId == null
+              ? const Icon(Icons.check, size: 18, color: AppColors.primary)
+              : null,
+          onTap: () => Navigator.pop(context, 0),
+        ),
+        const Divider(height: 1),
+        for (final category in _categories)
+          ListTile(
+            leading: const Icon(Icons.label_outline, size: 20),
+            title: Text(category.name, style: const TextStyle(fontSize: 14)),
+            trailing: widget.selectedId == category.id
+                ? const Icon(Icons.check, size: 18, color: AppColors.primary)
+                : null,
+            onTap: () => Navigator.pop(context, category.id),
+          ),
+      ],
     );
   }
 }

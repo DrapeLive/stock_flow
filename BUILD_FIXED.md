@@ -1,0 +1,1 @@
+Docker build error fixed. The issue was in 0005_tallyledger_link_fields.py: migrations.AlterConstraint() was incorrectly passing a UniqueConstraint as a keyword argument. The correct Django pattern is AlterConstraint(model_name, name) - Django figures out the constraint from the model state. All Python files and migrations now pass py_compile.

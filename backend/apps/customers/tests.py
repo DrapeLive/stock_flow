@@ -45,6 +45,7 @@ class CustomerListAdminTests(TestCase):
             email="agent1@test.com",
             password="pass1234",
             role="AGENT",
+            brand=self.brand,
         )
         self.agent = Agent.objects.create(
             user=self.agent_user, contact="1111111111"
@@ -129,9 +130,20 @@ class CustomerListAdminTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.json()["orders_count"], 1)
 
+    def test_admin_list_includes_legacy_customer_without_company(self):
+        legacy = Customer.objects.create(name="Legacy Shop", contact="7777777777", agent=self.agent)
+        unowned = Customer.objects.create(name="Unowned Shop")
+
+        self.client.credentials(**get_auth_header(self.admin_user))
+        response = self.client.get(LIST_URL)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn(legacy.id, [row["id"] for row in response.data["results"]])
+        self.assertNotIn(unowned.id, [row["id"] for row in response.data["results"]])
+
     def test_agent_name_is_null_safe(self):
         Customer.objects.create(
-            name="No Agent Shop", contact="6666666666", agent=None
+            name="No Agent Shop", contact="6666666666", agent=None, company=self.brand
         )
 
         self.client.credentials(**get_auth_header(self.admin_user))
@@ -144,17 +156,20 @@ class CustomerListAdminTests(TestCase):
 class CustomerCreateNotifyTests(TestCase):
     def setUp(self):
         self.client = APIClient()
+        self.brand = Brand.objects.create(name="Customer fixture")
         self.admin_user = User.objects.create_user(
             username="admin1",
             email="admin1@test.com",
             password="pass1234",
             role="ADMIN",
+            brand=self.brand,
         )
         self.agent_user = User.objects.create_user(
             username="agent1",
             email="agent1@test.com",
             password="pass1234",
             role="AGENT",
+            brand=self.brand,
         )
         self.agent = Agent.objects.create(
             user=self.agent_user, contact="1111111111"
@@ -181,8 +196,8 @@ class CustomerCreateNotifyTests(TestCase):
             call.kwargs["args"][2]
             for call in web.apply_async.call_args_list
         )
-        self.assertIn("New Shop", bodies)
-        self.assertIn("agent1", bodies)
+        self.assertIn("An agent added a customer.", bodies)
+        self.assertNotIn("New Shop", bodies)
         self.assertTrue(fcm.apply_async.called)
 
     def test_admin_customer_create_does_not_notify(self):
@@ -199,3 +214,23 @@ class CustomerCreateNotifyTests(TestCase):
 
         self.assertFalse(web.apply_async.called)
         self.assertFalse(fcm.apply_async.called)
+
+    def test_admin_cannot_assign_customer_to_agent_without_tenant_membership(self):
+        brand = Brand.objects.create(
+            name="Admin Brand", phone="1234567890", email="admin-brand@test.com",
+            address_line1="123 St",
+        )
+        self.admin_user.brand = brand
+        self.admin_user.save(update_fields=["brand"])
+        self.agent_user.brand = None
+        self.agent_user.save(update_fields=["brand"])
+
+        self.client.credentials(**get_auth_header(self.admin_user))
+        response = self.client.post(
+            LIST_URL,
+            {"name": "Legacy Agent Shop", "contact": "9999999999", "agent": self.agent.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
+        self.assertFalse(Customer.objects.filter(name="Legacy Agent Shop").exists())

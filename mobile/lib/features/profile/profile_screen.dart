@@ -498,6 +498,45 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             onTap: () => context.push('/admin/profile/categories'),
           ),
         ),
+        const SizedBox(height: 10),
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFF3F4F6)),
+          ),
+          child: ListTile(
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            leading: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.sync_alt,
+                size: 19,
+                color: AppColors.primary,
+              ),
+            ),
+            title: const Text(
+              'Tally Integration',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+            ),
+            subtitle: const Text(
+              'Connect Tally and sync outstanding balances.',
+              style: TextStyle(fontSize: 11, color: Color(0xFF9CA3AF)),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right,
+              size: 20,
+              color: Color(0xFFD1D5DB),
+            ),
+            onTap: () => context.push('/admin/profile/tally'),
+          ),
+        ),
       ],
     );
   }

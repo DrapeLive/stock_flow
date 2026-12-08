@@ -47,6 +47,7 @@ class AuthUser {
     this.displayName,
     this.email,
     this.business,
+    this.brandId,
     this.isSuperuser = false,
   });
 
@@ -56,6 +57,7 @@ class AuthUser {
   final String? displayName;
   final String? email;
   final String? business;
+  final int? brandId;
   final bool isSuperuser;
 
   factory AuthUser.fromJson(Map<String, dynamic> json) => AuthUser(
@@ -65,6 +67,7 @@ class AuthUser {
         displayName: json['display_name'] as String?,
         email: json['email'] as String?,
         business: json['business'] as String?,
+        brandId: asInt(json['brand_id']),
         isSuperuser: json['is_superuser'] == true,
       );
 
@@ -75,6 +78,7 @@ class AuthUser {
         'display_name': displayName,
         'email': email,
         'business': business,
+        'brand_id': brandId,
         'is_superuser': isSuperuser,
       };
 }
@@ -304,6 +308,7 @@ class ItemStockEntry {
     required this.id,
     required this.name,
     this.type,
+    this.category = '',
     required this.price,
     this.image,
     required this.variants,
@@ -312,6 +317,7 @@ class ItemStockEntry {
   final int id;
   final String name;
   final String? type;
+  final String category;
   final String price;
   final String? image;
   final List<ItemVariantQR> variants;
@@ -326,6 +332,7 @@ class ItemStockEntry {
         id: asInt(json['id']) ?? 0,
         name: s(json['name']),
         type: json['type'] as String?,
+        category: s(json['category']),
         price: s(json['price']),
         image: json['image'] as String?,
         variants: asList(json['variants'], ItemVariantQR.fromJson),
@@ -451,18 +458,48 @@ class SimpleCustomer {
     this.contact,
     this.address,
     this.gst,
+    this.state,
+    this.stateCode,
+    this.country,
+    this.pincode,
+    this.pan,
+    this.gstRegistrationType,
+    this.placeOfSupply,
+    this.placeOfSupplyCode,
+    this.supplyClassification,
+    this.gstTreatment,
   });
   final int id;
   final String name;
   final String? contact;
   final String? address;
   final String? gst;
+  final String? state;
+  final String? stateCode;
+  final String? country;
+  final String? pincode;
+  final String? pan;
+  final String? gstRegistrationType;
+  final String? placeOfSupply;
+  final String? placeOfSupplyCode;
+  final String? supplyClassification;
+  final String? gstTreatment;
   factory SimpleCustomer.fromJson(Map<String, dynamic> json) => SimpleCustomer(
         id: asInt(json['id']) ?? 0,
         name: s(json['name']),
         contact: json['contact'] as String?,
         address: json['address'] as String?,
         gst: json['gst'] as String?,
+        state: json['state'] as String?,
+        stateCode: json['state_code'] as String?,
+        country: json['country'] as String?,
+        pincode: json['pincode'] as String?,
+        pan: json['pan'] as String?,
+        gstRegistrationType: json['gst_registration_type'] as String?,
+        placeOfSupply: json['place_of_supply'] as String?,
+        placeOfSupplyCode: json['place_of_supply_code'] as String?,
+        supplyClassification: json['supply_classification'] as String?,
+        gstTreatment: json['gst_treatment'] as String?,
       );
 }
 
@@ -609,6 +646,8 @@ class Order {
     this.splitFrom,
     this.dispatchHistory = const [],
     this.hasPartialDispatchRemainder = false,
+    this.dispatchInvoiceId,
+    this.dispatchInvoiceNumber,
   });
 
   final int id;
@@ -634,6 +673,8 @@ class Order {
   final int? splitFrom;
   final List<DispatchedBundle> dispatchHistory;
   final bool hasPartialDispatchRemainder;
+  final int? dispatchInvoiceId;
+  final String? dispatchInvoiceNumber;
 
   factory Order.fromJson(Map<String, dynamic> json) => Order(
         id: asInt(json['id']) ?? 0,
@@ -660,10 +701,12 @@ class Order {
         splitFrom: asInt(json['split_from']),
         dispatchHistory: asList(
           json['dispatch_history'],
-          (value) => DispatchedBundle.fromJson(value as Map<String, dynamic>),
+          (value) => DispatchedBundle.fromJson(value),
         ),
         hasPartialDispatchRemainder:
             json['has_partial_dispatch_remainder'] == true,
+        dispatchInvoiceId: asInt(json['dispatch_invoice_id']),
+        dispatchInvoiceNumber: json['dispatch_invoice_number'] as String?,
       );
 
   Order copyWith({List<OrderItem>? items, String? status}) => Order(
@@ -687,6 +730,8 @@ class Order {
         splitFrom: splitFrom,
         dispatchHistory: dispatchHistory,
         hasPartialDispatchRemainder: hasPartialDispatchRemainder,
+        dispatchInvoiceId: dispatchInvoiceId,
+        dispatchInvoiceNumber: dispatchInvoiceNumber,
       );
 }
 
@@ -731,6 +776,20 @@ class Customer {
     this.preferredTransport,
     this.preferredTransportName,
     this.totalOrders,
+    this.state,
+    this.stateCode,
+    this.country,
+    this.pincode,
+    this.pan,
+    this.gstRegistrationType,
+    this.placeOfSupply,
+    this.placeOfSupplyCode,
+    this.supplyClassification,
+    this.gstTreatment,
+    this.ledgerSyncEligible,
+    this.ledgerStatusLabel,
+    this.tallyLedgerId,
+    this.placeOfSupplyWarning,
   });
   final int id;
   final String name;
@@ -742,6 +801,20 @@ class Customer {
   final int? preferredTransport;
   final String? preferredTransportName;
   final String? totalOrders;
+  final String? state;
+  final String? stateCode;
+  final String? country;
+  final String? pincode;
+  final String? pan;
+  final String? gstRegistrationType;
+  final String? placeOfSupply;
+  final String? placeOfSupplyCode;
+  final String? supplyClassification;
+  final String? gstTreatment;
+  final bool? ledgerSyncEligible;
+  final String? ledgerStatusLabel;
+  final int? tallyLedgerId;
+  final List<String>? placeOfSupplyWarning;
 
   factory Customer.fromJson(Map<String, dynamic> json) => Customer(
         id: asInt(json['id']) ?? 0,
@@ -754,6 +827,20 @@ class Customer {
         preferredTransport: asInt(json['preferred_transport']),
         preferredTransportName: json['preferred_transport_name'] as String?,
         totalOrders: json['total_orders']?.toString(),
+        state: json['state'] as String?,
+        stateCode: json['state_code'] as String?,
+        country: json['country'] as String?,
+        pincode: json['pincode'] as String?,
+        pan: json['pan'] as String?,
+        gstRegistrationType: json['gst_registration_type'] as String?,
+        placeOfSupply: json['place_of_supply'] as String?,
+        placeOfSupplyCode: json['place_of_supply_code'] as String?,
+        supplyClassification: json['supply_classification'] as String?,
+        gstTreatment: json['gst_treatment'] as String?,
+        ledgerSyncEligible: json['ledger_sync_eligible'] as bool?,
+        ledgerStatusLabel: json['ledger_status_label'] as String?,
+        tallyLedgerId: json['tally_group'] is Map ? asInt(json['tally_ledger']) : null,
+        placeOfSupplyWarning: (json['place_of_supply_warning'] as List?)?.cast<String>(),
       );
 }
 

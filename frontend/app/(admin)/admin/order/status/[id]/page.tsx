@@ -2,6 +2,8 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { orderApi } from "@/lib/api/order";
+import type { DispatchSalesLedgers } from "@/lib/api/order";
+import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
 import { transportApi } from "@/lib/api/transport";
 import { OrderResponse } from "@/types/order";
 import OrderTabs, { Tab } from "@/components/pages/order/OrderTabs";
@@ -9,8 +11,9 @@ import OrderSummary from "@/components/pages/order/OrderSummary";
 import OrderItemsSection from "@/components/pages/order/OrderItemsSection";
 import OrderFooter from "@/components/pages/order/OrderFooter";
 import OrderDetailHeader from "@/components/pages/admin/order-item/OrderDetailHeader";
+import TallyInvoiceReview from "@/components/pages/admin/order-item/TallyInvoiceReview";
 import OrderLogs from "@/components/pages/order/OrderLogs";
-import { toastSuccess } from "@/lib/toast";
+import { toastError, toastSuccess } from "@/lib/toast";
 import StockFlowButton from "@/components/ui/custom/stockFlowButton";
 import { Trash2 } from "lucide-react";
 import PinDeleteDialog from "@/components/ui/pinDeleteDialog";
@@ -36,6 +39,15 @@ export default function Page() {
     { value: string; label: string }[]
   >([]);
   const [pinDialogOpen, setPinDialogOpen] = useState(false);
+  const [lastDispatchedInvoice, setLastDispatchedInvoice] = useState<{ order: string; invoice: number }>();
+  const [dispatchLedgerOptions, setDispatchLedgerOptions] = useState<DispatchSalesLedgers>();
+  const [dispatchWorkspace, setDispatchWorkspace] = useState<string | null>(null);
+  const [dispatchLedgerOrder, setDispatchLedgerOrder] = useState<string>();
+  const [dispatchSalesLedger, setDispatchSalesLedger] = useState("");
+  const [dispatchVoucherType, setDispatchVoucherType] = useState("");
+  const [dispatchVoucherClass, setDispatchVoucherClass] = useState("");
+  const [savingDispatchDefaults, setSavingDispatchDefaults] = useState(false);
+  const [dispatchLedgerError, setDispatchLedgerError] = useState(false);
 
   const fetchData = useCallback(
     async (setInitialTab = false) => {
@@ -88,12 +100,33 @@ export default function Page() {
 
   const handleUpdateStatus = async (newStatus: "PACKED" | "DISPATCHED") => {
     if (newStatus === "DISPATCHED" && anyItemPacked) {
+      setDispatchLedgerOptions(undefined);
+      setDispatchSalesLedger("");
+      setDispatchVoucherClass("");
+      setDispatchLedgerError(false);
       setShowDispatchDialog(true);
       return;
     } else if (newStatus === "PACKED") {
       await updateStatus(newStatus);
     }
   };
+
+  useEffect(() => {
+    if (!showDispatchDialog) return;
+    const controller = new AbortController();
+    const workspace = captureCommercialWorkspace();
+    orderApi.dispatchSalesLedgers(Number(id), workspace, controller.signal).then((options) => {
+      if (controller.signal.aborted || workspace !== captureCommercialWorkspace()) return;
+      setDispatchWorkspace(workspace);
+      setDispatchLedgerOrder(id);
+      setDispatchSalesLedger((options.saved_ledger?.id ?? options.default_ledger_id)?.toString() ?? "");
+      setDispatchVoucherType((options.saved_voucher_type?.id ?? options.default_voucher_type_id)?.toString() ?? "");
+      setDispatchLedgerOptions(options);
+    }).catch(() => {
+      if (!controller.signal.aborted) setDispatchLedgerError(true);
+    });
+    return () => controller.abort();
+  }, [id, showDispatchDialog]);
 
   const updateStatus = async (newStatus: "PACKED" | "DISPATCHED") => {
     try {
@@ -107,23 +140,67 @@ export default function Page() {
       if (newStatus === "PACKED") setIsPackingMode(false);
     } catch (err) {
       console.error("Error updating status:", err);
+      toastError(err);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleConfirmDispatch = async () => {
+  const dispatchOptionsReady = dispatchLedgerOrder === id && !!dispatchLedgerOptions && !savingDispatchDefaults;
+  const voucherChoiceRequired = dispatchLedgerOptions?.required && !!dispatchLedgerOptions.voucher_types;
+  const voucherClasses = dispatchLedgerOptions?.voucher_types?.find((voucher) => String(voucher.id) === dispatchVoucherType)?.classes ?? [];
+  const selectedClass = voucherClasses.find((entry) => entry.name === dispatchVoucherClass);
+  const classLedgerMatches = !selectedClass || dispatchLedgerOptions?.ledgers.some(
+    (ledger) => String(ledger.id) === dispatchSalesLedger && ledger.name === selectedClass.sales_ledger,
+  );
+  const canPrepareInvoice = dispatchOptionsReady && !dispatchLedgerOptions?.invoice_hold_reason &&
+    (!dispatchVoucherClass || (dispatchLedgerOptions?.voucher_classes_ready && classLedgerMatches)) &&
+    (!dispatchLedgerOptions?.required || (!!dispatchSalesLedger && (!voucherChoiceRequired || !!dispatchVoucherType)));
+
+  const saveDispatchDefaults = async () => {
+    if (!dispatchOptionsReady || !dispatchSalesLedger || !dispatchVoucherType) return;
+    if (dispatchWorkspace !== captureCommercialWorkspace()) {
+      toastError("The workspace changed. Open Dispatch again.");
+      return;
+    }
+    setSavingDispatchDefaults(true);
+    try {
+      await orderApi.saveDispatchDefaults(Number(id), Number(dispatchSalesLedger), Number(dispatchVoucherType), dispatchWorkspace);
+      toastSuccess("Saved dispatch choices for this customer");
+    } catch (err) {
+      toastError(err);
+    } finally {
+      setSavingDispatchDefaults(false);
+    }
+  };
+
+  const handleConfirmDispatch = async (stockflowOnly = false) => {
+    if (!dispatchOptionsReady || (stockflowOnly ? !dispatchLedgerOptions?.stockflow_only_available : !canPrepareInvoice)) return;
+    if (dispatchWorkspace !== captureCommercialWorkspace()) {
+      setShowDispatchDialog(false);
+      toastError("The workspace changed. Open Dispatch again.");
+      return;
+    }
     setShowDispatchDialog(false);
     try {
-      await orderApi.dispatchOrder(Number(id), {
+      const result = await orderApi.dispatchOrder(Number(id), {
         transport_company: dispatchTransport
           ? parseInt(dispatchTransport)
           : null,
         lr_number: lrNumber,
-      });
-      router.push("/admin");
+        ...(stockflowOnly ? { stockflow_only: true } : {
+          ...(dispatchSalesLedger ? { sales_ledger_id: Number(dispatchSalesLedger) } : {}),
+          ...(dispatchVoucherType ? { voucher_type_id: Number(dispatchVoucherType) } : {}),
+          ...(dispatchVoucherClass ? { voucher_class: dispatchVoucherClass } : {}),
+        }),
+      }, dispatchWorkspace);
+      if (result.invoice_id) {
+        setLastDispatchedInvoice({ order: id, invoice: result.invoice_id });
+        await fetchData();
+      } else router.push("/admin");
     } catch (err) {
       console.error("Error dispatching order:", err);
+      toastError(err);
     }
   };
 
@@ -164,6 +241,7 @@ export default function Page() {
     (item) => (item.packed_quantity ?? 0) > 0,
   );
   const isDeletable = data?.status === "PENDING" || data?.status === "PACKED";
+  const invoiceId = lastDispatchedInvoice?.order === id ? lastDispatchedInvoice.invoice : data?.dispatch_invoice_id;
 
   if (loading && !data) return <PageLoading />;
 
@@ -236,6 +314,7 @@ export default function Page() {
           orderId={Number(id)}
         />
 
+        {invoiceId && <TallyInvoiceReview key={`${id}:${invoiceId}`} invoiceId={invoiceId} />}
         <OrderLogs orderId={Number(id)} />
       </div>
 
@@ -279,7 +358,7 @@ export default function Page() {
 
       {showDispatchDialog && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-xl">
+          <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-xl max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <h3 className="text-lg font-bold text-gray-900 mb-2">
               Dispatch Order
             </h3>
@@ -288,6 +367,50 @@ export default function Page() {
             </p>
 
             <div className="space-y-4 mb-6">
+              {dispatchLedgerError && <p role="alert" className="text-sm text-red-700">Could not load accounting options. Close and reopen Dispatch.</p>}
+              {!dispatchLedgerOptions && !dispatchLedgerError && <p role="status" className="text-sm">Checking accounting options…</p>}
+              {dispatchLedgerOptions?.invoice_hold_reason && <p role="status" className="text-sm text-amber-800">{dispatchLedgerOptions.invoice_hold_reason}</p>}
+              {voucherChoiceRequired && <label className="block text-sm">
+                Sales voucher type
+                <select value={dispatchVoucherType} disabled={savingDispatchDefaults} onChange={(e) => {
+                  setDispatchVoucherType(e.target.value);
+                  setDispatchVoucherClass("");
+                }} className="mt-1 w-full rounded border px-3 py-2">
+                  <option value="">Select a Sales voucher type</option>
+                  {dispatchLedgerOptions?.voucher_types?.map((voucher) => <option key={voucher.id} value={voucher.id}>{voucher.name}</option>)}
+                </select>
+              </label>}
+              {voucherClasses.length > 0 && <label className="block text-sm">
+                GST voucher class
+                <select value={dispatchVoucherClass} disabled={savingDispatchDefaults || !dispatchLedgerOptions?.voucher_classes_ready}
+                  onChange={(e) => setDispatchVoucherClass(e.target.value)} className="mt-1 w-full rounded border px-3 py-2">
+                  <option value="">No class</option>
+                  {voucherClasses.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
+                </select>
+                {!dispatchLedgerOptions?.voucher_classes_ready && <span>Choose Item Invoice and Normal GST in Invoice Setup to use a class.</span>}
+                {selectedClass && !classLedgerMatches && <span>Sales ledger for this class · {selectedClass.sales_ledger}</span>}
+              </label>}
+              {dispatchLedgerOptions?.party_ledger && <p className="text-sm">Party account · {dispatchLedgerOptions.party_ledger}</p>}
+              {dispatchLedgerOptions?.required && (
+                <label className="block text-sm">
+                  Sales ledger
+                  <select value={dispatchSalesLedger} disabled={savingDispatchDefaults} onChange={(e) => setDispatchSalesLedger(e.target.value)}
+                    className="mt-1 w-full rounded border px-3 py-2">
+                    <option value="">Select a Sales ledger</option>
+                    {(dispatchLedgerOptions.ledgers.length ? dispatchLedgerOptions.ledgers :
+                      dispatchLedgerOptions.saved_ledger ? [dispatchLedgerOptions.saved_ledger] : [])
+                      .map((ledger) => <option key={ledger.id} value={ledger.id}>{ledger.name}</option>)}
+                  </select>
+                </label>
+              )}
+              {voucherChoiceRequired && <>
+                <button type="button" onClick={saveDispatchDefaults} disabled={!dispatchOptionsReady || !dispatchSalesLedger || !dispatchVoucherType}
+                  className="rounded border px-3 py-2 text-sm font-medium disabled:opacity-50">
+                  {savingDispatchDefaults ? "Saving…" : "Save for this customer"}
+                </button>
+              </>}
+              {dispatchLedgerOptions?.stock_item && <p className="text-sm">Invoice stock item · {dispatchLedgerOptions.stock_item.name}
+                {dispatchLedgerOptions.stock_item.catalog_draft && " (catalog draft)"}</p>}
               <div>
                 <label className="text-xs font-bold uppercase tracking-widest text-gray-400 mb-1.5 block">
                   Transport Company
@@ -320,19 +443,25 @@ export default function Page() {
               </div>
             </div>
 
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
               <button
                 onClick={() => setShowDispatchDialog(false)}
                 className="flex-1 py-3 px-4 rounded-xl border border-gray-200 text-gray-700 font-medium hover:bg-gray-50 transition-colors"
               >
                 Cancel
               </button>
-              <button
-                onClick={handleConfirmDispatch}
-                className="flex-1 py-3 px-4 rounded-xl bg-primary text-white font-medium hover:bg-primary/90 transition-colors"
+              {dispatchLedgerOptions?.stockflow_only_available && <button type="button"
+                onClick={() => handleConfirmDispatch(true)} disabled={!dispatchOptionsReady}
+                className="flex-1 rounded-xl border px-4 py-3 font-medium disabled:opacity-50">
+                Dispatch without invoice
+              </button>}
+              {!dispatchLedgerOptions?.invoice_hold_reason && <button
+                onClick={() => handleConfirmDispatch()}
+                disabled={!canPrepareInvoice}
+                className="flex-1 py-3 px-4 rounded-xl bg-primary text-white font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
               >
                 Dispatch
-              </button>
+              </button>}
             </div>
           </div>
         </div>

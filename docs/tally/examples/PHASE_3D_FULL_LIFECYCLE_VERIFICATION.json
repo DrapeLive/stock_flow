@@ -1,0 +1,121 @@
+{
+  "audit_operations": {
+    "A_restored": "8674acdd-2b6a-4cfa-87f1-a4711ad78845",
+    "A_restored_again": "7bc7501d-6816-4e52-9a9e-f14464c7e337",
+    "A_retired": "9e514145-a50b-4f55-9f40-980b7a9449cc",
+    "A_retired_again": "7b1d5df6-0d7e-4dfa-b168-f74c8b0c1eb0",
+    "B_activated": "eadd7c1e-12e5-4fff-a751-e0504b8c9dd0",
+    "B_retired": "1bd9748c-fdc7-44e1-ba4b-d64b08004a7e"
+  },
+  "connections": {
+    "A_final_operational": 55,
+    "A_operational": 54,
+    "A_retired": 52,
+    "A_second_retired": 54,
+    "B_retired": 53,
+    "B_operational_at_revision_3": 53
+  },
+  "datasets": {
+    "A": {
+      "company_guid": "e43a9048-40d0-44d4-9bd4-35ef346bd723",
+      "dataset_id": 40
+    },
+    "B": {
+      "company_guid": "966e8f1a-ecb8-4a6c-9eb1-c957e723ca57",
+      "dataset_id": 41
+    }
+  },
+  "group_assignments": {
+    "historical_id": 13,
+    "operational_id": 14
+  },
+  "ledger_continuity": [
+    {
+      "customer_id": 51,
+      "operational_ledger_id": 30,
+      "previous_ledger_id": 28
+    }
+  ],
+  "preserved": {
+    "agent_id": 42,
+    "category": "Shirts",
+    "customer_id": 51,
+    "image": "synthetic/fixture.jpg",
+    "invoice_id": 20,
+    "invoice_number": "SYNTHETIC-3C",
+    "invoice_snapshot_sha256": "c8b2f767aade656a83819cb72376706bea7c3548f74f2143ae25f2760cbb3050",
+    "item_id": 15,
+    "item_snapshot_sha256": "8bb36ef2ef40ebc052df51f72aacc94f9e142aa8ffca0e50ec1217d1f09c0ad0",
+    "job_id": 10,
+    "order_id": 38,
+    "permanent_assignment_id": 10,
+    "qr_code": "f882edbe-6d8a-47b6-b5aa-cb166f8e99d4",
+    "selling_price": "25.00",
+    "split_from_id": 38,
+    "split_order_id": 40,
+    "stock_after": 37,
+    "stock_before": 37,
+    "user_id": 86,
+    "variant_id": 14,
+    "voucher_id": 12,
+    "approved_invoice_sha256_before": "c8b2f767aade656a83819cb72376706bea7c3548f74f2143ae25f2760cbb3050",
+    "approved_invoice_sha256_after": "c8b2f767aade656a83819cb72376706bea7c3548f74f2143ae25f2760cbb3050"
+  },
+  "rejected_restoration_examples": [
+    {
+      "reason": "A retained customer is missing an unambiguous current ledger identity.",
+      "scenario": "missing_ledger"
+    },
+    {
+      "reason": "Missing or ambiguous stable master identity.",
+      "scenario": "ambiguous_ledger"
+    },
+    {
+      "reason": "Historical group assignment requires explicit identity or hierarchy review.",
+      "scenario": "missing_group"
+    },
+    {
+      "reason": "A complete synthetic master capture for the exact challenge is required.",
+      "scenario": "different_capture"
+    }
+  ],
+  "repeated_ledger_continuity": [
+    {
+      "customer_id": 51,
+      "operational_ledger_id": 31,
+      "previous_ledger_id": 30
+    }
+  ],
+  "workspace_revisions": {
+    "A_active": 1,
+    "A_restored": 5,
+    "A_restored_again": 7,
+    "A_retired": 2,
+    "A_retired_again": 6,
+    "B_active": 3,
+    "B_prepared": 2,
+    "B_retired": 4
+  },
+  "fixture": "apps.tally.test_activation.ActivationTests.test_end_to_end_a_to_b_to_a_and_repeat_restore",
+  "recovery": {
+    "activation_operation_id": "23f727cf-5281-497e-b7cf-364d49809d90",
+    "preserved_draft_id": 43,
+    "preserved_draft_revision": 3,
+    "recovery_operation_id": "6b7cb014-c14a-4e40-8d2a-b1cdf9b336a0",
+    "revision_after": 3,
+    "revision_before": 3,
+    "fixture": "apps.tally.test_activation.ActivationTests.test_post_commit_failed_verification_recovery_retains_newer_drafts"
+  },
+  "database_authority": {
+    "fixture": "apps.tally.test_lifecycle_verification.LifecycleVerificationTests.test_valid_relationship_requires_authorized_session_and_transaction_even_in_raw_sql",
+    "ordinary_direct_sql": "rejected",
+    "ordinary_fabricated_audit": "rejected",
+    "privileged_update_without_permit": "rejected",
+    "previous_transaction_permit": "rejected",
+    "current_exact_permit": "accepted in rolled-back synthetic fixture",
+    "wrong_ledger_guid": "rejected",
+    "wrong_reverse_customer": "rejected",
+    "foreign_dataset": "rejected",
+    "revoked_preparation_credential": "rejected"
+  }
+}

@@ -1,0 +1,258 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stock_flow_admin/features/tally/tally_data_viewer_screen.dart';
+import 'package:stock_flow_admin/features/tally/tally_customer_mapping_screen.dart';
+import 'package:stock_flow_admin/features/tally/tally_voucher_detail_screen.dart';
+
+import 'helpers.dart';
+
+void main() {
+  late ProviderContainer container;
+
+  setUp(() async {
+    await resetTestInfra();
+    seedAdminSession();
+    container = makeTestContainer();
+    addTearDown(container.dispose);
+    mockGet('/api/tally/connections/', body: [
+      {'id': 41, 'name': 'Stock flow'},
+    ]);
+  });
+
+  void mockTabs({int? connectionId, bool failGroups = false, Map<String, dynamic>? financialSummary,
+      bool moreLedgers = false}) {
+    final query = <String, dynamic>{
+      'page': 1,
+      'page_size': 500,
+      if (connectionId != null) 'connection': connectionId,
+    };
+    const empty = {'count': 0, 'results': <dynamic>[]};
+    mockGet('/api/tally/overview/', body: <String, dynamic>{});
+    mockGet('/api/tally/agents/', body: <dynamic>[]);
+    mockGet('/api/tally/invoice-sync/',
+        query: {'page': 1, 'page_size': 500}, body: empty);
+    mockGet('/api/tally/groups/',
+        query: query,
+        status: failGroups ? 500 : 200,
+        body: failGroups ? {'detail': 'Groups unavailable'} : empty);
+    mockGet('/api/tally/ledgers/', query: {...query, 'page_size': 50}, body: {
+      'count': moreLedgers ? 2 : 1,
+      'next': moreLedgers ? '/api/tally/ledgers/?page=2' : null,
+      'results': [
+        {
+          'id': 7,
+          'name': connectionId == null ? 'Synced ledger' : 'Filtered ledger',
+          'group_path': 'Sundry Debtors',
+          'is_customer': true
+        },
+      ],
+    });
+    mockGet('/api/tally/sync-requests/',
+        query: {if (connectionId != null) 'connection': connectionId, 'page': 1, 'page_size': 20},
+        body: empty);
+    mockGet('/api/tally/sync-runs/', query: query, body: empty);
+    mockGet('/api/tally/vouchers/', query: query, body: empty);
+    mockGet('/api/tally/outstanding/customers/', query: query, body: empty);
+    mockGet('/api/tally/outstanding/summary/',
+        query: {if (connectionId != null) 'connection': connectionId},
+        body: financialSummary ?? {'availability': 'UNAVAILABLE'});
+  }
+
+  testWidgets('outstanding shows verified zero by currency and the failed latest attempt',
+      (tester) async {
+    useTallSurface(tester);
+    mockTabs(financialSummary: {
+      'availability': 'VERIFIED',
+      'has_current_snapshot': true,
+      'totals_by_currency': [
+        {'currency': 'INR', 'receivable': '0.00', 'credit': '0.00'},
+        {'currency': 'USD', 'receivable': '0.00', 'credit': '50.25'},
+      ],
+      'latest_attempt': {'diagnostic': 'currency_unverified', 'status': 'FAILED'},
+    });
+    await pumpScreen(tester, const TallyDataViewerScreen(), container);
+    await tester.pumpAndSettle();
+    final tab = find.widgetWithText(Tab, 'Outstanding');
+    await tester.ensureVisible(tab);
+    await tester.tap(tab);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('INR 0.00 receivable · 0.00 credit'), findsOneWidget);
+    expect(find.textContaining('USD 0.00 receivable · 50.25 credit'), findsOneWidget);
+    expect(find.text('Verify the accounting currency before publishing.'), findsOneWidget);
+    expect(find.text('Showing the last verified snapshot.'), findsOneWidget);
+    expect(find.text('Bill-wise information unavailable'), findsOneWidget);
+  });
+
+  testWidgets('customer mapping includes nested customer ledger without GSTIN',
+      (tester) async {
+    useTallSurface(tester);
+    mockGet('/api/tally/customer-mapping/', query: {
+      'connection': 41,
+      'page_size': 200
+    }, body: {
+      'customers': {'count': 0, 'results': <dynamic>[]},
+      'ledgers': {
+        'count': 1,
+        'results': [
+          {
+            'id': 7,
+            'name': 'Chennai customer',
+            'party_type': 'CUSTOMER',
+            'is_customer': true,
+            'gstin': '',
+            'customer_name': null,
+            'group_path': 'Sundry Debtors/South/Chennai'
+          }
+        ],
+      },
+    });
+    mockGet('/api/tally/ledgers/unmatched/', query: {
+      'connection': 41,
+      'page_size': 50
+    }, body: {
+      'count': 1,
+      'results': <dynamic>[],
+      'suggestions': [
+        {
+          'ledger_id': 7,
+          'ledger_name': 'Chennai customer',
+          'mapping_status': 'UNMATCHED',
+          'suggestions': [
+            {
+              'customer_id': 3,
+              'customer_name': 'Chennai customer',
+              'evidence': ['name'],
+            }
+          ],
+        }
+      ],
+    });
+    await pumpScreen(
+        tester, const TallyCustomerMappingScreen(connectionId: 41), container);
+    await tester.pumpAndSettle();
+    expect(find.text('Chennai customer'), findsWidgets);
+    expect(find.text('Run GSTIN auto-match'), findsOneWidget);
+    expect(find.text('Name match - review'), findsOneWidget);
+    expect(find.text('Review & link'), findsOneWidget);
+  });
+
+  testWidgets('voucher detail shows entries and bill allocations',
+      (tester) async {
+    useTallSurface(tester);
+    mockGet('/api/tally/vouchers/9/', body: {
+      'id': 9,
+      'voucher_number': 'INV-9',
+      'voucher_type': 'Sales',
+      'voucher_date': '2026-08-01',
+      'party_ledger_name': 'Chennai customer',
+      'entries': [
+        {
+          'ledger_name': 'Sales Account',
+          'amount': '1180.00',
+          'bill_allocations': [
+            {'bill_name': 'INV-9', 'bill_type': 'New Ref', 'amount': '1180.00'}
+          ],
+        }
+      ],
+    });
+    await pumpScreen(
+        tester, const TallyVoucherDetailScreen(voucherId: 9), container);
+    await tester.pumpAndSettle();
+    expect(find.text('Ledger entries'), findsOneWidget);
+    expect(find.text('Sales Account'), findsOneWidget);
+    expect(find.text('1180.00'), findsWidgets);
+    expect(find.textContaining('INV-9'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('verified receipt keeps on-account and bill allocations separate',
+      (tester) async {
+    useTallSurface(tester);
+    mockGet('/api/tally/vouchers/19/', body: {
+      'id': 19,
+      'voucher_number': 'REC-19',
+      'financial_verification': 'VERIFIED_FINANCIAL',
+      'financial_as_of': '2026-10-31T12:00:00Z',
+      'financial_evidence': {
+        'category': 'RECEIPT',
+        'state': 'REGULAR',
+        'currency': 'USD',
+        'amount': '-600.50',
+        'postings': [
+          {
+            'balance_type': 'CREDIT',
+            'currency': 'USD',
+            'amount': '-600.50',
+            'allocations': [
+              {'classification': 'AGAINST_BILL', 'amount': '-500.25'},
+              {'classification': 'ON_ACCOUNT', 'amount': '-100.25'},
+            ],
+          },
+        ],
+      },
+    });
+    await pumpScreen(
+        tester, const TallyVoucherDetailScreen(voucherId: 19), container);
+    await tester.pumpAndSettle();
+    expect(find.text('Verified financial history'), findsOneWidget);
+    expect(find.text('2026-10-31T12:00:00Z'), findsOneWidget);
+    expect(find.text('ON ACCOUNT'), findsOneWidget);
+    expect(find.text('USD -500.25'), findsOneWidget);
+    expect(find.text('USD -100.25'), findsOneWidget);
+  });
+
+  testWidgets('ledgers remain visible when another Tally endpoint fails',
+      (tester) async {
+    useTallSurface(tester);
+    mockTabs(failGroups: true);
+    await pumpScreen(tester, const TallyDataViewerScreen(), container);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ledgers'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Synced ledger'), findsOneWidget);
+    expect(find.textContaining('Groups unavailable'), findsOneWidget);
+    expect(find.byTooltip('Refresh Tally data'), findsOneWidget);
+  });
+
+  testWidgets('company selection uses its backend ID instead of list position',
+      (tester) async {
+    useTallSurface(tester);
+    mockTabs();
+    mockTabs(connectionId: 41);
+    await pumpScreen(tester, const TallyDataViewerScreen(), container);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ledgers'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All Connections').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Stock flow').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Filtered ledger'), findsOneWidget);
+    expect(find.text('Synced ledger'), findsNothing);
+    expect(find.textContaining('Network error'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('load more appends the next ledger page', (tester) async {
+    useTallSurface(tester);
+    mockTabs(moreLedgers: true);
+    mockGet('/api/tally/ledgers/', query: {'page': 2, 'page_size': 50}, body: {
+      'count': 2,
+      'results': [{'id': 8, 'name': 'Later ledger'}],
+    });
+    await pumpScreen(tester, const TallyDataViewerScreen(), container);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ledgers'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 of 2 ledgers'), findsOneWidget);
+    await tester.tap(find.text('Load more'));
+    await tester.pumpAndSettle();
+    expect(find.text('Synced ledger'), findsOneWidget);
+    expect(find.text('Later ledger'), findsOneWidget);
+    expect(find.text('2 of 2 ledgers'), findsOneWidget);
+    expect(find.text('Load more'), findsNothing);
+  });
+}

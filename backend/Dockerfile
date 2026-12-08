@@ -18,4 +18,4 @@ RUN SECRET_KEY=build DEBUG=False ALLOWED_HOSTS=build \
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "python manage.py migrate --noinput && gunicorn --bind=0.0.0.0:8000 --workers=2 --timeout=120 --access-logfile - --error-logfile - config.wsgi:application"]
+CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "config.asgi:application"]

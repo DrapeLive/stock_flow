@@ -1,0 +1,193 @@
+{
+  "synthetic": true,
+  "currency": "INR",
+  "phase": "6B",
+  "scope": "full and partial dispatch enforcement only; no outbound Tally writes",
+  "brand": {"id": 710, "name": "Synthetic Phase 6B Brand"},
+  "dataset": {
+    "id": 720,
+    "mode": "TALLY",
+    "workspace_revision": 4,
+    "company_guid": "10000000-0000-4000-8000-000000000720"
+  },
+  "connection": {
+    "id": 730,
+    "current": true,
+    "credential_state": "ENROLLED",
+    "transport": "OFFLINE"
+  },
+  "freshness_policy": {
+    "setting": "TALLY_DISPATCH_FRESHNESS_POLICY",
+    "client_supplied": false,
+    "company_identity": "24h",
+    "master_sync": "24h",
+    "customer_ledger": "24h",
+    "stock_master": "24h",
+    "accounting_config": "24h",
+    "production_default": null
+  },
+  "customer_ledger": {
+    "id": 740,
+    "import_status": "SYNCED",
+    "verified_forward_and_reverse": true,
+    "registration": "UNREGISTERED",
+    "place_of_supply_code": "27",
+    "evidence_age": "2h"
+  },
+  "mappings": [
+    {
+      "order_item_id": 750,
+      "design": "Design A",
+      "category": "Shirts",
+      "mapping_id": 760,
+      "stock_master_id": 770,
+      "guid": "20000000-0000-4000-8000-000000000770",
+      "name": "Synthetic garment stock",
+      "hsn": "6105",
+      "unit": "pcs",
+      "gst_percent": "5.00",
+      "verified_age": "2h"
+    },
+    {
+      "order_item_id": 751,
+      "design": "Design C",
+      "category": "Casual shirts",
+      "mapping_id": 761,
+      "stock_master_id": 770,
+      "guid": "20000000-0000-4000-8000-000000000770",
+      "hsn": "6105",
+      "unit": "pcs",
+      "gst_percent": "5.00",
+      "verified_age": "2h"
+    }
+  ],
+  "order": {
+    "id": 780,
+    "status_before": "PACKED",
+    "ordered_lines": [
+      {"order_item_id": 750, "sets_ordered": 10, "pieces_per_set": 1, "packed_sets": 10, "rate": "330.00"},
+      {"order_item_id": 751, "sets_ordered": 5, "pieces_per_set": 3, "packed_sets": 4, "rate": "350.00"},
+      {"order_item_id": 752, "sets_ordered": 10, "pieces_per_set": 1, "packed_sets": 0, "rate": "390.00", "category": "Unmapped shirts"}
+    ]
+  },
+  "scenarios": [
+    {
+      "name": "full_dispatch_ready",
+      "request": {"dispatch_type": "full"},
+      "selected_sets": {"750": 10, "751": 4},
+      "excluded_lines": [{"order_item_id": 752, "reason": "zero fully packed sets"}],
+      "readiness": {"ready": true, "blocking": []},
+      "result": {
+        "http_status": 200,
+        "order_status_after": "DISPATCHED",
+        "invoice_id": 790,
+        "invoice_number": "SYNTHETIC-6B-FULL",
+        "item_snapshot": [
+          {"order_item_id": 750, "quantity": 10, "piece_count": 1, "pieces": 10},
+          {"order_item_id": 751, "quantity": 4, "piece_count": 3, "pieces": 12}
+        ],
+        "subtotal": "7500.00",
+        "tax": "375.00",
+        "total": "7875.00",
+        "notifications": 1,
+        "outbound_jobs": 0
+      }
+    },
+    {
+      "name": "partial_dispatch_ready",
+      "request": {"dispatch_type": "partial"},
+      "selected_sets": {"750": 10, "751": 4},
+      "excluded_lines": [
+        {"order_item_id": 751, "sets_remaining": 1, "reason": "one packed set retained in remainder"},
+        {"order_item_id": 752, "sets_remaining": 10, "reason": "unpacked and unmapped line retained in remainder"}
+      ],
+      "readiness": {"ready": true, "blocking": []},
+      "result": {
+        "http_status": 200,
+        "order_status_after": "DISPATCHED",
+        "remaining_order_id": 781,
+        "remaining_order_status": "PENDING",
+        "invoice_id": 791,
+        "invoice_number": "SYNTHETIC-6B-PARTIAL",
+        "item_snapshot": [
+          {"order_item_id": 750, "quantity": 10, "piece_count": 1, "pieces": 10},
+          {"order_item_id": 751, "quantity": 4, "piece_count": 3, "pieces": 12}
+        ],
+        "subtotal": "7500.00",
+        "tax": "375.00",
+        "total": "7875.00",
+        "notifications": 1,
+        "outbound_jobs": 0
+      }
+    }
+  ],
+  "rejections": [
+    {
+      "scenario": "No approved freshness policy",
+      "policy": null,
+      "http_status": 409,
+      "code": "accounting_readiness_blocked",
+      "blocking_code": "verification_policy_unavailable",
+      "state_changed": false,
+      "notifications": 0,
+      "invoice_created": false
+    },
+    {
+      "scenario": "Customer ledger is pending",
+      "customer_import_status": "PENDING",
+      "http_status": 409,
+      "code": "accounting_readiness_blocked",
+      "blocking_code": "customer_ledger_not_verified",
+      "state_changed": false,
+      "notifications": 0,
+      "invoice_created": false
+    },
+    {
+      "scenario": "A selected line has no mapping",
+      "unmapped_selected_item": 752,
+      "http_status": 409,
+      "code": "accounting_readiness_blocked",
+      "blocking_code": "category_mapping_missing",
+      "state_changed": false,
+      "notifications": 0,
+      "invoice_created": false
+    },
+    {
+      "scenario": "Evidence is older than every policy limit",
+      "evidence_age": "48h",
+      "http_status": 409,
+      "code": "accounting_readiness_blocked",
+      "blocking_code": "verification_stale",
+      "state_changed": false,
+      "notifications": 0,
+      "invoice_created": false
+    },
+    {
+      "scenario": "Workspace revision advanced after the request was read",
+      "expected_revision": 4,
+      "actual_revision": 5,
+      "http_status": 409,
+      "code": "workspace_revision_mismatch",
+      "state_changed": false,
+      "notifications": 0,
+      "invoice_created": false
+    },
+    {
+      "scenario": "Invalid packed quantity",
+      "packed_sets": 99,
+      "http_status": 400,
+      "error": "Packed quantity exceeds ordered pieces.",
+      "state_changed": false,
+      "notifications": 0,
+      "invoice_created": false
+    }
+  ],
+  "preservation": {
+    "physical_stock_before": 37,
+    "physical_stock_after": 37,
+    "prior_approved_invoice_id": 700,
+    "prior_approved_snapshot_unchanged": true,
+    "standalone_path_changed": false,
+    "outbound_execution": "HELD"
+  }
+}

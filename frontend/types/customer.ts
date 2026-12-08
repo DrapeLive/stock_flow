@@ -10,6 +10,7 @@ export interface Customer {
   preferred_transport: number | null;
   preferred_transport_name?: string;
   has_business_orders?: boolean | null;
+  ledger_status_label?: string | null;
 }
 
 export interface CustomerCreateRequest {

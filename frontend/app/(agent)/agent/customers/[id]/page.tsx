@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
 import { useParams, useRouter } from "next/navigation";
 import { customerApi } from "@/lib/api/customer";
 import { agentApi } from "@/lib/api/agents";
@@ -17,6 +18,7 @@ import { Trash2, ArrowLeft, User, Pencil, Eye, Package } from "lucide-react";
 import Pagination from "@/components/ui/Pagination";
 import DeleteWithTransferDialog from "@/components/ui/deleteWithTransferDialog";
 import { PageLoading } from "@/components/ui/Loading";
+import FinancialPanel from "@/components/pages/agent/FinancialPanel";
 
 function getColorFromId(id: number): string {
     if (!id) return "hsl(0, 0%, 85%)";
@@ -43,6 +45,7 @@ export default function CustomerDetailPage() {
     const [saving, setSaving] = useState(false);
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [isEditing, setIsEditing] = useState(false);
+    const [workspace] = useState(captureCommercialWorkspace);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
     const [currentPage, setCurrentPage] = useState(1);
     const [pageSize] = useState(50);
@@ -126,7 +129,7 @@ export default function CustomerDetailPage() {
                 agent: parseInt(formData.agent),
                 gst: formData.gst.toUpperCase(),
             };
-            await customerApi.update(numericId, payload);
+            await customerApi.update(numericId, payload, workspace);
             toastSuccess("Customer updated successfully");
             setIsEditing(false);
             router.refresh();
@@ -247,8 +250,12 @@ export default function CustomerDetailPage() {
                 <span className="text-xs font-bold text-gray-400 mt-1">
                     ID: #{id}
                 </span>
+                {customer.ledger_status_label && (
+                    <p className="mt-1 text-sm text-gray-600">{customer.ledger_status_label}</p>
+                )}
             </div>
 
+            {!isEditing && <FinancialPanel key={String(id)} customerId={Number(id)} />}
             {/* User Details Section */}
             {isEditing ? (
                 <>

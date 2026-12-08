@@ -1,0 +1,233 @@
+{
+  "format": 1,
+  "restore": {
+    "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.TestTool\\tally-agent.TestTool.csproj": {}
+  },
+  "projects": {
+    "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Core\\StockFlowTallyAgent.Core.csproj": {
+      "version": "1.0.0",
+      "restore": {
+        "projectUniqueName": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Core\\StockFlowTallyAgent.Core.csproj",
+        "projectName": "StockFlowTallyAgent.Core",
+        "projectPath": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Core\\StockFlowTallyAgent.Core.csproj",
+        "packagesPath": "C:\\Users\\Lenovo\\.nuget\\packages\\",
+        "outputPath": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Core\\obj\\",
+        "projectStyle": "PackageReference",
+        "configFilePaths": [
+          "C:\\Users\\Lenovo\\AppData\\Roaming\\NuGet\\NuGet.Config"
+        ],
+        "originalTargetFrameworks": [
+          "net8.0"
+        ],
+        "sources": {
+          "https://api.nuget.org/v3/index.json": {}
+        },
+        "frameworks": {
+          "net8.0": {
+            "targetAlias": "net8.0",
+            "projectReferences": {}
+          }
+        },
+        "warningProperties": {
+          "warnAsError": [
+            "NU1605"
+          ]
+        },
+        "restoreAuditProperties": {
+          "enableAudit": "true",
+          "auditLevel": "low",
+          "auditMode": "direct"
+        }
+      },
+      "frameworks": {
+        "net8.0": {
+          "targetAlias": "net8.0",
+          "imports": [
+            "net461",
+            "net462",
+            "net47",
+            "net471",
+            "net472",
+            "net48",
+            "net481"
+          ],
+          "assetTargetFallback": true,
+          "warn": true,
+          "frameworkReferences": {
+            "Microsoft.NETCore.App": {
+              "privateAssets": "all"
+            }
+          },
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\8.0.427/PortableRuntimeIdentifierGraph.json"
+        }
+      }
+    },
+    "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Infrastructure\\StockFlowTallyAgent.Infrastructure.csproj": {
+      "version": "1.0.0",
+      "restore": {
+        "projectUniqueName": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Infrastructure\\StockFlowTallyAgent.Infrastructure.csproj",
+        "projectName": "StockFlowTallyAgent.Infrastructure",
+        "projectPath": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Infrastructure\\StockFlowTallyAgent.Infrastructure.csproj",
+        "packagesPath": "C:\\Users\\Lenovo\\.nuget\\packages\\",
+        "outputPath": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Infrastructure\\obj\\",
+        "projectStyle": "PackageReference",
+        "configFilePaths": [
+          "C:\\Users\\Lenovo\\AppData\\Roaming\\NuGet\\NuGet.Config"
+        ],
+        "originalTargetFrameworks": [
+          "net8.0"
+        ],
+        "sources": {
+          "https://api.nuget.org/v3/index.json": {}
+        },
+        "frameworks": {
+          "net8.0": {
+            "targetAlias": "net8.0",
+            "projectReferences": {
+              "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Core\\StockFlowTallyAgent.Core.csproj": {
+                "projectPath": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Core\\StockFlowTallyAgent.Core.csproj"
+              }
+            }
+          }
+        },
+        "warningProperties": {
+          "warnAsError": [
+            "NU1605"
+          ]
+        },
+        "restoreAuditProperties": {
+          "enableAudit": "true",
+          "auditLevel": "low",
+          "auditMode": "direct"
+        }
+      },
+      "frameworks": {
+        "net8.0": {
+          "targetAlias": "net8.0",
+          "dependencies": {
+            "Microsoft.Data.Sqlite": {
+              "target": "Package",
+              "version": "[10.0.13, )"
+            },
+            "Microsoft.Extensions.DependencyInjection": {
+              "target": "Package",
+              "version": "[10.0.13, )"
+            },
+            "Microsoft.Extensions.Http": {
+              "target": "Package",
+              "version": "[10.0.13, )"
+            },
+            "Microsoft.Extensions.Logging": {
+              "target": "Package",
+              "version": "[10.0.13, )"
+            },
+            "Microsoft.Extensions.Logging.Console": {
+              "target": "Package",
+              "version": "[10.0.13, )"
+            },
+            "System.Data.Odbc": {
+              "target": "Package",
+              "version": "[10.0.13, )"
+            },
+            "System.Security.Cryptography.ProtectedData": {
+              "target": "Package",
+              "version": "[10.0.13, )"
+            }
+          },
+          "imports": [
+            "net461",
+            "net462",
+            "net47",
+            "net471",
+            "net472",
+            "net48",
+            "net481"
+          ],
+          "assetTargetFallback": true,
+          "warn": true,
+          "frameworkReferences": {
+            "Microsoft.NETCore.App": {
+              "privateAssets": "all"
+            }
+          },
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\8.0.427/PortableRuntimeIdentifierGraph.json"
+        }
+      }
+    },
+    "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.TestTool\\tally-agent.TestTool.csproj": {
+      "version": "1.0.0",
+      "restore": {
+        "projectUniqueName": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.TestTool\\tally-agent.TestTool.csproj",
+        "projectName": "tally-agent.TestTool",
+        "projectPath": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.TestTool\\tally-agent.TestTool.csproj",
+        "packagesPath": "C:\\Users\\Lenovo\\.nuget\\packages\\",
+        "outputPath": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.TestTool\\obj\\",
+        "projectStyle": "PackageReference",
+        "configFilePaths": [
+          "C:\\Users\\Lenovo\\AppData\\Roaming\\NuGet\\NuGet.Config"
+        ],
+        "originalTargetFrameworks": [
+          "net8.0"
+        ],
+        "sources": {
+          "https://api.nuget.org/v3/index.json": {}
+        },
+        "frameworks": {
+          "net8.0": {
+            "targetAlias": "net8.0",
+            "projectReferences": {
+              "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Core\\StockFlowTallyAgent.Core.csproj": {
+                "projectPath": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Core\\StockFlowTallyAgent.Core.csproj"
+              },
+              "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Infrastructure\\StockFlowTallyAgent.Infrastructure.csproj": {
+                "projectPath": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Infrastructure\\StockFlowTallyAgent.Infrastructure.csproj"
+              }
+            }
+          }
+        },
+        "warningProperties": {
+          "warnAsError": [
+            "NU1605"
+          ]
+        },
+        "restoreAuditProperties": {
+          "enableAudit": "true",
+          "auditLevel": "low",
+          "auditMode": "direct"
+        }
+      },
+      "frameworks": {
+        "net8.0": {
+          "targetAlias": "net8.0",
+          "dependencies": {
+            "Microsoft.Extensions.Http": {
+              "target": "Package",
+              "version": "[10.0.13, )"
+            },
+            "System.Text.Json": {
+              "target": "Package",
+              "version": "[10.0.13, )"
+            }
+          },
+          "imports": [
+            "net461",
+            "net462",
+            "net47",
+            "net471",
+            "net472",
+            "net48",
+            "net481"
+          ],
+          "assetTargetFallback": true,
+          "warn": true,
+          "frameworkReferences": {
+            "Microsoft.NETCore.App": {
+              "privateAssets": "all"
+            }
+          },
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\8.0.427/PortableRuntimeIdentifierGraph.json"
+        }
+      }
+    }
+  }
+}

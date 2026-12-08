@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -11,9 +11,11 @@ import 'order_flow_utils.dart';
 
 /// Step 3 - scan a variant QR. Mirrors `components/pages/ScannerPage.tsx`.
 class OrderCreateScannerScreen extends ConsumerStatefulWidget {
-  const OrderCreateScannerScreen({super.key, required this.customerId});
+  const OrderCreateScannerScreen(
+      {super.key, required this.customerId, this.returnScanResult = false});
 
   final int customerId;
+  final bool returnScanResult;
 
   @override
   ConsumerState<OrderCreateScannerScreen> createState() =>
@@ -26,11 +28,15 @@ class _OrderCreateScannerScreenState
 
   void _onDetect(BarcodeCapture capture) {
     if (_busy) return;
-    final barcode =
-        capture.barcodes.isNotEmpty ? capture.barcodes.first : null;
+    final barcode = capture.barcodes.isNotEmpty ? capture.barcodes.first : null;
     final raw = barcode?.rawValue;
-if (raw == null || raw.isEmpty) return;
+    if (raw == null || raw.isEmpty) return;
     playScanBeep();
+    if (widget.returnScanResult) {
+      setState(() => _busy = true);
+      Navigator.of(context).pop(raw);
+      return;
+    }
     _validate(raw);
   }
 
@@ -50,8 +56,7 @@ if (raw == null || raw.isEmpty) return;
       if (mounted) setState(() => _busy = false);
     } catch (e) {
       if (!mounted) return;
-      AppToast.error(
-          context, e.toString().replaceFirst('Exception: ', ''));
+      AppToast.error(context, e.toString().replaceFirst('Exception: ', ''));
       setState(() => _busy = false);
     }
   }
@@ -74,8 +79,7 @@ if (raw == null || raw.isEmpty) return;
             const SizedBox(width: 10),
             const Expanded(
               child: Text('Out of Stock',
-                  style:
-                      TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
             ),
           ],
         ),
@@ -116,106 +120,108 @@ if (raw == null || raw.isEmpty) return;
         if (didPop) return;
         _backToOrder();
       },
-child: Scaffold(
-          backgroundColor: const Color(0xFFF9FAFB),
-          body: Column(
-            children: [
-              _header(),
-              Expanded(
-                child: Center(
-                  child: SingleChildScrollView(
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF9FAFB),
+        body: Column(
+          children: [
+            _header(),
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 24),
+                    padding: const EdgeInsets.symmetric(
+                        vertical: 20, horizontal: 24),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         AspectRatio(
-                        aspectRatio: 1,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(28),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              MobileScanner(onDetect: _onDetect),
-                              IgnorePointer(
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(28),
-                                    border: Border.all(
-                                      color: AppColors.primary,
-                                      width: 4,
+                          aspectRatio: 1,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(28),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                MobileScanner(onDetect: _onDetect),
+                                IgnorePointer(
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(28),
+                                      border: Border.all(
+                                        color: AppColors.primary,
+                                        width: 4,
+                                      ),
                                     ),
                                   ),
                                 ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                                color:
+                                    AppColors.primary.withValues(alpha: 0.2)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.qr_code,
+                                  size: 16, color: AppColors.primary),
+                              const SizedBox(width: 8),
+                              Text(
+                                _busy ? 'CHECKING...' : 'AWAITING SCAN',
+                                style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 1.4,
+                                    color: AppColors.primary),
                               ),
                             ],
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 28),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: AppColors.primary.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                              color: AppColors.primary.withValues(alpha: 0.2)),
+                        const SizedBox(height: 14),
+                        const Text('Align QR Code',
+                            style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF1F2937))),
+                        const SizedBox(height: 6),
+                        const Text(
+                          "Position the item's QR code within the frame to add it to the order",
+                          textAlign: TextAlign.center,
+                          style:
+                              TextStyle(fontSize: 13, color: Color(0xFF9CA3AF)),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.qr_code,
-                                size: 16, color: AppColors.primary),
-                            const SizedBox(width: 8),
-                            Text(
-                              _busy ? 'CHECKING...' : 'AWAITING SCAN',
-                              style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 1.4,
-                                  color: AppColors.primary),
-                            ),
-                          ],
+                        const SizedBox(height: 24),
+                        StockFlowButton(
+                          label: 'Search item by name',
+                          icon: const Icon(Icons.search,
+                              size: 18, color: Colors.white),
+                          onPressed: () => context.push(
+                              '/admin/order/new/${widget.customerId}/search'),
                         ),
-                      ),
-                      const SizedBox(height: 14),
-                      const Text('Align QR Code',
-                          style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF1F2937))),
-const SizedBox(height: 6),
-                      const Text(
-                        "Position the item's QR code within the frame to add it to the order",
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            fontSize: 13, color: Color(0xFF9CA3AF)),
-                      ),
-                      const SizedBox(height: 24),
-                      StockFlowButton(
-                        label: 'Search item by name',
-                        icon: const Icon(Icons.search,
-                            size: 18, color: Colors.white),
-                        onPressed: () => context.push(
-                            '/admin/order/new/${widget.customerId}/search'),
-                      ),
-                      const SizedBox(height: 10),
-                      TextButton(
-                        onPressed: _backToOrder,
-                        child: const Text('Back to Orders'),
-                      ),
-                    ],
+                        const SizedBox(height: 10),
+                        TextButton(
+                          onPressed: _backToOrder,
+                          child: const Text('Back to Orders'),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
         ),
-    ),
-  );
-}
+      ),
+    );
+  }
 
   Widget _header() {
     return Container(

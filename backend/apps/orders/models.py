@@ -8,6 +8,7 @@ from transports.models import Transport
 
 
 class Order(models.Model):
+    draft_workspace_revision = models.PositiveBigIntegerField(null=True, editable=False)
     STATUS_CHOICES = (
         ("DRAFT", "Draft"),
         ("PENDING", "Pending"),
@@ -17,6 +18,9 @@ class Order(models.Model):
     )
 
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT)
+    dataset = models.ForeignKey(
+        "business.CommercialDataset", on_delete=models.PROTECT, null=True, blank=True, editable=False,
+    )
     agent = models.ForeignKey(Agent, on_delete=models.PROTECT, null=True)
     created_by = models.ForeignKey(
         get_user_model(),
@@ -130,3 +134,84 @@ class UserViewedOrder(models.Model):
 
     def __str__(self):
         return f"User {self.user_id} viewed Order #{self.order_id}"
+
+
+class DispatchInvoice(models.Model):
+    REVIEW_STATUS_CHOICES = (
+        ("AWAITING_REVIEW", "Awaiting review"),
+        ("APPROVED", "Approved"),
+        ("REJECTED", "Rejected"),
+        ("NEEDS_CORRECTION", "Needs correction"),
+    )
+
+    original_order = models.ForeignKey(
+        Order, on_delete=models.PROTECT, related_name="dispatch_invoices"
+    )
+    dispatch_order = models.OneToOneField(
+        Order, on_delete=models.PROTECT, related_name="dispatch_invoice"
+    )
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT)
+    dataset = models.ForeignKey(
+        "business.CommercialDataset", on_delete=models.PROTECT, null=True, blank=True, editable=False,
+    )
+    invoice_number = models.CharField(max_length=100, unique=True)
+    sequence = models.PositiveIntegerField()
+    item_snapshot = models.JSONField(default=list)
+    subtotal = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    discount = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    tax = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    total = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    dispatched_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    review_status = models.CharField(
+        max_length=24, choices=REVIEW_STATUS_CHOICES, default="AWAITING_REVIEW"
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(
+        get_user_model(),
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="approved_dispatch_invoices",
+    )
+    gst_registration_type = models.CharField(max_length=32, blank=True, default="")
+    gst_treatment = models.CharField(max_length=24, blank=True, default="")
+    intra_state = models.BooleanField(null=True, blank=True)
+    place_of_supply = models.CharField(max_length=100, blank=True, default="")
+    place_of_supply_code = models.CharField(max_length=8, blank=True, default="")
+    supply_classification = models.CharField(max_length=24, blank=True, default="")
+    approved_tally_snapshot = models.JSONField(
+        default=dict, blank=True, editable=False
+    )
+
+    class Meta:
+        ordering = ["original_order_id", "sequence"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["original_order", "sequence"],
+                name="uniq_dispatch_invoice_order_sequence",
+            )
+        ]
+
+    def __str__(self):
+        return f"DispatchInvoice #{self.pk} ({self.invoice_number})"
+
+
+class DispatchInvoiceAudit(models.Model):
+    invoice = models.ForeignKey(
+        DispatchInvoice, on_delete=models.CASCADE, related_name="audit_events"
+    )
+    actor = models.ForeignKey(
+        get_user_model(), on_delete=models.SET_NULL, null=True, blank=True
+    )
+    action = models.CharField(max_length=32)
+    old_status = models.CharField(max_length=24, blank=True, default="")
+    new_status = models.CharField(max_length=24, blank=True, default="")
+    details = models.JSONField(blank=True, default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Audit({self.invoice_id}) {self.action} at {self.created_at}"

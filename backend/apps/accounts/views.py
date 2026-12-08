@@ -33,9 +33,12 @@ class LoginView(APIView):
         tags=["Authentication"],
     )
     def post(self, request):
+        test_brand = getattr(request, "tally_commercial_testing_brand", None)
         serializer = LoginRequestSerializer(data=request.data)
 
         if not serializer.is_valid():
+            if test_brand is not None:
+                return Response({"error": "Invalid email or password"}, status=status.HTTP_401_UNAUTHORIZED)
             # Return a flat { "error": "..." } so the frontend can read it
             first_error = next(iter(serializer.errors.values()))
             message = (
@@ -48,7 +51,9 @@ class LoginView(APIView):
 
         user = serializer.validated_data["user"]
 
-        if user is None:
+        if user is None or (test_brand is not None and (
+            user.is_superuser or user.brand_id != test_brand or user.role not in {"ADMIN", "AGENT"}
+        )):
             return Response(
                 {"error": "Invalid email or password"},
                 status=status.HTTP_401_UNAUTHORIZED,
@@ -64,6 +69,7 @@ class LoginView(APIView):
                 "username": user.username,
                 "email": user.email,
                 "business": user.business or None,
+                "brand_id": user.brand_id,
                 "is_superuser": user.is_superuser,
             },
             status=status.HTTP_200_OK,

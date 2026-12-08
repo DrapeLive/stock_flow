@@ -3,6 +3,7 @@ import 'package:http_mock_adapter/http_mock_adapter.dart';
 
 import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/core/cache/app_cache.dart';
+import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/data/repositories.dart';
 
 import 'helpers.dart';
@@ -485,6 +486,33 @@ void main() {
       expect(one.user.email, 'alpha@xlapparals.in');
     });
 
+    test('Tally group assignment changes invalidate agent and customer caches',
+        () async {
+      mockPost('/api/tally/assignments/', body: {'id': 4});
+      mockDelete('/api/tally/assignments/4/');
+      final signals = SyncSignals.instance;
+      final agentsBefore = signals.agents.value;
+      final customersBefore = signals.customers.value;
+      const namespaces = ['agents', 'agent', 'customers', 'customer'];
+
+      for (final change in <Future<void> Function()>[
+        () async {
+          await repos.tally.assignGroup(agentId: 2, groupId: 52);
+        },
+        () => repos.tally.removeGroupAssignment(4),
+      ]) {
+        for (final namespace in namespaces) {
+          await AppCache.write(namespace, 'cached', []);
+        }
+        await change();
+        for (final namespace in namespaces) {
+          expect(await AppCache.read(namespace, 'cached'), isNull);
+        }
+      }
+      expect(signals.agents.value, agentsBefore + 2);
+      expect(signals.customers.value, customersBefore + 2);
+    });
+
     test('item assignment + transfer/copy/delete flows', () async {
       mockPost('/api/agents/2/items/');
       mockPost('/api/agents/2/items/transfer/');
@@ -541,8 +569,71 @@ void main() {
       expect(data.kpis.totalPieces, isNull);
     });
   });
-}
 
-/// True if there is still a cached entry under the given namespace.
+  group('TallyRepo', () {
+    test('overview/connections/outstanding parse responses', () async {
+      mockGet('/api/tally/overview/',
+          body: {'total_receivable': '10.00', 'ledger_count': 2});
+      mockGet('/api/tally/connections/', body: [
+        {'id': 1, 'name': 'Tally A', 'status': 'CONNECTED'},
+      ]);
+      mockGet('/api/tally/outstanding/summary/',
+          body: {'total_receivable': '10.00'});
+
+      final overview = await repos.tally.overview();
+      expect(overview['ledger_count'], 2);
+
+      final connections = await repos.tally.connections();
+      expect(connections.single['name'], 'Tally A');
+
+      final outstanding = await repos.tally.outstandingSummary();
+      expect(outstanding['total_receivable'], '10.00');
+    });
+
+    test('provision returns the one-time registration key', () async {
+      mockPost('/api/tally/registration-keys/', body: {
+        'connection_id': 5,
+        'external_id': 'Tally-A',
+        'agent_identifier': 'agent-uuid',
+        'registration_key': 'key-123',
+      });
+
+      final data = await repos.tally.provision(
+        externalId: 'Tally-A',
+        companyName: 'Tally A',
+        agentName: 'PC-1',
+      );
+      expect(data['agent_identifier'], 'agent-uuid');
+      expect(data['registration_key'], 'key-123');
+    });
+
+    test('connector keys list/create/revoke/rotate', () async {
+      mockGet('/api/tally/connector-keys/', body: [
+        {'id': 1, 'name': 'ERP', 'status': 'active', 'key_prefix': 'abc123'},
+      ]);
+      mockPost('/api/tally/connector-keys/',
+          body: {'id': 2, 'api_key': 'sfk_new_secret', 'status': 'active'});
+      mockPost('/api/tally/connector-keys/1/revoke/',
+          body: {'id': 1, 'status': 'revoked'});
+      mockPost('/api/tally/connector-keys/1/rotate/',
+          body: {'id': 3, 'api_key': 'sfk_rot_secret', 'status': 'active'});
+
+      final keys = await repos.tally.connectorKeys();
+      expect(keys.single['key_prefix'], 'abc123');
+
+      final created = await repos.tally.createConnectorKey(
+        name: 'Warehouse PC',
+        expiresInDays: 90,
+      );
+      expect(created['api_key'], 'sfk_new_secret');
+
+      final revoked = await repos.tally.revokeConnectorKey(1);
+      expect(revoked['status'], 'revoked');
+
+      final rotated = await repos.tally.rotateConnectorKey(1);
+      expect(rotated['api_key'], 'sfk_rot_secret');
+    });
+  });
+}
 bool canReadCache(String namespace) => AppCache.cacheBox.keys
     .any((k) => k.toString().startsWith('$namespace::'));

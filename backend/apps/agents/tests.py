@@ -24,12 +24,14 @@ def get_auth_header(user):
 class AgentDeleteInfoTests(TestCase):
     def setUp(self):
         self.client = APIClient()
+        self.brand = Brand.objects.create(name="Agent fixture")
 
         self.admin_user = User.objects.create_user(
             username="admin1",
             email="admin1@test.com",
             password="pass1234",
             role="ADMIN",
+            brand=self.brand,
             business="gents",
         )
         self.agent_user = User.objects.create_user(
@@ -37,6 +39,7 @@ class AgentDeleteInfoTests(TestCase):
             email="agent1@test.com",
             password="pass1234",
             role="AGENT",
+            brand=self.brand,
         )
         self.agent = Agent.objects.create(
             user=self.agent_user, contact="1111111111"
@@ -82,7 +85,7 @@ class AgentItemAssignNotifyResilienceTests(TestCase):
             username="agent1",
             email="agent1@test.com",
             password="pass1234",
-            role="AGENT",
+            role="AGENT", brand=self.brand,
         )
         self.agent = Agent.objects.create(
             user=self.agent_user, contact="1111111111"
@@ -146,7 +149,7 @@ class AgentItemAssignmentQRFlowTests(TestCase):
             brand=self.brand,
         )
         self.agent_user = User.objects.create_user(
-            username="qragent", email="qragent@test.com", password="pass1234"
+            username="qragent", email="qragent@test.com", password="pass1234", brand=self.brand,
         )
         self.agent = Agent.objects.create(
             user=self.agent_user, contact="1111111111"

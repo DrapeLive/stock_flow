@@ -1,0 +1,11 @@
+StockFlow Tally Connector | Phase 13B.0
+Windows x64 and .NET 8 Desktop Runtime (x64)
+
+Extract the entire archive to a writable folder. Run StockFlowTallyAgent.Desktop.exe.
+Check the title for [Phase 13B.0 Test Build]. It creates test-profile/agent.db beside
+the executable. Keep that folder to test restart and journal persistence.
+
+Backend: http://127.0.0.1:8013
+Use the synthetic fixture API key and connector token and a freshly generated
+one-time invitation. Provider fields and automatic polling are held. The build
+only connects to the Phase 13B.0 loopback endpoint.

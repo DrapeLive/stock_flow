@@ -189,7 +189,7 @@ _ready = true;
             _expectedDate == null ? null : toApiDate(_expectedDate!),
         'preferred_transport': _preferredTransport,
         'notes': _notes.isEmpty ? null : _notes,
-      });
+      }, draft: true);
     } catch (_) {}
   }
 
@@ -298,7 +298,7 @@ _ready = true;
     setState(() => _placing = true);
     try {
       for (final group in groups) {
-        await repos.order.updateItem(group.items.first.id, {'quantity': group.total});
+        await repos.order.updateItem(group.items.first.id, {'quantity': group.total}, draftOrderId: orderId);
         for (var i = 1; i < group.items.length; i++) {
           await repos.order.deleteItem(orderId, group.items[i].id);
         }

@@ -1,15 +1,19 @@
+from django.db.models import F, Q
 from datetime import timedelta
 
 from django.conf import settings
 
 from rest_framework import serializers
+from rest_framework.exceptions import ValidationError
 
 from apps.agents.models import Agent
+from apps.business.datasets import operating_context
 from apps.business.models import Brand
 from apps.customers.models import Customer
 from apps.items.models import ItemVariant
 
-from .models import Order, OrderItem
+from .models import DispatchInvoice, Order, OrderItem
+from decimal import Decimal
 from .utils import get_piece_count
 
 
@@ -89,6 +93,16 @@ class OrderItemSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ("order", "item_name", "item_price", "variant_image", "size")
 
+    def validate(self, attrs):
+        instance = self.instance
+        if instance is not None:
+            quantity = attrs.get("quantity", instance.quantity)
+            pieces = get_piece_count(attrs.get("size_group", instance.size_group), instance.item_type or "gents")
+            packed = attrs.get("packed_quantity", instance.packed_quantity) or 0
+            if packed < 0 or packed > quantity * pieces:
+                raise serializers.ValidationError({"packed_quantity": "Packed quantity must be between zero and ordered pieces."})
+        return attrs
+
     def get_piece_count(self, obj):
         return get_piece_count(obj.size_group, obj.item_type or "gents")
 
@@ -125,11 +139,51 @@ class OrderSerializer(serializers.ModelSerializer):
     total_pieces = serializers.SerializerMethodField()
     dispatch_history = serializers.SerializerMethodField()
     has_partial_dispatch_remainder = serializers.SerializerMethodField()
+    dispatch_invoice_id = serializers.SerializerMethodField()
+    dispatch_invoice_number = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
-        fields = "__all__"
+        exclude = ("dataset", "draft_workspace_revision")
         read_only_fields = ("created_by", "split_from")
+
+    def validate_customer(self, customer):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is not None:
+            from apps.tally.customer_workflow import validate_customer_access
+            validate_customer_access(user, customer)
+        return customer
+
+    def validate_agent(self, agent):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is not None and user.role == "AGENT" and self.instance is None:
+            return user.agent
+        if user is not None and user.role == "ADMIN" and user.is_superuser and user.brand_id is None:
+            return agent
+        if agent is not None and user is not None and (
+            agent.user.brand_id != user.brand_id or user.brand_id is None
+            or (user.role == "AGENT" and agent.user_id != user.pk)
+        ):
+            raise serializers.ValidationError("Agent unavailable in this tenant.")
+        return agent
+
+    def validate(self, attrs):
+        customer = attrs.get("customer", self.instance.customer if self.instance else None)
+        agent = attrs.get("agent", self.instance.agent if self.instance else None)
+        if self.instance and customer is not None and customer.dataset_id != self.instance.dataset_id:
+            raise serializers.ValidationError({"customer": "Customer must belong to the order's dataset."})
+        if self.instance and self.instance.dataset_id and customer.pk != self.instance.customer_id:
+            raise serializers.ValidationError({"customer": "A dataset-bound order must retain its customer."})
+        if customer is not None and agent is not None:
+            company_id = customer.company_id or (customer.agent.user.brand_id if customer.agent_id else None)
+            if company_id is None or agent.user.brand_id != company_id:
+                raise serializers.ValidationError({"agent": "Agent unavailable in the customer's tenant."})
+        return attrs
+
+    def create(self, validated_data):
+        return super().create({**validated_data, "dataset_id": validated_data["customer"].dataset_id})
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -151,6 +205,14 @@ class OrderSerializer(serializers.ModelSerializer):
 
     def get_total_sets(self, obj):
         return sum(i.quantity for i in obj.items.all())
+
+    def get_dispatch_invoice_id(self, obj):
+        invoice = getattr(obj, "dispatch_invoice", None)
+        return invoice.id if invoice else None
+
+    def get_dispatch_invoice_number(self, obj):
+        invoice = getattr(obj, "dispatch_invoice", None)
+        return invoice.invoice_number if invoice else None
 
     def get_total_pieces(self, obj):
         total = 0
@@ -285,6 +347,8 @@ class InvoiceSerializer(serializers.ModelSerializer):
     brand = serializers.SerializerMethodField()
     total_price = serializers.SerializerMethodField()
     gst_rate = serializers.SerializerMethodField()
+    invoice_id = serializers.SerializerMethodField()
+    invoice_number = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -298,7 +362,17 @@ class InvoiceSerializer(serializers.ModelSerializer):
             "items",
             "total_price",
             "gst_rate",
+            "invoice_id",
+            "invoice_number",
         ]
+
+    def get_invoice_id(self, obj):
+        invoice = getattr(obj, "dispatch_invoice", None)
+        return invoice.id if invoice else None
+
+    def get_invoice_number(self, obj):
+        invoice = getattr(obj, "dispatch_invoice", None)
+        return invoice.invoice_number if invoice else None
 
     def get_gst_rate(self, obj):
         return settings.GST_RATE
@@ -324,3 +398,253 @@ class InvoiceSerializer(serializers.ModelSerializer):
             total += float(item.item_price) * item.quantity * piece_count
 
         return total
+
+
+class DispatchInvoiceSerializer(serializers.ModelSerializer):
+    grouped_lines = serializers.SerializerMethodField()
+    grouped_subtotal = serializers.SerializerMethodField()
+    grouped_totals_reconcile = serializers.SerializerMethodField()
+    tally_mapping = serializers.SerializerMethodField()
+    operating_mode = serializers.SerializerMethodField()
+    audit_events = serializers.SerializerMethodField()
+    test_import = serializers.SerializerMethodField()
+    customer_name = serializers.CharField(source="customer.name", read_only=True)
+    class Meta:
+        model = DispatchInvoice
+        fields = [
+            "id",
+            "invoice_number",
+            "original_order",
+            "dispatch_order",
+            "customer",
+            "customer_name",
+            "item_snapshot",
+            "subtotal",
+            "discount",
+            "tax",
+            "total",
+            "dispatched_at",
+            "created_at",
+            "review_status",
+            "approved_by",
+            "approved_at",
+            "place_of_supply",
+            "place_of_supply_code",
+            "supply_classification",
+            "gst_treatment",
+            "gst_registration_type",
+            "intra_state",
+            "grouped_lines",
+            "grouped_subtotal",
+            "grouped_totals_reconcile",
+            "tally_mapping",
+            "operating_mode",
+            "audit_events",
+            "test_import",
+        ]
+
+    def _workspace(self, obj):
+        company_id = obj.customer.company_id or (obj.customer.agent.user.brand_id if obj.customer.agent_id else None)
+        cache = getattr(self, "_invoice_workspaces", {})
+        if company_id not in cache:
+            cache[company_id] = operating_context(company_id)
+            self._invoice_workspaces = cache
+        return cache[company_id]
+
+    def get_operating_mode(self, obj):
+        return self._workspace(obj).mode
+
+    def _connections(self, obj):
+        from apps.tally.operating_scope import operational_connections
+        context = self._workspace(obj)
+        return operational_connections(context.brand_id, context=context).filter(dataset_id=obj.dataset_id, is_enabled=True)
+
+    def _ledger(self, obj):
+        cache = getattr(self, "_tally_invoice_ledgers", {})
+        if obj.pk not in cache:
+            from apps.tally.models import TallyLedger
+            cache[obj.pk] = TallyLedger.objects.filter(
+                connection__in=self._connections(obj), company_id=F("connection__company_id"),
+            ).filter(
+                Q(pk=obj.customer.tally_ledger_id) | Q(customer=obj.customer)
+            ).select_related("connection").first()
+            self._tally_invoice_ledgers = cache
+        return cache[obj.pk]
+
+    def _preview(self, obj):
+        cache = getattr(self, "_tally_previews", {})
+        if obj.pk not in cache:
+            from apps.tally.services import _dispatch_mapped_items, _outbound_invoice_snapshot
+
+            preview = obj.approved_tally_snapshot or {}
+            ledger = self._ledger(obj)
+            if not preview and ledger:
+                mapped_items = None
+                if obj.review_status == "AWAITING_REVIEW":
+                    try:
+                        mapped_items = _dispatch_mapped_items(obj, ledger.connection)
+                    except ValidationError as error:
+                        if error.detail.get("invoice") == ["dispatch_evidence_config_changed"]:
+                            evidence = obj.item_snapshot[0]["dispatch_evidence"]
+                            config = dict(evidence["accounting_config"])
+                            for field in ("sales_ledger", "voucher_type"):
+                                if selection := evidence.get(f"selected_{field}"):
+                                    config[field] = selection["name"]
+                            config["voucher_class"] = evidence.get("selected_voucher_class")
+                            preview = {
+                                "dispatch_setup_changed": True, "grouped_lines": evidence["grouped_lines"],
+                                "accounting_config": config, "invoice_representation": config.get("invoice_representation"),
+                            }
+                if not preview:
+                    preview = _outbound_invoice_snapshot(obj, ledger.connection, ledger, mapped_items=mapped_items)
+            cache[obj.pk] = preview
+            self._tally_previews = cache
+        return cache[obj.pk]
+
+    def to_representation(self, instance):
+        result = super().to_representation(instance)
+        preview = self._preview(instance)
+        for key in ("tax", "total"):
+            if key in preview:
+                result[key] = preview[key]
+        if (preview.get("operation") == "OPTIONAL_SALES" or preview.get("installed_no_gst_accounting_evidence")
+                or preview.get("installed_gst_item_invoice")):
+            result["tally_invoice_date"] = preview["invoice_date"]
+        return result
+
+    def get_grouped_lines(self, obj):
+        from apps.tally.invoicing import group_invoice_items
+        return self._preview(obj).get("grouped_lines", group_invoice_items(obj.item_snapshot))
+
+    def get_grouped_subtotal(self, obj):
+        return str(
+            sum(
+                Decimal(str(item.get("item_price") or "0"))
+                * int(item.get("quantity") or 0)
+                * int(item.get("piece_count") or 1)
+                for item in (obj.item_snapshot or [])
+            )
+        )
+
+    def get_grouped_totals_reconcile(self, obj):
+        return Decimal(self.get_grouped_subtotal(obj)) == Decimal(obj.subtotal)
+
+    def get_tally_mapping(self, obj):
+        if self.get_operating_mode(obj) == "STANDALONE":
+            return None
+        from apps.tally.services import (
+            _optional_invoice_policy, installed_optional_job, installed_optional_runtime, invoice_validation_errors,
+            can_review_unsent_optional_bill_wise, SUPERSEDED_BEFORE_SEND,
+        )
+        from apps.tally.invoice_reconciliation import managed_invoice_intent
+        job = obj.tally_sync_jobs.filter(
+            connection__in=self._connections(obj), company_id=F("connection__company_id"),
+        ).exclude(SUPERSEDED_BEFORE_SEND).select_related("connection", "ledger").order_by("-created_at").first()
+        ledger = self._ledger(obj)
+        preview = self._preview(obj)
+        errors = (["dispatch_evidence_config_changed"] if preview.get("dispatch_setup_changed") else
+                  invoice_validation_errors(preview) if ledger else ["customer_ledger_mapping"])
+
+        if job and job.status in {"CLAIMED", "PROCESSING"} and job.claim_expires_at:
+            from django.utils import timezone
+            if job.claim_expires_at <= timezone.now():
+                job.status = "NEEDS_REVIEW"
+                job.error_message = "Connector response timed out. Check Tally for this invoice before retrying."
+        verified = bool(job and job.status == "SYNCED" and job.reconciliation_status == "VERIFIED")
+        optional_verified = bool(job and job.status == "OPTIONAL_PENDING" and job.verified_at
+                                 and job.reconciliation_details.get("verified"))
+        observation = None
+        if job:
+            observation = job.reconciliation_details.get("review_observation") or job.reconciliation_details.get("last_observation")
+        approval = obj.approved_tally_snapshot or {}
+        stopped_before_send = bool(job and can_review_unsent_optional_bill_wise(job))
+        can_prepare = bool(not errors and ledger and approval.get("approval_sha256")
+                           and approval.get("operation") == "OPTIONAL_SALES"
+                           and _optional_invoice_policy(ledger.connection, invoice=obj))
+        return {
+            "connection_id": job.connection_id if job else (ledger.connection_id if ledger else None),
+            "ledger_id": ledger.pk if ledger else None,
+            "ledger_name": self._preview(obj).get("ledger_name", ledger.name if ledger else None),
+            "sales_ledger_name": self._preview(obj).get("accounting_config", {}).get("sales_ledger"),
+            "voucher_type_name": self._preview(obj).get("accounting_config", {}).get("voucher_type"),
+            "voucher_class": self._preview(obj).get("accounting_config", {}).get("voucher_class"),
+            "invoice_representation": self._preview(obj).get("invoice_representation"),
+            "job_id": job.pk if job else None,
+            "tally_voucher_number": job.tally_voucher_number if verified or optional_verified else "",
+            "tally_voucher_date": str(job.tally_voucher_date) if (verified or optional_verified) and job.tally_voucher_date else "",
+            "retry_safe": bool(job and job.status == "FAILED" and job.error_code == "VALIDATION_FAILED"),
+            "status": job.status if job else "NOT_QUEUED",
+            "reconciliation_status": job.reconciliation_status if job else "",
+            "error_message": "The connector stopped before sending. Confirm the bill reference required by this customer ledger."
+            if stopped_before_send else job.error_message if job else (
+                "" if preview.get("dispatch_setup_changed") else ", ".join(errors)
+            ),
+            "validation_errors": errors,
+            "eligible": not errors and obj.review_status == "APPROVED",
+            "can_prepare": not job and can_prepare,
+            "can_send_optional": bool(can_prepare and installed_optional_runtime(ledger.connection)
+                                      and (not job or job.status == "VALIDATION_ONLY" and not job.attempt_count)),
+            "prepared": bool(job and job.status == "VALIDATION_ONLY" and job.invoice_snapshot.get("approval_sha256")),
+            "optional_execution_approved": bool(job and job.status == "VALIDATION_ONLY" and not job.attempt_count
+                and installed_optional_job(job, job.connection)),
+            "optional_verified": optional_verified,
+            "observation": observation,
+            "error_code": job.error_code if job else "",
+            "can_review_unsent": stopped_before_send,
+            "readback_available": bool(job and not managed_invoice_intent(job)),
+            "sync_intent": approval.get("sync_intent", ""),
+            "approval_policy": approval.get("approval_policy", ""),
+            "import_policy": approval.get("import_policy", ""),
+            "outbound_writes_enabled": False,
+        }
+
+    def get_test_import(self, obj):
+        from django.conf import settings
+        connections = self._connections(obj).filter(is_test_company=True)
+        eligible = [
+            connection for connection in connections
+            if connection.verified_company_identifier
+            and connection.verified_company_identifier in {
+                connection.external_id,
+                connection.name,
+            }
+            and connection.test_connector_identifier
+            and (connection.accounting_config or {}).get("voucher_mode") == "INVENTORY"
+            and (connection.accounting_config or {}).get("unit")
+            and (connection.accounting_config or {}).get("voucher_type")
+            and (connection.accounting_config or {}).get("sales_ledger")
+        ]
+        return {
+            "enabled": bool(settings.TALLY_TEST_IMPORT_ENABLED),
+            "eligible": bool(
+                settings.TALLY_TEST_IMPORT_ENABLED
+                and obj.review_status == "APPROVED"
+                and all(
+                    item.get("stock_mapping_status") == "VERIFIED"
+                    and item.get("verified_tally_stock_identity")
+                    for item in (obj.item_snapshot or [])
+                )
+                and eligible
+            ),
+            "connections": [
+                {
+                    "id": connection.id,
+                    "name": connection.name or connection.external_id,
+                    "verified_identifier": connection.verified_company_identifier,
+                }
+                for connection in eligible
+            ],
+        }
+
+    def get_audit_events(self, obj):
+        return [
+            {
+                "action": event.action,
+                "actor_id": event.actor_id,
+                "old_status": event.old_status,
+                "new_status": event.new_status,
+                "details": {key: value for key, value in event.details.items() if key != "previous_dispatch_items"},
+                "created_at": event.created_at,
+            }
+            for event in obj.audit_events.all()
+        ]

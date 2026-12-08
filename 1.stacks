@@ -1,0 +1,6 @@
+[25.2015, [[["contextlib.py", "__exit__", 614], ["contextlib.py", "__exit__", 146], ["datasets.py", "commercial_operation", 175], ["query.py", "get", 633], ["query.py", "__len__", 369], ["query.py", "_fetch_all", 1955], ["query.py", "__iter__", 125], ["compiler.py", "execute_sql", 1661], ["utils.py", "execute", 79], ["utils.py", "_execute_with_wrappers", 92], ["contention_rehearsal.py", "record", 110], ["utils.py", "_execute", 100]]]]
+[50.1061, [[["commercial_views.py", "initial", 56], ["views.py", "initial", 422], ["views.py", "perform_authentication", 330], ["request.py", "user", 233], ["request.py", "_authenticate", 393], ["authentication.py", "authenticate", 45], ["models.py", "check_token", 152], ["hashers.py", "check_password", 83], ["hashers.py", "verify_password", 69], ["hashers.py", "verify", 344], ["hashers.py", "encode", 329], ["crypto.py", "pbkdf2", 77]]]]
+[75.2195, [[["signals.py", "_emit", 10], ["events.py", "record_change", 188], ["events.py", "_record_changes", 141], ["events.py", "_append_changes", 114], ["transaction.py", "__enter__", 222], ["asyncio.py", "inner", 26], ["base.py", "savepoint", 402], ["base.py", "_savepoint", 366], ["utils.py", "execute", 79], ["utils.py", "_execute_with_wrappers", 92], ["contention_rehearsal.py", "record", 105], ["utils.py", "_execute", 100]]]]
+[100.0809, []]
+[125.2161, []]
+[150.2505, []]

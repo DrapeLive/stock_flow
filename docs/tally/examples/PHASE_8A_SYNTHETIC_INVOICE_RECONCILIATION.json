@@ -1,0 +1,280 @@
+{
+  "synthetic": true,
+  "test_capture": "DispatchAccountingReadinessTests.test_phase8a_capture_exact_quantity_and_review_preserves_stock",
+  "outcome": {
+    "evidence": {
+      "brand_id": 9,
+      "dataset_id": 8,
+      "connection_id": 10,
+      "company_guid": "5bc9f3d1-72e5-46ca-a728-a16b59ef4a0a",
+      "workspace_revision": 1,
+      "invoice_id": 17,
+      "shipment_id": 25,
+      "job_id": 17,
+      "approval_sha256": "04656821e8373f9c31730463b3b8b1e2767fcfa3274b5be7240839eba2baf50a",
+      "observation_id": "bf61b983-24ba-4955-8743-c6b578e68d63",
+      "voucher_guid": "22f069be-1bd9-4d3a-b27f-967d132c69e8",
+      "master_id": 73,
+      "finding_audit_id": 42,
+      "observation_sha256": "9ec28640ab1bfc85e5a29d27bdbe48d3be4615504d3a468662c8b8bab2dd424f",
+      "observed_at": "2026-11-30T04:15:32.227097+00:00",
+      "capture_complete": true
+    },
+    "local_invoice_number": "INV-25-01",
+    "approved_accounting": {
+      "reference": "stockflow-invoice-17",
+      "invoice_date": "2026-11-30",
+      "voucher_type": "Synthetic automatic voucher",
+      "ledger_name": "Phase 7C buyer 569ce84b",
+      "ledger_guid": "10c78cde-ee09-4797-80d9-970310214514",
+      "representation": "INVENTORY",
+      "sales_ledger": "Synthetic garment sales",
+      "subtotal": "17500.00",
+      "tax": "875.00",
+      "discount": "0",
+      "total": "18375.00",
+      "lines": [
+        {
+          "verified_tally_stock_identity": "f79d60fe-eedf-4f37-ab13-b56122f3c948",
+          "tally_stock_item_name": "Synthetic Shirts",
+          "quantity_pieces": 50,
+          "rate": "350.00",
+          "amount": "17500.00",
+          "hsn": "6105",
+          "unit": "pcs",
+          "gst_rate": "5.00",
+          "sales_ledger": ""
+        }
+      ],
+      "tax_allocations": [
+        {
+          "ledger": "Synthetic CGST",
+          "rate": "2.5",
+          "amount": "437.50"
+        },
+        {
+          "ledger": "Synthetic SGST",
+          "rate": "2.5",
+          "amount": "437.50"
+        }
+      ],
+      "party_classification": {
+        "customer_pan": "",
+        "gst_treatment": "UNREGISTERED",
+        "customer_gstin": "",
+        "customer_state": "Maharashtra",
+        "supplier_gstin": "27ABCDE1234F1Z5",
+        "supplier_state": "Maharashtra",
+        "place_of_supply": "Maharashtra",
+        "customer_country": "IN",
+        "customer_state_code": "27",
+        "supplier_state_code": "27",
+        "place_of_supply_code": "27",
+        "supply_classification": "DOMESTIC",
+        "customer_gst_registration_type": "UNREGISTERED",
+        "group_guid": "18dd7bc9-b844-4224-bd0f-215dfed611af",
+        "group_path": "Sundry Debtors"
+      },
+      "voucher_type_guid": "649dec8e-d27c-4dd6-b3ec-590d8dbcd1a8",
+      "rounding": "0.00"
+    },
+    "observed_accounting": {
+      "reference": "stockflow-invoice-17",
+      "invoice_date": "2026-11-30",
+      "voucher_type": "Synthetic automatic voucher",
+      "ledger_name": "Phase 7C buyer 569ce84b",
+      "ledger_guid": "10c78cde-ee09-4797-80d9-970310214514",
+      "representation": "INVENTORY",
+      "sales_ledger": "Synthetic garment sales",
+      "subtotal": "15750.00",
+      "tax": "787.50",
+      "discount": "0",
+      "total": "16537.50",
+      "lines": [
+        [
+          {
+            "field": "STOCKITEMNAME",
+            "value": "Synthetic Shirts"
+          },
+          {
+            "field": "STOCKITEMGUID",
+            "value": "f79d60fe-eedf-4f37-ab13-b56122f3c948"
+          },
+          {
+            "field": "ACTUALQTY",
+            "value": "45 pcs"
+          },
+          {
+            "field": "BILLEDQTY",
+            "value": "45 pcs"
+          },
+          {
+            "field": "RATE",
+            "value": "350.00/pcs"
+          },
+          {
+            "field": "AMOUNT",
+            "value": "15750.00"
+          },
+          {
+            "field": "GSTHSNNAME",
+            "value": "6105"
+          },
+          {
+            "field": "GSTRATE",
+            "value": "5.00"
+          },
+          {
+            "field": "LEDGERNAME",
+            "value": "Synthetic garment sales"
+          }
+        ]
+      ],
+      "tax_allocations": [
+        {
+          "ledger": "Synthetic CGST",
+          "rate": "2.5",
+          "amount": "393.75"
+        },
+        {
+          "ledger": "Synthetic SGST",
+          "rate": "2.5",
+          "amount": "393.75"
+        }
+      ],
+      "party_classification": {
+        "customer_pan": "",
+        "gst_treatment": "UNREGISTERED",
+        "customer_gstin": "",
+        "customer_state": "Maharashtra",
+        "supplier_gstin": "27ABCDE1234F1Z5",
+        "supplier_state": "Maharashtra",
+        "place_of_supply": "Maharashtra",
+        "customer_country": "IN",
+        "customer_state_code": "27",
+        "supplier_state_code": "27",
+        "place_of_supply_code": "27",
+        "supply_classification": "DOMESTIC",
+        "customer_gst_registration_type": "UNREGISTERED",
+        "group_guid": "18dd7bc9-b844-4224-bd0f-215dfed611af",
+        "group_path": "Sundry Debtors"
+      },
+      "voucher_type_guid": "649dec8e-d27c-4dd6-b3ec-590d8dbcd1a8",
+      "rounding": "0.00"
+    },
+    "structured_differences": [
+      {
+        "field": "subtotal",
+        "approved": "17500.00",
+        "observed": "15750.00",
+        "identity": null,
+        "row": null,
+        "unexpected": false,
+        "explanation": "The observed value differs from the approval.",
+        "required_action": "REVIEW_WITH_ACCOUNTANT"
+      },
+      {
+        "field": "tax",
+        "approved": "875.00",
+        "observed": "787.50",
+        "identity": null,
+        "row": null,
+        "unexpected": false,
+        "explanation": "The observed value differs from the approval.",
+        "required_action": "REVIEW_WITH_ACCOUNTANT"
+      },
+      {
+        "field": "total",
+        "approved": "18375.00",
+        "observed": "16537.50",
+        "identity": null,
+        "row": null,
+        "unexpected": false,
+        "explanation": "The observed value differs from the approval.",
+        "required_action": "REVIEW_WITH_ACCOUNTANT"
+      },
+      {
+        "field": "inventory.quantity_pieces",
+        "approved": 50,
+        "observed": "45",
+        "identity": "f79d60fe-eedf-4f37-ab13-b56122f3c948",
+        "row": 1,
+        "unexpected": false,
+        "explanation": "The observed value differs from the approval.",
+        "required_action": "REVIEW_WITH_ACCOUNTANT"
+      },
+      {
+        "field": "inventory.amount",
+        "approved": "17500.00",
+        "observed": "15750.00",
+        "identity": "f79d60fe-eedf-4f37-ab13-b56122f3c948",
+        "row": 1,
+        "unexpected": false,
+        "explanation": "The observed value differs from the approval.",
+        "required_action": "REVIEW_WITH_ACCOUNTANT"
+      },
+      {
+        "field": "tax_allocation.amount",
+        "approved": "437.50",
+        "observed": "393.75",
+        "identity": "839f0deb-4fb4-4dde-848d-e2c51d31b20e",
+        "row": 1,
+        "unexpected": false,
+        "explanation": "The observed value differs from the approval.",
+        "required_action": "REVIEW_WITH_ACCOUNTANT"
+      },
+      {
+        "field": "tax_allocation.amount",
+        "approved": "437.50",
+        "observed": "393.75",
+        "identity": "b7c035cf-07a2-4bc6-bf50-32e92ea2184b",
+        "row": 2,
+        "unexpected": false,
+        "explanation": "The observed value differs from the approval.",
+        "required_action": "REVIEW_WITH_ACCOUNTANT"
+      }
+    ],
+    "decision": {
+      "id": 43,
+      "decided_at": "2026-11-30T04:15:33.797138+00:00",
+      "evidence": {
+        "brand_id": 9,
+        "dataset_id": 8,
+        "connection_id": 10,
+        "company_guid": "5bc9f3d1-72e5-46ca-a728-a16b59ef4a0a",
+        "workspace_revision": 1,
+        "invoice_id": 17,
+        "shipment_id": 25,
+        "job_id": 17,
+        "approval_sha256": "04656821e8373f9c31730463b3b8b1e2767fcfa3274b5be7240839eba2baf50a",
+        "observation_id": "bf61b983-24ba-4955-8743-c6b578e68d63",
+        "voucher_guid": "22f069be-1bd9-4d3a-b27f-967d132c69e8",
+        "master_id": 73,
+        "finding_audit_id": 42,
+        "observation_sha256": "9ec28640ab1bfc85e5a29d27bdbe48d3be4615504d3a468662c8b8bab2dd424f",
+        "observed_at": "2026-11-30T04:15:32.227097+00:00",
+        "capture_complete": true
+      },
+      "decision": "REQUEST_TALLY_CORRECTION",
+      "reason": "Confirm why 45 of the 50 pieces were posted",
+      "actor_id": 15,
+      "authority": "BRAND_ADMIN_INVESTIGATION",
+      "outcome": "UNRESOLVED",
+      "decision_sha256": "250bd64f1d03c1c88efa8f3b111d2af3637ea933269b0e770fa14aaf142a452b"
+    },
+    "replay_decision_id": 43,
+    "stale_decision_http": 409,
+    "unsupported_acceptance_code": "acceptance_policy_required",
+    "stock_pieces_before_and_after_review": 50,
+    "shipped_pieces": 50,
+    "historical_digest_before_and_after": "fd210f8963734e06a0d7ae8e6e7c0bc11628e1aa16758e3ac362382ac1047376",
+    "switching_blockers_before_and_after": [
+      "OPTIONAL_VOUCHER_REVIEW",
+      "OPTIONAL_VOUCHER_REVIEW",
+      "UNRESOLVED_INVOICE_JOB",
+      "VOUCHER_OBSERVATION_REVIEW"
+    ],
+    "additional_connector_jobs": 0,
+    "outbound_accounting_operations_during_review": 0
+  }
+}

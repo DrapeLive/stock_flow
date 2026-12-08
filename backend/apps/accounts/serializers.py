@@ -51,6 +51,7 @@ class LoginResponseSerializer(serializers.Serializer):
     username = serializers.CharField(required=False, allow_blank=True)
     email = serializers.EmailField(required=False, allow_blank=True)
     business = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    brand_id = serializers.IntegerField(required=False, allow_null=True)
     is_superuser = serializers.BooleanField()
 
 
@@ -61,7 +62,7 @@ class VerifyPinRequestSerializer(serializers.Serializer):
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ('id', 'username', 'email', 'role', 'business', 'is_superuser', 'display_name')
+        fields = ('id', 'username', 'email', 'role', 'business', 'brand_id', 'is_superuser', 'display_name')
 
 
 class UserCreateSerializer(serializers.ModelSerializer):

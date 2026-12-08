@@ -1,0 +1,33 @@
+<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>StockFlowTaxUnits</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVCURRENTCOMPANY>Stock_flow</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="StockFlowTaxUnits" ISMODIFY="No">
+            <TYPE>TaxUnit</TYPE>
+            <NATIVEMETHOD>Name</NATIVEMETHOD>
+            <NATIVEMETHOD>GSTRegNumber</NATIVEMETHOD>
+            <NATIVEMETHOD>StateName</NATIVEMETHOD>
+            <NATIVEMETHOD>GSTRegistrationDetails</NATIVEMETHOD>
+            <NATIVEMETHOD>GSTRegistrationDetails.LIST</NATIVEMETHOD>
+            <NATIVEMETHOD>GSTRegistrationDetails.LIST.FromDate</NATIVEMETHOD>
+            <NATIVEMETHOD>GSTRegistrationDetails.LIST.RegistrationType</NATIVEMETHOD>
+            <NATIVEMETHOD>GSTRegistrationDetails.LIST.State</NATIVEMETHOD>
+            <NATIVEMETHOD>GSTRegistrationDetails.LIST.IsInactive</NATIVEMETHOD>
+            <NATIVEMETHOD>GSTRegistrationDetails.LIST.GSTR1Periodicity</NATIVEMETHOD>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>

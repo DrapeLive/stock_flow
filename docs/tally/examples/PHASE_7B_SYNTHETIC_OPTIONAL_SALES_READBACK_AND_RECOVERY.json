@@ -1,0 +1,365 @@
+{
+  "phase": "7B",
+  "synthetic": true,
+  "ordinary_outbound_writes": "HELD",
+  "sealed_inventory_round_trip": {
+    "scope": {
+      "job_id": 6,
+      "invoice_id": 6,
+      "shipment_id": 9,
+      "brand_id": 4,
+      "dataset_id": 3,
+      "connection_id": 4,
+      "workspace_revision": 1,
+      "workspace": "4:dataset:3@1",
+      "connector_id": "137c6861-f087-4235-8341-d433ae1f9503",
+      "installation_id": "3cca6330-93b9-4100-9583-39964c40af73",
+      "company_guid": "eb2d0213-b117-4f89-b29c-b8b120a8b27d",
+      "approval_sha256": "a22d1883f1bc7882b7cad4fb7f43eed4d74479a00f8e85df84e2b624d9c375fb",
+      "claim_attempt": 1,
+      "claim_expires_at": "2026-11-30T00:50:24.475702+05:30",
+      "operation": "OPTIONAL_SALES"
+    },
+    "report": {
+      "scope": {
+        "job_id": 6,
+        "invoice_id": 6,
+        "shipment_id": 9,
+        "brand_id": 4,
+        "dataset_id": 3,
+        "connection_id": 4,
+        "workspace_revision": 1,
+        "workspace": "4:dataset:3@1",
+        "connector_id": "137c6861-f087-4235-8341-d433ae1f9503",
+        "installation_id": "3cca6330-93b9-4100-9583-39964c40af73",
+        "company_guid": "eb2d0213-b117-4f89-b29c-b8b120a8b27d",
+        "approval_sha256": "a22d1883f1bc7882b7cad4fb7f43eed4d74479a00f8e85df84e2b624d9c375fb",
+        "claim_attempt": 1,
+        "claim_expires_at": "2026-11-30T00:50:24.475702+05:30",
+        "operation": "OPTIONAL_SALES"
+      },
+      "status": "OPTIONAL_PENDING",
+      "receipt": {
+        "company_guid": "eb2d0213-b117-4f89-b29c-b8b120a8b27d",
+        "master_id": 73,
+        "created": 1,
+        "altered": 0,
+        "deleted": 0,
+        "exceptions": 0,
+        "errors": 0
+      },
+      "readback": {
+        "company_guid": "eb2d0213-b117-4f89-b29c-b8b120a8b27d",
+        "master_id": 73,
+        "voucher_guid": "0bcf519a-2342-4c35-9c83-80beb453baae",
+        "voucher_number": "MOCK-52",
+        "optional": true,
+        "accounting": {
+          "reference": "stockflow-invoice-6",
+          "invoice_date": "2026-11-30",
+          "voucher_type": "Synthetic automatic voucher",
+          "ledger_name": "A Buyer",
+          "ledger_guid": "bae2059f-d990-4cf0-9b87-9df98db8f730",
+          "representation": "INVENTORY",
+          "sales_ledger": "Synthetic garment sales",
+          "subtotal": "17000.00",
+          "tax": "850.00",
+          "discount": "0",
+          "total": "17850.00",
+          "lines": [
+            {
+              "verified_tally_stock_identity": "7f26fd95-996f-4eff-8b31-531ea28014b3",
+              "tally_stock_item_name": "Synthetic Shirts",
+              "quantity_pieces": 30,
+              "rate": "330.00",
+              "amount": "9900.00",
+              "hsn": "6105",
+              "unit": "pcs",
+              "gst_rate": "5.00",
+              "sales_ledger": ""
+            },
+            {
+              "verified_tally_stock_identity": "7f26fd95-996f-4eff-8b31-531ea28014b3",
+              "tally_stock_item_name": "Synthetic Shirts",
+              "quantity_pieces": 15,
+              "rate": "350.00",
+              "amount": "5250.00",
+              "hsn": "6105",
+              "unit": "pcs",
+              "gst_rate": "5.00",
+              "sales_ledger": ""
+            },
+            {
+              "verified_tally_stock_identity": "7f26fd95-996f-4eff-8b31-531ea28014b3",
+              "tally_stock_item_name": "Synthetic Shirts",
+              "quantity_pieces": 5,
+              "rate": "370.00",
+              "amount": "1850.00",
+              "hsn": "6105",
+              "unit": "pcs",
+              "gst_rate": "5.00",
+              "sales_ledger": ""
+            }
+          ],
+          "tax_allocations": [
+            {
+              "ledger": "Synthetic CGST",
+              "rate": "2.5",
+              "amount": "425.00"
+            },
+            {
+              "ledger": "Synthetic SGST",
+              "rate": "2.5",
+              "amount": "425.00"
+            }
+          ]
+        }
+      }
+    },
+    "voucher_projection_id": 7
+  },
+  "atomic_accounting_association": {
+    "scope": {
+      "job_id": 2,
+      "invoice_id": 2,
+      "shipment_id": 3,
+      "brand_id": 1,
+      "dataset_id": 1,
+      "connection_id": 1,
+      "workspace_revision": 1,
+      "workspace": "1:dataset:1@1",
+      "connector_id": "e0939ea2-0878-458e-8ffc-1f8e54d1c3b0",
+      "installation_id": "13390648-9537-4d69-8987-c3bd67e55fc5",
+      "company_guid": "6c7bedd2-4dba-424f-b3c5-c9241b88334f",
+      "approval_sha256": "cc3e77c638d83591f1c87002fd5be621d40e2150884ff11fda24f54fe5b79f5d",
+      "claim_attempt": 1,
+      "claim_expires_at": "2026-11-30T00:50:09.086548+05:30",
+      "operation": "OPTIONAL_SALES"
+    },
+    "report": {
+      "scope": {
+        "job_id": 2,
+        "invoice_id": 2,
+        "shipment_id": 3,
+        "brand_id": 1,
+        "dataset_id": 1,
+        "connection_id": 1,
+        "workspace_revision": 1,
+        "workspace": "1:dataset:1@1",
+        "connector_id": "e0939ea2-0878-458e-8ffc-1f8e54d1c3b0",
+        "installation_id": "13390648-9537-4d69-8987-c3bd67e55fc5",
+        "company_guid": "6c7bedd2-4dba-424f-b3c5-c9241b88334f",
+        "approval_sha256": "cc3e77c638d83591f1c87002fd5be621d40e2150884ff11fda24f54fe5b79f5d",
+        "claim_attempt": 1,
+        "claim_expires_at": "2026-11-30T00:50:09.086548+05:30",
+        "operation": "OPTIONAL_SALES"
+      },
+      "status": "OPTIONAL_PENDING",
+      "receipt": {
+        "company_guid": "6c7bedd2-4dba-424f-b3c5-c9241b88334f",
+        "master_id": 73,
+        "created": 1,
+        "altered": 0,
+        "deleted": 0,
+        "exceptions": 0,
+        "errors": 0
+      },
+      "readback": {
+        "company_guid": "6c7bedd2-4dba-424f-b3c5-c9241b88334f",
+        "master_id": 73,
+        "voucher_guid": "c34fc42e-0d78-44b3-af21-a9d77eddbd07",
+        "voucher_number": "MOCK-52",
+        "optional": true,
+        "accounting": {
+          "reference": "stockflow-invoice-2",
+          "invoice_date": "2026-11-30",
+          "voucher_type": "Synthetic automatic voucher",
+          "ledger_name": "A Buyer",
+          "ledger_guid": "e4417dfd-7e39-422f-a996-83bca3b6ca98",
+          "representation": "ACCOUNTING",
+          "sales_ledger": "Synthetic garment sales",
+          "subtotal": "17000.00",
+          "tax": "850.00",
+          "discount": "0",
+          "total": "17850.00",
+          "lines": [
+            {
+              "verified_tally_stock_identity": "fbc07bba-4259-47d7-97a6-bb89124407c8",
+              "tally_stock_item_name": "Synthetic Shirts",
+              "quantity_pieces": 30,
+              "rate": "330.00",
+              "amount": "9900.00",
+              "hsn": "6105",
+              "unit": "pcs",
+              "gst_rate": "5.00",
+              "sales_ledger": ""
+            },
+            {
+              "verified_tally_stock_identity": "fbc07bba-4259-47d7-97a6-bb89124407c8",
+              "tally_stock_item_name": "Synthetic Shirts",
+              "quantity_pieces": 15,
+              "rate": "350.00",
+              "amount": "5250.00",
+              "hsn": "6105",
+              "unit": "pcs",
+              "gst_rate": "5.00",
+              "sales_ledger": ""
+            },
+            {
+              "verified_tally_stock_identity": "fbc07bba-4259-47d7-97a6-bb89124407c8",
+              "tally_stock_item_name": "Synthetic Shirts",
+              "quantity_pieces": 5,
+              "rate": "370.00",
+              "amount": "1850.00",
+              "hsn": "6105",
+              "unit": "pcs",
+              "gst_rate": "5.00",
+              "sales_ledger": ""
+            }
+          ],
+          "tax_allocations": [
+            {
+              "ledger": "Synthetic CGST",
+              "rate": "2.5",
+              "amount": "425.00"
+            },
+            {
+              "ledger": "Synthetic SGST",
+              "rate": "2.5",
+              "amount": "425.00"
+            }
+          ]
+        }
+      }
+    },
+    "voucher_projection_id": 4,
+    "job_status": "OPTIONAL_PENDING",
+    "committed_verifications": 1,
+    "exact_report_replay": true,
+    "conflicting_readback_rejected": true,
+    "verification_audit_rollback": true,
+    "physical_stock_before": 37,
+    "physical_stock_after": 37,
+    "historical_invoice_sha256_before_and_after": "6bd5a8bc84ee764932709ae5152dfe7bc6fca0c4280ba4eea8add0aff03b3271"
+  },
+  "expired_unknown_outcome": {
+    "job_id": 4,
+    "status": "NEEDS_REVIEW",
+    "error_code": "OUTCOME_UNKNOWN",
+    "attempt_count": 1,
+    "further_claim_rejected": true
+  },
+  "sqlite_restarts": [
+    {
+      "event_name": "Claimed",
+      "persisted_stage": "Claimed",
+      "possible_send": false,
+      "previous_create_requests": 0,
+      "additional_create_requests": 0,
+      "additional_reports": 1,
+      "committed_verifications": 0
+    },
+    {
+      "event_name": "Preflight",
+      "persisted_stage": "Preflight",
+      "possible_send": false,
+      "previous_create_requests": 0,
+      "additional_create_requests": 0,
+      "additional_reports": 1,
+      "committed_verifications": 0
+    },
+    {
+      "event_name": "PossibleSend",
+      "persisted_stage": "PossibleSend",
+      "possible_send": true,
+      "previous_create_requests": 0,
+      "additional_create_requests": 0,
+      "additional_reports": 1,
+      "committed_verifications": 0
+    },
+    {
+      "event_name": "Receipt",
+      "persisted_stage": "Receipt",
+      "possible_send": true,
+      "previous_create_requests": 1,
+      "additional_create_requests": 0,
+      "additional_reports": 1,
+      "committed_verifications": 0
+    },
+    {
+      "event_name": "Verified",
+      "persisted_stage": "Verified",
+      "possible_send": true,
+      "previous_create_requests": 1,
+      "additional_create_requests": 0,
+      "additional_reports": 1,
+      "committed_verifications": 1
+    },
+    {
+      "event_name": "ReportPending",
+      "persisted_stage": "ReportPending",
+      "possible_send": true,
+      "previous_create_requests": 1,
+      "additional_create_requests": 0,
+      "additional_reports": 1,
+      "committed_verifications": 1
+    },
+    {
+      "event_name": "Acknowledged",
+      "persisted_stage": "Acknowledged",
+      "possible_send": true,
+      "previous_create_requests": 1,
+      "additional_create_requests": 0,
+      "additional_reports": 0,
+      "committed_verifications": 1
+    },
+    {
+      "event_name": "ack_lost",
+      "persisted_stage": "ReportPending",
+      "possible_send": true,
+      "additional_create_requests": 0,
+      "report_submissions": 2,
+      "committed_verifications": 1,
+      "evidence_retained": false
+    },
+    {
+      "event_name": "ack_persistence_failed",
+      "persisted_stage": "ReportPending",
+      "possible_send": true,
+      "additional_create_requests": 0,
+      "report_submissions": 2,
+      "committed_verifications": 1,
+      "evidence_retained": false
+    },
+    {
+      "event_name": "expired_report",
+      "persisted_stage": "ReportPending",
+      "possible_send": true,
+      "additional_create_requests": 0,
+      "report_submissions": 2,
+      "committed_verifications": 0,
+      "evidence_retained": true
+    }
+  ],
+  "sqlite_checkpoint_failure": {
+    "persisted_stage": "Preflight",
+    "possible_send": false,
+    "additional_create_requests": 0,
+    "committed_verifications": 0
+  },
+  "claim_response_lost": {
+    "persisted_stage": "None",
+    "possible_send": false,
+    "additional_create_requests": 0,
+    "report_submissions": 0,
+    "committed_verifications": 0
+  },
+  "ledger_invoice_isolation": {
+    "same_numeric_job_id": 1,
+    "installation_preserved": true,
+    "protected_evidence_read_after_reopen": true,
+    "original_ledger_retained": true,
+    "competing_worker_blocked": true,
+    "old_workspace_preserved": true
+  }
+}

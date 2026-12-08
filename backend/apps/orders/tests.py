@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 from unittest import mock
 
 from django.contrib.auth import get_user_model
@@ -13,16 +14,169 @@ from apps.agents.models import Agent
 from apps.business.models import Brand
 from apps.customers.models import Customer
 from apps.items.models import Item, ItemVariant, ItemVariantSize
-from apps.orders.models import Order, OrderItem
-from apps.orders.serializers import OrderSerializer
+from apps.orders.models import DispatchInvoice, Order, OrderItem
+from apps.orders.serializers import DispatchInvoiceSerializer, OrderSerializer
 from apps.orders.utils import get_piece_count
 
 User = get_user_model()
 
 
+class DispatchInvoiceGroupingTests(TestCase):
+    def test_grouping_only_merges_compatible_allocations_and_preserves_totals(self):
+        from apps.tally.invoicing import group_invoice_items
+
+        shared = {
+            "quantity": 2, "piece_count": 1, "item_price": "100.00", "tax": "8.00",
+            "discount": "10.00", "gst_rate": "5", "gst_treatment": "TAXABLE",
+            "discount_treatment": "BEFORE_TAX", "unit": "pcs", "hsn": "6205",
+            "verified_tally_stock_identity": "fixture-master", "sales_ledger": "Fixture Sales",
+            "accounting_allocations": [{"ledger": "Fixture Sales", "kind": "SALE"}],
+        }
+        lines = group_invoice_items([shared, shared, {**shared, "gst_treatment": "EXEMPT", "tax": "0"},
+                                     {**shared, "discount_treatment": "AFTER_TAX"},
+                                     {**shared, "accounting_allocations": [{"ledger": "Separate"}]}])
+        self.assertEqual(sorted(line["quantity_pieces"] for line in lines), [2, 2, 2, 4])
+        self.assertEqual({Decimal(line["rate"]) for line in lines}, {Decimal("100.00")})
+        taxable = sum(Decimal(line["amount"]) - Decimal(line["discount"])
+                      for line in lines if line["original_items"][0]["gst_treatment"] == "TAXABLE")
+        self.assertEqual(taxable, Decimal("760.00"))
+        tax = sum(Decimal(line["tax"]) for line in lines)
+        self.assertEqual(tax, Decimal("32.00"))
+        self.assertEqual(sum(Decimal(line["amount"]) - Decimal(line["discount"])
+                             for line in lines) + tax, Decimal("982.00"))
+
+    def test_same_rate_groups_and_preserves_original_items(self):
+        brand = Brand.objects.create(
+            name="Grouping Brand",
+            phone="1",
+            email="grouping@example.com",
+            address_line1="A",
+        )
+        user = User.objects.create_user(
+            username="grouping-agent",
+            email="grouping-agent@example.com",
+            password="test-password",
+            role="AGENT",
+            brand=brand,
+        )
+        agent = Agent.objects.create(user=user, contact="1")
+        customer = Customer.objects.create(name="Grouping Customer", contact="1", agent=agent)
+        order = Order.objects.create(customer=customer, agent=agent, status="DISPATCHED")
+        invoice = DispatchInvoice.objects.create(
+            original_order=order,
+            dispatch_order=order,
+            customer=customer,
+            invoice_number="INV-GROUP-01",
+            sequence=1,
+            item_snapshot=[
+                {"order_item_id": 1, "item_name": "Shirt A", "quantity": 12, "piece_count": 1, "item_price": "330.00", "tax": "0.00", "discount": "0.00"},
+                {"order_item_id": 2, "item_name": "Shirt B", "quantity": 8, "piece_count": 1, "item_price": "330.00", "tax": "0.00", "discount": "0.00"},
+                {"order_item_id": 3, "item_name": "Shirt C", "quantity": 15, "piece_count": 1, "item_price": "350.00", "tax": "0.00", "discount": "0.00"},
+            ],
+            subtotal="11850.00",
+            total="11850.00",
+            dispatched_at=timezone.now(),
+        )
+        data = DispatchInvoiceSerializer(invoice).data
+        self.assertEqual(len(data["grouped_lines"]), 2)
+        self.assertEqual(data["grouped_lines"][0]["quantity_pieces"], 20)
+        self.assertEqual(data["grouped_lines"][0]["amount"], "6600.00")
+        self.assertTrue(data["grouped_totals_reconcile"])
+
+    def test_same_rate_incompatible_stock_masters_remain_separate(self):
+        brand = Brand.objects.create(
+            name="Stock Mapping Brand",
+            phone="2",
+            email="stock@example.com",
+            address_line1="B",
+        )
+        user = User.objects.create_user(
+            username="stock-agent",
+            email="stock-agent@example.com",
+            password="test-password",
+            role="AGENT",
+            brand=brand,
+        )
+        agent = Agent.objects.create(user=user, contact="2")
+        customer = Customer.objects.create(name="Stock Customer", contact="2", agent=agent)
+        order = Order.objects.create(status="DISPATCHED", customer=customer, agent=agent)
+        invoice = DispatchInvoice.objects.create(
+            original_order=order,
+            dispatch_order=order,
+            customer=customer,
+            invoice_number="INV-STOCK-01",
+            sequence=1,
+            item_snapshot=[
+                {
+                    "item_name": "A", "quantity": 1, "piece_count": 1,
+                    "item_price": "330.00", "tax": "0", "discount": "0",
+                    "stock_item_description": "Stock A",
+                    "verified_tally_stock_identity": "A-ID",
+                    "hsn": "62052000", "stock_mapping_status": "VERIFIED",
+                },
+                {
+                    "item_name": "B", "quantity": 1, "piece_count": 1,
+                    "item_price": "330.00", "tax": "0", "discount": "0",
+                    "stock_item_description": "Stock B",
+                    "verified_tally_stock_identity": "B-ID",
+                    "hsn": "62052000", "stock_mapping_status": "VERIFIED",
+                },
+            ],
+            subtotal="660.00",
+            total="660.00",
+            dispatched_at=timezone.now(),
+        )
+        data = DispatchInvoiceSerializer(invoice).data
+        lines = data["grouped_lines"]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual({line["verified_tally_stock_identity"] for line in lines}, {"A-ID", "B-ID"})
+        self.assertEqual(sum(line["quantity_pieces"] for line in lines), 2)
+        self.assertEqual({Decimal(line["rate"]) for line in lines}, {Decimal("330.00")})
+        self.assertEqual(sum(Decimal(line["amount"]) for line in lines), Decimal("660.00"))
+
+
 def get_auth_header(user):
     refresh = RefreshToken.for_user(user)
     return {"HTTP_AUTHORIZATION": f"Bearer {refresh.access_token}"}
+
+
+class AdminLegacyOrderVisibilityTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.brand = Brand.objects.create(
+            name="Legacy Admin Brand", phone="1234567890",
+            email="legacy-admin-brand@example.com", address_line1="123 St",
+        )
+        self.admin_user = User.objects.create_user(
+            username="legacy-admin", email="legacy-admin@example.com",
+            password="pass1234", role="ADMIN", brand=self.brand,
+        )
+        self.agent_user = User.objects.create_user(
+            username="legacy-agent", email="legacy-agent@example.com",
+            password="pass1234", role="AGENT",
+        )
+        self.agent = Agent.objects.create(user=self.agent_user, contact="1111111111")
+        self.customer = Customer.objects.create(name="Legacy Shop", contact="2222222222")
+        self.order = Order.objects.create(
+            customer=self.customer, agent=self.agent, status="PENDING"
+        )
+
+    def test_admin_order_list_excludes_order_without_identifiable_owner(self):
+        self.client.credentials(**get_auth_header(self.admin_user))
+        response = self.client.get("/api/orders/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertNotIn(self.order.id, [row["id"] for row in response.data["results"]])
+
+    def test_admin_cannot_create_order_for_legacy_agent_without_brand(self):
+        self.client.credentials(**get_auth_header(self.admin_user))
+        response = self.client.post(
+            "/api/orders/",
+            {"customer": self.customer.id, "agent": self.agent.id},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
 
 
 class UnpackedOrderItemsTestBase(TestCase):
@@ -50,6 +204,7 @@ class UnpackedOrderItemsTestBase(TestCase):
             email="agent1@test.com",
             password="pass1234",
             role="AGENT",
+            brand=self.brand,
         )
 
         self.agent = Agent.objects.create(
@@ -500,6 +655,7 @@ class DraftOwnershipTests(DraftTestBase):
         self.assertEqual(draft.items.count(), 0)
 
     def test_admin_can_add_item_to_own_draft_without_assignment(self):
+        ItemVariantSize.objects.create(item_variant=self.variant, size="M,L,XL", stock=10)
         draft = self.make_draft(created_by=self.admin_user, agent=self.agent)
 
         self.client.credentials(**get_auth_header(self.admin_user))
@@ -515,6 +671,21 @@ class DraftOwnershipTests(DraftTestBase):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(draft.items.count(), 1)
+
+    def test_agent_cannot_create_order_for_unassigned_customer(self):
+        unassigned = Customer.objects.create(
+            name="Unassigned Customer", contact="", agent=None
+        )
+
+        self.client.credentials(**get_auth_header(self.agent_user))
+        response = self.client.post(
+            "/api/orders/",
+            {"customer": unassigned.id, "status": "DRAFT"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("customer", response.data)
 
     def test_legacy_draft_without_creator_still_owned_by_agent(self):
         legacy = self.make_draft(created_by=None, agent=self.agent, with_item=True)
@@ -1006,14 +1177,14 @@ class AnalyticsAgentBreakdownTests(DraftTestBase):
     def test_rows_and_summary_reconcile_without_double_counting(self):
         second_user = User.objects.create_user(
             username="agent2", email="agent2@test.com", password="pass1234",
-            role="AGENT",
+            role="AGENT", brand=self.brand,
         )
         second_agent = Agent.objects.create(
             user=second_user, contact="3333333333"
         )
         idle_user = User.objects.create_user(
             username="agent_without_orders", email="idle@test.com",
-            password="pass1234", role="AGENT",
+            password="pass1234", role="AGENT", brand=self.brand,
         )
         Agent.objects.create(user=idle_user, contact="4444444444")
 
@@ -1531,7 +1702,9 @@ class NotifyFailureResilienceTests(DraftTestBase):
         self.assertEqual(self._stock(), 1)
 
     def test_dispatch_succeeds_when_notify_raises(self):
-        self.make_order_item(self.order, quantity=2)
+        packed = self.make_order_item(self.order, quantity=2)
+        packed.packed_quantity = 6
+        packed.save()
 
         self._broker_down()
         self.client.credentials(**get_auth_header(self.admin_user))
@@ -1751,7 +1924,7 @@ class OrderEditFlowTests(DraftTestBase):
             username="agent2",
             email="agent2@test.com",
             password="pass1234",
-            role="AGENT",
+            role="AGENT", brand=self.brand,
         )
         other_agent = Agent.objects.create(user=other_user, contact="3333333333")
         order = Order.objects.create(
@@ -2093,7 +2266,7 @@ class OrderEditBusinessScopeTests(DraftTestBase):
             username="agent2",
             email="agent2@test.com",
             password="pass1234",
-            role="AGENT",
+            role="AGENT", brand=self.brand,
         )
         other_agent = Agent.objects.create(user=other_user, contact="3333333333")
 
@@ -2342,6 +2515,8 @@ class AdminAbandonedDraftListTests(AbandonedDraftTestBase):
 
 class AdminDraftAcceptTests(AbandonedDraftTestBase):
     def test_accept_places_order_and_deducts_stock(self):
+        self.admin_user.set_pin("1234")
+        self.admin_user.save()
         draft = self.make_draft(created_by=self.agent_user, with_item=True)
         ItemVariantSize.objects.create(
             item_variant=self.variant, size="M,L,XL", stock=10
@@ -2349,7 +2524,7 @@ class AdminDraftAcceptTests(AbandonedDraftTestBase):
 
         self.client.credentials(**get_auth_header(self.admin_user))
         response = self.client.post(
-            self.accept_url(draft.id), {}, format="json"
+            self.accept_url(draft.id), {"pin": "1234"}, format="json"
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -2365,6 +2540,8 @@ class AdminDraftAcceptTests(AbandonedDraftTestBase):
         self.assertEqual(size.stock, 5)
 
     def test_accept_out_of_stock_returns_place_order_400(self):
+        self.admin_user.set_pin("1234")
+        self.admin_user.save()
         draft = self.make_draft(created_by=self.agent_user, with_item=True)
         ItemVariantSize.objects.create(
             item_variant=self.variant, size="M,L,XL", stock=2
@@ -2372,7 +2549,7 @@ class AdminDraftAcceptTests(AbandonedDraftTestBase):
 
         self.client.credentials(**get_auth_header(self.admin_user))
         response = self.client.post(
-            self.accept_url(draft.id), {}, format="json"
+            self.accept_url(draft.id), {"pin": "1234"}, format="json"
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
@@ -2456,7 +2633,7 @@ class AdminDraftAcceptTests(AbandonedDraftTestBase):
             username="admin3",
             email="admin3@test.com",
             password="pass1234",
-            role="ADMIN",
+            role="ADMIN", brand=self.brand,
         )
         draft = self.make_draft(created_by=self.agent_user, with_item=False)
 
@@ -2473,6 +2650,8 @@ class AdminDraftAcceptTests(AbandonedDraftTestBase):
         self.assertEqual(draft.status, "DRAFT")
 
     def test_accept_notifies_agent(self):
+        self.admin_user.set_pin("1234")
+        self.admin_user.save()
         draft = self.make_draft(created_by=self.agent_user, with_item=True)
         ItemVariantSize.objects.create(
             item_variant=self.variant, size="M,L,XL", stock=10
@@ -2482,7 +2661,7 @@ class AdminDraftAcceptTests(AbandonedDraftTestBase):
         self.client.credentials(**get_auth_header(self.admin_user))
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(
-                self.accept_url(draft.id), {}, format="json"
+                self.accept_url(draft.id), {"pin": "1234"}, format="json"
             )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
@@ -2727,5 +2906,3 @@ class PieceCountTests(UnpackedOrderItemsTestBase):
 
         self.assertEqual(data["items"][0]["piece_count"], 4)
         self.assertEqual(data["total_pieces"], 8)
-
-

@@ -11,6 +11,7 @@ import {
 import Cookies from "js-cookie";
 import { usePathname, useRouter } from "next/navigation";
 import { api } from "@/lib/api/axios";
+import { syncClient } from "@/lib/sync/syncClient";
 
 type AuthContextType = {
   user: AuthUser | null;
@@ -78,7 +79,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setIsReady(true);
   }, []);
 
+  useEffect(() => {
+    if (!isReady) return;
+    if (accessToken) {
+      syncClient.start();
+      return () => syncClient.stop();
+    } else {
+      syncClient.stop();
+    }
+  }, [accessToken, isReady]);
+
   const login = (data: LoginResponse) => {
+    syncClient.stop();
     const authUser: AuthUser = {
       id: data.user_id,
       role: data.role,
@@ -106,6 +118,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = useCallback(() => {
+    syncClient.stop();
     setUser(null);
     setAccessToken(null);
     setRefreshToken(null);

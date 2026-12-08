@@ -1,0 +1,131 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { api } from "@/lib/api/axios";
+import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commercialWorkspace";
+import { toastError } from "@/lib/toast";
+
+type Invoice = {
+  invoice_number: string;
+  customer_name: string;
+  review_status: string;
+  operating_mode: string;
+  tax: string;
+  total: string;
+  tally_invoice_date?: string;
+  grouped_lines: { rate: string; quantity_pieces: number; amount: string; tally_stock_item_name?: string }[];
+  tally_mapping: null | {
+    ledger_name: string | null;
+    sales_ledger_name?: string | null;
+    voucher_type_name?: string | null;
+    voucher_class?: string | null;
+    invoice_representation?: "ACCOUNTING" | "INVENTORY" | null;
+    status: string;
+    can_prepare: boolean;
+    can_send_optional?: boolean;
+    prepared: boolean;
+    optional_execution_approved?: boolean;
+    optional_verified: boolean;
+    tally_voucher_number: string;
+    error_message: string;
+  };
+};
+
+export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number }) {
+  const [invoice, setInvoice] = useState<Invoice>();
+  const [busy, setBusy] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [workspace] = useState(captureCommercialWorkspace);
+  const endpoint = `/api/orders/invoices/${invoiceId}/`;
+  const refresh = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const { data } = await api.get<Invoice>(endpoint, { ...commercialRequest(workspace), signal });
+      if (!signal?.aborted && workspace === captureCommercialWorkspace()) {
+        setInvoice(data);
+        setUnavailable(false);
+      }
+    } catch {
+      if (!signal?.aborted) setUnavailable(true);
+    }
+  }, [endpoint, workspace]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) void refresh(controller.signal);
+    });
+    return () => controller.abort();
+  }, [refresh]);
+
+  const mapping = invoice?.tally_mapping;
+  const active = !!mapping && (mapping.optional_execution_approved ||
+    ["QUEUED", "CLAIMED", "PROCESSING"].includes(mapping.status));
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    const poll = setInterval(() => void refresh(controller.signal), 5000);
+    return () => { clearInterval(poll); controller.abort(); };
+  }, [active, refresh]);
+
+  async function submit(approve: boolean) {
+    if (busy || workspace !== captureCommercialWorkspace()) return;
+    const execute = !approve && mapping?.can_send_optional === true;
+    if (execute && !window.confirm(
+      `Send Optional invoice ${invoice?.invoice_number} for ₹${invoice?.total}${invoice?.tally_invoice_date ? ` dated ${invoice.tally_invoice_date}` : ""} to Tally?`
+    )) return;
+    setBusy(true);
+    try {
+      if (approve) await api.post(endpoint, {}, commercialRequest(workspace));
+      else await api.post("/api/tally/invoice-sync/", { invoice: invoiceId, ...(execute && { execute }) }, commercialRequest(workspace));
+      await refresh();
+    } catch (error) {
+      toastError(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!invoice && !unavailable) return <p role="status">Loading dispatch invoice…</p>;
+  if (unavailable) return <button type="button" onClick={() => void refresh()}>Reload dispatch invoice</button>;
+  if (!invoice || invoice.operating_mode !== "TALLY" || !mapping) return null;
+  const itemInvoice = mapping.invoice_representation === "INVENTORY";
+  const status = mapping.optional_verified ? `Optional Sales verified in Tally${mapping.tally_voucher_number ? ` · ${mapping.tally_voucher_number}` : ""}`
+    : mapping.status === "NEEDS_REVIEW" ? "Check the original voucher in Tally before taking further action."
+      : mapping.optional_execution_approved ? "Ready to send from the Windows connector."
+        : mapping.status === "QUEUED" ? "Waiting for the Windows connector."
+          : active ? "The connector is checking this invoice."
+          : mapping.prepared ? "Prepared. Waiting for execution approval." : "Waiting for invoice approval and preparation.";
+
+  return <section className="my-4 space-y-3 rounded-lg border border-gray-200 p-4" aria-label="Tally invoice review">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="font-semibold">Optional Sales · {invoice.invoice_number}</h2>
+      <button type="button" className="rounded border px-3 py-1 text-sm" onClick={() => void refresh()}>Refresh</button>
+    </div>
+    <p className="text-sm">{invoice.customer_name} · {mapping.ledger_name ?? "Customer ledger required"}</p>
+    {mapping.sales_ledger_name && <p className="text-sm">Sales ledger · {mapping.sales_ledger_name}</p>}
+    {mapping.voucher_type_name && <p className="text-sm">Sales voucher type · {mapping.voucher_type_name}</p>}
+    {mapping.voucher_class && <p className="text-sm">GST voucher class · {mapping.voucher_class}</p>}
+    {itemInvoice && <p className="text-sm">Tally format · Item Invoice</p>}
+    {mapping.invoice_representation === "ACCOUNTING" && <p className="text-sm">Tally format · Accounting Invoice, ledger entries only</p>}
+    {invoice.tally_invoice_date && <p className="text-sm">Tally voucher date · {invoice.tally_invoice_date}</p>}
+    <table className="w-full text-left text-sm">
+      <thead><tr>{itemInvoice && <th>Stock item</th>}<th>Rate</th><th>Pieces</th><th className="text-right">Amount</th></tr></thead>
+      <tbody>{invoice.grouped_lines.map((line, index) => <tr key={index}>
+        {itemInvoice && <td>{line.tally_stock_item_name}</td>}
+        <td>{line.rate}</td><td>{line.quantity_pieces}</td><td className="text-right">{line.amount}</td>
+      </tr>)}</tbody>
+      <tfoot>
+        <tr><th colSpan={itemInvoice ? 3 : 2}>GST</th><td className="text-right">{invoice.tax}</td></tr>
+        <tr><th colSpan={itemInvoice ? 3 : 2}>Total</th><td className="text-right">{invoice.total}</td></tr>
+      </tfoot>
+    </table>
+    <p role="status" className="text-sm">{status}</p>
+    {mapping.error_message && <p className="text-sm text-red-700">{mapping.error_message}</p>}
+    {invoice.review_status === "AWAITING_REVIEW" && <button type="button" disabled={busy || !mapping.ledger_name}
+      className="rounded border px-3 py-2 text-sm" onClick={() => void submit(true)}>Approve invoice</button>}
+    {(mapping.can_send_optional || mapping.can_prepare) && <button type="button" disabled={busy}
+      className="rounded border px-3 py-2 text-sm" onClick={() => void submit(false)}>
+      {mapping.can_send_optional ? "Send Optional Invoice to Tally" : "Prepare Optional Sales"}
+    </button>}
+  </section>;
+}

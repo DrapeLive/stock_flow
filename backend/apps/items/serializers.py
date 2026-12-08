@@ -239,7 +239,7 @@ class CreateItemSerializer(serializers.Serializer):
         variant.image.save(file_name, ContentFile(buffer.getvalue()), save=True)
 
     def update(self, instance, validated_data):
-        variants_data = validated_data.pop("variants", [])
+        variants_data = validated_data.pop("variants", None)
         request_user = self.context["request"].user
         brand_id = self.initial_data.get("brand_id")
 
@@ -261,6 +261,10 @@ class CreateItemSerializer(serializers.Serializer):
         instance.price = validated_data.get("price", instance.price)
         instance.type = validated_data.get("type", instance.type)
         instance.save()
+
+        if variants_data is None:
+            touch_catalog(instance)
+            return instance
 
         existing_variants = {v.id: v for v in instance.variants.all()}
 

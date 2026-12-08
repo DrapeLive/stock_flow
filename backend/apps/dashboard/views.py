@@ -1,6 +1,6 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from django.db.models import Count, Sum
+from django.db.models import Count, OuterRef, Subquery, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiTypes, extend_schema
@@ -9,6 +9,8 @@ from apps.orders.models import Order, OrderItem, OrderLog
 from apps.orders.utils import get_piece_count
 from apps.agents.models import Agent
 from apps.accounts.permissions import IsAdmin, admin_business
+from apps.orders.views import tenant_orders
+from apps.tally.customer_workflow import authorized_customers
 
 
 class AdminDashboardView(APIView):
@@ -16,7 +18,9 @@ class AdminDashboardView(APIView):
 
     def get(self, request):
         biz = request.user.business
-        order_qs = Order.objects.filter(items__item_type=biz).distinct() if biz else Order.objects.all()
+        order_qs = tenant_orders(request.user)
+        if biz:
+            order_qs = order_qs.filter(items__item_type=biz).distinct()
         data = {s.lower(): order_qs.filter(status=s).count() for s, _ in Order.STATUS_CHOICES}
         # D2: an admin only sees/counts their own drafts.
         data["draft"] = order_qs.filter(
@@ -24,8 +28,14 @@ class AdminDashboardView(APIView):
         ).count()
 
         agents = []
-        for agent in Agent.objects.filter(is_active=True):
-            customers_count = agent.customers.filter(order__items__item_type=biz).distinct().count() if biz else agent.customers.count()
+        customers = authorized_customers(request.user, include_inactive=True)
+        if biz:
+            customers = customers.filter(order__in=order_qs)
+        customer_counts = dict(customers.order_by().values("agent_id").annotate(
+            count=Count("pk", distinct=True),
+        ).values_list("agent_id", "count"))
+        for agent in Agent.objects.filter(is_active=True, user__brand_id=request.user.brand_id).select_related("user"):
+            customers_count = customer_counts.get(agent.pk, 0)
             agents.append({
                 "agent": agent.user.username,
                 "customers": customers_count
@@ -77,13 +87,13 @@ class AdminAnalyticsView(APIView):
         from_date = request.query_params.get('from')
         to_date = request.query_params.get('to')
 
-        now = timezone.now()
+        today = timezone.localdate()
         if not to_date:
-            to_date = now.date().isoformat()
+            to_date = today.isoformat()
         if not from_date:
-            from_date = (now - timedelta(days=30)).date().isoformat()
+            from_date = (today - timedelta(days=30)).isoformat()
 
-        order_qs = Order.objects.all()
+        order_qs = tenant_orders(request.user)
         if biz:
             order_qs = order_qs.filter(items__item_type=biz).distinct()
 
@@ -250,15 +260,14 @@ class AdminAnalyticsView(APIView):
             .order_by('-qty')[:10]
         )
 
-        dispatched_in_range = order_qs.filter(status='DISPATCHED')
+        latest_dispatch = OrderLog.objects.filter(order_id=OuterRef("pk"), action="DISPATCHED").order_by("-created_at")
+        dispatched_in_range = order_qs.filter(status="DISPATCHED").annotate(
+            last_dispatch_log_at=Subquery(latest_dispatch.values("created_at")[:1]),
+        )
         dispatch_times = []
         for order in dispatched_in_range:
-            log = OrderLog.objects.filter(
-                order=order,
-                action='DISPATCHED'
-            ).order_by('-created_at').first()
-            if log:
-                delta = log.created_at - order.created_at
+            if order.last_dispatch_log_at:
+                delta = order.last_dispatch_log_at - order.created_at
                 dispatch_times.append(delta.total_seconds() / 3600)
 
         if dispatch_times:

@@ -1,6 +1,7 @@
 "use client";
 import { useAuth } from "@/context/AuthContext";
 import { orderApi } from "@/lib/api/order";
+import { syncClient } from "@/lib/sync/syncClient";
 import { OrderAllResponse } from "@/types/order";
 import { Info } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -77,8 +78,10 @@ const OrderList: React.FC<Props> = ({
     }, []);
 
     useEffect(() => {
-        setLoading(true);
+        let request = 0;
         const fetchData = async () => {
+            const current = ++request;
+            setLoading(true);
             try {
                 const response: PaginatedResponse<OrderAllResponse[number]> =
                     await orderApi.getAll({
@@ -88,6 +91,7 @@ const OrderList: React.FC<Props> = ({
                         search,
                         status: status === "ALL" ? [] : [status],
                     });
+                if (current !== request) return;
 
                 const results = response.results.filter(
                     (order) => order.status != "DRAFT",
@@ -107,12 +111,23 @@ const OrderList: React.FC<Props> = ({
                         : response.count,
                 );
             } catch (error) {
-                console.error("Error fetching data:", error);
+                if (current === request) console.error("Error fetching data:", error);
             } finally {
-                setLoading(false);
+                if (current === request) setLoading(false);
             }
         };
-        fetchData();
+        void fetchData();
+        const unsubscribe = syncClient.onResync(() => {
+            setData([]);
+            setTotalCount(0);
+            setTotalPages(1);
+            onTotalCountChange?.(0);
+            void fetchData();
+        });
+        return () => {
+            request++;
+            unsubscribe();
+        };
     }, [
         isAuthenticated,
         router,

@@ -114,6 +114,129 @@ void main() {
     addTearDown(container.dispose);
   });
 
+  testWidgets('Held invoice setup lets the user save Sales choices separately',
+      (tester) async {
+    useTallSurface(tester);
+    await _pumpOrderStatus(tester, container, _packedOrderJson());
+    const hold = 'Tally invoice preparation is on hold.';
+    mockGet('/api/orders/1/dispatch-sales-ledgers/', body: {
+      'required': true,
+      'stockflow_only_available': true,
+      'invoice_hold_reason': hold,
+      'ledgers': [{'id': 8, 'name': 'Sales'}],
+      'default_ledger_id': 8,
+      'voucher_types': [{'id': 14, 'name': 'Local Sales'}],
+      'default_voucher_type_id': 14,
+      'stock_item': {'name': 'Invoice Shirt', 'catalog_draft': true},
+    });
+    dioAdapter.onPatch('/api/orders/1/dispatch-sales-ledgers/',
+      (server) => server.reply(200, {}),
+      data: const JsonBody({'sales_ledger_id': 8, 'voucher_type_id': 14}),
+    );
+    dioAdapter.onPost(
+      '/api/orders/1/dispatch/',
+      (server) => server.reply(200, {'stockflow_only': true}),
+      data: const JsonBody({
+        'stockflow_only': true,
+        'dispatch_type': 'full',
+        'transport_company': 1,
+        'lr_number': null,
+      }),
+    );
+    await tester.tap(find.text('Confirm Dispatch'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(hold), findsOneWidget);
+    expect(find.text('Dispatch and prepare invoice'), findsNothing);
+    expect(find.text('Sales ledger'), findsOneWidget);
+    expect(find.text('Sales voucher type'), findsOneWidget);
+    expect(find.text('Invoice stock item: Invoice Shirt (catalog draft)'), findsOneWidget);
+    await tester.ensureVisible(find.text('Save for this customer'));
+    await tester.tap(find.text('Save for this customer'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Saved for this customer'), findsOneWidget);
+
+    final dispatched = _packedOrderJson()..['status'] = 'DISPATCHED';
+    mockGet('/api/orders/1/', body: dispatched);
+    await tester.tap(find.text('Dispatch without invoice'));
+    await tester.pumpAndSettle();
+    expect(find.text('Order has been dispatched'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('Interstate dispatch uses the default class and its Sales ledger',
+      (tester) async {
+    useTallSurface(tester);
+    await _pumpOrderStatus(tester, container, _packedOrderJson());
+    mockGet('/api/orders/1/dispatch-sales-ledgers/', body: {
+      'required': true,
+      'ledgers': [
+        {'id': 8, 'name': 'Local Sales'},
+        {'id': 9, 'name': 'Interstate Sales'},
+      ],
+      'default_ledger_id': 9,
+      'voucher_types': [
+        {
+          'id': 14,
+          'name': 'Local GST',
+          'classes': [
+            {'name': '5%', 'sales_ledger': 'Local Sales'},
+          ],
+        },
+        {
+          'id': 15,
+          'name': 'Interstate GST',
+          'classes': [
+            {'name': '5%', 'sales_ledger': 'Interstate Sales'},
+          ],
+        },
+      ],
+      'default_voucher_type_id': 15,
+      'default_voucher_class': '5%',
+      'voucher_classes_ready': true,
+    });
+    dioAdapter.onPost(
+      '/api/orders/1/dispatch/',
+      (server) => server.reply(200, {}),
+      data: const JsonBody({
+        'dispatch_type': 'full',
+        'transport_company': 1,
+        'lr_number': null,
+        'sales_ledger_id': 9,
+        'voucher_type_id': 15,
+        'voucher_class': '5%',
+      }),
+    );
+    Future<void> animateDialog() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    await tester.tap(find.text('Confirm Dispatch'));
+    await animateDialog();
+    expect(find.text('Interstate GST'), findsOneWidget);
+    expect(find.text('Interstate Sales'), findsOneWidget);
+    expect(find.text('5%'), findsOneWidget);
+    await tester.tap(find.text('Interstate GST'));
+    await animateDialog();
+    await tester.tap(find.text('Local GST').last);
+    await animateDialog();
+    expect(find.text('Local Sales'), findsOneWidget);
+    await tester.tap(find.text('Local GST'));
+    await animateDialog();
+    await tester.tap(find.text('Interstate GST').last);
+    await animateDialog();
+    expect(find.text('Interstate Sales'), findsOneWidget);
+    expect(find.text('5%'), findsOneWidget);
+    mockGet('/api/orders/1/', body: _packedOrderJson()..['status'] = 'DISPATCHED');
+    await tester.tap(find.text('Dispatch and prepare invoice'));
+    await tester.pumpAndSettle();
+    expect(find.text('Order has been dispatched'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets(
       'Bug 1: packed item stays in place during the session; only the saved '
       'server state re-sorts the list', (tester) async {

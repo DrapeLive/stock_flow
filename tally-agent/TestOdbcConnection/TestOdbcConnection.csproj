@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Data.Odbc" Version="10.0.13" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\src\StockFlowTallyAgent.Core\StockFlowTallyAgent.Core.csproj" />
+    <ProjectReference Include="..\src\StockFlowTallyAgent.Infrastructure\StockFlowTallyAgent.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 from datetime import timedelta
+import json
 from pathlib import Path
 
 from celery.schedules import crontab
@@ -27,6 +28,30 @@ SECRET_KEY = config("SECRET_KEY")
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = config("DEBUG", cast=bool)
+TALLY_OUTBOUND_WRITES_ENABLED = config(
+    "TALLY_OUTBOUND_WRITES_ENABLED", default=False, cast=bool
+)
+TALLY_SCHEDULE_INTERVALS = config("TALLY_SCHEDULE_INTERVALS", default="{}", cast=json.loads)
+TALLY_TEST_IMPORT_ENABLED = config(
+    "TALLY_TEST_IMPORT_ENABLED", default=False, cast=bool
+)
+TALLY_LEDGER_WRITES_ENABLED = config(
+    "TALLY_LEDGER_WRITES_ENABLED", default=False, cast=bool
+)
+TALLY_INVOICE_WRITES_ENABLED = config(
+    "TALLY_INVOICE_WRITES_ENABLED", default=False, cast=bool
+)
+TALLY_RULE_ENGINE_ENABLED = config(
+    "TALLY_RULE_ENGINE_ENABLED", default=False, cast=bool
+)
+TALLY_OPTIONAL_VOUCHER_ENABLED = config(
+    "TALLY_OPTIONAL_VOUCHER_ENABLED", default=False, cast=bool
+)
+TALLY_TEST_COMPANY_IDENTIFIERS = frozenset(
+    value.strip().casefold()
+    for value in config("TALLY_TEST_COMPANY_IDENTIFIERS", default="").split(",")
+    if value.strip()
+)
 
 ALLOWED_HOSTS = [
     h.strip() for h in config("ALLOWED_HOSTS", default="").split(",") if h.strip()
@@ -38,6 +63,8 @@ if DEBUG:
 # Application definition
 
 INSTALLED_APPS = [
+    "daphne",
+    "channels",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -59,6 +86,8 @@ INSTALLED_APPS = [
     "apps.admins",
     "apps.business",
     "apps.notification",
+    "apps.tally",
+    "apps.sync",
     "transports",
 ]
 
@@ -104,6 +133,7 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = "config.wsgi.application"
+ASGI_APPLICATION = "config.asgi.application"
 
 # SMTP Server
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
@@ -148,7 +178,15 @@ CELERY_TASK_SERIALIZER = "json"
 # dispatch is skipped (best-effort) without affecting existing web push.
 FIREBASE_CREDENTIALS = config("FIREBASE_CREDENTIALS", default="") or None
 
+TALLY_SYNTHETIC_INCIDENTS_ENABLED = False
+TALLY_SYNTHETIC_INCIDENT_ALERT_REASONS = ()
+TALLY_SYNTHETIC_INCIDENT_NOTICE_POLICIES = {}
+
 CELERY_BEAT_SCHEDULE = {
+    "recover-tally-incidents": {
+        "task": "apps.tally.tasks.recover_diagnostic_incidents",
+        "schedule": 60,
+    },
     "cleanup-orphaned-media-daily": {
         "task": "apps.items.tasks.cleanup_orphaned_media_task",
         "schedule": crontab(hour=0, minute=0),
@@ -156,6 +194,10 @@ CELERY_BEAT_SCHEDULE = {
     "purge-archived-items-daily": {
         "task": "apps.items.tasks.purge_archived_items_task",
         "schedule": crontab(hour=1, minute=0),
+    },
+    "prune-sync-changes-daily": {
+        "task": "apps.sync.tasks.prune_sync_changes_task",
+        "schedule": crontab(hour=2, minute=0),
     },
 }
 
@@ -205,9 +247,12 @@ AUTH_USER_MODEL = "accounts.User"
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "apps.accounts.authentication.HTTPJWTAuthentication",
     ),
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Unexpected exceptions must surface as JSON, never as a Django HTML
+    # error page (the Tally connector consumes these bodies).
+    "EXCEPTION_HANDLER": "config.api_exception_handler.api_exception_handler",
 }
 
 SIMPLE_JWT = {
@@ -247,6 +292,8 @@ CORS_ALLOW_HEADERS = [
     "x-csrftoken",
     "authorization",
     "ngrok-skip-browser-warning",
+    "x-stockflow-workspace",
+    "x-stockflow-commercial-protocol",
 ]
 
 MEDIA_URL = "/media/"
@@ -264,10 +311,37 @@ STORAGES = {
 
 CSRF_TRUSTED_ORIGINS = [o for o in CORS_ALLOWED_ORIGINS if o.startswith("https://")]
 
+# Realtime sync (Channels). Redis is already required by Celery in production.
+SYNC_REALTIME_ENABLED = config("SYNC_REALTIME_ENABLED", default=True, cast=bool)
+SYNC_WS_TICKET_SECONDS = config("SYNC_WS_TICKET_SECONDS", default=120, cast=int)
+SYNC_HEARTBEAT_SECONDS = config("SYNC_HEARTBEAT_SECONDS", default=25, cast=int)
+SYNC_HEARTBEAT_TIMEOUT_SECONDS = config(
+    "SYNC_HEARTBEAT_TIMEOUT_SECONDS", default=75, cast=int
+)
+SYNC_RETENTION_EVENTS = config("SYNC_RETENTION_EVENTS", default=5000, cast=int)
+SYNC_ALLOWED_ORIGINS = list(CORS_ALLOWED_ORIGINS)
+# Per-channel buffer in the channel layer. Bursts beyond this drop events;
+# clients recover them from the durable log via /api/sync/changes/.
+SYNC_CHANNEL_CAPACITY = config("SYNC_CHANNEL_CAPACITY", default=500, cast=int)
+
+CHANNEL_REDIS_URL = config("CHANNEL_REDIS_URL", default=CELERY_BROKER_URL)
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {
+            "hosts": [CHANNEL_REDIS_URL],
+            "capacity": SYNC_CHANNEL_CAPACITY,
+        },
+    }
+}
+
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 USE_X_FORWARDED_HOST = True
 # Production security
-if not DEBUG:
+if not DEBUG and not any(
+    h in ("localhost", "127.0.0.1") or h.startswith(("10.", "172.", "192.168."))
+    for h in ALLOWED_HOSTS
+):
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
@@ -303,6 +377,8 @@ ARCHIVED_ITEM_PURGE_BATCH = config("ARCHIVED_ITEM_PURGE_BATCH", default=500, cas
 # Incremental item sync for the mobile Inventory screen.
 ITEM_SYNC_MAX_AGE_DAYS = config("ITEM_SYNC_MAX_AGE_DAYS", default=14, cast=int)
 ITEM_SYNC_MAX_DELTA_ITEMS = config("ITEM_SYNC_MAX_DELTA_ITEMS", default=500, cast=int)
+
+TALLY_STALE_AFTER_HOURS = config("TALLY_STALE_AFTER_HOURS", default=24, cast=int)
 
 TIME_ZONE = "Asia/Kolkata"
 LOGGING = {

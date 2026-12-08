@@ -1,0 +1,244 @@
+import 'package:flutter/material.dart';
+
+import '../../data/repositories.dart';
+
+const _components = {
+  'OUTSTANDING': 'Official outstanding',
+  'LEDGER_BALANCE': 'Ledger balances',
+  'VOUCHER_HISTORY': 'Vouchers and bills',
+};
+
+class TallyFinancialArchive extends StatefulWidget {
+  const TallyFinancialArchive({super.key, required this.workspace});
+  final String workspace;
+
+  @override
+  State<TallyFinancialArchive> createState() => _TallyFinancialArchiveState();
+}
+
+class _TallyFinancialArchiveState extends State<TallyFinancialArchive> {
+  Map<String, dynamic>? _generation;
+  Map<String, dynamic>? _capture;
+  Map<String, dynamic>? _bill;
+  String _component = 'OUTSTANDING';
+  String _part = 'generations';
+  int _page = 1;
+  int _request = 0;
+
+  void _select(String part) => setState(() {
+        _part = part;
+        _page = 1;
+        _request++;
+      });
+
+  void _pageBy(int offset) => setState(() {
+        _page += offset;
+        _request++;
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final generation = _generation;
+    final capture = _capture;
+    final bill = _bill;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const ListTile(
+        leading: Icon(Icons.history),
+        title: Text('Archived financial history'),
+        subtitle: Text('Historical records · Read only'),
+      ),
+      if (generation != null) ...[
+        Text(
+            "${generation['name']} · Dataset ${generation['dataset_id']} · Connection ${generation['connection_id']}"),
+        Text("Original company ${generation['company_guid']}"),
+        TextButton(
+            onPressed: () {
+              _generation = null;
+              _capture = null;
+              _bill = null;
+              _select('generations');
+            },
+            child: const Text('Choose archived generation')),
+        DropdownButton<String>(
+          value: _component,
+          isExpanded: true,
+          items: _components.entries
+              .map((entry) => DropdownMenuItem(
+                    value: entry.key,
+                    child: Text(entry.value, overflow: TextOverflow.ellipsis),
+                  ))
+              .toList(),
+          onChanged: (component) {
+            if (component == null) return;
+            _component = component;
+            _capture = null;
+            _bill = null;
+            _select('captures');
+          },
+        ),
+      ],
+      if (capture != null) ...[
+        Text(
+            "Original capture ${capture['source_as_of']} · Published ${capture['published_at']}"),
+        if (capture['period_start'] != null)
+          Text(
+              "Accounting period ${capture['period_start']} to ${capture['period_end']}"),
+        if (capture['accounting_as_of'] != null)
+          Text("Accounting date ${capture['accounting_as_of']}"),
+        Wrap(children: [
+          TextButton(
+              onPressed: () {
+                _capture = null;
+                _bill = null;
+                _select('captures');
+              },
+              child: const Text('Choose capture')),
+          if (_component == 'VOUCHER_HISTORY') ...[
+            TextButton(
+                onPressed: () {
+                  _bill = null;
+                  _select('bills');
+                },
+                child: const Text('Captured bills')),
+            TextButton(
+                onPressed: () {
+                  _bill = null;
+                  _select('vouchers');
+                },
+                child: const Text('Captured vouchers')),
+          ],
+        ]),
+      ],
+      _ArchivePage(
+        key: ValueKey(_request),
+        workspace: widget.workspace,
+        filters: {
+          'part': _part,
+          'page': _page,
+          if (generation != null) ...{
+            'dataset': generation['dataset_id'] as int,
+            'connection': generation['connection_id'] as int,
+            'component': _component,
+          },
+          if (capture != null) 'capture': capture['capture_id'] as String,
+          if (bill != null) ...{
+            'bill': bill['bill_guid'] as String,
+            'customer': bill['customer_id'] as int
+          },
+        },
+        item: (row) {
+          if (_part == 'generations') {
+            return ListTile(
+                title: Text(row['name'].toString()),
+                subtitle: Text(
+                    "Dataset ${row['dataset_id']} · Connection ${row['connection_id']} · Retired ${row['retired_at']}"),
+                onTap: () {
+                  _generation = row;
+                  _select('captures');
+                });
+          }
+          if (_part == 'captures') {
+            return ListTile(
+                title: Text(row['source_as_of'].toString()),
+                subtitle: Text(
+                    "${row['capture_state']} · ${row['freshness']} · Held ${row['held_count'] ?? 0}"),
+                onTap: () {
+                  _capture = row;
+                  _select(
+                      _component == 'VOUCHER_HISTORY' ? 'bills' : 'balances');
+                });
+          }
+          if (_part == 'balances') {
+            return ListTile(
+                title: Text(
+                    "Customer ${row['customer_id']} · Ledger ${row['ledger_id']}"),
+                subtitle: Text(_component == 'OUTSTANDING'
+                    ? "${row['currency']} ${row['receivable']} receivable · ${row['credit']} credit"
+                    : "${row['currency']} ${row['signed_amount']} closing · ${row['opening_amount'] ?? 'Unavailable'} opening"));
+          }
+          if (_part == 'bills') {
+            return ListTile(
+                title: Text("${row['bill_reference']} · ${row['status']}"),
+                subtitle: Text(
+                    "${row['currency']} ${row['pending_amount']} · Due ${row['due_date'] ?? 'unavailable'}"
+                    " · Accounting date ${row['as_of']}"),
+                trailing: TextButton(
+                    onPressed: () {
+                      _bill = row;
+                      _select('vouchers');
+                    },
+                    child: const Text('Allocations')));
+          }
+          return ListTile(
+              title: Text(
+                  "${row['voucher_number']} · ${row['category']} · ${row['state']}"),
+              subtitle: Text(
+                  "Version ${row['version_id']} · ${row['voucher_date']}\n"
+                  "Customer posting ${row['currency']} ${row['customer_posting_amount']}\n"
+                  "Source voucher amount ${row['currency']} ${row['source_voucher_amount']}\n"
+                  "${(row['allocations'] as List? ?? []).map((a) => '${a['classification']} ${a['amount']}').join(' · ')}"));
+        },
+        onPage: _pageBy,
+      ),
+    ]);
+  }
+}
+
+class _ArchivePage extends StatefulWidget {
+  const _ArchivePage(
+      {super.key,
+      required this.workspace,
+      required this.filters,
+      required this.item,
+      required this.onPage});
+  final String workspace;
+  final Map<String, Object> filters;
+  final Widget Function(Map<String, dynamic>) item;
+  final ValueChanged<int> onPage;
+
+  @override
+  State<_ArchivePage> createState() => _ArchivePageState();
+}
+
+class _ArchivePageState extends State<_ArchivePage> {
+  late final _result = repos.tally
+      .archivedFinance(workspace: widget.workspace, filters: widget.filters);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
+        future: _result,
+        builder: (context, state) {
+          if (state.connectionState != ConnectionState.done) {
+            return const LinearProgressIndicator();
+          }
+          final data = state.data ?? {};
+          final rows = data['results'] as List? ?? [];
+          final attempt = data['latest_attempt'];
+          return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (attempt is Map)
+                  Text(
+                      "Last attempt ${attempt['status']} · ${attempt['source_as_of']}"),
+                if (rows.isEmpty)
+                  const ListTile(
+                      title: Text('Historical evidence unavailable'),
+                      subtitle: Text(
+                          'Choose a verified generation and capture. Review attribution if evidence is missing.')),
+                for (final row in rows.whereType<Map>())
+                  widget.item(Map<String, dynamic>.from(row)),
+                if (data['previous'] != null || data['next'] != null)
+                  Row(children: [
+                    if (data['previous'] != null)
+                      TextButton(
+                          onPressed: () => widget.onPage(-1),
+                          child: const Text('Previous')),
+                    if (data['next'] != null)
+                      TextButton(
+                          onPressed: () => widget.onPage(1),
+                          child: const Text('Next')),
+                  ]),
+              ]);
+        },
+      );
+}

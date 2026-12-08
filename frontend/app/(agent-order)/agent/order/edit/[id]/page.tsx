@@ -144,7 +144,7 @@ export default function EditOrderPage() {
     try {
       for (const group of duplicateGroups) {
         const firstItemId = group.items[0].id;
-        await orderApi.updateItem(firstItemId, { quantity: group.total });
+        await orderApi.updateItem(firstItemId, { quantity: group.total }, Number(id));
         for (let i = 1; i < group.items.length; i++) {
           await orderApi.deleteItem(Number(id), group.items[i].id);
         }

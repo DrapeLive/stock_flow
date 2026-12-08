@@ -1,0 +1,109 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stock_flow_admin/features/profile/tally_settings_screen.dart';
+import 'package:stock_flow_admin/features/tally/tally_ui.dart';
+
+import 'helpers.dart';
+
+void main() {
+  setUp(() async {
+    await resetTestInfra();
+    seedAdminSession();
+  });
+
+  void compactPhone(WidgetTester tester) {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  }
+
+  testWidgets('integration keeps navigation and full metrics at large text',
+      (tester) async {
+    compactPhone(tester);
+    const company = 'XL APPARAL — Financial Qualification 2026 to 2027';
+    const status = 'WAITING FOR APPROVED CONNECTOR INSTALLATION';
+    const amount = 'INR 1234567890.00';
+    mockGet('/api/tally/overview/', body: {
+      'connections': [
+        {'id': 41, 'name': company, 'status': status},
+      ],
+      'currency': 'INR',
+      'total_receivable': '1234567890.00',
+    });
+    mockGet('/api/tally/connections/', body: []);
+    mockGet('/api/tally/connector-keys/', body: []);
+    mockGet('/api/tally/sync-requests/',
+        body: {'results': []},
+        query: {'connection': 41, 'page': 1, 'page_size': 20});
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallySettingsScreen(), container);
+    await tester.pumpAndSettle();
+
+    expect(find.text(company), findsOneWidget);
+    expect(find.text(status), findsOneWidget);
+    expect(
+        find.text('Connect Windows connector').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    final list = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(find.text('Customer-Group Mapping'), 180,
+        scrollable: list);
+    await tester.pumpAndSettle();
+    expect(find.text('Customer-Group Mapping').hitTestable(), findsOneWidget);
+    await tester.scrollUntilVisible(find.text(amount), 180, scrollable: list);
+    await tester.pumpAndSettle();
+    expect(find.text(amount).hitTestable(), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Advanced tools'), 180,
+        scrollable: list);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Advanced tools'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Legacy connector API keys'), 150,
+        scrollable: list);
+    await tester.pumpAndSettle();
+    expect(
+        find.text('Legacy connector API keys').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'footer leaves the last detail above it and above the system inset',
+      (tester) async {
+    compactPhone(tester);
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    final footer = FilledButton(
+      onPressed: () {},
+      child: const Text('Queue ledger validation'),
+    );
+    await pumpScreen(
+      tester,
+      TallyPage(
+        title: 'Ledger Sync',
+        footer: footer,
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            for (var index = 0; index < 20; index++)
+              TallyDetailRow('Verification record $index', 'Matched'),
+            const TallyDetailRow('Final accounting status', 'Outstanding'),
+          ],
+        ),
+      ),
+      container,
+    );
+    await tester.scrollUntilVisible(find.text('Outstanding'), 240);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(find.text('Outstanding')).dy,
+        lessThan(tester.getTopLeft(find.byWidget(footer)).dy));
+    expect(
+        tester.getBottomLeft(find.byWidget(footer)).dy, lessThanOrEqualTo(616));
+    expect(tester.takeException(), isNull);
+  });
+}

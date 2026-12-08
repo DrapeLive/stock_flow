@@ -1,0 +1,28 @@
+<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Data</TYPE>
+    <ID>VoucherCollection</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVCURRENTCOMPANY>COMPANY_NAME_PLACEHOLDER</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLCOMMAND>
+          <COLLECTION NAME="VoucherCollection">
+            <TYPE>Voucher</TYPE>
+            <FETCH>ALL</FETCH>
+            <FILTER>IsNonCancelled</FILTER>
+          </COLLECTION>
+          <SYSTEM>
+            <FILTER NAME="IsNonCancelled">NOT $IsCancelled</FILTER>
+          </SYSTEM>
+        </TDLCOMMAND>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
 import StockFlowSelect from "@/components/ui/custom/stockFlowSelect";
 import { customerApi } from "@/lib/api/customer";
 import { transportApi } from "@/lib/api/transport";
@@ -16,6 +17,7 @@ import { AgentResponse } from "@/types/agent";
 import { agentApi } from "@/lib/api/agents";
 
 export default function NewCustomerPage() {
+  const [workspace] = useState(captureCommercialWorkspace);
   const [formData, setFormData] = useState({
     customerName: "",
     address: "",
@@ -102,7 +104,7 @@ export default function NewCustomerPage() {
           ? parseInt(formData.preferredTransport)
           : null,
       };
-      await customerApi.create(payload);
+      await customerApi.create(payload, workspace);
       toastSuccess("Customer created successfully");
       router.push("/agent/customers");
     } catch (error: any) {

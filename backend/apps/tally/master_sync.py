@@ -1,0 +1,731 @@
+"""Verified master-only publication for isolated providers."""
+
+import json
+from collections import defaultdict
+
+from django.conf import settings
+from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied, ValidationError
+
+from apps.business.datasets import commercial_operation
+from apps.customers.models import Customer
+
+from . import serializers
+from .connection_lifecycle import guid, master_record_id, normalized_guid
+from .models import (
+    TallyAgent, TallyGstRegistration, TallyLedger, TallyLedgerGroup, TallyMasterCheckpoint,
+    TallyStockGroup, TallyStockMaster, TallySyncBatch, TallySyncRun, TallyUnitOfMeasure, TallyVoucherType,
+)
+from .operating_scope import require_operational_connection
+
+MASTER = "master_capture"
+ACTUAL = "TALLY_XML_FULL_V1"
+ACTUAL_CUSTOMERS = "TALLY_XML_CUSTOMERS_V1"
+ACTUAL_CATALOG = "TALLY_XML_CUSTOMER_CATALOG_V1"
+ACTUAL_SETUP = "TALLY_XML_INVOICE_SETUP_V1"
+ACTUAL_LEDGER_ADDITIONS = "TALLY_XML_LEDGER_ADDITIONS_V1"
+CATALOG_PROFILES = (ACTUAL_CATALOG, ACTUAL_SETUP)
+SEALED_PARTIAL_ACTUAL = (ACTUAL_CUSTOMERS, *CATALOG_PROFILES)
+PARTIAL_ACTUAL = (*SEALED_PARTIAL_ACTUAL, ACTUAL_LEDGER_ADDITIONS)
+ADMISSION = "actual_master"
+PROFILE = {
+    "edition": "StockFlow isolated fixture", "version": "1", "transport": "synthetic",
+    "normalization": 1, "verification": "SYNTHETIC", "identity": "GUID",
+    "window": "frozen lower-exclusive upper-inclusive", "order": "marker+guid",
+    "pagination": "contiguous manifest pages", "deletions": "explicit tombstones",
+    "terminal": "manifest count and digest", "reset": "explicit source epoch",
+}
+COMPONENTS = {
+    "ledger_groups": (serializers.TallyGroupInputSerializer, TallyLedgerGroup),
+    "stock_groups": (serializers.TallyStockGroupInputSerializer, TallyStockGroup),
+    "units": (serializers.TallyUnitInputSerializer, TallyUnitOfMeasure),
+    "ledgers": (serializers.TallyLedgerInputSerializer, TallyLedger),
+    "stock_masters": (serializers.TallyStockMasterInputSerializer, TallyStockMaster),
+    "voucher_types": (serializers.TallyVoucherTypeInputSerializer, TallyVoucherType),
+    "gst_registrations": (serializers.TallyGstRegistrationInputSerializer, TallyGstRegistration),
+}
+COMPONENT_BY_MODEL = {model: component for component, (_, model) in COMPONENTS.items()}
+CATALOG_FIELDS = {
+    "stock_groups": {"external_id", "guid", "name", "parent_external_id", "path", "depth"},
+    "units": {"external_id", "guid", "name", "formal_name", "decimal_places"},
+    "stock_masters": {"external_id", "guid", "name", "parent_group", "unit"},
+}
+ACTUAL_COMPONENTS = {ACTUAL: COMPONENTS.keys(), ACTUAL_CUSTOMERS: {"ledger_groups", "ledgers"},
+                     ACTUAL_LEDGER_ADDITIONS: {"ledger_groups", "ledgers"},
+                     ACTUAL_CATALOG: {"ledger_groups", "ledgers", *CATALOG_FIELDS},
+                     ACTUAL_SETUP: {"ledger_groups", "ledgers", "voucher_types", *CATALOG_FIELDS}}
+MAX_ROWS = 500
+MAX_BYTES = 8 * 1024 * 1024
+
+
+def verified_masters_enabled():
+    return (getattr(settings, "TALLY_SYNTHETIC_MASTER_ENABLED", False)
+            or bool(getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None)))
+
+
+def require_synthetic(connection, actor):
+    from .invoice_rehearsal import _require_disposable_database
+
+    if not getattr(settings, "TALLY_SYNTHETIC_MASTER_ENABLED", False) or not isinstance(actor, TallyAgent):
+        raise PermissionDenied("The installed provider has no verified incremental master profile.")
+    _require_disposable_database(financial=True)
+    _require_registered(connection, actor)
+
+
+def _require_registered(connection, actor):
+    if not isinstance(actor, TallyAgent):
+        raise PermissionDenied("Verified company and registered connector required.")
+    if (actor.connection_id != connection.pk or actor.registered_at is None or not actor.token_hash
+            or actor.is_preparation_only or not connection.dataset_id or not connection.dataset_observed_guid):
+        raise PermissionDenied("Verified company and registered connector required.")
+
+
+def require_actual_database():
+    from django.db import connection as database
+
+    from .invoice_rehearsal import _require_disposable_database
+
+    approved = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None)
+    if not approved:
+        raise PermissionDenied("Actual master synchronization requires a locally approved baseline.")
+    if (database.settings_dict["NAME"] != approved["database"] or any(getattr(settings, flag, False) for flag in (
+                "TALLY_OUTBOUND_WRITES_ENABLED", "TALLY_INVOICE_WRITES_ENABLED", "TALLY_LEDGER_WRITES_ENABLED",
+                "TALLY_TEST_IMPORT_ENABLED", "TALLY_OPTIONAL_VOUCHER_ENABLED",
+            ))):
+        raise PermissionDenied("Actual master baseline is outside its approved local scope.")
+    if getattr(settings, "TALLY_ACTUAL_DOCKER_QUALIFICATION", False):
+        if (database.vendor != "postgresql" or not approved["database"].startswith("stockflow_13b1_")
+                or database.settings_dict["HOST"] != approved["database_host"]):
+            raise PermissionDenied("This is outside the approved isolated Docker database.")
+        with database.cursor() as cursor:
+            cursor.execute("""SELECT datname, current_setting('data_directory'), shobj_description(oid, 'pg_database')
+                              FROM pg_database WHERE datname = current_database()""")
+            if cursor.fetchone() != (approved["database"], approved["database_directory"],
+                                     f"StockFlow Phase 13B.1 {approved['epoch']}"):
+                raise PermissionDenied("The isolated Docker database identity does not match.")
+    else:
+        _require_disposable_database(financial=True)
+    return approved
+
+
+def require_actual(connection, actor):
+    from .operating_scope import operating_context
+
+    approved = require_actual_database()
+    _require_registered(connection, actor)
+    if (connection.pk != approved["connection"] or connection.dataset_id != approved["dataset"]
+            or actor.pk != approved["agent"] or str(connection.dataset_observed_guid) != approved["company_guid"]
+            or operating_context(connection.company_id).provenance != approved["workspace_revision"]):
+        raise PermissionDenied("Actual master baseline is outside its approved company and generation.")
+    return approved
+
+
+def admission(contract):
+    return ADMISSION if contract.get("source", {}).get("version") in ACTUAL_COMPONENTS else "synthetic_master"
+
+
+def actual_scope(approved):
+    return {**{key: approved[key] for key in ("endpoint", "company", "company_guid", "epoch", "components")},
+            "profile": approved.get("profile", ACTUAL),
+            "routine_ledger_additions": actual_profile_allowed(approved, ACTUAL_LEDGER_ADDITIONS)}
+
+
+def actual_profile_allowed(approved, profile):
+    sealed = approved.get("profile", ACTUAL)
+    if profile == ACTUAL_LEDGER_ADDITIONS:
+        return (sealed in SEALED_PARTIAL_ACTUAL and approved.get("routine_ledger_additions") is True
+                and {"ledger_groups", "ledgers"} <= approved["components"].keys())
+    return profile == sealed
+
+
+def require_profile(connection, actor, profile):
+    if profile == ADMISSION:
+        return require_actual(connection, actor)
+    return require_synthetic(connection, actor)
+
+
+def _rows(connection_id, revision):
+    return TallyMasterCheckpoint.objects.filter(connection_id=connection_id, workspace_revision=revision)
+
+
+def read_checkpoints(connection, revision):
+    rows = _rows(connection.pk, revision).values(
+        "component", "publication__sync_id", "baseline__sync_id", "source", "cursor", "digest", "recovery_reason",
+    )
+    return {row["component"]: {
+        "publication": str(row["publication__sync_id"]), "baseline": str(row["baseline__sync_id"]),
+        **{key: row[key] for key in ("source", "cursor", "digest", "recovery_reason")},
+    } for row in rows}
+
+
+def fingerprint_page(connection, revision, data):
+    from django.db import connection as database
+    from .services import SyncConflict
+
+    component = data.get("component")
+    if not isinstance(component, str) or component not in COMPONENTS:
+        raise ValidationError("Invalid fingerprint component.")
+    after = _master_identity(data["after"], connection.dataset_observed_guid) if data.get("after") is not None else ""
+    # Scope, pin and read the evidence in one statement. Only one bounded page crosses the DB connection.
+    scoped = _rows(connection.pk, revision).filter(
+        component=component, publication__sync_id=_identity(data.get("publication")),
+        baseline__sync_id=_identity(data.get("baseline")), digest=_digest(data.get("digest")), recovery_reason="",
+        connection__company_id=connection.company_id, connection__dataset_id=connection.dataset_id,
+        source__company_guid=str(connection.dataset_observed_guid),
+    ).order_by().values("evidence")
+    sql, params = scoped.query.sql_with_params()
+    with database.cursor() as cursor:
+        cursor.execute(f"""
+            SELECT page.key, page.hash, page.total FROM ({sql}) AS checkpoint
+            CROSS JOIN LATERAL (
+                WITH census AS MATERIALIZED (
+                    SELECT key, value->>'transport' AS hash FROM jsonb_each(checkpoint.evidence->'records')
+                ), slice AS (
+                    SELECT key, hash FROM census WHERE key COLLATE "C" > %s ORDER BY key COLLATE "C" LIMIT %s
+                )
+                SELECT slice.key, slice.hash, size.total FROM (SELECT count(*) AS total FROM census) size
+                LEFT JOIN slice ON TRUE
+            ) AS page
+            WHERE %s = '' OR (checkpoint.evidence->'records') ? %s ORDER BY page.key COLLATE "C"
+        """, (*params, after, MAX_ROWS + 1, after, after))
+        rows = cursor.fetchall()
+    if not rows:
+        raise SyncConflict("Master fingerprint publication changed. Read a fresh checkpoint.")
+    page = [(key, value) for key, value, _ in rows[:MAX_ROWS] if key is not None]
+    return {"component": component, "publication": data["publication"], "baseline": data["baseline"],
+            "digest": data["digest"], "after": after or None, "fingerprints": dict(page), "count": rows[0][2] or 0,
+            "next": page[-1][0] if len(rows) > MAX_ROWS else None}
+
+
+def checkpoint_diagnostics(connection, revision):
+    return {row.component: {
+        "actual": row.source.get("version") in ACTUAL_COMPONENTS,
+        "profile": row.source.get("version"),
+        "strategy": row.publication.snapshot.reconciliation[MASTER]["components"][row.component]["strategy"],
+        "initial": row.publication.snapshot.reconciliation[MASTER]["components"][row.component]["previous"] is None,
+        "cursor": row.cursor, "last_full": row.baseline.source_snapshot_at,
+        "last_observed": row.publication.source_snapshot_at, "recovery_reason": row.recovery_reason or None,
+    } for row in _rows(connection.pk, revision).select_related("publication__snapshot", "baseline").defer("evidence")}
+
+
+def _identity(value):
+    key = guid(value)
+    if not key:
+        raise ValidationError("The source record or window lacks a stable GUID.")
+    return str(key)
+
+
+def _master_identity(value, company_guid):
+    key = master_record_id(value, company_guid)
+    if key is None:
+        raise ValidationError("The source record lacks a stable master identity for this company.")
+    return key
+
+
+def _int(value, upper=(2**53 - 1)):
+    if type(value) is not int or not 0 <= value <= upper:
+        raise ValidationError("Invalid source boundary or manifest count.")
+    return value
+
+
+def _digest(value):
+    if not isinstance(value, str) or len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value):
+        raise ValidationError("Expected a SHA-256 manifest digest.")
+    return value
+
+
+def _hash(value):
+    from .services import canonical_hash
+
+    return canonical_hash(value)
+
+
+def capture_contract(connection, actor, data):
+    raw = data[MASTER]
+    requested = raw.get("profile")
+    actual = isinstance(requested, str) and requested in ACTUAL_COMPONENTS
+    routine = requested == ACTUAL_LEDGER_ADDITIONS
+    approved = require_profile(connection, actor, ADMISSION if actual else "synthetic_master")
+    if actual and not actual_profile_allowed(approved, requested):
+        raise PermissionDenied("The requested XML publication profile was not approved.")
+    profile = {"version": requested, "transport": "XML", "normalization": 1,
+               "verification": "ADDITIVE_CENSUS" if routine else "INDEPENDENT_REFERENCE", "identity": "GUID"} if actual else PROFILE
+    if (set(raw) != {"company_guid", "profile", "epoch", "window", "components"}
+            or raw["profile"] != profile["version"] or _identity(raw["company_guid"]) != str(connection.dataset_observed_guid)
+            or "financial_capture" in data or data["total_ledger_count"] or data["expected_voucher_batches"]
+            or data["total_voucher_count"] or not data.get("sync_id") or not data.get("sync_request_id")
+            or data["source_snapshot_at"] > timezone.now()):
+        raise ValidationError("Invalid isolated master capture scope.")
+    coverage = raw["components"]
+    if not isinstance(coverage, dict) or not coverage or coverage.keys() - COMPONENTS.keys():
+        raise ValidationError("Invalid master component manifest.")
+    windows = {}
+    for component, spec in coverage.items():
+        if not isinstance(spec, dict):
+            raise ValidationError("Invalid master component window.")
+        strategy = spec.get("strategy")
+        if strategy not in ("FULL", "NATIVE", "FINGERPRINT"):
+            raise ValidationError("Unknown master synchronization strategy.")
+        if actual and (strategy != "FULL" or spec.get("upper") != 0):
+            raise ValidationError("The installed XML profile only accepts independently verified full extracts.")
+        fields = {"strategy", "previous", "lower", "upper", "pages", "records", "digest"}
+        if routine and component == "ledgers":
+            fields.add("census_digest")
+            _digest(spec.get("census_digest"))
+        if strategy == "FINGERPRINT":
+            fields |= {"coverage_digest", "coverage_count"}
+        if set(spec) != fields:
+            raise ValidationError("Invalid master component window.")
+        lower, upper = _int(spec["lower"]), _int(spec["upper"])
+        pages, records = _int(spec["pages"], 1000), _int(spec["records"], 500_000)
+        if lower > upper or not pages or records > pages * MAX_ROWS or strategy == "FULL" and lower != 0:
+            raise ValidationError("Invalid master bounds or page counts.")
+        windows[component] = {**spec, "previous": _identity(spec["previous"]) if spec["previous"] else None,
+                              "digest": _digest(spec["digest"])}
+        if strategy == "FINGERPRINT":
+            _digest(spec["coverage_digest"])
+            _int(spec["coverage_count"], 500_000)
+    required = ACTUAL_COMPONENTS[requested] if actual else COMPONENTS.keys()
+    complete = windows.keys() == required
+    if routine and approved.get("profile") == ACTUAL_SETUP:
+        complete = complete or windows.keys() == (required | {"voucher_types"})
+    if any(spec["strategy"] == "FULL" for spec in windows.values()) and (
+        not complete
+        or any(spec["strategy"] != "FULL" for spec in windows.values())
+    ):
+        raise ValidationError("A full recovery must prove every component required by its profile.")
+    if sum(spec["pages"] for spec in windows.values()) != data["expected_batches"]:
+        raise ValidationError("Master page count differs from the run manifest.")
+    if actual and (raw["epoch"] != approved["epoch"] or (not routine and windows.keys() != approved["components"].keys())
+                   or any(spec["records"] != approved["components"][key]["count"]
+                          for key, spec in windows.items() if not (routine and key == "ledgers"))):
+        raise ValidationError("Master capture does not match the independently approved scope and counts.")
+    contract = {"window": _identity(raw["window"]), "source": {
+        **profile, "company_guid": str(connection.dataset_observed_guid), "epoch": _identity(raw["epoch"]),
+    }, "components": windows}
+    if actual:
+        contract["reference_digest"] = _hash(approved["components"])
+    return contract
+
+
+def _scope(run, actor):
+    from .operating_scope import operating_context
+
+    connection = require_operational_connection(run.connection)
+    contract = run.snapshot.reconciliation[MASTER]
+    approved = require_profile(connection, actor, admission(contract))
+    if approved and not actual_profile_allowed(approved, contract["source"]["version"]):
+        raise PermissionDenied("The originally admitted XML publication profile changed.")
+    if run.agent_id != actor.pk or run.workspace_revision != operating_context(run.company_id).provenance:
+        raise PermissionDenied("Master evidence is outside the original connector scope.")
+
+
+def _check_previous(run, contract, checkpoints):
+    from .services import SyncConflict
+
+    for component, spec in contract["components"].items():
+        current = checkpoints.get(component)
+        if spec["previous"] != (str(current.publication.sync_id) if current else None):
+            raise SyncConflict("Master checkpoint changed; read the committed checkpoint again.")
+        if current and run.source_snapshot_at <= current.publication.source_snapshot_at:
+            raise SyncConflict("Master evidence is older than the committed observation.")
+        if spec["strategy"] == "FULL":
+            if current and current.source == contract["source"] and spec["upper"] < current.cursor:
+                raise SyncConflict("A regressed source boundary requires verified reset evidence.")
+            continue
+        if (not current or current.recovery_reason or current.source != contract["source"]
+                or current.cursor != spec["lower"]):
+            raise SyncConflict("Master cursor or source epoch is incompatible; a verified full baseline is required.")
+
+
+def validate_start(run, contract):
+    from .financial_capture import FINANCIAL
+    from .services import SyncConflict
+
+    if TallySyncRun.objects.filter(connection_id=run.connection_id, workspace_revision=run.workspace_revision,
+                                   status="RUNNING").exclude(pk=run.pk).exclude(
+        snapshot__reconciliation__has_key=FINANCIAL,
+    ).exclude(snapshot__reconciliation__has_key=MASTER).exists():
+        raise SyncConflict("Finish the original legacy master refresh before starting a verified capture.")
+    if contract["source"]["version"] in PARTIAL_ACTUAL and TallySyncRun.objects.filter(
+        connection_id=run.connection_id, workspace_revision=run.workspace_revision, status="COMPLETED",
+    ).exclude(snapshot__reconciliation__has_key=FINANCIAL).exclude(
+        snapshot__reconciliation__master_capture__source__version__in=PARTIAL_ACTUAL,
+    ).exists():
+        raise SyncConflict("Partial XML publication requires a generation without a prior full import.")
+    checkpoints = {row.component: row for row in _rows(run.connection_id, run.workspace_revision)
+                   .select_related("publication").defer("evidence")}
+    if contract["source"]["version"] == ACTUAL_CUSTOMERS and any(
+        row.source.get("version") in CATALOG_PROFILES for row in checkpoints.values()
+    ):
+        raise SyncConflict("The admitted profile must also verify the existing stock catalog.")
+    if contract["source"]["version"] == ACTUAL_CATALOG and any(
+        row.source.get("version") == ACTUAL_SETUP for row in checkpoints.values()
+    ):
+        raise SyncConflict("The admitted profile must also verify the existing invoice setup masters.")
+    _check_previous(run, contract, checkpoints)
+
+
+def legacy_start(connection_id, revision):
+    from .services import SyncConflict
+
+    if TallySyncRun.objects.filter(connection_id=connection_id, workspace_revision=revision, status="RUNNING",
+                                   snapshot__reconciliation__has_key=MASTER).exists():
+        raise SyncConflict("A verified master capture is already staged.")
+    _rows(connection_id, revision).filter(recovery_reason="").update(recovery_reason="legacy_refresh")
+
+
+def _page(run, packet):
+    contract = run.snapshot.reconciliation[MASTER]
+    if (not isinstance(packet, dict) or set(packet) != {
+        "window", "component", "page", "lower", "upper", "terminal", "records",
+    } or packet["window"] != contract["window"] or not isinstance(packet["component"], str)):
+        raise ValidationError("Master page does not match the frozen window.")
+    component = packet["component"]
+    spec = contract["components"].get(component)
+    if not spec:
+        raise ValidationError("Component is outside this capture.")
+    page = _int(packet["page"], spec["pages"] - 1)
+    if (_int(packet["lower"]) != spec["lower"] or _int(packet["upper"]) != spec["upper"]
+            or packet["terminal"] is not (page == spec["pages"] - 1)):
+        raise ValidationError("Master page boundaries or terminal proof differ from the manifest.")
+    records = packet["records"]
+    if (not isinstance(records, list) or len(records) > MAX_ROWS or (not records and not packet["terminal"])
+            or len(json.dumps(packet, ensure_ascii=False).encode("utf-8")) > MAX_BYTES):
+        raise ValidationError("Master page exceeds the bounded record or response contract.")
+    offset = sum(contract["components"][key]["pages"] for key in COMPONENTS
+                 if key in contract["components"] and list(COMPONENTS).index(key) < list(COMPONENTS).index(component))
+    return offset + page
+
+
+def stage_page(run, actor, packet):
+    from .services import SyncConflict
+
+    with commercial_operation(run.company_id, lane="accounting"):
+        run = TallySyncRun.objects.select_for_update().get(pk=run.pk)
+        _scope(run, actor)
+        index = _page(run, packet)
+        digest = _hash(packet)
+        receipt = run.batches.filter(batch_index=index).first()
+        if receipt:
+            if receipt.payload_hash != digest:
+                raise SyncConflict("Conflicting master page replay.")
+            return {"duplicate": True, "batch_index": index}
+        if run.status != "RUNNING" or index != run.received_batches:
+            raise SyncConflict("Unexpected master page; recover at the first unreceived page.")
+        run.batches.create(batch_index=index, payload_hash=digest, record_count=len(packet["records"]), master_page=packet)
+        run.received_batches += 1
+        run.save(update_fields=["received_batches", "updated_at"])
+        return {"duplicate": False, "batch_index": index}
+
+
+def _record(component, entry, serializer, company_guid):
+    if not isinstance(entry, dict) or set(entry) - {"identity", "marker", "operation", "data"}:
+        raise ValidationError("Invalid master record evidence.")
+    identity = _master_identity(entry.get("identity"), company_guid)
+    marker = _int(entry.get("marker"))
+    operation = entry.get("operation")
+    if operation in ("DELETE", "CANCEL") and set(entry) == {"identity", "marker", "operation"}:
+        return (marker, identity), operation, None, None
+    if operation != "UPSERT" or set(entry) != {"identity", "marker", "operation", "data"}:
+        raise ValidationError("Explicit change, retirement or unchanged proof is required.")
+    raw = entry["data"]
+    if not isinstance(raw, dict) or raw.keys() - serializer.fields.keys():
+        raise ValidationError("Unknown material master fields.")
+    if company_guid and component in {"ledgers", "stock_masters"} and raw.keys() & {
+        "signed_closing_balance", "opening_balance", "closing_balance", "opening_balance_status",
+        "closing_balance_status", "currency", "opening_unit", "closing_unit",
+    }:
+        raise ValidationError("Opening and closing observations require separate qualification.")
+    data = dict(serializer.run_validation(raw))
+    if _master_identity(data["external_id"], company_guid) != identity:
+        raise ValidationError("Master metadata/detail identity mismatch.")
+    data["external_id"] = identity
+    if "guid" in serializer.fields:
+        if _master_identity(data.get("guid"), company_guid) != identity:
+            raise ValidationError("Master GUID differs from the record identity.")
+        data["guid"] = identity
+    if component == "gst_registrations" and not data.get("gstin"):
+        raise ValidationError("GST registration identity lacks tax evidence.")
+    if component == "ledgers" and data["bills"]:
+        raise ValidationError("Bill allocation changes require a separate financial capture.")
+    if component == "stock_masters" and "gst_rates" in data:
+        data["gst_rates"] = sorted((dict(item) for item in data["gst_rates"]), key=_hash)
+    for field in ("group_external_id", "parent_external_id"):
+        if data.get(field):
+            data[field] = _master_identity(data[field], company_guid)
+    return (marker, identity), operation, data, _hash(raw)
+
+
+def _component_result(component, spec, packets, old, company_guid, catalog_fields=None):
+    staged = [entry for packet in packets for entry in packet["records"]]
+    if len(packets) != spec["pages"] or _hash(packets) != spec["digest"] or len(staged) != spec["records"]:
+        raise ValidationError("Missing pages or inconsistent terminal master digest/count.")
+    strategy = spec["strategy"]
+    records = {} if strategy == "FULL" else old.copy()
+    previous = None
+    seen, changed = set(), {}
+    serializer = COMPONENTS[component][0]()
+    if company_guid and component == "ledgers":
+        serializer.fields["group_external_id"].allow_blank = True
+    for raw in staged:
+        position, operation, data, transport = _record(component, raw, serializer, company_guid)
+        marker, identity = position
+        if (identity in seen or (previous is not None and position <= previous)
+                or (strategy == "NATIVE" and not spec["lower"] < marker <= spec["upper"])
+                or (strategy != "NATIVE" and marker != 0)):
+            raise ValidationError("Duplicate, unordered or out-of-bounds master identity.")
+        previous = position
+        seen.add(identity)
+        if operation != "UPSERT":
+            records.pop(identity, None)
+        else:
+            if catalog_fields and set(raw["data"]) != catalog_fields:
+                raise ValidationError("Catalog evidence must contain only approved descriptive fields.")
+            material = {key: value for key, value in data.items() if key not in {"alter_id", "raw_xml", "raw_json"}}
+            fingerprint = _hash([PROFILE["normalization"], material])
+            records[identity] = {"hash": fingerprint, "transport": transport, "name": data.get("name", ""),
+                                 "parent": data.get("group_external_id") or data.get("parent_external_id") or data.get("parent_group"),
+                                 "unit": data.get("unit"), "hsn": data.get("hsn"), "hsn_source": data.get("hsn_source"),
+                                 "decimal_places": data.get("decimal_places", 0)}
+            if catalog_fields and component == "units":
+                records[identity]["formal_name"] = data["formal_name"]
+            if company_guid and component == "ledgers" and data["group_external_id"] == "":
+                if data["is_customer"]:
+                    raise ValidationError("An explicit root ledger cannot be classified as a party.")
+                records[identity]["root"] = True
+            if strategy == "FULL" or old.get(identity, {}).get("hash") != fingerprint:
+                changed[identity] = data
+    if strategy == "FULL" and old.keys() - seen:
+        raise ValidationError("Ambiguous omission from complete master extraction; explicit retirement is required.")
+    if strategy == "FINGERPRINT" and (len(records) != spec["coverage_count"] or
+            _hash({identity: row["transport"] for identity, row in records.items()}) != spec["coverage_digest"]):
+        raise ValidationError("Complete source fingerprints do not reconcile; omitted masters remain unclassified.")
+    return records, changed
+
+
+def _dependencies(records, company_guid, *, catalog=False):
+    """Prove group ancestry and current unit/group references; keep broken dependants held."""
+    usable = {component: set(items) for component, items in records.items()}
+    for component in ("ledger_groups", "stock_groups"):
+        groups = records[component]
+        checked = {}
+        for key in groups:
+            trail, local = [], set()
+            node = key
+            while node and node in groups and node not in local and node not in checked:
+                local.add(node)
+                trail.append(node)
+                node = groups[node]["parent"]
+            valid = not node or checked.get(node, False)
+            checked.update((identity, valid) for identity in trail)
+        usable[component] = {key for key, valid in checked.items() if valid}
+    usable["ledgers"] = {key for key, row in records["ledgers"].items()
+                         if row.get("root") or row["parent"] in usable["ledger_groups"]}
+    names = defaultdict(set)
+    for component in ("stock_groups", "units"):
+        for key, row in records[component].items():
+            names[component, row["name"].casefold()].add(key)
+
+    def resolve(component, value):
+        if not value:
+            return None
+        key = master_record_id(value, company_guid)
+        if key:
+            return key if key in usable[component] else None
+        choices = names[component, value.casefold()]
+        return next(iter(choices)) if len(choices) == 1 and choices <= usable[component] else None
+
+    usable["stock_masters"] = set()
+    for key, row in records["stock_masters"].items():
+        group = resolve("stock_groups", row["parent"])
+        unit = resolve("units", row["unit"])
+        if (row["parent"] and not group) or (row["unit"] and not unit):
+            continue
+        # Some Tally items have no base unit. Preserve that absence in the descriptive catalog.
+        if not catalog and (not unit or records["units"][unit].get("decimal_places")):
+            continue
+        if row["hsn_source"] == "STOCK_GROUP" and (
+            not group or not row["hsn"] or records["stock_groups"][group]["hsn"] != row["hsn"]
+        ):
+            continue
+        usable["stock_masters"].add(key)
+    return usable
+
+
+def _projection_ids(run, component, identities, company_guid):
+    if not identities:
+        return {}
+    model = COMPONENTS[component][1]
+    rows = model.objects.filter(connection_id=run.connection_id, company_id=run.company_id).alias(
+        identity=normalized_guid("external_id"),
+    ).filter(identity__in=[key.replace("-", "") for key in identities])
+    ids = {}
+    for external, pk in rows.values_list("external_id", "pk"):
+        key = _master_identity(external, company_guid)
+        if key in ids:
+            raise ValidationError("Ambiguous persisted master GUID.")
+        ids[key] = (external, pk)
+    return ids
+
+
+def finalize_master(run, snapshot, actor):
+    from .customer_workflow import publish_customers
+    from .incidents import enqueue_work
+    from .services import (
+        SyncConflict, refresh_accounting_config_state, upload_ledgers, upsert_groups, upsert_gst_registrations,
+        upsert_stock_groups, upsert_stock_masters, upsert_units, upsert_voucher_types,
+    )
+
+    _scope(run, actor)
+    if run.status == "COMPLETED":
+        return run
+    if run.status != "RUNNING":
+        raise SyncConflict("This master run cannot publish.")
+    contract = snapshot.reconciliation[MASTER]
+    approved = require_actual(run.connection, actor) if admission(contract) == ADMISSION else None
+    if approved and (contract["source"]["epoch"] != approved["epoch"]
+                     or contract["reference_digest"] != _hash(approved["components"])):
+        raise ValidationError("The independent master reference changed after this run started.")
+    checkpoints = {row.component: row for row in _rows(run.connection_id, run.workspace_revision).select_related(
+        "baseline", "publication")}
+    company_guid = contract["source"]["company_guid"] if approved else None
+    _check_previous(run, contract, checkpoints)
+    packets = defaultdict(list)
+    for receipt in run.batches.all():
+        if receipt.master_page is None or _hash(receipt.master_page) != receipt.payload_hash:
+            raise ValidationError("Master page evidence is missing or inconsistent.")
+        packets[receipt.master_page["component"]].append(receipt.master_page)
+    records = {key: checkpoints[key].evidence["records"] if key in checkpoints else {} for key in COMPONENTS}
+    profile = contract["source"]["version"]
+    catalog = profile in CATALOG_PROFILES
+    partial = profile in PARTIAL_ACTUAL
+    routine = profile == ACTUAL_LEDGER_ADDITIONS
+    if routine and any(
+        key not in checkpoints or checkpoints[key].recovery_reason
+        or checkpoints[key].source.get("epoch") != contract["source"]["epoch"]
+        or checkpoints[key].source.get("company_guid") != company_guid
+        or checkpoints[key].source.get("version") not in PARTIAL_ACTUAL
+        for key in contract["components"]
+    ):
+        raise ValidationError("Routine ledger import requires the existing verified company baseline.")
+    changes = {}
+    for component, spec in contract["components"].items():
+        old_records = records[component]
+        if approved:
+            reference = approved["components"].get(component, {})
+            entries = [entry for packet in packets[component] for entry in packet["records"]]
+            if any(not isinstance(entry, dict) or entry.get("operation") != "UPSERT" for entry in entries):
+                raise ValidationError("Actual master publication accepts explicit upserts only.")
+            if routine and component == "ledgers":
+                identities = sorted(_master_identity(entry.get("identity"), company_guid) for entry in entries)
+                if _hash(identities) != spec["census_digest"]:
+                    raise ValidationError("Ledger details do not match the separately observed identity census.")
+            elif len(entries) != reference.get("count") or _hash(entries) != reference.get("digest"):
+                raise ValidationError("Master detail differs from the independently approved census.")
+        records[component], changes[component] = _component_result(
+            component, spec, packets[component], old_records, company_guid,
+            CATALOG_FIELDS.get(component) if catalog else None)
+        if routine:
+            if any(row != records[component].get(identity) for identity, row in old_records.items()):
+                raise ValidationError("Existing ledger or group details changed and require separate review.")
+            changes[component] = {key: row for key, row in changes[component].items() if key not in old_records}
+    usable = _dependencies(records, company_guid, catalog=catalog or routine)
+    if approved and any(usable[key] != records[key].keys() for key in contract["components"]):
+        raise ValidationError("The approved master detail contains an unresolved dependency.")
+    full = all(spec["strategy"] == "FULL" for spec in contract["components"].values())
+    publishers = {"units": upsert_units, "voucher_types": upsert_voucher_types,
+                  "gst_registrations": upsert_gst_registrations}
+    prior = {key: {value for value in row.evidence["records"] if value.replace("-", "") in row.evidence["usable"]}
+             for key, row in checkpoints.items()}
+    affected_ledgers = {}
+    changed_groups = set(changes.get("ledger_groups", {})) | (prior.get("ledger_groups", set()) ^ usable["ledger_groups"])
+    for component in COMPONENTS:
+        if (catalog or routine) and component in CATALOG_FIELDS and not (profile == ACTUAL_SETUP and component == "units"):
+            continue  # Descriptive evidence stays outside the accounting and inventory master tables.
+        changed = changes.get(component, {})
+        if component == "ledgers":
+            if changed.keys() - usable[component]:
+                raise ValidationError("Changed ledger depends on an unverified group.")
+            if changed:
+                affected_ledgers.update(upload_ledgers(run, 0, changed.values(), staged_master=True))
+        elif changed:
+            resolved = _projection_ids(run, component, changed, company_guid)
+            values = [dict(row, external_id=resolved.get(key, (key,))[0]) for key, row in changed.items()]
+            if values:
+                if component == "stock_masters":
+                    upsert_stock_masters(run, values, staged_master=True)
+                elif component == "ledger_groups":
+                    upsert_groups(run, values, native_company=company_guid)
+                elif component == "stock_groups":
+                    upsert_stock_groups(run, values, staged_master=True)
+                else:
+                    publishers[component](run, values)
+    if changed_groups:
+        groups = records["ledger_groups"]
+        children = defaultdict(list)
+        for key, row in groups.items():
+            children[row["parent"]].append(key)
+        pending = list(changed_groups)
+        while pending:
+            for child in children[pending.pop()]:
+                if child not in changed_groups:
+                    changed_groups.add(child)
+                    pending.append(child)
+        dependent = {key for key in usable["ledgers"] if records["ledgers"][key]["parent"] in changed_groups}
+        affected_ledgers.update({key: pk for key, (_, pk) in _projection_ids(run, "ledgers", dependent, company_guid).items()})
+    missing = (prior.get("ledgers", set()) | set(records["ledgers"])) - usable["ledgers"]
+    # Include pre-existing legacy associations at a full baseline, retaining every protected row.
+    if full and not approved:
+        eligible = list(_projection_ids(run, "ledgers", usable["ledgers"], company_guid).values())
+        missing_qs = Customer.objects.filter(tally_ledger__connection=run.connection).exclude(
+            tally_ledger_id__in=[pk for _, pk in eligible])
+    else:
+        missing_qs = Customer.objects.filter(tally_ledger_id__in=[
+            pk for _, pk in _projection_ids(run, "ledgers", missing, company_guid).values()])
+    missing_qs.filter(company_id=run.company_id, dataset_id=run.connection.dataset_id).exclude(
+        import_status="MISSING").update(import_status="MISSING")
+
+    run.status = "COMPLETED"
+    run.completed_at = timezone.now()
+    run.save(update_fields=["status", "completed_at", "updated_at"])
+    # This is master evidence, never an independently verified balance snapshot.
+    snapshot.status = "SUPERSEDED"
+    snapshot.completed_at = run.completed_at
+    snapshot.reconciliation = {**snapshot.reconciliation, "master_baseline": full and not partial}
+    snapshot.save(update_fields=["status", "completed_at", "reconciliation"])
+    for component, items in records.items():
+        spec = contract["components"].get(component)
+        if routine and not spec:
+            continue
+        old = checkpoints.get(component)
+        if not spec and (not old or prior[component] == usable[component]):
+            continue
+        evidence = {"records": items, "usable": dict.fromkeys((key.replace("-", "") for key in usable[component]), True)}
+        if not spec:
+            old.evidence = evidence
+            old.digest = _hash(evidence)
+            old.save(update_fields=["evidence", "digest"])
+            continue
+        TallyMasterCheckpoint.objects.update_or_create(
+            connection=run.connection, workspace_revision=run.workspace_revision, component=component,
+            defaults={"baseline": run if full and not routine else old.baseline, "publication": run, "source": contract["source"],
+                      "cursor": spec["upper"], "evidence": evidence, "digest": _hash(evidence), "recovery_reason": ""},
+        )
+    if affected_ledgers:
+        publish_customers(run, ledger_ids=affected_ledgers.values())
+    if not partial:
+        run.connection.status = "CONNECTED"
+        run.connection.last_successful_sync_at = run.completed_at
+        run.connection.last_error = ""
+        run.connection.save(update_fields=["status", "last_successful_sync_at", "last_error", "updated_at"])
+        refresh_accounting_config_state(run.connection)
+    enqueue_work(run.company_id, "sweep")
+    return run
+
+
+def master_checkpoint(run, component):
+    if not hasattr(run, "_master_checkpoints"):
+        run._master_checkpoints = {row.component: row for row in _rows(run.connection_id, run.workspace_revision)
+                                   .filter(baseline=run, recovery_reason="").select_related("publication")}
+    return run._master_checkpoints.get(component)

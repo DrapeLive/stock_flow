@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import * as XLSX from "xlsx";
 import { customerApi } from "@/lib/api/customer";
+import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
 import type { BulkCustomerRequest } from "@/types/customer";
 import {
   ArrowLeft,
@@ -278,6 +279,7 @@ const ResultModal: React.FC<{
 
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function BulkImportPage(): React.ReactElement {
+  const [workspace] = useState(captureCommercialWorkspace);
   const router = useRouter();
   const [rows, setRows] = useState<CustomerRow[]>([]);
   const [status, setStatus] = useState<Status>("idle");
@@ -430,7 +432,7 @@ export default function BulkImportPage(): React.ReactElement {
       ({ _id, _backendError, ...rest }) => rest,
     );
     try {
-      const result = await customerApi.bulkImport({ customers: payload });
+      const result = await customerApi.bulkImport({ customers: payload }, workspace);
       const bErrs: BackendError[] = result.errors ?? [];
 
       if (bErrs.length) {

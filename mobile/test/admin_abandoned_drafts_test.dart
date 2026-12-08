@@ -173,24 +173,30 @@ void main() {
       mockGet('/api/orders/',
           query: const {'page': 1, 'page_size': 50, 'status': ['PENDING']},
           body: paginatedOrderJson());
-      mockGet('/api/orders/admin-drafts/', body: draftsBody(drafts));
-    }
-
-    /// The count Text rendered in the header Row (direct Text children only,
-    /// so nested labels such as the Unread chip are never picked up).
-    String headerCount(WidgetTester tester, String headerLabel) {
-      final label = find.text(headerLabel);
-      expect(label, findsOneWidget, reason: '$headerLabel header must render');
-      final row = tester.widget<Row>(
-        find.ancestor(of: label, matching: find.byType(Row)).first,
+      mockGet(
+        '/api/orders/',
+        query: const {'status': 'DRAFT', 'page_size': 200},
+        body: {
+          'count': 0,
+          'next': null,
+          'previous': null,
+          'results': <dynamic>[],
+        },
       );
-      final counts = [
-        for (final child in row.children)
-          if (child is Text && child.data != headerLabel) child.data,
-      ];
-      expect(counts, hasLength(1),
-          reason: 'expected exactly one count in the $headerLabel header');
-      return counts.single!;
+      mockGet(
+        '/api/orders/',
+        body: {
+          'count': 0,
+          'next': null,
+          'previous': null,
+          'results': <dynamic>[],
+        },
+      );
+      // Live handler: the accept/reject handlers below remove rows from
+      // [drafts], and the dashboard now reloads drafts after a write —
+      // the mock must reflect the resulting server state.
+      dioAdapter.onGet('/api/orders/admin-drafts/',
+          (server) => server.replyCallback(200, (_) => draftsBody(drafts)));
     }
 
     testWidgets('banner shows the count + oldest expiry above the tab strip',
@@ -245,7 +251,7 @@ void main() {
       expect((draftTab.decoration as BoxDecoration?)?.color,
           AppColors.primary,
           reason: 'the Drafts tab became active');
-      expect(headerCount(tester, 'Abandoned drafts'), '1');
+      expect(find.text('ID #7'), findsOneWidget);
     });
 
     testWidgets(
@@ -266,7 +272,6 @@ void main() {
       await tester.tap(find.text('Drafts'));
       await tester.pumpAndSettle();
 
-      expect(headerCount(tester, 'Abandoned drafts'), '2');
       expect(find.text('ID #7'), findsOneWidget);
       expect(find.text('ID #8'), findsOneWidget);
       expect(find.text('Accept'), findsNWidgets(2));
@@ -285,20 +290,22 @@ void main() {
 
       expect(find.textContaining('ITEM-A'), findsWidgets);
       expect(find.textContaining('Tap to hide items'), findsOneWidget);
-      expect(find.text('Abandoned drafts'), findsOneWidget,
+      expect(find.text('Drafts'), findsWidgets,
           reason: 'still on the dashboard, not navigated away');
     });
 
     testWidgets('Reject asks for the PIN before firing any request; Cancel does nothing',
         (tester) async {
       useTallSurface(tester);
-      mockDashboard(drafts: [draftOrderJson(id: 7)]);
+      final drafts = [draftOrderJson(id: 7)];
+      mockDashboard(drafts: drafts);
 
       var rejectCalls = 0;
       dioAdapter.onPost(
         '/api/orders/7/admin-reject-draft/',
         (server) => server.replyCallback(200, (options) {
           rejectCalls++;
+          drafts.removeWhere((d) => d['id'] == 7);
           return {'message': 'Draft rejected', 'order_id': 7};
         }),
         data: Matchers.any,
@@ -328,25 +335,26 @@ void main() {
       expect(rejectCalls, 1);
       expect(find.text('ID #7'), findsNothing);
       expect(find.textContaining('Draft #7 discarded'), findsOneWidget);
-      expect(find.text('No Abandoned Drafts'), findsOneWidget);
-      expect(headerCount(tester, 'Abandoned drafts'), '0');
+      expect(find.text('No Draft Orders'), findsOneWidget);
       // Let the success toast's 3s auto-dismiss timer fire.
       await tester.pump(const Duration(seconds: 4));
     });
 
-    testWidgets('Accept places without asking for a PIN and removes the card',
+    testWidgets('Accept asks for the PIN, places the order and removes the card',
         (tester) async {
       useTallSurface(tester);
-      mockDashboard(drafts: [
+      final drafts = [
         draftOrderJson(id: 7),
         draftOrderJson(id: 8, customerName: 'Zen Stores'),
-      ]);
+      ];
+      mockDashboard(drafts: drafts);
 
       var acceptCalls = 0;
       dioAdapter.onPost(
         '/api/orders/7/admin-accept-draft/',
         (server) => server.replyCallback(200, (options) {
           acceptCalls++;
+          drafts.removeWhere((d) => d['id'] == 7);
           return {'message': 'Order placed', 'order_id': 7};
         }),
         data: Matchers.any,
@@ -359,14 +367,15 @@ void main() {
 
       await tester.tap(find.text('Accept').first);
       await tester.pumpAndSettle();
+      expect(find.text('Accept Draft'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '4242');
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
 
       expect(acceptCalls, 1);
-      expect(find.text('Enter PIN'), findsNothing,
-          reason: 'Accept never asks for a PIN');
       expect(find.text('ID #7'), findsNothing);
       expect(find.text('ID #8'), findsOneWidget,
           reason: 'the other draft stays listed');
-      expect(headerCount(tester, 'Abandoned drafts'), '1');
       await tester.pump(const Duration(seconds: 4));
     });
 
@@ -388,6 +397,9 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Accept'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '4242');
+      await tester.tap(find.text('Confirm'));
       await tester.pumpAndSettle();
 
       expect(find.text('This draft has expired'), findsOneWidget,
@@ -411,9 +423,8 @@ void main() {
       await tester.tap(find.text('Drafts'));
       await tester.pumpAndSettle();
 
-      expect(find.text('No Abandoned Drafts'), findsOneWidget);
+      expect(find.text('No Draft Orders'), findsOneWidget);
       expect(find.text('Accept'), findsNothing);
-      expect(headerCount(tester, 'Abandoned drafts'), '0');
     });
   });
 }

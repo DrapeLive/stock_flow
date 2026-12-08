@@ -178,7 +178,7 @@ export default function OrderDetailsPage() {
     try {
       for (const group of duplicateGroups) {
         const firstItemId = group.items[0].id;
-        await orderApi.updateItem(firstItemId, { quantity: group.total });
+        await orderApi.updateItem(firstItemId, { quantity: group.total }, Number(orderKey));
         for (let i = 1; i < group.items.length; i++) {
           await orderApi.deleteItem(Number(orderKey), group.items[i].id);
         }

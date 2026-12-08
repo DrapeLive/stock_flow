@@ -132,7 +132,8 @@ class AgentSerializer(serializers.ModelSerializer):
         return value
 
     def get_total_customers(self, obj):
-        return obj.customers.count()
+        from apps.tally.customer_workflow import company_customers
+        return company_customers(obj.user.brand_id).filter(agent=obj).count()
 
     def get_assigned_items(self, obj):
         request = self.context.get("request")
@@ -158,11 +159,13 @@ class AgentSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         display_name = validated_data.pop("display_name", "")
+        brand = validated_data.pop("brand", None)
         user = User.objects.create(
             username=validated_data["username"],
             email=validated_data["email"],
             password=make_password(validated_data["password"]),
             role="AGENT",
+            brand=brand,
             display_name=display_name,
         )
         agent = Agent.objects.create(user=user, contact=validated_data["contact"])
