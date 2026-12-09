@@ -184,7 +184,9 @@ def synchronization_status(connection, master):
         if checkpoint["strategy"] == "FULL":
             return "Initial full synchronization" if checkpoint["initial"] else "Full refresh"
         return {"NATIVE": "Verified native increment",
-                "FINGERPRINT": "Fingerprint-filtered complete extraction"}[checkpoint["strategy"]]
+                "FINGERPRINT": "Fingerprint-filtered complete extraction"}.get(
+            checkpoint["strategy"], "Checkpoint capture details unavailable",
+        )
 
     lines = ["Installed provider incremental capability is unverified. ODBC voucher capture is unsupported."]
     checkpoints = master.get("verified_master_checkpoints", {})

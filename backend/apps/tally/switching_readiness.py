@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from apps.business.datasets import VerifiedTallyCompanyIdentity, get_dataset_by_verified_identity, operating_context
 from apps.business.historical_ownership import (
-    ORDER_SWITCH_REASONS, _authorized_historical_snapshot, _manifest_in_snapshot, canonical_digest,
+    ARCHIVABLE_ORDER_FINDINGS, ORDER_SWITCH_REASONS, _authorized_historical_snapshot, _manifest_in_snapshot, canonical_digest,
 )
 from apps.business.models import Brand, CommercialDataset
 from apps.customers.models import Customer
@@ -68,7 +68,7 @@ def switching_readiness(*, actor_id, brand_id):
         return _readiness_in_snapshot(brand_id)
 
 
-def _readiness_in_snapshot(brand_id, *, own_pause_id=None):
+def _readiness_in_snapshot(brand_id, *, own_pause_id=None, archive_open_orders=False):
     """Evaluate the same findings inside an authorized snapshot or a locked lifecycle."""
     context = operating_context(brand_id)
     manifest = _manifest_in_snapshot(brand_id)
@@ -90,6 +90,10 @@ def _readiness_in_snapshot(brand_id, *, own_pause_id=None):
     scoped = {(row["model"], row["id"]) for row in manifest["records"]
               if context.available and row["existing_dataset_id"] == context.dataset_id}
     active = [row for row in manifest["readiness"]["company_switch"] if tuple(row["record"]) in scoped]
+    retained = set()
+    if archive_open_orders:
+        retained = {row["record"][1] for row in active if row["code"] in ORDER_SWITCH_REASONS.values()}
+        active = [row for row in active if row["code"] not in ARCHIVABLE_ORDER_FINDINGS]
     blockers, settled = _switch_work(active, context.mode)
     operational.extend(blockers)
     informational.extend(settled)
@@ -141,6 +145,8 @@ def _readiness_in_snapshot(brand_id, *, own_pause_id=None):
     }
     if fleet_status:
         result["fleet"] = fleet_status
+    if archive_open_orders:
+        result["retained_open_order_ids"] = sorted(retained)
     result["fingerprint"] = canonical_digest({
         "readiness": result, "ownership_digest": manifest["manifest_digest"], "observations": evidence,
         "claims": claims, "technical_rows": list(technical_rows.order_by("pk").values(

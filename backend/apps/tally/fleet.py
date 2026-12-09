@@ -184,7 +184,10 @@ def completion(payload):
 
 
 def _recover_published_window(state, owner, evidence, terminal):
+    from .ledger_voucher_sync import finish_interrupted
+
     entry = state.installations[owner]
+    finish_interrupted(state, entry["window"])
     entry["last_window"] = {**entry.pop("window"), "completion": evidence, "publication": terminal.sync_run_id}
     state.save(update_fields=["installations"])
     audit(state, "FLEET_PUBLICATION_RECOVERED", installation=owner, request=terminal.pk,
@@ -192,13 +195,18 @@ def _recover_published_window(state, owner, evidence, terminal):
 
 
 def operate(state, owner, action, body):
+    from .invoice_setup_verification import SLOT, close_interrupted
+    from .installed_regularization import SLOT as REGULARIZATION_SLOT
+    from .ledger_voucher_sync import finish_interrupted
+
     entry = state.installations[owner]
     if action == "open":
         prevent_new(state.connection)
         if entry.get("window"):
             raise WorkBlocked("The original provider window remains unresolved.")
-        if any(item.get("window", {}).get("optional_invoice") for item in state.installations.values()):
-            raise WorkBlocked("The original Optional Sales provider window must close first.")
+        if any(any(key in item.get("window", {}) for key in ("optional_invoice", SLOT, REGULARIZATION_SLOT))
+               for item in state.installations.values()):
+            raise WorkBlocked("The original invoice provider window must close first.")
         entry["window"] = {"id": str(uuid4()), "opened_at": timezone.now().isoformat()}
     elif action == "close":
         supplied = body.get("window")
@@ -208,6 +216,8 @@ def operate(state, owner, action, body):
             return status(state)
         if not entry.get("window") or entry["window"]["id"] != supplied or evidence["provider_idle"] is not True:
             raise WorkBlocked("The original provider window and terminal transport evidence are required.")
+        close_interrupted(state, owner, entry["window"])
+        finish_interrupted(state, entry["window"])
         entry["last_window"] = {**entry.pop("window"), "completion": evidence}
         audit(state, "FLEET_WINDOW_CLOSED", installation=owner, window=entry["last_window"]["id"], completion=evidence)
     elif action == "recover_published":
@@ -249,6 +259,8 @@ def start_master(state, owner, request):
     from . import master_sync
     from . import accounting_incremental
     from .scheduling import require_claim
+    from .invoice_setup_verification import SLOT
+    from .ledger_voucher_sync import PROFILE, permitted
 
     require_window(state, owner, request)
     request_id = request.data.get("request")
@@ -263,7 +275,7 @@ def start_master(state, owner, request):
     if row.scheduling.get("provider_started"):
         raise WorkBlocked("The original master extraction was already admitted.")
     window = state.installations[owner]["window"]
-    if window.get("master_request") or window.get("optional_invoice"):
+    if any(key in window for key in ("master_request", "optional_invoice", SLOT)):
         raise WorkBlocked("This provider window already admitted a master read.")
     row.scheduling = {**row.scheduling, "provider_started": timezone.now().isoformat(), "fleet_window": window["id"]}
     if request.data.get("synthetic_master") is True and request.data.get(accounting_incremental.ADMISSION) is True:
@@ -276,6 +288,8 @@ def start_master(state, owner, request):
             raise ValidationError("Choose one admitted capture profile.")
         actual = master_sync.require_actual(state.connection, request.auth)
         row.scheduling[master_sync.ADMISSION] = True
+        if request.data.get(PROFILE) is True and permitted(actual, owner, row):
+            row.scheduling[PROFILE] = True
     if request.data.get("synthetic_master") is True:
         from .master_sync import require_synthetic
 
@@ -290,6 +304,9 @@ def start_master(state, owner, request):
     result = {"admitted": True}
     if actual:
         result["actual_master"] = master_sync.actual_scope(actual)
+        if row.scheduling.get(PROFILE):
+            runtime = actual["manual_customer_refresh"]
+            result["actual_master"][PROFILE] = {key: runtime[key] for key in ("data_directory", "provider_version")}
     return result
 
 
@@ -298,6 +315,7 @@ def recover_master_capture(state, owner, request, *, accounting=False, actual=Fa
     from .financial_capture import FINANCIAL
     from .master_sync import ADMISSION, MASTER, admission, require_profile
     from .services import fail_sync
+    from .ledger_voucher_sync import finish_interrupted
 
     profile = accounting_incremental.ADMISSION if accounting else ADMISSION if actual else "synthetic_master"
     if accounting:
@@ -333,6 +351,7 @@ def recover_master_capture(state, owner, request, *, accounting=False, actual=Fa
     published = row.status == "COMPLETED"
     if not published and row.status == "CLAIMED":
         finish_request(row, "FAILED", failure="provider_unavailable")
+    finish_interrupted(state, window)
     entry["last_window"] = {**entry.pop("window"), "completion": proof}
     state.save(update_fields=["installations"])
     audit(state, "FLEET_FINANCE_CAPTURE_RECOVERED" if accounting else "FLEET_MASTER_CAPTURE_RECOVERED",

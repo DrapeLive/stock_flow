@@ -82,6 +82,11 @@ class MixedDatasetTests(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.admin)
 
+    def test_agent_customer_count_uses_only_the_active_dataset(self):
+        response = self.client.get(f"/api/agents/{self.agent.pk}/")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["total_customers"], 1)
+
     def test_customers_use_server_dataset_for_reads_creates_and_import(self):
         response = self.client.get("/api/customers/", {"dataset": self.archived.pk})
         self.assertEqual([row["id"] for row in response.data["results"]], [self.active_customer.pk])

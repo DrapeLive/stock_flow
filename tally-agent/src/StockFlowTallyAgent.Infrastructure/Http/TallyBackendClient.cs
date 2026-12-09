@@ -172,17 +172,63 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
             && optional.ValueKind == JsonValueKind.True;
         pinned.InstalledOptionalRequested = pinned.InstalledOptionalSales
             && body.TryGetProperty("installed_optional_requested", out var requested) && requested.ValueKind == JsonValueKind.True;
+        pinned.InstalledOptionalObservationRequested = pinned.InstalledOptionalSales
+            && body.TryGetProperty("installed_optional_observation_requested", out var observation)
+            && observation.ValueKind == JsonValueKind.True;
+        pinned.InterruptedOptionalObservation = pinned.InstalledOptionalSales
+            && body.TryGetProperty("interrupted_optional_observation", out var interruptedObservation)
+            && interruptedObservation.ValueKind == JsonValueKind.True;
+        pinned.InvoiceSetupCheckRequested = pinned.InstalledOptionalSales
+            && body.TryGetProperty("invoice_setup_check_requested", out var setup) && setup.ValueKind == JsonValueKind.True;
         pinned.FleetPause = body.TryGetProperty("fleet_pause", out var pause) ? pause.GetString() : null;
         return pinned;
     }
 
-    internal async Task<JsonElement> RedeemDeviceAsync(string origin, string code, Guid device, CancellationToken ct)
+    internal async Task<JsonElement> RedeemDeviceAsync(string origin, string code, Guid device,
+        CompanyXmlObservation? observation, CancellationToken ct)
     {
         using var response = await SendAsync(null, HttpMethod.Post,
             Url(new ConnectionSettings { BackendUrl = origin }, "/api/tally/connector/device-pairing/"),
-            JsonContent.Create(new { code, device }), ct);
+            observation is null ? JsonContent.Create(new { code, device }) : JsonContent.Create(new
+            {
+                code, device, observed_guid = observation.Guid, observed_company = observation.Company,
+                payload_sha256 = observation.PayloadSha256
+            }), ct);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+    }
+
+    internal async Task<string> IssueDeviceCodeWithAdminAsync(string origin, string email, string password, Guid device,
+        CancellationToken ct)
+    {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            throw new InvalidOperationException("Use the HTTPS XL Apparals connector to sign in.");
+        var admin = new ConnectionSettings { BackendUrl = origin };
+        using var signIn = await PostJsonAsync(null, Url(admin, "/api/auth/login/"), new { email, password }, ct);
+        if (signIn.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
+            throw new InvalidOperationException("The admin email or password was not accepted.");
+        signIn.EnsureSuccessStatusCode();
+        var session = await signIn.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+        if (!session.TryGetProperty("role", out var role) || role.GetString() != "ADMIN"
+            || !session.TryGetProperty("access", out var token) || string.IsNullOrWhiteSpace(token.GetString())
+            || !session.TryGetProperty("brand_id", out var brand) || brand.ValueKind != JsonValueKind.Number
+            || !brand.TryGetInt64(out var company) || company <= 0)
+            throw new InvalidOperationException("Sign in as an administrator linked to this XL Apparals workspace.");
+        // Use the admin session for enrollment only. Settings storage receives the resulting device credential.
+        admin.AuthToken = token.GetString();
+        using var state = await GetAsync(admin, Url(admin, "/api/sync/state/"), ct, preferAgent: true);
+        state.EnsureSuccessStatusCode();
+        var context = await state.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+        if (context.GetProperty("company_id").GetInt64() != company
+            || context.GetProperty("workspace").GetString() is not { Length: > 0 } workspace)
+            throw new InvalidOperationException("The backend did not identify the administrator's workspace.");
+        admin = admin.WithCommercialWorkspace($"{company}:{workspace}");
+        using var issued = await PostJsonAsync(admin, Url(admin, "/api/tally/device-pairing/"), new { device }, ct,
+            preferAgent: true);
+        issued.EnsureSuccessStatusCode();
+        var result = await issued.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+        return result.GetProperty("code").GetString()
+            ?? throw new InvalidDataException("The backend did not authorize this device.");
     }
 
     internal async Task<string[]> ReadSyncStatusAsync(ConnectionSettings settings, CancellationToken ct)
@@ -1132,6 +1178,14 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
             token => PostJsonAsync(settings, Url(settings, path), body, token, preferAgent: true),
             "verified synthetic synchronization", idempotent: true, ct,
             pacedCheckpointRead: path == "/api/tally/sync/master-checkpoints/");
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+    }
+
+    internal async Task<JsonElement> PreparedMastersAsync(ConnectionSettings settings, object body, CancellationToken ct)
+    {
+        using var response = await PostJsonAsync(settings, Url(settings, "/api/tally/connector/prepared-masters/"),
+            body, ct, preferAgent: true);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
     }

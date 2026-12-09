@@ -73,6 +73,77 @@ void main() {
   });
 
   testWidgets(
+      'shows a verified company awaiting activation without offering sync',
+      (tester) async {
+    compactPhone(tester);
+    mockGet('/api/tally/overview/', body: {
+      'connections': [],
+      'prepared_connections': [
+        {'id': 2, 'name': 'XL APPARAL - 26-27'},
+      ],
+    });
+    mockGet('/api/tally/connections/', body: []);
+    mockGet('/api/tally/connector-keys/', body: []);
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallySettingsScreen(), container);
+    await tester.pumpAndSettle();
+
+    expect(find.text('XL APPARAL - 26-27'), findsOneWidget);
+    expect(find.text('VERIFIED'), findsOneWidget);
+    expect(find.text('Awaiting workspace activation'), findsOneWidget);
+    expect(find.text('Sync now'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('prepared company can request sync and show verified ledgers',
+      (tester) async {
+    mockGet('/api/tally/overview/', body: {
+      'prepared_connections': [
+        {
+          'id': 2,
+          'name': 'XL APPARAL - 26-27',
+          'ledger_sync_enabled': true,
+          'ledger_count': 1
+        },
+      ],
+    });
+    mockGet('/api/tally/connections/', body: []);
+    mockGet('/api/tally/connector-keys/', body: []);
+    mockGet('/api/tally/sync-requests/',
+        body: {'results': []},
+        query: {'connection': 2, 'page': 1, 'page_size': 20});
+    mockPost('/api/tally/sync-requests/',
+        body: {'id': 9, 'status': 'QUEUED', 'connector_online': false});
+    mockGet('/api/tally/ledgers/', query: {
+      'connection': 2,
+      'prepared': 'true',
+      'page': 1,
+      'page_size': 50,
+    }, body: {
+      'results': [
+        {'name': 'Verified buyer', 'group_path': 'Sundry Debtors'}
+      ],
+    });
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallySettingsScreen(), container);
+    await tester.pumpAndSettle();
+
+    final sync = find.text('Sync Now');
+    await tester.ensureVisible(sync);
+    await tester.tap(sync);
+    await tester.pumpAndSettle();
+    expect(find.text('Sync requested'), findsOneWidget);
+    final ledgers = find.text('View 1 synced ledgers');
+    await tester.ensureVisible(ledgers);
+    await tester.tap(ledgers);
+    await tester.pumpAndSettle();
+    expect(find.text('Verified buyer'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
       'footer leaves the last detail above it and above the system inset',
       (tester) async {
     compactPhone(tester);

@@ -10,6 +10,76 @@ import '../../shared/widgets.dart';
 import '../tally/tally_connector_setup_screen.dart';
 import '../tally/tally_sync_control.dart';
 import '../tally/tally_ui.dart';
+import '../tally/tally_workspace_screen.dart';
+
+class _PreparedLedgerList extends StatefulWidget {
+  const _PreparedLedgerList(
+      {super.key, required this.connection, required this.count});
+
+  final int connection;
+  final int count;
+
+  @override
+  State<_PreparedLedgerList> createState() => _PreparedLedgerListState();
+}
+
+class _PreparedLedgerListState extends State<_PreparedLedgerList> {
+  final List<dynamic> _rows = [];
+  int _page = 1;
+  bool _loading = false;
+  bool _more = true;
+  String? _error;
+
+  Future<void> _load() async {
+    if (_loading || !_more) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result = await repos.tally.preparedLedgers(
+        widget.connection,
+        page: _page,
+      );
+      if (!mounted) return;
+      setState(() {
+        _rows.addAll(result['results'] as List? ?? const []);
+        _more = result['next'] != null;
+        _page++;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = ApiClient.mapError(error).message);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ExpansionTile(
+        title: Text('View ${widget.count} synced ledgers'),
+        tilePadding: EdgeInsets.zero,
+        onExpansionChanged: (expanded) {
+          if (expanded && _rows.isEmpty) _load();
+        },
+        children: [
+          for (final row in _rows)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(tallyText(row['name'], 'Ledger')),
+              subtitle: Text(tallyText(row['group_path'], '')),
+            ),
+          if (_error != null) TallyErrorBox(_error!),
+          if (_loading)
+            const LinearProgressIndicator()
+          else if (_more)
+            TextButton(
+              onPressed: _load,
+              child: Text(_error == null ? 'Load more' : 'Retry'),
+            ),
+        ],
+      );
+}
 
 class TallySettingsScreen extends ConsumerStatefulWidget {
   const TallySettingsScreen({super.key});
@@ -375,6 +445,8 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
   Widget build(BuildContext context) {
     final connections =
         _overview['connections'] as List<dynamic>? ?? _connections;
+    final preparedConnections =
+        _overview['prepared_connections'] as List<dynamic>? ?? const [];
     final menus = <(IconData, String, String, String)>[
       (
         Icons.health_and_safety_outlined,
@@ -409,8 +481,14 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
       (
         Icons.tune_outlined,
         'Invoice Setup',
-        'Stock item, sales ledger and GST',
+        'Invoice format and stock item',
         '/admin/profile/tally/accounting',
+      ),
+      (
+        Icons.rule_outlined,
+        'Accounting Controls',
+        'GST registration and stock-effect approval',
+        '/admin/profile/tally/accounting-controls',
       ),
       (
         Icons.receipt_long_outlined,
@@ -446,6 +524,26 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
                 padding: const EdgeInsets.all(16),
                 children: [
                   if (_error != null) TallyErrorBox(_error!),
+                  if (_overview['workspace_switch_enabled'] == true)
+                    TallyCard(
+                      padding: EdgeInsets.zero,
+                      child: ListTile(
+                        leading: const Icon(Icons.swap_horiz),
+                        title: const Text('Company workspaces'),
+                        subtitle: const Text(
+                            'Switch companies or restore an archive'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          final switched =
+                              await Navigator.of(context).push<bool>(
+                            MaterialPageRoute(
+                              builder: (_) => const TallyWorkspaceScreen(),
+                            ),
+                          );
+                          if (mounted && switched == true) await _load();
+                        },
+                      ),
+                    ),
                   TallyCard(
                     padding: EdgeInsets.zero,
                     child: ListTile(
@@ -454,14 +552,47 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
                       subtitle:
                           const Text('Set up a device with a one-time code'),
                       trailing: const Icon(Icons.chevron_right),
-                      onTap: () => context.push(tallyConnectorSetupPath),
+                      onTap: () async {
+                        await context.push(tallyConnectorSetupPath);
+                        if (mounted) await _load();
+                      },
                     ),
                   ),
                   const SizedBox(height: 12),
-                  if (connections.isEmpty)
+                  if (connections.isEmpty && preparedConnections.isEmpty)
                     const TallyEmpty(
                       'No approved Tally company is available in this workspace.',
                       icon: Icons.cable_outlined,
+                    ),
+                  for (final connection in preparedConnections)
+                    TallyCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          TallySectionTitle(
+                            tallyText(connection['name'], 'Tally company'),
+                            trailing: const TallyStatusPill('VERIFIED'),
+                          ),
+                          const Text('Awaiting workspace activation'),
+                          if (connection['ledger_sync_enabled'] == true) ...[
+                            const SizedBox(height: 10),
+                            TallySyncControl(
+                              key: ValueKey(connection['id']),
+                              connection:
+                                  Map<String, dynamic>.from(connection as Map),
+                              onCompleted: _load,
+                            ),
+                            if (connection['ledger_count'] is int &&
+                                connection['ledger_count'] > 0)
+                              _PreparedLedgerList(
+                                key: ValueKey(
+                                    ('prepared-ledgers', connection['id'])),
+                                connection: connection['id'] as int,
+                                count: connection['ledger_count'] as int,
+                              ),
+                          ],
+                        ],
+                      ),
                     ),
                   for (final connection in connections)
                     TallyCard(

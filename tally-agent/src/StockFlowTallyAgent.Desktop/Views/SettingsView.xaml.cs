@@ -20,6 +20,7 @@ public partial class SettingsView : UserControl
     private readonly ConnectorSetup _setup;
     private bool _setupBusy;
     private ConnectionSettings? _verifiedWorkspace;
+    private string? _heldDiscoveryEndpoint;
 
     public SettingsView(ISettingsRepository settings, ITallyDataSource tally, IFileLogger logger, HttpClient http,
         TallySyncService sync, ConnectorSetup setup)
@@ -43,6 +44,7 @@ public partial class SettingsView : UserControl
         Loaded += async (_, _) =>
         {
             ReadStartupPreference();
+            RunInBackgroundBox.IsChecked = ((App)Application.Current).RunInBackground;
             await LoadAsync();
             await WithSetupAsync(() => DiscoverAsync(scanUnpaired: false));
         };
@@ -109,7 +111,7 @@ public partial class SettingsView : UserControl
         try
         {
             var code = Clipboard.GetText().Trim();
-            if (code.Length <= PairCodeBox.MaxLength && code.StartsWith("sfp1.", StringComparison.Ordinal))
+            if (code.Length <= PairCodeBox.MaxLength && IsPairingCode(code))
             {
                 PairCodeBox.Password = code;
                 PairCodeBox.Focus();
@@ -142,10 +144,45 @@ public partial class SettingsView : UserControl
         PairingFeedback.Visibility = Visibility.Visible;
     }
 
+    private static bool IsPairingCode(string code) => code.StartsWith("sfp1.", StringComparison.Ordinal)
+        || code.StartsWith("sfp2.", StringComparison.Ordinal);
+
+    private async void AdminSignIn_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
+    {
+        if (App.BackendOrigin is not { } origin) return;
+        var email = AdminEmailBox.Text.Trim();
+        var password = AdminPasswordBox.Password;
+        if (string.IsNullOrWhiteSpace(email) || password.Length == 0)
+        {
+            ShowPairingFeedback("Enter your administrator email and password.");
+            return;
+        }
+        AdminPasswordBox.Clear();
+        ShowPairingFeedback("Signing in to XL Apparals…");
+        try
+        {
+            var paired = await _setup.SignInAsync(origin, email, password, CancellationToken.None,
+                CompaniesBox.SelectedItem as LocalTallyCompany);
+            AdminEmailBox.Clear();
+            await CompletePairingAsync(paired);
+        }
+        catch (HttpRequestException ex)
+        {
+            ShowPairingFeedback(ex.StatusCode switch
+            {
+                null => "XL Apparals is unavailable. Check the connection and try again.",
+                System.Net.HttpStatusCode.Conflict => "The workspace could not authorize this device. Check its pairing status in the mobile app.",
+                System.Net.HttpStatusCode.Forbidden => "This account or workspace cannot authorize the connector.",
+                System.Net.HttpStatusCode.TooManyRequests => "Too many attempts. Wait a minute and try again.",
+                _ => "XL Apparals could not connect this device. Check the workspace and try again."
+            });
+        }
+    }, pairing: true);
+
     private async void Pair_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
     {
         var code = PairCodeBox.Password.Trim();
-        if (!code.StartsWith("sfp1.", StringComparison.Ordinal))
+        if (!IsPairingCode(code))
         {
             ShowPairingFeedback("Enter the pairing code created in the mobile app.");
             return;
@@ -154,11 +191,8 @@ public partial class SettingsView : UserControl
         ShowPairingFeedback("Connecting to XL Apparals…");
         try
         {
-            var paired = await _setup.PairAsync(origin, code, CancellationToken.None);
-            PairCodeBox.Clear();
-            PairingForm.Visibility = Visibility.Collapsed;
-            AccountStatus.Text = $"Device connected to {paired.BusinessName ?? "XL Apparals"}.";
-            await DiscoverAsync();
+            var paired = await _setup.PairAsync(origin, code, CancellationToken.None, CompaniesBox.SelectedItem as LocalTallyCompany);
+            await CompletePairingAsync(paired);
         }
         catch (HttpRequestException ex)
         {
@@ -172,14 +206,32 @@ public partial class SettingsView : UserControl
         }
     }, pairing: true);
 
+    private async Task CompletePairingAsync(ConnectionSettings paired)
+    {
+        PairCodeBox.Clear();
+        PairingForm.Visibility = Visibility.Collapsed;
+        AccountStatus.Text = $"Device connected to {paired.BusinessName ?? "XL Apparals"}.";
+        await DiscoverAsync();
+    }
+
     private async void FindTally_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(() => DiscoverAsync());
 
     private async Task DiscoverAsync(bool scanUnpaired = true)
     {
         var previouslySelected = CompaniesBox.SelectedItem as LocalTallyCompany;
         _verifiedWorkspace = null;
+        _heldDiscoveryEndpoint = null;
+        ResumeDiscoveryButton.Visibility = Visibility.Collapsed;
         CompaniesBox.ItemsSource = null;
         var current = await _settings.GetAsync();
+        if (current.PreparationOnly)
+        {
+            PairingForm.Visibility = Visibility.Collapsed;
+            AccountStatus.Text = $"Device linked to {current.BusinessName ?? "XL Apparals"}.";
+            CompanyStatus.Text = $"{current.CompanyName} verified. Workspace activation is required before sync.";
+            SelectionStatus.Visibility = Visibility.Collapsed;
+            return;
+        }
         var fresh = string.IsNullOrWhiteSpace(current.AuthToken) && string.IsNullOrWhiteSpace(current.ApiKey)
             && string.IsNullOrWhiteSpace(current.TallyCompanyIdentifier) && current.FleetInstallation is null;
         var canPair = fresh && App.BackendOrigin is not null;
@@ -202,6 +254,13 @@ public partial class SettingsView : UserControl
                 _verifiedWorkspace = current;
                 AccountStatus.Text = $"Device connected to {current.BusinessName ?? "XL Apparals"}.";
             }
+            catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized
+                && ConnectorSetup.CanReconnectUnconfirmedPairing(current, origin))
+            {
+                PairingForm.Visibility = Visibility.Visible;
+                DeviceIdBox.Text = _setup.DeviceId.ToString("D");
+                AccountStatus.Text = "The server rejected the saved pairing. Sign in as an administrator to reconnect this device.";
+            }
             catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or System.IO.InvalidDataException)
             {
                 AccountStatus.Text = ex is HttpRequestException { StatusCode: null } ? "XL Apparals is unavailable."
@@ -221,8 +280,15 @@ public partial class SettingsView : UserControl
         var result = await LocalTallyDiscovery.ScanAsync(current.TallyXmlUrl, company, current.CompanyName);
         CompatibleDsnBox.ItemsSource = result.Inventory.DataSources;
         ShowCompanies(result.Companies, previouslySelected);
-        if (result.Companies.Count == 0 && result.Inventory.Endpoints.Any(XmlTallyDataSource.IsProviderHeld))
-            CompanyStatus.Text = XmlTallyDataSource.ProviderHeldMessage;
+        if (_verifiedWorkspace is not null && !result.Companies.Any(IsApproved)
+            && LocalTallyDiscovery.FindHeldEndpoint(result.Inventory.Endpoints, current.TallyXmlUrl) is { } held)
+        {
+            _heldDiscoveryEndpoint = held;
+            ResumeDiscoveryButton.Visibility = Visibility.Visible;
+            CompanyStatus.Text = "Tally discovery is paused. Once reports open normally in TallyPrime, choose Resume company discovery.";
+        }
+        else if (result.Companies.Count == 0 && result.Inventory.Endpoints.Any(XmlTallyDataSource.IsProviderHeld))
+            CompanyStatus.Text = "Tally discovery is paused. Check the paired workspace and that reports open normally in TallyPrime.";
         else if (result.Companies.Count == 0)
             CompanyStatus.Text = $"Open {current.CompanyName ?? "your company"} in TallyPrime and choose Find companies. The local XML server must be available.";
         else if (_verifiedWorkspace is not null && !result.Companies.Any(IsApproved))
@@ -235,15 +301,31 @@ public partial class SettingsView : UserControl
             + $"Compatible DSNs {string.Join(", ", result.Inventory.DataSources.DefaultIfEmpty("none"))}";
     }
 
+    private async void ResumeDiscovery_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
+    {
+        if (_heldDiscoveryEndpoint is not { } endpoint || App.BackendOrigin is not { } origin)
+            return;
+        if (MessageBox.Show(Window.GetWindow(this),
+            "Has the earlier request finished? Continue only if reports open normally in TallyPrime.",
+            "Resume company discovery", MessageBoxButton.OKCancel, MessageBoxImage.Question,
+            MessageBoxResult.Cancel) != MessageBoxResult.OK)
+            return;
+        CompanyStatus.Text = "Checking the paired company in TallyPrime…";
+        var company = await _setup.RecoverDiscoveryAsync(origin, endpoint, CancellationToken.None);
+        _heldDiscoveryEndpoint = null;
+        ResumeDiscoveryButton.Visibility = Visibility.Collapsed;
+        ShowCompanies([company]);
+        CompanyStatus.Text = "The paired company is available. Choose it from the list, then confirm.";
+    });
+
     private void ShowCompanies(IReadOnlyList<LocalTallyCompany> companies, LocalTallyCompany? previouslySelected = null)
     {
         var rows = companies.Select(company => _verifiedWorkspace is null || !IsApproved(company)
             ? company
             : company with { Label = $"{company.Label} · Approved for sync" }).ToArray();
         CompaniesBox.ItemsSource = rows;
-        CompaniesBox.SelectedItem = rows.FirstOrDefault(row => row.Id == previouslySelected?.Id)
-            ?? rows.FirstOrDefault(IsApproved)
-            ?? (rows.Length == 1 ? rows[0] : null);
+        CompaniesBox.SelectedItem = rows.FirstOrDefault(row => previouslySelected is not null && row.Id == previouslySelected.Id
+            && row.Endpoint == previouslySelected.Endpoint);
         UpdateCompanySelection();
     }
 
@@ -264,7 +346,7 @@ public partial class SettingsView : UserControl
 
         SelectionStatus.Visibility = Visibility.Visible;
         if (_verifiedWorkspace is null)
-            SelectionStatus.Text = "Verify this device’s XL Apparals workspace to confirm the selected company.";
+            SelectionStatus.Text = "This company will be verified when you connect with a setup pairing code.";
         else if (!IsApproved(company))
             SelectionStatus.Text = $"This workspace is approved for {_verifiedWorkspace.CompanyName ?? "a different company"}. Select that company to sync.";
         else if (XmlTallyDataSource.IsProviderHeld(company.Endpoint))
@@ -317,14 +399,15 @@ public partial class SettingsView : UserControl
     {
         if (_setupBusy) return;
         _setupBusy = true;
-        PairingForm.IsEnabled = DiscoverButton.IsEnabled = CompaniesBox.IsEnabled = ConfirmButton.IsEnabled = false;
+        PairingForm.IsEnabled = DiscoverButton.IsEnabled = CompaniesBox.IsEnabled = ConfirmButton.IsEnabled =
+            ResumeDiscoveryButton.IsEnabled = false;
         try { await action(); }
         catch (InvalidOperationException ex) { ShowSetupError(ex.Message, pairing); }
         catch (Exception) { ShowSetupError("Setup could not complete. Check Tally and XL Apparals, then try again.", pairing); }
         finally
         {
             _setupBusy = false;
-            PairingForm.IsEnabled = DiscoverButton.IsEnabled = true;
+            PairingForm.IsEnabled = DiscoverButton.IsEnabled = ResumeDiscoveryButton.IsEnabled = true;
             UpdatePairButton();
             UpdateCompanySelection();
         }
@@ -368,6 +451,24 @@ public partial class SettingsView : UserControl
             _logger.Info($"Windows startup registration could not be changed ({ex.GetType().Name}).");
             ReadStartupPreference();
             StartupStatus.Text = "Windows could not change the startup registration.";
+        }
+    }
+
+    private void RunInBackground_Click(object sender, RoutedEventArgs e)
+    {
+        var app = (App)Application.Current;
+        try
+        {
+            app.SetRunInBackground(RunInBackgroundBox.IsChecked == true);
+            BackgroundStatus.Text = app.RunInBackground
+                ? "Background mode is on. Use the notification area icon to reopen or exit the connector."
+                : "The connector opens a window when it starts.";
+        }
+        catch (Exception ex)
+        {
+            _logger.Info($"Background mode could not be changed ({ex.GetType().Name}).");
+            RunInBackgroundBox.IsChecked = app.RunInBackground;
+            BackgroundStatus.Text = "The background setting could not be saved.";
         }
     }
 

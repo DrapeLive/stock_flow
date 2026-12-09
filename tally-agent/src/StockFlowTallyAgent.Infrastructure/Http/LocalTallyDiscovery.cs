@@ -49,7 +49,9 @@ public static class LocalTallyDiscovery
                         found.TryAdd(id, new(name, id, endpoint));
                         continue;
                     }
-                    catch (Exception error) when (error is Core.Interfaces.CompanyMismatchException or Core.Interfaces.CompanyNotFoundException)
+                    catch (Exception error) when (!XmlTallyDataSource.IsProviderHeld(endpoint)
+                        && error is (Core.Interfaces.CompanyMismatchException or Core.Interfaces.CompanyNotFoundException
+                            or InvalidOperationException))
                     {
                         // Another open company can be shown in Setup without replacing the approved company.
                     }
@@ -80,6 +82,23 @@ public static class LocalTallyDiscovery
         using var http = XmlTallyDataSource.LocalReadOnlyClient(endpoint);
         var result = await new XmlTallyDataSource(http).ObserveCompanyAsync(endpoint, name, ct);
         return new(result.Company, result.Guid, endpoint);
+    }
+
+    public static string? FindHeldEndpoint(IEnumerable<string> endpoints, string? preferred)
+    {
+        var held = Prioritize(endpoints, preferred).Where(XmlTallyDataSource.IsProviderHeld)
+            .DistinctBy(endpoint => new Uri(endpoint).Port).ToArray();
+        if (Uri.TryCreate(preferred, UriKind.Absolute, out var configured))
+            return held.FirstOrDefault(endpoint => new Uri(endpoint).Port == configured.Port);
+        return held.Length == 1 ? held[0] : null;
+    }
+
+    internal static async Task<LocalTallyCompany> RecoverCompanyAsync(string endpoint, string name, Guid company,
+        Func<string, HttpClient> open, CancellationToken ct)
+    {
+        using var http = open(endpoint);
+        await new XmlTallyDataSource(http).RequireExactCompanyAsync(endpoint, name, company, ct, healthCheck: true);
+        return new(name, company, endpoint);
     }
 
     internal static IEnumerable<string> Prioritize(IEnumerable<string> endpoints, string? preferred) =>

@@ -16,6 +16,7 @@ public class ConnectionSettings
     public string BackendUrl { get; set; } = "";
     public string? TallyCompanyIdentifier { get; set; }
     public string? PairedCompanyIdentifier { get; set; }
+    public bool PreparationOnly { get; set; }
     public string? AgentIdentifier { get; set; }
     public string? AuthToken { get; set; }
     public string? FleetInstallation { get; set; }
@@ -41,6 +42,9 @@ public class ConnectionSettings
     [JsonIgnore] public CustomerRefreshRuntime? ManualDesktopRefresh { get; set; }
     [JsonIgnore] public bool InstalledOptionalSales { get; set; }
     [JsonIgnore] public bool InstalledOptionalRequested { get; set; }
+    [JsonIgnore] public bool InstalledOptionalObservationRequested { get; set; }
+    [JsonIgnore] public bool InterruptedOptionalObservation { get; set; }
+    [JsonIgnore] public bool InvoiceSetupCheckRequested { get; set; }
     [JsonIgnore] public string? FleetPause { get; set; }
     [JsonIgnore] public string? ProviderWindow { get; set; }
     [JsonIgnore] public IReadOnlyDictionary<string, int?> PollIntervals { get; private set; }

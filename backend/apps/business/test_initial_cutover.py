@@ -455,6 +455,9 @@ class InitialCutoverTests(TransactionTestCase):
         self.archive = CommercialDataset.objects.create(brand=self.brand, name="Known standalone", mode="STANDALONE")
         self.historical = Customer.objects.create(company=self.brand, dataset=self.archive, name="Manual customer")
         historical_order = Order.objects.create(customer=self.historical, dataset=self.archive, status="DISPATCHED")
+        pending = Order.objects.create(customer=self.historical, dataset=self.archive,
+                                       split_from=historical_order, status="PENDING")
+        draft = Order.objects.create(customer=self.historical, dataset=self.archive, status="DRAFT")
         historical_invoice = DispatchInvoice.objects.create(
             customer=self.historical, original_order=historical_order, dispatch_order=historical_order,
             dataset=self.archive, invoice_number="MANUAL-VERIFIED-01", sequence=1, dispatched_at=timezone.now(),
@@ -469,10 +472,11 @@ class InitialCutoverTests(TransactionTestCase):
         self.approve()
         audit = self.execute()
         self.assertEqual(audit["assignments"], [])
+        self.assertEqual(audit["cutover"]["readiness"]["retained_open_order_ids"], [pending.pk, draft.pk])
         self.assertTrue(authorized_customers(self.admin).filter(pk=fresh.pk).exists())
         archived = verify_archived_history(actor_id=self.admin.pk, brand_id=self.brand.pk, dataset_id=self.archive.pk)
         self.assertEqual(archived["customer_ids"], [self.historical.pk])
-        self.assertEqual(archived["order_ids"], [historical_order.pk])
+        self.assertEqual(archived["order_ids"], [historical_order.pk, pending.pk, draft.pk])
         self.assertEqual(archived["invoice_snapshots"][0]["items_sha256"], expected_items)
         with self.assertRaises(PermissionDenied):
             verify_archived_history(actor_id=self.foreign_admin.pk, brand_id=self.brand.pk, dataset_id=self.archive.pk)

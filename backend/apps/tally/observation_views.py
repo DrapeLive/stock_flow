@@ -134,10 +134,22 @@ class ConnectorWorkspaceView(APIView):
                     if invoice_runtime and invoice_runtime["installation"] == request.headers.get("X-Tally-Installation"):
                         _, owner = fleet.connector_access(request)
                         if owner == invoice_runtime["installation"]:
+                            from .installed_regularization import SLOT as REGULARIZATION_SLOT, due_jobs
+                            from .invoice_setup_verification import pending
+
                             body["installed_optional_sales"] = True
+                            body["invoice_setup_check_requested"] = pending(state, owner)
                             body["installed_optional_requested"] = not state.pause and installed_optional_requests(
                                 request.auth.connection, state.workspace_revision,
                             ).filter(status__in=("QUEUED", "CLAIMED", "PROCESSING")).exists()
+                            body["installed_optional_observation_requested"] = (
+                                not state.pause and not any(item.get("window") for item in state.installations.values())
+                                and due_jobs(state, owner, invoice_runtime).exists()
+                            )
+                            own_window = state.installations[owner].get("window") or {}
+                            body["interrupted_optional_observation"] = not state.pause and bool(
+                                own_window.get(REGULARIZATION_SLOT)
+                            )
                     runtime = approval.get("manual_customer_refresh")
                     if (body["master_profile"] in PARTIAL_ACTUAL and isinstance(runtime, dict)
                             and getattr(settings, "TALLY_ACTUAL_HTTPS_HOST", "") and not state.pause

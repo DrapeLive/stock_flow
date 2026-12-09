@@ -3,8 +3,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import 'customer_ledger_screen.dart';
 import 'tally_financial_panel.dart';
-import 'tally_ledger_vouchers.dart';
 import 'tally_ui.dart';
 
 class TallyLedgerDetailScreen extends StatefulWidget {
@@ -80,6 +80,12 @@ class _TallyLedgerDetailScreenState extends State<TallyLedgerDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final ledger = widget.ledger;
+    final linked =
+        asInt(ledger['expected_customer_id']) ?? asInt(ledger['customer']);
+    final ledgerId = asInt(ledger['id']);
+    if (linked != null && ledgerId != null) {
+      return CustomerLedgerScreen(ledgerId: ledgerId, customerId: linked);
+    }
     return DefaultTabController(
       length: 2,
       child: TallyPage(
@@ -90,46 +96,41 @@ class _TallyLedgerDetailScreenState extends State<TallyLedgerDetailScreen> {
               context.canPop() ? context.pop() : context.go('/admin/tally'),
         ),
         tabs: const TabBar(tabs: [Tab(text: 'Vouchers'), Tab(text: 'Details')]),
-        body: FutureBuilder<Map<String, dynamic>>(
-          future: _detail,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (snapshot.hasError) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(
-                    snapshot.error is FormatException
-                        ? (snapshot.error as FormatException).message
-                        : 'Could not load ledger details. Reopen the ledger to try again.',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.red),
+        body: TabBarView(children: [
+          if (ledgerId == null)
+            const Center(child: Text('Open a ledger to see its vouchers.'))
+          else
+            CustomerLedgerScreen(
+                key: ValueKey(ledgerId), ledgerId: ledgerId, embedded: true),
+          FutureBuilder<Map<String, dynamic>>(
+            future: _detail,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (snapshot.hasError) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      snapshot.error is FormatException
+                          ? (snapshot.error as FormatException).message
+                          : 'Could not load ledger details. Reopen the ledger to try again.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.red),
+                    ),
                   ),
-                ),
-              );
-            }
-            final data = snapshot.data ?? ledger;
-            final customerId = asInt(data['customer']);
-            final current = data.containsKey('outstanding')
-                ? data['outstanding'] as Map<String, dynamic>?
-                : widget.outstanding;
-            final balance = data['ledger_balance'] as Map<String, dynamic>?;
-            final bills = data['bills'] as List<dynamic>?;
-            final agent = current?['existing_agent'] as Map<String, dynamic>?;
-            final ledgerId = asInt(data['id']);
-            final expectedCustomer = asInt(ledger['expected_customer_id']);
-            return TabBarView(children: [
-              if (ledgerId == null)
-                const Center(child: Text('Open a ledger to see its vouchers.'))
-              else
-                TallyLedgerVouchers(
-                  key: ValueKey((ledgerId, expectedCustomer)),
-                  ledgerId: ledgerId,
-                  customerId: expectedCustomer,
-                ),
-              ListView(
+                );
+              }
+              final data = snapshot.data ?? ledger;
+              final customerId = asInt(data['customer']);
+              final current = data.containsKey('outstanding')
+                  ? data['outstanding'] as Map<String, dynamic>?
+                  : widget.outstanding;
+              final balance = data['ledger_balance'] as Map<String, dynamic>?;
+              final bills = data['bills'] as List<dynamic>?;
+              final agent = current?['existing_agent'] as Map<String, dynamic>?;
+              return ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
                   _section('Ledger', [
@@ -233,10 +234,10 @@ class _TallyLedgerDetailScreenState extends State<TallyLedgerDetailScreen> {
                         ),
                     ]),
                 ],
-              ),
-            ]);
-          },
-        ),
+              );
+            },
+          ),
+        ]),
       ),
     );
   }

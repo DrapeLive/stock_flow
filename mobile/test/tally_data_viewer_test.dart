@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/features/tally/tally_data_viewer_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_customer_mapping_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_voucher_detail_screen.dart';
@@ -234,6 +235,38 @@ void main() {
     expect(find.text('Synced ledger'), findsNothing);
     expect(find.textContaining('Network error'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('refreshes visible ledgers when the connector completes a sync',
+      (tester) async {
+    useTallSurface(tester);
+    ApiClient.setToken('test-access');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    mockTabs();
+    await pumpScreen(tester, const TallyDataViewerScreen(), container);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ledgers'));
+    await tester.pumpAndSettle();
+    expect(find.text('Synced ledger'), findsOneWidget);
+
+    mockGet('/api/tally/sync-runs/',
+        query: {'status': 'COMPLETED', 'page': 1, 'page_size': 1},
+        body: {
+          'results': [
+            {'sync_id': 'latest-completed-publication'},
+          ],
+        });
+    mockGet('/api/tally/ledgers/', query: {'page': 1, 'page_size': 50}, body: {
+      'count': 1,
+      'results': [
+        {'id': 8, 'name': 'Ledger from latest sync', 'is_customer': true},
+      ],
+    });
+
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pumpAndSettle();
+    expect(find.text('Ledger from latest sync'), findsOneWidget);
+    expect(find.text('Synced ledger'), findsNothing);
   });
 
   testWidgets('load more appends the next ledger page', (tester) async {

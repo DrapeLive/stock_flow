@@ -27,7 +27,12 @@ export interface DispatchSalesLedgers {
   ledgers: { id: number; name: string }[];
   saved_voucher_type?: { id: number; name: string } | null;
   default_voucher_type_id?: number | null;
-  voucher_types?: { id: number; name: string; classes?: { name: string; sales_ledger: string }[] }[];
+  voucher_types?: {
+    id: number;
+    name: string;
+    selectable?: boolean;
+    classes?: { name: string; sales_ledger?: string; selectable?: boolean }[];
+  }[];
   voucher_classes_ready?: boolean;
   party_ledger?: string | null;
   stock_item?: { name: string; catalog_draft: boolean } | null;

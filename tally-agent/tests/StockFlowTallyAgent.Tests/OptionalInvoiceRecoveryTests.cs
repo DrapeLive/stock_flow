@@ -111,6 +111,36 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
 
         voucher.SetElementValue("GUID", $"{Guid.NewGuid():D}-00000049");
         await Assert.ThrowsAsync<InvalidOperationException>(Read);
+
+        voucher.SetElementValue("GUID", identity);
+        var ledgers = snapshot.GetProperty("approval_facts").GetProperty("ledgers").EnumerateArray()
+            .Select(row => new XElement("LEDGER", new XElement("NAME", row.GetProperty("name").GetString()),
+                new XElement("GUID", row.GetProperty("guid").GetString()))).ToArray();
+        var ledgerGuids = ledgers.Select(row => row.Element("GUID")!.Value).ToArray();
+        var reads = 0;
+        Task<OptionalInvoiceReadback?> Observe() => XmlTallyDataSource.ObserveInstalledRegularizationAsync(invoice,
+            snapshot, xml, company, 73, identity, (request, _) =>
+            {
+                reads++;
+                Assert.Contains("<TALLYREQUEST>Export</TALLYREQUEST>", request);
+                if (request.Contains("StockFlowRegularInvoiceLedgers"))
+                {
+                    Assert.All(ledgerGuids, guid => Assert.Contains($"$GUID = &quot;{guid}&quot;", request));
+                    return Task.FromResult(new XDocument(new XElement("RESPONSE", new XElement("COLLECTION", ledgers))));
+                }
+                Assert.Contains("$MasterID = 73", request);
+                return Task.FromResult(response);
+            }, default);
+        Assert.Null(await Observe());
+        Assert.Equal(1, reads);
+        voucher.SetElementValue("ISOPTIONAL", "No");
+        voucher.SetElementValue("VOUCHERNUMBER", "REG-73");
+        var regular = Assert.IsType<OptionalInvoiceReadback>(await Observe());
+        Assert.False(regular.Optional);
+        Assert.Equal("REG-73", regular.VoucherNumber);
+        Assert.Equal(4, reads);
+        ledgers[0].SetElementValue("GUID", Guid.NewGuid().ToString("D"));
+        await Assert.ThrowsAsync<InvalidOperationException>(Observe);
     }
 
     [Fact]
@@ -322,6 +352,17 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
         invoice.InvoiceTaxMode = "NORMAL_GST";
         await Assert.ThrowsAsync<InvalidOperationException>(() => XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(
             invoice, fixture.Snapshot, company, Exchange, default));
+    }
+
+    [Theory]
+    [InlineData("stockflow-invoice-903", true)]
+    [InlineData("stockflow-invoice-1", false)]
+    [InlineData("SFABCDEFGHIJKLMNOP", true)]
+    [InlineData("SFABCDEFGHIJKLMNO1", false)]
+    [InlineData("SFABCDEFGHIJKLMNO\"", false)]
+    public void InvoiceReferenceAcceptsTheFrozenLegacyOrGeneratedFormat(string reference, bool valid)
+    {
+        Assert.Equal(valid, XmlTallyDataSource.IsApprovedInvoiceReference(reference, 903));
     }
 
     [Fact]

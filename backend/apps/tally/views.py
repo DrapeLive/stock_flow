@@ -186,21 +186,29 @@ def _gst_registrations_payload(connection):
 
 
 def _accounting_config_status(connection, config, *, readiness=None):
+    from .prepared_sync import active_test_scope
+
     config = config or {}
     optional = installed_optional_profile(connection)
     present = bool(config.get("voucher_type") and (config.get("sales_ledger") or optional))
     if readiness is None:
         readiness = accounting_config_readiness(connection, config, for_setup=True)
     valid = present and readiness["ready"]
+    installed_gst = bool(optional and optional.get("verified_gst_item_profiles") and installed_optional_runtime(connection))
     return {
         "configuration_present": present,
         "accounting_config_valid": valid,
         "accounting_configured": valid,
         "installed_optional_preparation": bool(optional),
-        "installed_gst_item_setup": bool(installed_optional_runtime(connection)
-                                        and optional.get("verified_gst_item_profiles")),
-        "hosted_invoice_draft_enabled": bool(optional and not optional.get("job_id")
-            and (getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}).get("profile") == master_sync.ACTUAL_SETUP),
+        "installed_gst_item_setup": installed_gst,
+        "optional_stock_effect_approved": installed_gst and TallyStockDeductionAuthorization.objects.filter(
+            company_id=connection.company_id, connection=connection,
+            is_authorized=True, risk_acknowledged=True, authorized_at__lte=timezone.now(), authorized_by__isnull=False,
+        ).exists(),
+        "hosted_invoice_draft_enabled": bool(optional and not optional.get("job_id") and (
+            (getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}).get("profile") == master_sync.ACTUAL_SETUP
+            or active_test_scope(operating_context(connection.company_id)).get("profile") == master_sync.ACTUAL_SETUP
+        )),
         # Invoice readiness depends on a specific DispatchInvoice and its lines.
         "invoice_ready": None,
     }
@@ -383,6 +391,8 @@ def _connector_run(request, sync_id, *, allow_financial=False, allow_master=Fals
         run = qs.get(sync_id=sync_id)
     except (TallySyncRun.DoesNotExist, ValueError, TypeError):
         return None
+    if hasattr(run, "snapshot") and "ledger_vouchers" in run.snapshot.reconciliation:
+        raise PermissionDenied("Voucher browsing batches use the original fleet window.")
     if hasattr(run, "snapshot") and FINANCIAL in run.snapshot.reconciliation:
         if not allow_financial or not _is_agent(auth) or auth.pk != run.agent_id:
             raise PermissionDenied("This route does not accept the financial capture.")
@@ -1318,10 +1328,21 @@ class AdminOverviewView(AccountingAdminWriteMixin, APIView):
     permission_classes = [IsAuthenticated, IsTallyAdmin]
 
     def get(self, request):
+        from .prepared_sync import prepared_scope
+        from .workspace_switch import workspace_switch_enabled
+
         company = admin_company(request)
         connections = accounting(TallyCompanyConnection.objects.all(), company).filter(company=company).select_related(
             "agent"
         )
+        prepared_connections = TallyCompanyConnection.objects.filter(
+            company=company, is_enabled=True, retired_at__isnull=True, status="PENDING",
+            dataset__brand=company, dataset__status="PREPARING", dataset__mode="TALLY",
+            dataset_observed_guid=F("dataset__verified_tally_company_guid"),
+            dataset_verified_at__isnull=False, dataset_verification_source="CONNECTOR_XML",
+            dataset_verification_connector=F("agent__identifier"),
+            agent__is_preparation_only=True, agent__is_active=True, agent__revoked_at__isnull=True,
+        ).exclude(agent__token_hash="").values("id", "name")
         lines = current_outstanding(company)
         last_success = (
             connections.order_by("-last_successful_sync_at")
@@ -1342,6 +1363,13 @@ class AdminOverviewView(AccountingAdminWriteMixin, APIView):
         return Response(
             {
                 "company": {"id": company.id, "name": company.name},
+                "workspace_switch_enabled": workspace_switch_enabled(company.pk),
+                "prepared_connections": [
+                    {**entry, **({"ledger_sync_enabled": True,
+                                 "ledger_count": TallyLedger.objects.filter(connection_id=entry["id"], company=company).count()}
+                                if prepared_scope(company.pk, entry["id"]) else {})}
+                    for entry in prepared_connections
+                ],
                 "connections": [
                     {
                         "id": connection.id,
@@ -1460,6 +1488,12 @@ class AdminLedgerListView(AccountingAdminWriteMixin, APIView):
     def get(self, request):
         company = admin_company(request)
         qs = accounting(TallyLedger.objects.all(), company).filter(company=company, connection__company=company).select_related("customer", "parent_group")
+        if request.query_params.get("prepared") == "true":
+            from .prepared_sync import prepared_scope
+
+            prepared = prepared_scope(company.pk, request.query_params.get("connection"))
+            qs = (TallyLedger.objects.filter(company=company, connection=prepared[0], customer__isnull=True)
+                  .select_related("customer", "parent_group") if prepared else qs.none())
         query = request.query_params.get("search") or request.query_params.get("q")
         if query:
             qs = qs.filter(name__icontains=query)
@@ -1532,8 +1566,10 @@ class AdminLedgerDetailView(FinancialReports, AccountingAdminWriteMixin, APIView
 
 
 def _voucher_history(company):
+    from .ledger_voucher_sync import BROWSING_SOURCE
+
     versions = voucher_versions(company).filter(voucher_id=OuterRef("pk"))
-    return accounting(TallyVoucher.objects.all(), company).filter(company=company, connection__company=company).filter(
+    return accounting(TallyVoucher.objects.exclude(source_transport=BROWSING_SOURCE), company).filter(company=company, connection__company=company).filter(
         Q(source_transport="SYNTHETIC") | Q(sync_run__isnull=True) |
         Q(sync_run__status__in=("COMPLETED", "SUPERSEDED"),
           sync_run__workspace_revision=operating_context(company.pk).provenance),
@@ -1849,10 +1885,12 @@ class AdminConnectionListView(AccountingAdminWriteMixin, APIView):
     permission_classes = [IsAuthenticated, IsTallyAdmin]
 
     def get(self, request):
+        from .prepared_sync import active_test_scope
+
         company = admin_company(request)
         context = operating_context(company.pk)
         connections = context.scope(TallyCompanyConnection.objects.filter(company=company)).select_related("agent")
-        baseline = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
+        baseline = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or active_test_scope(context)
         return Response(
             [
                 {
@@ -1909,11 +1947,14 @@ class AdminConnectionDetailView(AccountingAdminWriteMixin, APIView):
                 allowed.add("tally_stock_deduction_allowed")
             if raw.keys() - allowed:
                 raise PermissionDenied("Hosted invoice setup accepts draft choices only.")
+        if "tally_stock_deduction_allowed" in raw and type(raw["tally_stock_deduction_allowed"]) is not bool:
+            raise ValidationError({"tally_stock_deduction_allowed": "An explicit JSON Boolean is required."})
+        setup_fields = {"invoice_representation", "invoice_stock_master_id", "invoice_stock_catalog_id"}
+        if raw.keys() == setup_fields or (hosted_draft and raw.keys() == (setup_fields | {"tally_stock_deduction_allowed"})):
+            return self._save_invoice_setup(request, company, connection, raw, hosted_draft)
         auto_import = raw.get("auto_invoice_sync_enabled", connection.auto_invoice_sync_enabled)
         if type(auto_import) is not bool:
             raise ValidationError({"auto_invoice_sync_enabled": "An explicit JSON Boolean is required."})
-        if "tally_stock_deduction_allowed" in raw and type(raw["tally_stock_deduction_allowed"]) is not bool:
-            raise ValidationError({"tally_stock_deduction_allowed": "An explicit JSON Boolean is required."})
         invoice_tax_mode = str(raw.get("invoice_tax_mode", previous_config.get("invoice_tax_mode")) or "NORMAL_GST").strip().upper()
         if invoice_tax_mode not in {"NORMAL_GST", "NO_GST_TEST"}:
             invoice_tax_mode = "NORMAL_GST"
@@ -2094,35 +2135,23 @@ class AdminConnectionDetailView(AccountingAdminWriteMixin, APIView):
             config["tax_ledgers"].append(
                 {"ledger_id": tax_ledger.pk, "ledger": tax_ledger.name, "rate": str(rate), "kind": kind}
             )
+        if config["invoice_tax_mode"] == "NO_GST_TEST" and not no_gst_invoice_test_allowed(connection):
+            raise ValidationError({"invoice_tax_mode": "No-GST invoices require a verified test company or an approved isolated test workspace."})
+        return self._persist_invoice_setup(request, company, connection, raw, config, hosted_draft, auto_import)
+
+    def _persist_invoice_setup(self, request, company, connection, raw, config, hosted_draft, auto_import):
         connection.accounting_config = config
         if hosted_draft and raw.get("tally_stock_deduction_allowed") is True:
             if not installed_gst_item_pilot(connection, config):
                 raise ValidationError({"invoice": ["stock_effect_approval_requires_verified_gst_setup"]})
             if not scheduling.active_request_administrator(request.user.pk, company.pk):
                 raise PermissionDenied("A current workspace administrator must approve the Optional invoice stock-effect check.")
-        if config["invoice_tax_mode"] == "NO_GST_TEST" and not no_gst_invoice_test_allowed(connection):
-            raise ValidationError({"invoice_tax_mode": "No-GST invoices require a verified test company or an approved isolated test workspace."})
-        # Saving a draft is always allowed; readiness tells what still blocks invoices.
-        readiness = accounting_config_readiness(connection, config, for_setup=True)
-        connection.accounting_config_state = "VERIFIED" if readiness["ready"] else "NEEDS_REVIEW"
-        connection.auto_invoice_sync_enabled = auto_import
-        connection.save(update_fields=[
-            "accounting_config", "accounting_config_state", "auto_invoice_sync_enabled", "updated_at"
-        ])
-        from apps.tally.models import TallyManagementAudit
-        TallyManagementAudit.objects.create(
-            company=company,
-            connection=connection,
-            action="ACCOUNTING_CONFIG_UPDATED",
-            actor=request.user,
-            details=config,
-        )
-
         # Stock deduction authorization is connection-scoped and requires explicit
         # tenant-admin action. It is never inferred from the config boolean alone.
         if "tally_stock_deduction_allowed" in raw:
-            allowed = raw["tally_stock_deduction_allowed"] is True
-            auth, _ = TallyStockDeductionAuthorization.objects.update_or_create(
+            allowed = raw["tally_stock_deduction_allowed"]
+            config["tally_stock_deduction_allowed"] = allowed
+            TallyStockDeductionAuthorization.objects.update_or_create(
                 company=company,
                 connection=connection,
                 defaults={
@@ -2138,9 +2167,13 @@ class AdminConnectionDetailView(AccountingAdminWriteMixin, APIView):
                     "last_reviewed_by": request.user,
                 },
             )
-            readiness = accounting_config_readiness(connection, config, for_setup=True)
-            connection.accounting_config_state = "VERIFIED" if readiness["ready"] else "NEEDS_REVIEW"
-            connection.save(update_fields=["accounting_config_state"])
+        connection.auto_invoice_sync_enabled = auto_import
+        readiness = accounting_config_readiness(connection, config, for_setup=True)
+        connection.accounting_config_state = "VERIFIED" if readiness["ready"] else "NEEDS_REVIEW"
+        connection.save(update_fields=["accounting_config", "accounting_config_state", "auto_invoice_sync_enabled", "updated_at"])
+        TallyManagementAudit.objects.create(
+            company=company, connection=connection, action="ACCOUNTING_CONFIG_UPDATED", actor=request.user, details=config,
+        )
         return Response(
             {
                 "id": connection.id,
@@ -2150,8 +2183,46 @@ class AdminConnectionDetailView(AccountingAdminWriteMixin, APIView):
                 "ready": readiness["ready"],
                 "blocking": [i for i in readiness["issues"] if i["invoice_blocking"]],
                 "warnings": [i for i in readiness["issues"] if not i["invoice_blocking"]],
-                **_accounting_config_status(connection, config),
+                **_accounting_config_status(connection, config, readiness=readiness),
             }
+        )
+
+    def _save_invoice_setup(self, request, company, connection, raw, hosted_draft):
+        representation = raw["invoice_representation"]
+        master_id = raw["invoice_stock_master_id"]
+        catalog_id = raw["invoice_stock_catalog_id"]
+        if representation not in ("ACCOUNTING", "INVENTORY"):
+            raise ValidationError({"invoice_representation": "Select Accounting Invoice or Item Invoice."})
+        if ((master_id is not None and (type(master_id) is not int or master_id <= 0))
+                or (catalog_id is not None and not isinstance(catalog_id, str))
+                or (master_id is not None and catalog_id is not None)):
+            raise ValidationError({"invoice_stock_master_id": "Select one stock item from this company."})
+        if representation == "INVENTORY" and master_id is None and catalog_id is None:
+            raise ValidationError({"invoice_stock_master_id": "Select a stock item for the Item Invoice."})
+
+        config = {**(connection.accounting_config or {}), "invoice_representation": representation, "voucher_mode": representation}
+        config.setdefault("invoice_tax_mode", "NORMAL_GST")
+        for field in ("invoice_stock_master_id", "invoice_stock_master_name", "invoice_stock_catalog_id"):
+            config.pop(field, None)
+        if master_id is not None:
+            master = get_object_or_404(accounting(TallyStockMaster.objects.all(), company), pk=master_id, connection=connection)
+            config.update(invoice_stock_master_id=master.pk, invoice_stock_master_name=master.name,
+                          unit=master.unit, unit_id=None)
+        elif catalog_id is not None:
+            if not hosted_draft:
+                raise PermissionDenied("Catalog item selections require the hosted invoice draft.")
+            checkpoint = _catalog_checkpoint(company, str(connection.pk), "stock_masters")
+            if (not checkpoint or catalog_id not in checkpoint.evidence["records"]
+                    or catalog_id.replace("-", "") not in checkpoint.evidence["usable"]):
+                raise ValidationError({"invoice_stock_catalog_id": "Select a stock item from this company's current catalog."})
+            unit_name = checkpoint.evidence["records"][catalog_id].get("unit") or ""
+            units = list(TallyUnitOfMeasure.objects.filter(
+                connection=connection, company=company, name=unit_name,
+            ).values_list("pk", flat=True)[:2]) if unit_name else []
+            config.update(invoice_stock_catalog_id=catalog_id, unit=unit_name, unit_id=units[0] if len(units) == 1 else None)
+
+        return self._persist_invoice_setup(
+            request, company, connection, raw, config, hosted_draft, connection.auto_invoice_sync_enabled,
         )
 
     @transaction.atomic
@@ -2493,9 +2564,12 @@ class AdminStockMasterConfigurationDetailView(AccountingAdminWriteMixin, APIView
 
 def _catalog_checkpoint(company, connection_id, component):
     from .master_sync import CATALOG_PROFILES, _rows
+    from .prepared_sync import active_test_scope
 
     scope = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
     context = operating_context(company.pk)
+    if not scope and (restored := active_test_scope(context)):
+        scope = {**restored, "workspace_revision": context.provenance}
     if (scope.get("profile") in CATALOG_PROFILES and connection_id == str(scope.get("connection"))
             and scope.get("workspace_revision") == context.provenance
             and operational_connections(company.pk, context=context).filter(pk=connection_id,
@@ -2544,6 +2618,8 @@ class AdminStockGroupListView(AccountingAdminWriteMixin, APIView):
 
     def get(self, request):
         company = admin_company(request)
+        if request.query_params.get("catalog") == "true":
+            return _catalog_rows(request, self, company, "stock_groups", {"name": "name", "parent_external_id": "parent"})
         qs = accounting(TallyStockGroup.objects.all(), company).filter(company=company, connection__company=company).select_related("connection")
         query = request.query_params.get("search")
         if query:
@@ -2918,11 +2994,17 @@ class AdminSyncRequestView(AccountingAdminWriteMixin, APIView):
         )
 
     def get(self, request):
+        from .prepared_sync import prepared_scope, requests_for
+
         company = admin_company(request)
+        connection_id = request.query_params.get("connection")
+        prepared = prepared_scope(company.pk, connection_id)
+        if prepared:
+            return _paginated_list_response(requests_for(prepared[0]).select_related("connection", "sync_run__snapshot")
+                .order_by("-requested_at"), request, self, TallySyncRequestSerializer)
         qs = accounting(TallySyncRequest.objects.all(), company).filter(
             company=company, connection__company=company,
         ).select_related("connection", "sync_run__snapshot")
-        connection_id = request.query_params.get("connection")
         if connection_id:
             qs = qs.filter(connection_id=connection_id)
         self._expire_stale_claims(company, connection_id)
@@ -2944,10 +3026,17 @@ class AdminSyncRequestView(AccountingAdminWriteMixin, APIView):
 
     @transaction.atomic
     def post(self, request):
+        from .prepared_sync import expire_prepared_claim, prepared_scope, queue_prepared
+
         company = admin_company(request)
         if not scheduling.active_request_administrator(request.user.pk, company.pk):
             raise PermissionDenied("An active administrator must request the refresh.")
         connection_id = request.data.get("connection")
+        prepared = prepared_scope(company.pk, connection_id)
+        if prepared:
+            expire_prepared_claim(prepared[0])
+            job, created = queue_prepared(prepared[0], request.user)
+            return Response(TallySyncRequestSerializer(job).data, status=201 if created else 200)
         connection = get_object_or_404(
             accounting(TallyCompanyConnection.objects.all(), company),
             pk=connection_id,

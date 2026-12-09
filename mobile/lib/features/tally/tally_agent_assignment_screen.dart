@@ -179,9 +179,12 @@ class _TallyAgentAssignmentScreenState
                                 child: TallyCard(
                                   padding: const EdgeInsets.all(12),
                                   child: InkWell(
-                                    onTap: () => context.push(
-                                      '/admin/tally/group/${group['id']}',
-                                    ),
+                                    onTap: () async {
+                                      await context.push(
+                                        '/admin/tally/group/${group['id']}',
+                                      );
+                                      if (mounted) await _load();
+                                    },
                                     child: Column(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,

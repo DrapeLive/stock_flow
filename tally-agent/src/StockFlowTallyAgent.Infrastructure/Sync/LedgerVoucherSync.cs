@@ -1,0 +1,156 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Xml.Linq;
+using StockFlowTallyAgent.Core.Models;
+using StockFlowTallyAgent.Infrastructure.Http;
+
+namespace StockFlowTallyAgent.Infrastructure.Sync;
+
+internal static class LedgerVoucherSync
+{
+    internal static async Task<(int Count, int Uploaded)> PublishAsync(TallyBackendClient backend, ConnectionSettings settings,
+        MasterSourceWindow master, IReadOnlyList<Voucher> vouchers, CancellationToken ct, IProgress<SyncProgress>? progress)
+    {
+        var ledgers = master.Components["ledgers"].SourcePages.SelectMany(page => page.Records)
+            .ToLookup(row => row.GetProperty("data").GetProperty("name").GetString()!.Trim(), StringComparer.OrdinalIgnoreCase);
+        string ResolveLedger(string name)
+        {
+            var matches = ledgers[name.Trim()].Take(2).ToArray();
+            if (matches.Length != 1)
+                throw new InvalidDataException("A voucher ledger is absent from the verified master sync or has an ambiguous name.");
+            return matches[0].GetProperty("identity").GetString()!;
+        }
+
+        var rows = vouchers.Select(voucher =>
+        {
+            var xml = XElement.Parse(voucher.RawXml);
+            var masterId = (long?)xml.Element("MASTERID") ?? 0;
+            var cancellation = xml.Element("ISCANCELLED")?.Value.Trim().ToUpperInvariant();
+            if (masterId <= 0 || voucher.IsOptional is null || cancellation is not ("YES" or "NO" or "1" or "0"))
+                throw new InvalidDataException("Tally did not return the exact voucher identity or status.");
+            var cancelled = cancellation is "YES" or "1";
+            var state = cancelled ? "CANCELLED" : voucher.IsOptional == true ? "OPTIONAL" : "REGULAR";
+            var postings = (cancelled ? Enumerable.Empty<VoucherLedgerEntry>() : voucher.LedgerEntries)
+                .Select(entry => new { ledger_guid = ResolveLedger(entry.LedgerName), amount = FinancialAmount.ToWire(entry.Amount),
+                    is_deemed_positive = entry.IsDeemedPositive, currency = (string?)null, allocations = Array.Empty<object>() }).ToArray();
+            var effect = state != "REGULAR" || postings.Length == 0 ? "NON_ACCOUNTING" :
+                postings.All(entry => entry.amount is not null) && voucher.LedgerEntries.Sum(entry => entry.Amount) == 0
+                    ? "POSTED" : "UNKNOWN";
+            return new
+            {
+                voucher_guid = MasterCaptureSync.RecordIdentity(voucher.ExternalId, master.Company),
+                master_id = masterId, alter_id = voucher.AlterId,
+                voucher_date = FormattableString.Invariant($"{voucher.Date:yyyy-MM-dd}"),
+                voucher_type = voucher.VoucherType, voucher_number = voucher.VoucherNumber,
+                reference_number = voucher.ReferenceNumber,
+                party_ledger_guid = string.IsNullOrWhiteSpace(voucher.PartyLedgerName) ? null : ResolveLedger(voucher.PartyLedgerName),
+                entry_mode = SourceField(xml, "VCHENTRYMODE"), persisted_view = SourceField(xml, "PERSISTEDVIEW"),
+                narration = voucher.Narration, item_lines = ReadItemLines(xml),
+                state, accounting_effect = effect, postings
+            };
+        }).OrderBy(row => row.voucher_guid, StringComparer.Ordinal).ToArray();
+        var census = string.Concat(rows.Select(row => FormattableString.Invariant(
+            $"{row.voucher_guid}/{row.master_id}/{row.alter_id}/{row.voucher_date}\n")));
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(census))).ToLowerInvariant();
+        var pages = new List<List<JsonElement>>();
+        var bytes = 0;
+        foreach (var row in rows)
+        {
+            var body = JsonSerializer.SerializeToElement(row);
+            var size = Encoding.UTF8.GetByteCount(body.GetRawText()) + 1;
+            if (size > 512 * 1024)
+                throw new InvalidDataException("One voucher exceeds the upload size limit.");
+            if (pages.Count == 0 || pages[^1].Count == 100 || bytes + size > 512 * 1024)
+            {
+                pages.Add([]);
+                bytes = 0;
+            }
+            pages[^1].Add(body);
+            bytes += size;
+        }
+        var booksOpening = master.BooksOpening;
+        var started = await backend.FleetAsync(settings, new
+        {
+            action = "ledger_vouchers_start", count = rows.Length, batches = pages.Count, digest, item_details = true,
+            fingerprint_upload = true,
+            books_opening = booksOpening is null ? null : new { as_of = booksOpening.AsOf, amounts = booksOpening.Amounts }
+        }, ct);
+        var run = started.GetProperty("run").GetInt64();
+        var compare = started.TryGetProperty("fingerprint_upload", out var negotiated) && negotiated.ValueKind == JsonValueKind.True
+            && started.TryGetProperty("has_baseline", out var baseline) && baseline.ValueKind == JsonValueKind.True;
+        var uploaded = 0;
+        var compared = 0;
+        var prior = default(JsonElement);
+        const int pagesPerLookup = 5;
+        foreach (var (page, index) in pages.Select((page, index) => (page, index)))
+        {
+            if (compare && index % pagesPerLookup == 0)
+            {
+                var matching = await backend.FleetAsync(settings, new { action = "ledger_vouchers_match", run,
+                    identities = pages.Skip(index).Take(pagesPerLookup).SelectMany(batch => batch)
+                        .Select(row => row.GetProperty("voucher_guid").GetString()).ToArray() }, ct);
+                prior = matching.GetProperty("fingerprints");
+            }
+            var (vouchersToSend, fullCount) = UploadRows(page, prior);
+            await backend.FleetAsync(settings, new { action = "ledger_vouchers_page", run, page = new {
+                batch_index = index, company_guid = master.Company, envelope_sha256 = digest, vouchers = vouchersToSend } }, ct);
+            uploaded += fullCount;
+            compared += page.Count;
+            progress?.Report(new($"Syncing Tally vouchers · {uploaded:N0} details uploaded", compared, rows.Length));
+        }
+        var result = await backend.FleetAsync(settings, new { action = "ledger_vouchers_finish", run }, ct);
+        if (result.GetProperty("status").GetString() != "COMPLETED" || result.GetProperty("vouchers").GetInt32() != rows.Length)
+            throw new InvalidDataException("The server did not confirm voucher publication.");
+        progress?.Report(new("Ledger and voucher sync complete", rows.Length, rows.Length, Published: true));
+        return (rows.Length, uploaded);
+    }
+
+    internal static (IReadOnlyList<object> Rows, int FullCount) UploadRows(IReadOnlyList<JsonElement> rows, JsonElement prior)
+    {
+        var payload = new List<object>(rows.Count);
+        var fullCount = 0;
+        foreach (var row in rows)
+        {
+            var identity = row.GetProperty("voucher_guid").GetString()!;
+            if (prior.ValueKind == JsonValueKind.Object && prior.TryGetProperty(identity, out var previous))
+            {
+                var digest = MasterCaptureSync.Hash(row);
+                if (previous.GetString() == digest)
+                {
+                    payload.Add(new { voucher_guid = identity, wire_sha256 = digest });
+                    continue;
+                }
+            }
+            payload.Add(row);
+            fullCount++;
+        }
+        return (payload, fullCount);
+    }
+
+    internal static ItemLine[] ReadItemLines(XElement voucher)
+    {
+        var rows = voucher.Elements("ALLINVENTORYENTRIES.LIST").Where(HasItemEvidence).ToArray();
+        if (rows.Length == 0)
+            rows = voucher.Elements("INVENTORYENTRIES.LIST").Where(HasItemEvidence).ToArray();
+        if (rows.Length == 0)
+            rows = voucher.Elements().Where(row => (row.Name.LocalName is "INVENTORYENTRIESIN.LIST"
+                or "INVENTORYENTRIESOUT.LIST") && HasItemEvidence(row)).ToArray();
+        return rows.Select(row => new ItemLine(SourceField(row, "STOCKITEMNAME"), SourceField(row, "BILLEDQTY"),
+            SourceField(row, "ACTUALQTY"), SourceField(row, "RATE"), SourceField(row, "AMOUNT"),
+            SourceField(row, "DISCOUNT"), SourceField(row, "GSTHSNNAME"), row.Name.LocalName switch
+            {
+                "INVENTORYENTRIESIN.LIST" => "IN",
+                "INVENTORYENTRIESOUT.LIST" => "OUT",
+                _ => ""
+            })).ToArray();
+    }
+
+    private static bool HasItemEvidence(XElement row) => new[] { "STOCKITEMNAME", "BILLEDQTY", "ACTUALQTY", "AMOUNT" }
+        .Any(field => SourceField(row, field).Length != 0);
+
+    private static string SourceField(XElement row, string field) => row.Element(field)?.Value.Trim() ?? "";
+
+    internal sealed record ItemLine(string tally_stock_item_name, string billed_quantity, string actual_quantity,
+        string source_rate, string source_amount, string discount, string hsn, string direction);
+}

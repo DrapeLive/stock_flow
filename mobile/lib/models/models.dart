@@ -648,6 +648,7 @@ class Order {
     this.hasPartialDispatchRemainder = false,
     this.dispatchInvoiceId,
     this.dispatchInvoiceNumber,
+    this.canPrepareDispatchedInvoice = false,
   });
 
   final int id;
@@ -675,6 +676,7 @@ class Order {
   final bool hasPartialDispatchRemainder;
   final int? dispatchInvoiceId;
   final String? dispatchInvoiceNumber;
+  final bool canPrepareDispatchedInvoice;
 
   factory Order.fromJson(Map<String, dynamic> json) => Order(
         id: asInt(json['id']) ?? 0,
@@ -707,6 +709,7 @@ class Order {
             json['has_partial_dispatch_remainder'] == true,
         dispatchInvoiceId: asInt(json['dispatch_invoice_id']),
         dispatchInvoiceNumber: json['dispatch_invoice_number'] as String?,
+        canPrepareDispatchedInvoice: json['can_prepare_dispatched_invoice'] == true,
       );
 
   Order copyWith({List<OrderItem>? items, String? status}) => Order(
@@ -732,6 +735,7 @@ class Order {
         hasPartialDispatchRemainder: hasPartialDispatchRemainder,
         dispatchInvoiceId: dispatchInvoiceId,
         dispatchInvoiceNumber: dispatchInvoiceNumber,
+        canPrepareDispatchedInvoice: canPrepareDispatchedInvoice,
       );
 }
 

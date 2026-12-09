@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_flow_admin/features/tally/tally_accounting_screen.dart';
+import 'package:stock_flow_admin/features/tally/tally_invoice_setup_screen.dart';
 
 import 'helpers.dart';
 
@@ -139,6 +140,105 @@ void main() {
     });
   });
 
+  testWidgets('Invoice Setup sends only format and stock selections',
+      (tester) async {
+    mockGet('/api/tally/stock-masters/', query: {
+      'connection': 41,
+      'page_size': 500,
+    }, body: {
+      'results': [
+        {'id': 9, 'name': 'Invoice Shirt', 'unit': 'pcs'},
+      ],
+    });
+    dioAdapter.onPatch(
+      '/api/tally/connections/41/',
+      (server) => server.reply(200, {'saved': true}),
+      data: const JsonBody({
+        'accounting_config': {
+          'invoice_representation': 'INVENTORY',
+          'invoice_stock_master_id': 9,
+          'invoice_stock_catalog_id': null,
+        },
+      }),
+    );
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallyInvoiceSetupScreen(), container);
+    await tester.pumpAndSettle();
+    expect(find.text('Item Invoice'), findsOneWidget);
+    expect(find.text('Invoice stock item (from Tally)'), findsWidgets);
+    expect(find.text('Sales voucher type'), findsNothing);
+    expect(find.text('GST voucher class'), findsNothing);
+    expect(find.text('Sales ledger'), findsNothing);
+    expect(find.text('Allow Optional GST stock-effect testing'), findsNothing);
+    final menu = find.byType(DropdownMenu<(int?, String?)>);
+    await tester.tap(
+      find.descendant(of: menu, matching: find.byType(TextField)).hitTestable().first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Invoice Shirt').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Invoice setup saved.'), findsOneWidget);
+  });
+
+  testWidgets('Verified Item Invoice setup can save explicit stock-effect approval',
+      (tester) async {
+    mockGet('/api/tally/overview/', body: {
+      'connections': [
+        {
+          'id': 41,
+          'name': 'Isolated Tally company',
+          'installed_optional_preparation': true,
+          'hosted_invoice_draft_enabled': true,
+          'installed_gst_item_setup': true,
+          'optional_stock_effect_approved': false,
+          'accounting_config': {
+            'invoice_representation': 'INVENTORY',
+            'invoice_stock_catalog_id': 'verified-shirt',
+            'tally_stock_deduction_allowed': true,
+          },
+        },
+      ],
+    });
+    mockGet('/api/tally/stock-masters/', query: {
+      'connection': 41, 'page_size': 500, 'catalog': 'true',
+    }, body: {
+      'results': [
+        {'catalog_only': true, 'external_id': 'verified-shirt', 'name': 'Invoice Shirt'},
+      ],
+    });
+    dioAdapter.onPatch(
+      '/api/tally/connections/41/',
+      (server) => server.reply(200, {
+        'saved': true, 'optional_stock_effect_approved': true,
+      }),
+      data: const JsonBody({
+        'accounting_config': {
+          'invoice_representation': 'INVENTORY',
+          'invoice_stock_master_id': null,
+          'invoice_stock_catalog_id': 'verified-shirt',
+          'tally_stock_deduction_allowed': true,
+        },
+      }),
+    );
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallyInvoiceSetupScreen(), container);
+    await tester.pumpAndSettle();
+    final checkbox = find.widgetWithText(
+      CheckboxListTile, 'Allow Optional GST stock-effect testing',
+    );
+    expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
+    await tester.tap(checkbox);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Invoice setup saved.'), findsOneWidget);
+    expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
+  });
+
   testWidgets('shows saved invalid ledger and separates eligible sales ledgers',
       (tester) async {
     useTallSurface(tester);
@@ -238,12 +338,62 @@ void main() {
     addTearDown(container.dispose);
     await pumpScreen(tester, const TallyAccountingScreen(), container);
     await tester.pumpAndSettle();
-    expect(find.text('Save draft'), findsOneWidget);
-    expect(find.textContaining('Invoice sending is on hold'), findsOneWidget);
+    expect(find.text('Save'), findsOneWidget);
+    expect(find.text('Setup service unavailable.'), findsOneWidget);
     expect(find.text('Auto-configure'), findsNothing);
     expect(find.text('Check test authorization'), findsNothing);
     expect(find.text('Accounting setup checks passed.'), findsNothing);
     expect(find.byType(ExpansionTile), findsNothing);
+  });
+
+  testWidgets('shows a matched test invoice while sending stays held',
+      (tester) async {
+    useTallSurface(tester);
+    mockGet('/api/tally/overview/', body: {
+      'connections': [
+        {
+          'id': 41,
+          'name': 'Qualification',
+          'installed_optional_preparation': true,
+          'hosted_invoice_draft_enabled': true,
+        }
+      ],
+    });
+    mockGet('/api/tally/connections/41/accounting-readiness/', query: {
+      'preview': 'true'
+    }, body: {
+      'ready': false,
+      'optional_sales_setup': {
+        'manual_send_configured': false,
+        'test_reference': {'date': '2026-11-01', 'voucher_class': '5%'},
+      },
+      'issues': [
+        {
+          'code': 'connector_invoice_execution_held',
+          'severity': 'error',
+          'invoice_blocking': true,
+          'message':
+              'Sending to Tally is unavailable with this read-only connector.',
+        }
+      ],
+    });
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallyAccountingScreen(), container);
+    await tester.pumpAndSettle();
+    expect(find.text('Saved setup matches a verified test invoice.'),
+        findsOneWidget);
+    expect(find.text('Class 5% on 1 November 2026'), findsOneWidget);
+    expect(find.text('DRAFT'), findsOneWidget);
+    expect(find.text('Saved setup is ready for manual Optional invoices.'),
+        findsNothing);
+    await tester.ensureVisible(find.text('Company and policies'));
+    await tester.tap(find.text('Company and policies'));
+    await tester.pumpAndSettle();
+    expect(
+        find.text(
+            'Sending to Tally is unavailable with this read-only connector.'),
+        findsOneWidget);
   });
 
   // ===== NEW TESTS FOR tally_stock_deduction_allowed =====
@@ -295,7 +445,7 @@ void main() {
     expect(tester.widget<DropdownMenu<String>>(menu).initialSelection,
         'tally-shirt');
     expect(find.text('Invoice format'), findsOneWidget);
-    expect(find.text('Clear draft stock item'), findsOneWidget);
+    expect(find.text('Clear stock item'), findsOneWidget);
   });
 
   testWidgets(
@@ -310,11 +460,10 @@ void main() {
 
     // Default representation is INVENTORY (from accounting_config.voucher_mode)
     // Checkbox should be visible
-    expect(find.text('Allow Tally stock deduction (may create negative stock)'),
-        findsOneWidget);
+    expect(find.text('Allow Tally stock deduction'), findsOneWidget);
     expect(
         find.text(
-            'Inventory invoices reduce stock in Tally. If Tally stock is insufficient, negative stock will result. Enable only after confirming the test company accepts negative stock.'),
+            'A posted inventory invoice can reduce Tally stock below zero.'),
         findsOneWidget);
 
     // Verify it's a CheckboxListTile
@@ -353,8 +502,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // In ACCOUNTING mode, checkbox should NOT be visible
-    expect(find.text('Allow Tally stock deduction (may create negative stock)'),
-        findsNothing);
+    expect(find.text('Allow Tally stock deduction'), findsNothing);
   });
 
   testWidgets('tally_stock_deduction_allowed loads true from saved config',
@@ -536,7 +684,7 @@ void main() {
     expect(tester.widget<Checkbox>(checkbox).value, true);
 
     mockReload();
-    final save = find.text('Save configuration');
+    final save = find.text('Save invoice setup');
     await tester.scrollUntilVisible(save, 360,
         scrollable: find.byType(Scrollable).first);
     await tester.tap(save);

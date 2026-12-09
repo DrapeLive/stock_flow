@@ -16,7 +16,10 @@ internal interface ISyntheticMasterSource : ITallyDataSource
 }
 
 internal sealed record MasterSourceWindow(Guid Company, Guid Epoch, Guid Window, DateTimeOffset ObservedAt,
-    IReadOnlyDictionary<string, MasterSourceComponent> Components, string? LedgerCensusDigest = null);
+    IReadOnlyDictionary<string, MasterSourceComponent> Components, string? LedgerCensusDigest = null,
+    LedgerBooksOpening? BooksOpening = null,
+    Dictionary<string, Dictionary<string, JsonElement?>>? VoucherClasses = null);
+internal sealed record LedgerBooksOpening(DateOnly AsOf, IReadOnlyDictionary<string, string> Amounts);
 internal sealed record MasterSourceComponent(string Strategy, long Lower, long Upper, int RecordCount,
     string DetailDigest, IReadOnlyList<MasterSourcePage> SourcePages);
 internal sealed record MasterSourcePage(int Number, bool Terminal, IReadOnlyList<JsonElement> Records);
@@ -195,11 +198,21 @@ internal static class MasterCaptureSync
             }
             var batches = pageRows.Chunk(500).ToList();
             if (batches.Count == 0) batches.Add([]);
-            var packets = batches.Select((rows, page) => JsonSerializer.SerializeToElement(new
+            var packets = batches.Select((rows, page) =>
             {
-                window = window.Window, component, page, lower = info.Lower, upper = info.Upper,
-                terminal = page == batches.Count - 1, records = rows,
-            })).ToList();
+                var packet = JsonSerializer.SerializeToNode(new
+                {
+                    window = window.Window, component, page, lower = info.Lower, upper = info.Upper,
+                    terminal = page == batches.Count - 1, records = rows,
+                })!.AsObject();
+                if (component == "voucher_types" && window.VoucherClasses is { } observed)
+                {
+                    var identities = rows.Select(row => row.GetProperty("identity").GetString()!);
+                    packet["voucher_classes"] = JsonSerializer.SerializeToNode(identities.Where(observed.ContainsKey)
+                        .ToDictionary(identity => identity, identity => observed[identity]));
+                }
+                return JsonSerializer.SerializeToElement(packet);
+            }).ToList();
             if (packets.Any(packet => Encoding.UTF8.GetByteCount(packet.GetRawText()) > 8 * 1024 * 1024))
                 throw new InvalidDataException("A master page exceeded the 8 MiB transport limit.");
             var declaration = new Dictionary<string, object?>

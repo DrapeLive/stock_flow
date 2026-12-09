@@ -1,7 +1,7 @@
 import os
 from copy import deepcopy
 from datetime import timedelta
-from unittest import skipUnless
+from unittest import mock, skipUnless
 from uuid import uuid4
 
 from django.db import connection
@@ -96,6 +96,107 @@ class ActualFinancialTests(ActivationFixture):
                 "voucher_date": "2026-09-01", "voucher_type": "Journal", "voucher_number": "duplicate-number",
                 "reference_number": "", "party_ledger_guid": self.ledger.external_id, "state": "REGULAR",
                 "accounting_effect": "POSTED", "postings": [debit, deepcopy(debit), credit]}
+
+    def test_customer_statement_export_and_voucher_documents(self):
+        from apps.business.datasets import commercial_operation
+
+        rows = []
+        for index in range(61):
+            row = self.voucher_row()
+            row.update(voucher_guid=f"{self.company}-{0x1000 + index:08x}", master_id=100 + index)
+            row["voucher_type"] = "Receipt" if index < 2 else "Journal"
+            rows.append(row)
+        cancelled = {**self.voucher_row(), "state": "CANCELLED", "accounting_effect": "NON_ACCOUNTING", "postings": []}
+        rows.append(cancelled)
+        for row in rows:
+            for post in row["postings"]:
+                post["currency"] = None
+                for allocation in post["allocations"]:
+                    allocation["currency"] = None
+        for kind, values, currency in (
+            (actual.HISTORY, rows, "INR"),
+            (actual.LEDGER_BALANCE, [
+                {"ledger_guid": self.ledger.external_id, "amount": "-1245.00",
+                 "opening_balance": "-25.00", "closing_basis": "REPORTED"},
+                {"ledger_guid": self.counter.external_id, "amount": "1245.00",
+                 "opening_balance": "25.00", "closing_basis": "REPORTED"},
+            ], None),
+        ):
+            scope, body, batch, url = self.prepare(kind, values, movement_currency=currency)
+            with self.settings(TALLY_ACTUAL_MASTER_BASELINE=scope):
+                self.start_batch(body, batch, url, history=kind == actual.HISTORY)
+                finalized = self.connector_post(url + "/finalize/")
+                self.assertEqual(finalized.status_code, 200, finalized.data)
+        api = self.admin_api()
+        request_headers = headers(self.brand)
+        path = f"/api/tally/ledgers/{self.ledger.pk}/statement/"
+        first = api.get(path, {"page_size": 10}, **request_headers)
+        self.assertEqual(first.status_code, 200, first.data)
+        body = first.data
+        self.assertTrue(body["complete"])
+        self.assertEqual((body["count"], len(body["results"])), (62, 10))
+        self.assertEqual(body["summary"]["opening"], "-25.00")
+        self.assertEqual(body["summary"]["closing"], "-1245.00")
+        self.assertEqual(body["summary"]["debit"], "1220.00")
+        self.assertIsNone(body["summary"]["outstanding"])
+        self.assertIsNotNone(body["next"])
+        second = api.get(path, {"page": 2, "page_size": 10, "version": body["version"]}, **request_headers)
+        self.assertEqual(second.status_code, 200, second.data)
+        self.assertTrue({x["id"] for x in body["results"]}.isdisjoint(x["id"] for x in second.data["results"]))
+        self.assertEqual(api.get(path, {"version": "old", "export": "statement"}, **request_headers).status_code, 409)
+        filtered = api.get(path, {"category": "receipts", "search": "duplicate"}, **request_headers)
+        self.assertEqual(filtered.data["count"], 2)
+        export = api.get(path, {"category": "receipts", "page_size": 10,
+                                "version": filtered.data["version"], "export": "statement"}, **request_headers)
+        self.assertEqual(len(export.data["results"]), 62)
+        self.assertIsNone(next(x for x in export.data["results"] if x["state"] == "CANCELLED").get("debit"))
+        self.assertEqual(export["Cache-Control"], "private, no-store")
+        partial = api.get(path, {"from": "2026-09-01", "to": "2026-11-30"}, **request_headers)
+        self.assertFalse(partial.data["complete"])
+        self.assertIsNone(partial.data["summary"]["debit"])
+        denied_export = api.get(path, {"from": "2026-09-01", "to": "2026-11-30", "export": "statement",
+                                       "version": partial.data["version"]}, **request_headers)
+        self.assertEqual(denied_export.status_code, 400)
+        agent = self.admin_api(self.agent.user)
+        assigned = {"customer": self.customer.pk}
+        self.assertEqual(agent.get(path, assigned, **request_headers).status_code, 200)
+        self.assertEqual(agent.get(path, **request_headers).status_code, 404)
+        other, other_ledger = self.linked_customer("Unassigned customer")
+        other.tally_ancestry = []
+        other.save(update_fields=["tally_ancestry"])
+        self.assertEqual(agent.get(f"/api/tally/ledgers/{other_ledger.pk}/statement/",
+                                   {"customer": other.pk}, **request_headers).status_code, 404)
+        for row in filtered.data["results"]:
+            document = f"/api/tally/ledgers/{self.ledger.pk}/vouchers/{row['id']}/"
+            args = {**assigned, "version": row["version"], "kind": row["kind"]}
+            detail = agent.get(document, args, **request_headers)
+            self.assertEqual(detail.status_code, 200, detail.data)
+            self.assertEqual(detail.data["voucher_number"], "duplicate-number")
+            self.assertEqual(detail.data["receipt_amount"], "20.00")
+            self.assertEqual(detail.data["allocations"], [])
+            self.assertEqual(detail.data["item_lines"], [])
+            self.assertEqual(agent.get(document, {**args, "version": 999999}, **request_headers).status_code, 409)
+            self.assertEqual(agent.get(f"/api/tally/ledgers/{other_ledger.pk}/vouchers/{row['id']}/",
+                                       {**args, "customer": other.pk}, **request_headers).status_code, 404)
+
+        self.counter.is_customer = True
+        self.counter.save(update_fields=["is_customer"])
+        protected = agent.get(document, args, **request_headers)
+        self.assertEqual(protected.status_code, 200, protected.data)
+        self.assertIsNone(protected.data["receipt_amount"])
+        self.assertTrue(all(p["ledger_name"] == self.ledger.name for p in protected.data["postings"]))
+
+        def hold_publication(signal):
+            with commercial_operation(self.brand.pk, lane="accounting"):
+                signal()
+
+        def full_export():
+            return self.admin_api().get(path, {"export": "statement", "version": body["version"]}, **request_headers)
+
+        _, concurrent = commit_while_held("complete ledger export during financial publication", hold_publication,
+                                         full_export, report=True)
+        self.assertEqual(concurrent.status_code, 200, concurrent.data)
+        self.assertEqual(len(concurrent.data["results"]), 62)
 
     def start_batch(self, body, batch, url, *, history=True):
         started = self.connector_post("/api/tally/sync/start/", body)

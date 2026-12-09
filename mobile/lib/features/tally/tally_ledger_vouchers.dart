@@ -76,6 +76,7 @@ class _TallyLedgerVouchersState extends State<TallyLedgerVouchers> {
     final source = _data['source'] as Map?;
     final period = _data['period'] as Map?;
     final rows = _data['results'] as List? ?? [];
+    final regularized = _data['recent_regularized_invoices'] as List? ?? [];
     if (_data.isEmpty && _loading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -109,7 +110,35 @@ class _TallyLedgerVouchersState extends State<TallyLedgerVouchers> {
         ),
         if (_loading) const LinearProgressIndicator(),
         if (_error != null) TallyErrorBox(_error!),
-        if (rows.isEmpty && _error == null)
+        if (regularized.isNotEmpty) ...[
+          Text('Recently regularized invoices',
+              style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          for (final row in regularized.cast<Map<String, dynamic>>())
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: TallyCard(
+                padding: EdgeInsets.zero,
+                child: ListTile(
+                  title: Text([row['voucher_type'], row['voucher_number']]
+                      .whereType<String>()
+                      .where((value) => value.isNotEmpty)
+                      .join(' · ')),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(formatDate(row['voucher_date'] as String?)),
+                      TallyPostingAmounts(posting: row),
+                    ],
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () =>
+                      context.push('/admin/invoice/${row['invoice_id']}'),
+                ),
+              ),
+            ),
+        ],
+        if (rows.isEmpty && regularized.isEmpty && _error == null)
           TallyEmpty(
             source == null
                 ? 'Verified voucher activity is unavailable.'

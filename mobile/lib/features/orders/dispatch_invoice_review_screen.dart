@@ -27,6 +27,7 @@ class _DispatchInvoiceReviewScreenState
   bool _busy = false;
   bool _readinessLoading = false;
   bool _refreshing = false;
+  bool _checkingSendStatus = false;
   Timer? _poll;
   String? _error;
   String? _invoiceWorkspace;
@@ -43,12 +44,12 @@ class _DispatchInvoiceReviewScreenState
     super.dispose();
   }
 
-  Future<void> _load() async {
-    if (_refreshing) return;
+  Future<bool> _load() async {
+    if (_refreshing) return false;
     _refreshing = true;
     try {
       await SyncClient.instance.confirmCommercialWorkspace();
-      if (!mounted) return;
+      if (!mounted) return false;
       final workspace = ApiClient.workspace;
       final invoice = await repos.invoice.getOne(widget.invoiceId);
       if (mounted) {
@@ -56,12 +57,13 @@ class _DispatchInvoiceReviewScreenState
           _invoice = invoice;
           _invoiceWorkspace = workspace;
           _error = null;
+          _checkingSendStatus = false;
         });
         final mapping = invoice['tally_mapping'] as Map<String, dynamic>?;
         final syncStatus = mapping?['status'];
         if (mapping?['optional_execution_approved'] == true ||
             const ['QUEUED', 'CLAIMED', 'PROCESSING'].contains(syncStatus)) {
-          _poll ??= Timer.periodic(const Duration(seconds: 3), (_) => _load());
+          _pollInvoiceStatus();
         } else {
           _poll?.cancel();
           _poll = null;
@@ -77,12 +79,28 @@ class _DispatchInvoiceReviewScreenState
           await _loadReadiness(connectionId);
         }
       }
+      return mounted;
     } catch (e) {
-      if (mounted) setState(() => _error = ApiClient.mapError(e).message);
+      if (mounted && !_checkingSendStatus) {
+        setState(() => _error = ApiClient.mapError(e).message);
+      }
+      return false;
     } finally {
       _refreshing = false;
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _pollInvoiceStatus() {
+    _poll ??= Timer.periodic(const Duration(seconds: 3), (_) => _load());
+  }
+
+  void _checkSendStatus() {
+    setState(() {
+      _checkingSendStatus = true;
+      _error = null;
+    });
+    _pollInvoiceStatus();
   }
 
   Future<void> _loadReadiness(int connectionId) async {
@@ -177,17 +195,17 @@ class _DispatchInvoiceReviewScreenState
 
   Future<void> _sync() async {
     final invoice = _invoice;
-    if (invoice == null || _busy) return;
+    if (invoice == null || _busy || _checkingSendStatus) return;
     final workspace = _invoiceWorkspace;
     if (workspace == null || workspace != ApiClient.workspace) {
       await _load();
       return;
     }
+    final mapping = invoice['tally_mapping'] as Map?;
+    final execute = mapping?['can_send_optional'] == true;
+    final preparing = mapping?['can_prepare'] == true;
     setState(() => _busy = true);
     try {
-      final mapping = invoice['tally_mapping'] as Map?;
-      final execute = mapping?['can_send_optional'] == true;
-      final preparing = mapping?['can_prepare'] == true;
       if (execute) {
         final date = invoice['tally_invoice_date'];
         final confirmed = await showDialog<bool>(
@@ -221,6 +239,8 @@ class _DispatchInvoiceReviewScreenState
         execute: execute,
         workspace: workspace,
       );
+      if (!mounted) return;
+      if (execute) _checkSendStatus();
       await _load();
       if (mounted) {
         AppToast.success(
@@ -232,7 +252,19 @@ class _DispatchInvoiceReviewScreenState
                     : 'Invoice validation requested.');
       }
     } catch (e) {
-      if (mounted) AppToast.error(context, ApiClient.mapError(e).message);
+      if (!mounted) return;
+      final error = ApiClient.mapError(e);
+      if (execute && (error.isNetwork || (error.statusCode ?? 0) >= 500)) {
+        _checkSendStatus();
+        final checked = await _load();
+        if (mounted && checked && _invoiceWorkspace == workspace &&
+            (_invoice?['tally_mapping'] as Map?)?['can_send_optional'] == true) {
+          AppToast.error(context,
+              'The test backend was temporarily unavailable. The invoice is still ready to send.');
+        }
+      } else {
+        AppToast.error(context, error.message);
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -339,6 +371,8 @@ class _DispatchInvoiceReviewScreenState
     return TallyPage(
       title: invoice['invoice_number']?.toString() ?? 'Invoice',
       footer: switch ((awaitingReview, canSync, syncStatus)) {
+        (_, _, _) when _checkingSendStatus =>
+          const Text('Checking invoice send status…'),
         (_, _, _) when reviewUnsent && _invoiceWorkspace != null =>
           FilledButton(
             onPressed: _busy

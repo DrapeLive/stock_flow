@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/api/api_client.dart';
 import 'core/cache/app_cache.dart';
 import 'core/notifications/push_service.dart';
+import 'core/sync/ledger_mirror.dart';
 import 'core/sync/sync_client.dart';
 import 'data/repositories.dart';
 import 'features/items/item_sync_service.dart';
@@ -91,6 +92,11 @@ class SessionController extends Notifier<Session?> {
     await PushService.instance.unregisterForUser();
     _current = null;
     ApiClient.setToken(null);
+    try {
+      await LedgerMirror.instance.clear();
+    } catch (_) {
+      // Keep logout available if the platform's local database is unavailable.
+    }
     await AppCache.clearAll();
     await AppCache.clearSync();
     await AppCache.imageCacheManager.emptyCache();

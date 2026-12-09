@@ -22,7 +22,7 @@ _OPTIONAL_REVIEW = {
 }
 _INVOICE = r"/api/orders/invoices/[0-9]+/"
 _OPTIONAL_ACTIONS = {"claim_optional_invoice", "recheck_optional_invoice", "report_optional_invoice",
-                     "recover_optional_readback"}
+                     "recover_optional_readback", "claim_optional_regularization", "report_optional_regularization"}
 _CUSTOMER_REVIEW = {"/api/sync/state/", "/api/tally/overview/", "/api/tally/connections/",
                     "/api/tally/connector-keys/", "/api/tally/groups/", "/api/tally/sync-requests/",
                     "/api/tally/sync-runs/"}
@@ -35,6 +35,7 @@ _HOSTED_REVIEW = {
     "/api/tally/gst-registrations/", "/api/tally/indian-states/", "/api/tally/ledger-sync/", "/api/tally/invoice-sync/",
 }
 _MASTER_PAGE = r"/api/tally/sync/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/(master-pages|finalize)/"
+_LEDGER_DOCUMENT = r"/api/tally/ledgers/[0-9]+/(?:statement|vouchers/[0-9]+)/"
 _COMMERCIAL_PREFIXES = ("/api/orders/", "/api/items/", "/api/customers/", "/api/agents/")
 _COMMERCIAL_READS = {"/api/auth/profile/", "/api/sync/state/", "/api/sync/changes/", "/api/sync/snapshot/"}
 _COMMERCIAL_POSTS = {"/api/auth/verify-pin/", "/api/sync/ws-ticket/", "/api/notification/register-token/",
@@ -95,7 +96,11 @@ def _hosted_review(request, baseline, financial_approvals):
     path = request.path
     connection_path = f"/api/tally/connections/{baseline['connection']}/"
     if request.GET.get("part") == "vouchers" and fullmatch(r"/api/tally/ledgers/[0-9]+/", path):
-        return "POSTED_MOVEMENTS" in financial_approvals
+        if "POSTED_MOVEMENTS" in financial_approvals:
+            return True
+        optional = baseline.get("optional_sales") or {}
+        request.tally_recent_invoices_only = optional.get("prepare") is True and optional.get("manual_execution") is True
+        return request.tally_recent_invoices_only
     if (path in _HOSTED_REVIEW or fullmatch(r"/api/tally/(groups|ledgers|stock-master-configurations)/[0-9]+/", path)
             or fullmatch(r"/api/tally/(?:diagnostics/[0-9a-f]{64}|incidents/[0-9a-f-]{36})/", path)):
         return True
@@ -169,6 +174,12 @@ def local_qualification_only(get_response):
                 if len(customers) == 1 and fullmatch(r"[1-9][0-9]{0,17}", customers[0]):
                     request.tally_hosted_customer_history = True
                     return get_response(request)
+        if request.method == "GET" and fullmatch(_LEDGER_DOCUMENT, request.path):
+            optional = baseline.get("optional_sales") or {}
+            if financial_approvals or (optional.get("prepare") is True and optional.get("manual_execution") is True):
+                request.tally_statement_components = financial_approvals.keys()
+                request.tally_recent_invoices_only = "POSTED_MOVEMENTS" not in financial_approvals
+                return get_response(request)
         if hosted and request.method == "GET" and _hosted_review(request, baseline, financial_approvals):
             request.tally_hosted_review = True
             return get_response(request)
@@ -208,6 +219,13 @@ def local_qualification_only(get_response):
                 if isinstance(action, str):
                     if action in fleet_actions and (not hosted or action != "enroll"):
                         return get_response(request)
+                    from .invoice_setup_verification import ACTIONS
+                    from .ledger_voucher_sync import ACTIONS as VOUCHER_ACTIONS
+
+                    if action in ACTIONS or (action in VOUCHER_ACTIONS and hosted and baseline.get("restored_connector") is True):
+                        runtime = baseline.get("manual_customer_refresh") or {}
+                        if runtime.get("installation") and runtime["installation"] == request.headers.get("X-Tally-Installation"):
+                            return get_response(request)
                     if action in _OPTIONAL_ACTIONS and optional.get("manual_execution") is True and not job_id:
                         runtime = baseline.get("manual_customer_refresh") or {}
                         if (runtime.get("installation") and runtime["installation"] == request.headers.get("X-Tally-Installation")

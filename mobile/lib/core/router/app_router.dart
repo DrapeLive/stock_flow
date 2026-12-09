@@ -32,6 +32,7 @@ import '../../features/profile/profile_screen.dart';
 import '../../features/profile/tally_settings_screen.dart';
 import '../../features/summary/summary_screen.dart';
 import '../../features/tally/tally_accounting_screen.dart';
+import '../../features/tally/tally_invoice_setup_screen.dart';
 import '../../features/tally/tally_agent_assignment_screen.dart';
 import '../../features/tally/tally_customer_admin_pages.dart';
 import '../../features/tally/tally_data_viewer_screen.dart';
@@ -46,6 +47,7 @@ import '../../features/tally/tally_sync_logs_screen.dart';
 import '../../features/tally/tally_sync_status_screen.dart';
 import '../../features/tally/tally_ledger_detail_screen.dart';
 import '../../features/tally/tally_voucher_detail_screen.dart';
+import '../../features/tally/voucher_document_screen.dart';
 import '../../features/users/agent_detail_screen.dart';
 import '../../features/users/agent_new_screen.dart';
 import '../../features/users/customer_detail_screen.dart';
@@ -154,6 +156,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/admin/profile/tally/accounting',
+        builder: (c, s) => const TallyInvoiceSetupScreen(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/accounting-controls',
         builder: (c, s) => const TallyAccountingScreen(),
       ),
       GoRoute(
@@ -196,13 +202,20 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/admin/tally/voucher/:id',
-        builder: (c, s) => TallyFinancialDetailScope(
-          child: TallyVoucherDetailScreen(
-            voucherId: int.parse(s.pathParameters['id'] ?? '0'),
-            postedVersion: int.tryParse(s.uri.queryParameters['postedVersion'] ?? ''),
-            voucher: s.extra as Map<String, dynamic>?,
-          ),
-        ),
+        builder: (c, s) {
+          final id = int.tryParse(s.pathParameters['id'] ?? '') ?? 0;
+          final query = s.uri.queryParameters;
+          final ledger = int.tryParse(query['ledger'] ?? '');
+          final version = int.tryParse(query['version'] ?? '');
+          return TallyFinancialDetailScope(
+            child: ledger != null && version != null
+                ? VoucherDocumentScreen(ledgerId: ledger, voucherId: id, version: version,
+                    kind: query['kind'] ?? '', customerId: int.tryParse(query['customer'] ?? ''))
+                : TallyVoucherDetailScreen(voucherId: id,
+                    postedVersion: int.tryParse(query['postedVersion'] ?? ''),
+                    voucher: s.extra as Map<String, dynamic>?),
+          );
+        },
       ),
       GoRoute(
         path: '/admin/tally/group/:id',

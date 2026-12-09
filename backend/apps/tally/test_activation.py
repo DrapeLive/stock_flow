@@ -20,7 +20,7 @@ from apps.business.test_dataset_operating_context import user
 from apps.business.test_phase_one_cutover import headers
 from apps.customers.models import Customer
 from apps.items.models import Item, ItemVariant, ItemVariantSize
-from apps.orders.models import DispatchInvoice, Order
+from apps.orders.models import DispatchInvoice, Order, OrderItem
 from apps.sync.tickets import issue_ticket, resolve_ticket
 
 from .activation import (
@@ -112,11 +112,11 @@ class ActivationFixture(TransactionTestCase):
         return TallyCustomerOutstanding.objects.create(company=self.brand, snapshot=snapshot, ledger=ledger,
             signed_balance=amount, last_synced_at=timezone.now()), run
 
-    def retire_current(self, technical, revision):
+    def retire_current(self, technical, revision, **options):
         challenge = self.observe(technical, self.admin, technical.agent, UUID(technical.external_id))
         grant = authorize_disconnection(
             brand_id=self.brand.pk, actor_id=self.admin.pk, connection_id=technical.pk, expected_revision=revision,
-            challenge_id=challenge, reason="Synthetic lifecycle", drain_reference="Mock workers settled",
+            challenge_id=challenge, reason="Synthetic lifecycle", drain_reference="Mock workers settled", **options,
         )
         pause_disconnection(authorization=grant, actor_id=self.admin.pk)
         return retire_connection(authorization=grant, actor_id=self.admin.pk)
@@ -174,13 +174,18 @@ class ActivationFixture(TransactionTestCase):
 class ActivationTests(ActivationFixture):
     def test_end_to_end_a_to_b_to_a_and_repeat_restore(self):
         split = Order.objects.create(customer=self.customer, dataset=self.a, split_from=self.order, status="DISPATCHED")
+        pending = Order.objects.create(customer=self.customer, dataset=self.a, agent=self.agent,
+                                       split_from=self.order, status="PENDING")
         item = self.variant.item
         item.refresh_from_db()
+        reserved_line = OrderItem.objects.create(order=pending, item=item, variant=self.variant, quantity=2,
+                                                 packed_quantity=1, stock_reserved=True)
         permanent_before = (item.pk, item.price, item.category, self.variant.qr_code, self.variant.image.name)
         item_hash = canonical_digest(self.invoice.item_snapshot)
         old_headers = headers(self.brand)
         ticket = issue_ticket(self.admin)
-        retired_a = self.retire_current(self.first, 1)
+        retired_a = self.retire_current(self.first, 1, archive_open_orders=True)
+        self.assertEqual(retired_a["retained_open_order_ids"], sorted([self.draft.pk, pending.pk]))
         self.assertEqual(retired_a["workspace_revision"], 2)
         prep_b, token_b, _ = self.prepare(retired_a, uuid4())
         projection_b = self.projection(prep_b)
@@ -197,6 +202,9 @@ class ActivationTests(ActivationFixture):
         customer_b = Customer.objects.get(dataset=b)
         self.assertNotEqual(customer_b.pk, self.customer.pk)
         self.assertEqual(self.admin_api().get(f"/api/orders/{self.order.pk}/").status_code, 404)
+        self.assertEqual(self.admin_api().get(f"/api/orders/{pending.pk}/").status_code, 404)
+        self.assertTrue(OrderItem.objects.get(pk=reserved_line.pk).stock_reserved)
+        self.assertEqual(ItemVariantSize.objects.get(pk=self.stock.pk).stock, 37)
         self.assertEqual(self.connector_api(token_b).get("/api/tally/connector/workspace/").status_code, 401)
         self.assertIsNone(resolve_ticket(ticket))
         self.assertEqual(self.admin_api().patch(f"/api/customers/{self.customer.pk}/", {"name": "Stale"},
@@ -279,7 +287,7 @@ class ActivationTests(ActivationFixture):
         }
         self.register(current)
         current.refresh_from_db()
-        next_retired = self.retire_current(current, 5)
+        next_retired = self.retire_current(current, 5, archive_open_orders=True)
         prep, _, _ = self.prepare(next_retired, self.a.verified_tally_company_guid, name="Renamed A again")
         capture = self.projection(prep, restore=True)
         again = self.activate(authorize_activation(**self.scope(prep, capture)), capture, "RESTORE")

@@ -1,5 +1,7 @@
 from secrets import compare_digest
 
+from django.conf import settings
+from django.db import connection
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -15,6 +17,11 @@ from .models import TallyAgent, TallyFleetState
 from .operating_scope import AccountingAdminWriteMixin, operational_connections
 from .permissions import IsTallyAdmin, admin_company
 from .scheduling import WorkBlocked, active_request_administrator
+from .setup_pairing import issue_setup_code, redeem_setup_code
+
+
+def discovery_pairing_enabled():
+    return connection.vendor == "postgresql" and getattr(settings, "TALLY_DISCOVERY_PAIRING_ENABLED", False)
 
 
 class AdminDevicePairingView(AccountingAdminWriteMixin, APIView):
@@ -26,17 +33,23 @@ class AdminDevicePairingView(AccountingAdminWriteMixin, APIView):
         return super().commercial_brand(request)
 
     def post(self, request):
-        fleet.require_synthetic()
         brand = admin_company(request)
         if not active_request_administrator(request.user.pk, brand.pk):
             raise PermissionDenied("An active workspace administrator is required.")
+        action = request.data.get("action", "issue")
+        if discovery_pairing_enabled() and action == "issue" and not operational_connections(brand.pk).exists():
+            device = guid(request.data.get("device"))
+            if not device or not device.int or not self._commercial_locked.available:
+                raise ValidationError("Enter the device ID shown in the Windows connector.")
+            return issue_setup_code(brand, request.user, device, self._commercial_locked)
+
+        fleet.require_synthetic()
         connections = list(operational_connections(brand.pk).filter(dataset_observed_guid__isnull=False)[:2])
         state = fleet.state_for(connections[0]) if len(connections) == 1 else None
         if not state:
             raise NotFound("Complete managed fleet setup for the approved company first.")
         if state.pause or not fleet.current_credential(state):
             raise WorkBlocked("Pairing is held for this workspace.")
-        action = request.data.get("action", "issue")
         if action == "revoke":
             invitation = str(guid(request.data.get("invitation")))
             row = state.installations.get(invitation, {})
@@ -77,12 +90,16 @@ class RedeemDevicePairingView(APIView):
     throttle_classes = [PairingThrottle]
 
     def post(self, request):
-        fleet.require_synthetic()
         denied = {"detail": "The pairing code is invalid, expired or no longer available."}
         if not isinstance(request.data, dict):
             return Response(denied, status=403)
         code = request.data.get("code")
         device = guid(request.data.get("device"))
+        if isinstance(code, str) and code.startswith("sfp2."):
+            if not discovery_pairing_enabled():
+                return Response(denied, status=403)
+            return redeem_setup_code(request.data, device, denied["detail"])
+        fleet.require_synthetic()
         parts = code.split(".", 3) if isinstance(code, str) and len(code) <= 120 else []
         if (len(parts) != 4 or parts[0] != "sfp1" or not device or not device.int
                 or not parts[1].isascii() or not parts[1].isdigit() or len(parts[1]) > 18

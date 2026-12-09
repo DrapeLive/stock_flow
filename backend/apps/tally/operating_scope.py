@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db.models import Exists, F, OuterRef, Q
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
@@ -15,7 +16,15 @@ def operational_connections(brand_id, *, context=None):
     if not context.legacy and context.mode != "TALLY":
         return connections.none()
     preparation_credentials = TallyAgent.objects.filter(connection_id=OuterRef("pk"), is_preparation_only=True)
-    candidates = eligible_technical_rows(connections).filter(~Exists(preparation_credentials))
+    permitted = ~Exists(preparation_credentials)
+    if context.managed and getattr(settings, "TALLY_READ_ONLY_WORKSPACE_SWITCH_ENABLED", False):
+        from .prepared_sync import approved_baseline
+
+        scope = approved_baseline(brand_id)
+        if scope and context.dataset_id == scope["dataset"]:
+            # The active dataset uses its verified masters while the device stays read-only.
+            permitted = Q(permitted) | Q(pk=scope["connection"], agent__pk=scope["agent"])
+    candidates = eligible_technical_rows(connections).filter(permitted)
     peers = candidates.exclude(pk=OuterRef("pk"))
     if not context.legacy:
         candidates = candidates.filter(dataset_observed_guid=F("dataset__verified_tally_company_guid"),

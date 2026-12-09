@@ -13,7 +13,10 @@ from apps.orders.models import DispatchInvoice, Order
 from apps.tally.models import TallyCompanyConnection
 
 from .datasets import COMMERCIAL_PROTOCOL
-from .historical_ownership import _authorized_historical_snapshot, _manifest_in_snapshot, canonical_digest
+from .historical_ownership import (
+    ARCHIVABLE_ORDER_FINDINGS, ORDER_SWITCH_REASONS, _authorized_historical_snapshot, _manifest_in_snapshot,
+    canonical_digest,
+)
 from .historical_sources import PERMANENT
 from .models import Brand, CommercialDataset
 
@@ -40,7 +43,23 @@ def assess_initial_cutover(manifest, *, active_id, archive_ids, operation_id, cl
     brand = Brand.objects.get(pk=brand_id)
     datasets = {row["pk"]: row for row in manifest["datasets"]}
     active = datasets.get(active_id)
-    blockers = list(manifest["readiness"]["company_switch"])
+    archives = set(archive_ids)
+    archived_orders = {row["id"] for row in manifest["records"] if row["model"] == Order._meta.label and (
+        row["existing_dataset_id"] in archives or (
+            row["existing_dataset_id"] is None and row["classification"] == "DETERMINISTIC"
+            and row["destination"].get("dataset_id") in archives
+        )
+    )}
+    blockers = []
+    retained = set()
+    for finding in manifest["readiness"]["company_switch"]:
+        record = finding["record"]
+        if (finding["code"] in ARCHIVABLE_ORDER_FINDINGS and record
+                and record[0] == Order._meta.label and record[1] in archived_orders):
+            if finding["code"] in ORDER_SWITCH_REASONS.values():
+                retained.add(record[1])
+        else:
+            blockers.append(finding)
 
     def block(code):
         blockers.append({"code": code, "record": None})
@@ -69,6 +88,7 @@ def assess_initial_cutover(manifest, *, active_id, archive_ids, operation_id, cl
             block("DESTINATION_IDENTITY_NOT_VERIFIED")
     return {
         "attribution": manifest["readiness"]["attribution"], "cutover": blockers,
+        "retained_open_order_ids": sorted(retained),
         "production": [*manifest["readiness"]["production"],
                        {"code": "UNANCHORED_CENSUS_REQUIRED"}, {"code": "NOTIFICATION_DRAIN_UNVERIFIED"},
                        {"code": "TENANT_SQL_WRITE_FENCE_UNVERIFIED"}],
@@ -83,7 +103,7 @@ def plan_initial_cutover(manifest, *, active_id, archive_ids, operation_id, clie
     )
     if readiness["attribution"] or readiness["cutover"]:
         codes = sorted({row["code"] for row in readiness["attribution"] + readiness["cutover"]})
-        raise ValidationError("Initial cutover blocked: " + ", ".join(codes))
+        raise ValidationError("Initial cutover requires review: " + ", ".join(codes))
     return {
         "operation_id": str(operation_id), "source_workspace": "legacy",
         "active_id": active_id, "archive_ids": sorted(archive_ids),

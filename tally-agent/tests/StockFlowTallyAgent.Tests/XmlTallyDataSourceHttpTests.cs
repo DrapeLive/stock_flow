@@ -6,6 +6,7 @@ using System.Xml.Linq;
 using Moq;
 using Moq.Protected;
 using StockFlowTallyAgent.Core.Interfaces;
+using StockFlowTallyAgent.Core.Models;
 using StockFlowTallyAgent.Infrastructure.Http;
 using StockFlowTallyAgent.Infrastructure.Sync;
 using Xunit;
@@ -101,16 +102,69 @@ public class XmlTallyDataSourceHttpTests
         }
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task InvoiceSetupRefreshStagesClassesAndOnlyMatchingStockEvidence(bool routine, bool stockChanged)
+    {
+        var company = Guid.NewGuid();
+        var voucher = $"{company:D}-00000019";
+        var companyXml = $"<RESPONSE><COMPANY><NAME>Fixture</NAME><GUID>{company}</GUID></COMPANY></RESPONSE>";
+        var empty = "<RESPONSE><DATA><COLLECTION /></DATA></RESPONSE>";
+        var voucherXml = $"""
+            <RESPONSE><VOUCHERTYPE><GUID>{voucher}</GUID><NAME>GST Sales</NAME><PARENT>Sales</PARENT>
+            <NUMBERINGMETHOD>Automatic</NUMBERINGMETHOD>
+            <VOUCHERCLASSLIST.LIST><CLASSNAME>12%</CLASSNAME>
+            <LEDGERFORINVENTORYLIST.LIST><NAME>Sales at 12%</NAME><CLASSRATE>100</CLASSRATE></LEDGERFORINVENTORYLIST.LIST>
+            <LEDGERENTRIESLIST.LIST><NAME>Output IGST</NAME><METHODTYPE>GST</METHODTYPE></LEDGERENTRIESLIST.LIST>
+            </VOUCHERCLASSLIST.LIST><VOUCHERCLASSLIST.LIST><CLASSNAME>Needs review</CLASSNAME></VOUCHERCLASSLIST.LIST>
+            </VOUCHERTYPE></RESPONSE>
+            """;
+        string[] responses = routine
+            ? [companyXml, empty, empty, empty, empty, empty, empty, voucherXml, empty, companyXml]
+            : [companyXml, empty, empty, empty, empty, empty, voucherXml, companyXml];
+        SetupMockMultiResponse(responses.Select(xml => Tuple.Create(HttpStatusCode.OK, xml)).ToArray());
+        var sealedRow = new
+        {
+            identity = voucher, marker = 0, operation = "UPSERT",
+            data = TallyBackendClient.VoucherTypeFields(new VoucherType
+            {
+                ExternalId = voucher, Guid = voucher, Name = "GST Sales", NumberingMethod = "Automatic",
+            }),
+        };
+        var reference = new[] { "ledger_groups", "ledgers", "stock_groups", "units", "stock_masters", "voucher_types" }
+            .ToDictionary(component => component, component => new
+            {
+                count = component == "voucher_types" ? 1 : 0,
+                digest = stockChanged && component == "stock_masters" ? new string('0', 64)
+                    : MasterCaptureSync.Hash(component == "voucher_types"
+                    ? JsonSerializer.SerializeToElement(new[] { sealedRow })
+                    : JsonSerializer.SerializeToElement(Array.Empty<object>())),
+            });
+        var window = await _dataSource.ReadFullMastersAsync("http://127.0.0.1:9000", "Fixture", company, Guid.NewGuid(),
+            JsonSerializer.SerializeToElement(reference), default, catalog: true, invoiceSetup: true,
+            observeVoucherClasses: true, ledgerAdditions: routine, refreshInvoiceCatalog: routine);
+        foreach (var component in new[] { "stock_groups", "units", "stock_masters" })
+            Assert.Equal(!stockChanged, window.Components.ContainsKey(component));
+        var (_, pages) = MasterCaptureSync.Prepare(window, JsonSerializer.SerializeToElement(new { }), actualFull: true);
+        var voucherPage = Assert.Single(pages, page => page.GetProperty("component").GetString() == "voucher_types");
+        var classes = voucherPage.GetProperty("voucher_classes").GetProperty(voucher);
+        Assert.Equal("Sales at 12%", classes.GetProperty("12%").GetProperty("sales_ledger").GetString());
+        Assert.Equal("Output IGST", classes.GetProperty("12%").GetProperty("tax_ledgers")[0].GetString());
+        Assert.Equal(JsonValueKind.Null, classes.GetProperty("Needs review").ValueKind);
+    }
+
     [Fact]
     public async Task LedgerAdditionRequiresMatchingCensusesBeforeAndAfterDetail()
     {
         var company = Guid.NewGuid();
         var group = Guid.NewGuid();
         var ledger = $"{company:D}-00000021";
-        var companyXml = $"<RESPONSE><COMPANY><NAME>Fixture</NAME><GUID>{company}</GUID></COMPANY></RESPONSE>";
+        var companyXml = $"<RESPONSE><COMPANY><NAME>Fixture</NAME><GUID>{company}</GUID><BOOKSFROM>20260401</BOOKSFROM></COMPANY></RESPONSE>";
         var censusXml = $"<RESPONSE><LEDGER><GUID>{ledger}</GUID></LEDGER></RESPONSE>";
         var groupsXml = $"<RESPONSE><GROUP><NAME>Sundry Debtors</NAME><GUID>{group}</GUID></GROUP></RESPONSE>";
-        var detailsXml = $"<RESPONSE><LEDGER><NAME>New buyer</NAME><GUID>{ledger}</GUID><PARENT>Sundry Debtors</PARENT></LEDGER></RESPONSE>";
+        var detailsXml = $"<RESPONSE><LEDGER><NAME>New buyer</NAME><GUID>{ledger}</GUID><PARENT>Sundry Debtors</PARENT><OPENINGBALANCE>-125.00</OPENINGBALANCE></LEDGER></RESPONSE>";
         var groupReference = new[] { new { identity = group, marker = 0, operation = "UPSERT",
             data = new { external_id = group, name = "Sundry Debtors", parent_external_id = "", path = "Sundry Debtors", depth = 0 } } };
         var reference = JsonSerializer.SerializeToElement(new
@@ -122,9 +176,21 @@ public class XmlTallyDataSourceHttpTests
         SetupMockMultiResponse(new[] { companyXml, censusXml, groupsXml, detailsXml, censusXml, companyXml }
             .Select(xml => Tuple.Create(HttpStatusCode.OK, xml)).ToArray());
         var window = await _dataSource.ReadFullMastersAsync(endpoint, "Fixture", company, Guid.NewGuid(), reference, default,
-            ledgerAdditions: true);
+            ledgerAdditions: true, readBooksOpening: true);
         Assert.Equal(1, window.Components["ledgers"].RecordCount);
         Assert.Equal(MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(new[] { ledger })), window.LedgerCensusDigest);
+        Assert.NotNull(window.BooksOpening);
+        Assert.Equal(new DateOnly(2026, 4, 1), window.BooksOpening.AsOf);
+        Assert.Equal("-125.00", window.BooksOpening.Amounts[ledger]);
+        Assert.False(window.Components["ledgers"].SourcePages.Single().Records.Single()
+            .GetProperty("data").TryGetProperty("opening_balance", out _));
+
+        SetupMockMultiResponse(new[] { companyXml, censusXml, groupsXml, detailsXml, censusXml,
+                companyXml.Replace("20260401", "20260501", StringComparison.Ordinal) }
+            .Select(xml => Tuple.Create(HttpStatusCode.OK, xml)).ToArray());
+        var changed = await _dataSource.ReadFullMastersAsync(endpoint, "Fixture", company, Guid.NewGuid(), reference, default,
+            ledgerAdditions: true, readBooksOpening: true);
+        Assert.Null(changed.BooksOpening);
 
         SetupMockMultiResponse(new[] { companyXml, censusXml, groupsXml, detailsXml, "<RESPONSE />" }
             .Select(xml => Tuple.Create(HttpStatusCode.OK, xml)).ToArray());
@@ -806,6 +872,79 @@ public class XmlTallyDataSourceHttpTests
         var sources = new[] { ("32-bit", (string?)"Tally 32"), ("64-bit", (string?)"Tally 64") };
         Assert.Equal(new[] { "64-bit" }, LocalTallyDiscovery.CompatibleSources(sources, ["Tally 64"]));
         Assert.Empty(LocalTallyDiscovery.CompatibleSources(sources, []));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LedgerVoucherReadUsesBoundedDetailsAndRejectsChangedClosingCensus(bool changed)
+    {
+        var company = Guid.NewGuid();
+        var identity = $"<RESPONSE><COMPANY><NAME>Test Company</NAME><GUID>{company}</GUID></COMPANY></RESPONSE>";
+        string Voucher(int id, int alter) => $"<VOUCHER><GUID>{company}-{id:x8}</GUID><MASTERID>{id}</MASTERID>" +
+            $"<ALTERID>{alter}</ALTERID><DATE>20261002</DATE><ISCANCELLED>No</ISCANCELLED><ISOPTIONAL>No</ISOPTIONAL>" +
+            "<VOUCHERTYPENAME>Sales</VOUCHERTYPENAME></VOUCHER>";
+        string Reply(int first, int count, bool change = false) => "<RESPONSE>" +
+            string.Concat(Enumerable.Range(first, count).Select(i => Voucher(i, i + (change && i == 5 ? 20 : 0)))) + "</RESPONSE>";
+        var requests = new List<string>();
+        SetupCapturedMultiResponse(new[] { identity, Reply(1, 5), Reply(1, 4), Reply(5, 1), Reply(1, 5, changed), identity }
+            .Select(xml => Tuple.Create(HttpStatusCode.OK, xml)).ToArray(), requests);
+        Task<IReadOnlyList<Voucher>> Read() => _dataSource.ReadLedgerVouchersAsync("http://127.0.0.1:9099", "Test Company",
+            company, default, null);
+        if (changed)
+            await Assert.ThrowsAsync<InvalidDataException>(Read);
+        else
+            Assert.Equal(5, (await Read()).Count);
+        Assert.DoesNotContain("AllLedgerEntries", requests[1]);
+        Assert.Contains("<NATIVEMETHOD>VchEntryMode</NATIVEMETHOD>", requests[2]);
+        Assert.Contains("$MasterID = 1 OR $MasterID = 2 OR $MasterID = 3 OR $MasterID = 4", requests[2]);
+        Assert.Contains("$MasterID = 5", requests[3]);
+    }
+
+    [Fact]
+    public void LedgerVoucherUploadsCompactProofsOnlyForUnchangedRows()
+    {
+        const string fingerprint = "d1c1a61328b095a8bda070e4534c8293c8d0bb91d95c27d4345e3207bcad0e4d";
+        var original = JsonSerializer.SerializeToElement(new
+            { voucher_guid = "existing", narration = "\u20b9 \U0001f642", master_id = 73, amount = "5.00" });
+        var edited = JsonSerializer.SerializeToElement(new
+            { voucher_guid = "edited", narration = "Updated", master_id = 74, amount = "10.00" });
+        var added = JsonSerializer.SerializeToElement(new
+            { voucher_guid = "added", narration = "New", master_id = 75, amount = "8.00" });
+        var prior = JsonSerializer.SerializeToElement(new Dictionary<string, string>
+            { ["existing"] = fingerprint, ["edited"] = new string('0', 64) });
+
+        var (rows, uploaded) = LedgerVoucherSync.UploadRows([original, edited, added], prior);
+        Assert.Equal(2, uploaded);
+        var proof = JsonSerializer.SerializeToElement(rows[0]);
+        Assert.Equal(2, proof.EnumerateObject().Count());
+        Assert.Equal("existing", proof.GetProperty("voucher_guid").GetString());
+        Assert.Equal(fingerprint, proof.GetProperty("wire_sha256").GetString());
+        Assert.Equal("10.00", ((JsonElement)rows[1]).GetProperty("amount").GetString());
+        Assert.Equal("8.00", ((JsonElement)rows[2]).GetProperty("amount").GetString());
+        Assert.Equal(3, LedgerVoucherSync.UploadRows([original, edited, added], default).FullCount);
+    }
+
+    [Fact]
+    public void LedgerVoucherInventoryKeepsNativeRowOrderAndMeasures()
+    {
+        var source = XElement.Parse("""
+            <VOUCHER>
+              <ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Sample Shirt</STOCKITEMNAME><BILLEDQTY>2.50 Box = 25 pcs</BILLEDQTY>
+                <ACTUALQTY>3.00 Box = 30 pcs</ACTUALQTY><RATE>459.125/Box</RATE><AMOUNT>1147.81</AMOUNT>
+                <GSTHSNNAME>62052000</GSTHSNNAME></ALLINVENTORYENTRIES.LIST>
+              <ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Sample Shirt</STOCKITEMNAME><BILLEDQTY>1 Box</BILLEDQTY>
+                <RATE>500.00/Box</RATE><AMOUNT>500.00</AMOUNT></ALLINVENTORYENTRIES.LIST>
+              <INVENTORYENTRIES.LIST><STOCKITEMNAME>Duplicate layout alias</STOCKITEMNAME></INVENTORYENTRIES.LIST>
+            </VOUCHER>
+            """);
+        var rows = LedgerVoucherSync.ReadItemLines(source);
+        Assert.Equal(new[] { "459.125/Box", "500.00/Box" }, rows.Select(row => row.source_rate));
+        Assert.Equal("2.50 Box = 25 pcs", rows[0].billed_quantity);
+        Assert.Equal("3.00 Box = 30 pcs", rows[0].actual_quantity);
+        Assert.Equal("1147.81", rows[0].source_amount);
+        Assert.Equal("62052000", rows[0].hsn);
+        Assert.Empty(LedgerVoucherSync.ReadItemLines(XElement.Parse("<VOUCHER><LEDGERENTRIES.LIST/></VOUCHER>")));
     }
 
     private void SetupMockResponse(HttpStatusCode statusCode, string content)

@@ -178,7 +178,7 @@ class _TallyConnectorSetupScreenState extends State<TallyConnectorSetupScreen> {
                 const TallySectionTitle('1. Get the device ID from Windows'),
                 const Text(
                   'On the PC running Tally, open Tally Connector → Setup. '
-                  'Choose Copy device ID, then transfer the ID to this phone or type it below.',
+                  'Find and select your company, then copy or type the device ID below.',
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -199,7 +199,7 @@ class _TallyConnectorSetupScreenState extends State<TallyConnectorSetupScreen> {
                 const SizedBox(height: 20),
                 const TallySectionTitle('2. Create a pairing code'),
                 const Text(
-                    'The code connects this device to the approved Tally company in your current workspace.'),
+                    'The code lets this device verify the Tally company for your account.'),
                 const SizedBox(height: 10),
                 FilledButton(
                   onPressed: ready && !_busy && _device.text.trim().isNotEmpty
@@ -243,9 +243,8 @@ class _TallyConnectorSetupScreenState extends State<TallyConnectorSetupScreen> {
                   const SizedBox(height: 8),
                 ],
                 const Text(
-                  'On the PC, paste the pairing code into Tally Connector → Setup '
-                  'and choose Connect device. Open the approved company in TallyPrime '
-                  'and choose Confirm company in the connector.',
+                  'On the PC, paste the code into Setup and choose Connect device. '
+                  'If the connector asks you to confirm the company, choose Confirm company.',
                 ),
               ],
             ),

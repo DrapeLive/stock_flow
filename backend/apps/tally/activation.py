@@ -8,13 +8,14 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.business.datasets import operating_context
-from apps.business.historical_ownership import _manifest_in_snapshot, canonical_digest
+from apps.business.historical_ownership import ARCHIVABLE_ORDER_FINDINGS, _manifest_in_snapshot, canonical_digest
 from apps.business.models import Brand, CommercialDataset
 from apps.customers.models import Customer
 from apps.items.models import Item
+from apps.orders.models import Order
 
 from .company_lifecycle import (
-    PREPARED, _closed_source, _current_proof, _grant, _locked_admin, _open_grant, _outcome, _record,
+    PREPARED, RETIRED, _closed_source, _current_proof, _grant, _locked_admin, _open_grant, _outcome, _record,
 )
 from .company_observations import verified_observation
 from .connection_lifecycle import eligible_technical_rows, guid, matches_identifier
@@ -96,7 +97,22 @@ def _destination(brand, *, preparation_id, retirement_id, revision, dataset_id, 
     findings = {category: [item for item in before["readiness"][category]
                            if item["record"] is None or tuple(item["record"]) in scoped]
                 for category in ("attribution", "company_switch")}
-    blockers, _ = _switch_work(findings["company_switch"], dataset.mode)
+    switch_findings = findings["company_switch"]
+    if purpose == "RESTORE":
+        last_retirement = TallyManagementAudit.objects.filter(company=brand, action=RETIRED,
+            details__source_dataset_id=dataset.pk).order_by("-pk").first()
+        if last_retirement and last_retirement.details.get("archive_open_orders") is True:
+            retained = set(last_retirement.details.get("retained_open_order_ids", []))
+            split_parents = set(Order.objects.filter(dataset=dataset, pk__in=retained, split_from__isnull=False)
+                                .values_list("split_from_id", flat=True))
+            switch_findings = [row for row in switch_findings if not (
+                row["code"] in ARCHIVABLE_ORDER_FINDINGS and row["record"] and (
+                    row["record"][1] in retained or (
+                        row["code"] == "PARTIALLY_DISPATCHED_ORDER" and row["record"][1] in split_parents
+                    )
+                )
+            )]
+    blockers, _ = _switch_work(switch_findings, dataset.mode)
     if (findings["attribution"] or blockers
             or Customer.objects.filter(dataset=dataset, source="TALLY", import_status="REVIEW").exists()):
         raise ValidationError("The destination has unresolved historical ownership or accounting work.")

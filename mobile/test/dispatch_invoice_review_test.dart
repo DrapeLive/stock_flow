@@ -188,6 +188,50 @@ void main() {
     expect(find.text('Check Tally for Invoice'), findsNothing);
   });
 
+  testWidgets('Gateway error checks the existing Optional send without resending',
+      (tester) async {
+    useTallSurface(tester);
+    final approved = invoice('VALIDATION_ONLY');
+    (approved['tally_mapping'] as Map<String, dynamic>)
+        .addAll({'outbound_writes_enabled': false, 'can_send_optional': true});
+    mockGet('/api/orders/invoices/1/', body: approved);
+    var sends = 0;
+    dioAdapter.onPost(
+      '/api/tally/invoice-sync/',
+      (server) => server.reply(502, 'Bad Gateway'),
+      data: const JsonBody({'invoice': 1, 'execute': true}),
+    );
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(onError: (error, next) {
+      if (error.requestOptions.path == '/api/tally/invoice-sync/') {
+        sends++;
+        mockGet('/api/orders/invoices/1/', body: 'Bad Gateway', status: 502);
+      }
+      next.next(error);
+    }));
+    await pumpScreen(
+        tester, const DispatchInvoiceReviewScreen(invoiceId: 1), container);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send Optional Invoice to Tally'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send Optional invoice'));
+    await tester.pumpAndSettle();
+    expect(find.text('Checking invoice send status…'), findsOneWidget);
+    expect(find.text('Send Optional Invoice to Tally'), findsNothing);
+
+    final verified = invoice('OPTIONAL_PENDING');
+    (verified['tally_mapping'] as Map<String, dynamic>).addAll({
+      'optional_verified': true,
+      'outbound_writes_enabled': false,
+      'tally_voucher_number': 'FY2627KER124',
+    });
+    mockGet('/api/orders/invoices/1/', body: verified);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(sends, 1);
+    expect(find.text('Tally invoice number: FY2627KER124'), findsOneWidget);
+    expect(find.text('Checking invoice send status…'), findsNothing);
+  });
+
   testWidgets('unknown outcome requests a read-only check', (tester) async {
     useTallSurface(tester);
     mockGet('/api/orders/invoices/1/', body: invoice('NEEDS_REVIEW'));
@@ -491,7 +535,7 @@ void main() {
           query: {'connection': 41}, body: {'results': []});
       await pumpScreen(tester, const TallyAccountingScreen(), container);
       await tester.pumpAndSettle();
-      expect(find.text('Invoice Setup'), findsOneWidget);
+      expect(find.text('Accounting Controls'), findsOneWidget);
       expect(find.text('Invoice stock item (from Tally)'), findsOneWidget);
       expect(find.text('Party ledger required'), findsNothing);
       expect(find.text('Voucher mode'), findsNothing);

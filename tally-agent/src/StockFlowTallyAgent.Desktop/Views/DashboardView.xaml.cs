@@ -32,6 +32,7 @@ public partial class DashboardView : UserControl
     }
 
     private bool _syncRunning = false;
+    internal bool IsSyncInProgress => _syncRunning;
     private CancellationTokenSource? _syncCancellation;
     private bool _publicationConfirmed;
 
@@ -214,7 +215,17 @@ public partial class DashboardView : UserControl
             RegistrationText.Text = string.IsNullOrWhiteSpace(settings.AuthToken)
                 ? "Agent: not registered"
                 : "Agent: registered";
-            if (App.BackendOrigin is { } origin && (settings.PairedCompanyIdentifier is not null || settings.FleetInstallation is not null))
+            if (settings.PreparationOnly)
+            {
+                var enabled = await _sync.CanSyncPreparedAsync(settings);
+                SyncNowButton.Content = "Sync now";
+                SyncNowButton.IsEnabled = enabled && !_syncRunning;
+                RegistrationText.Text = $"XL Apparals connected · {settings.BusinessName}";
+                DsnText.Text = "Company verified · Awaiting workspace activation";
+                EvidenceText.Text = enabled ? "Read-only ledger sync is available."
+                    : "Ledger sync is unavailable for this company.";
+            }
+            else if (App.BackendOrigin is { } origin && (settings.PairedCompanyIdentifier is not null || settings.FleetInstallation is not null))
             {
                 SyncNowButton.IsEnabled = false;
                 RegistrationText.Text = "Checking XL Apparals…";
@@ -256,7 +267,7 @@ public partial class DashboardView : UserControl
                 if (_publicationConfirmed)
                     SetState("Completed");
                 else if (lastSync is null)
-                    SetState(string.IsNullOrEmpty(settings.AuthToken) ? "Setup needed" : "Ready");
+                    SetState(settings.PreparationOnly ? "Awaiting activation" : string.IsNullOrEmpty(settings.AuthToken) ? "Setup needed" : "Ready");
                 else
                     SetState(lastSync.Success ? "Completed (last sync)" : "Failed (see history)");
                 if (TallySyncService.IsProviderHeld(settings))

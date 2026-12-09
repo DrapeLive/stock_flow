@@ -6,6 +6,8 @@ namespace StockFlowTallyAgent.Tests;
 
 public class LocalTallyDiscoveryTests
 {
+    public LocalTallyDiscoveryTests() => XmlTallyDataSource.ResetTestEndpoints();
+
     [Fact]
     public async Task MissingTallyDoesNotProbeThePreviousPort()
     {
@@ -59,6 +61,45 @@ public class LocalTallyDiscoveryTests
             _ => new HttpClient(new DiscoveryHandler(CompanyXml(other))), default);
         Assert.DoesNotContain(observed.Companies, row => row.Id == expected);
         Assert.Equal(other, Assert.Single(observed.Companies).Id);
+    }
+
+    [Fact]
+    public async Task RediscoveryListsTheOpenCompanyWhenThePairedNameIsAbsent()
+    {
+        var other = Guid.NewGuid();
+        var endpoint = "http://127.0.0.1:9304";
+        var inventory = new LocalTallyInventory([], [], [endpoint], [], []);
+        var requests = 0;
+        var observed = await LocalTallyDiscovery.ProbeAsync(inventory, null, Guid.NewGuid(), "Paired company",
+            _ => new HttpClient(new DiscoveryHandler(CompanyXml(other), () => requests++)), default);
+
+        Assert.Equal(2, requests);
+        Assert.Equal(other, Assert.Single(observed.Companies).Id);
+        Assert.False(XmlTallyDataSource.IsProviderHeld(endpoint));
+    }
+
+    [Fact]
+    public async Task DiscoveryRecoveryRequiresExactPairedCompanyAndKeepsItAvailableForManualSelection()
+    {
+        var paired = Guid.NewGuid();
+        var endpoint = "http://127.0.0.1:9305";
+        var alias = "http://[::1]:9305";
+        var inventory = new LocalTallyInventory([], [], [endpoint, alias], [], []);
+        var requests = 0;
+        var blocked = await LocalTallyDiscovery.ProbeAsync(inventory, null, paired, "Fixture",
+            _ => new HttpClient(new DiscoveryHandler(null, () => requests++)), default);
+        Assert.Empty(blocked.Companies);
+        Assert.Equal(1, requests);
+        Assert.Equal(endpoint, LocalTallyDiscovery.FindHeldEndpoint(inventory.Endpoints, null));
+
+        await Assert.ThrowsAsync<Core.Interfaces.CompanyMismatchException>(() => LocalTallyDiscovery.RecoverCompanyAsync(
+            endpoint, "Fixture", paired, _ => new HttpClient(new DiscoveryHandler(CompanyXml(Guid.NewGuid()))), default));
+        Assert.True(XmlTallyDataSource.IsProviderHeld(endpoint));
+
+        var company = await LocalTallyDiscovery.RecoverCompanyAsync(endpoint, "Fixture", paired,
+            _ => new HttpClient(new DiscoveryHandler(CompanyXml(paired))), default);
+        Assert.Equal(new LocalTallyCompany("Fixture", paired, endpoint), company);
+        Assert.False(XmlTallyDataSource.IsProviderHeld(alias));
     }
 
     private static string CompanyXml(Guid identity) =>

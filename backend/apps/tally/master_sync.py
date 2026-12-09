@@ -94,8 +94,29 @@ def require_actual_database():
             ))):
         raise PermissionDenied("Actual master baseline is outside its approved local scope.")
     if getattr(settings, "TALLY_ACTUAL_DOCKER_QUALIFICATION", False):
-        if (database.vendor != "postgresql" or not approved["database"].startswith("stockflow_13b1_")
+        if (database.vendor != "postgresql"
                 or database.settings_dict["HOST"] != approved["database_host"]):
+            raise PermissionDenied("This is outside the approved isolated Docker database.")
+        if approved.get("restored_connector") is True:
+            from .prepared_sync import approved_baseline
+
+            restored = approved_baseline(approved.get("commercial_testing_brand"))
+            runtime = approved.get("manual_customer_refresh") or {}
+            if (not restored or not getattr(settings, "TALLY_RESTORED_TEST_CONNECTOR_ENABLED", False)
+                    or not approved["database"].startswith("stockflow_restored_test_")
+                    or any(approved.get(key) != restored.get(key) for key in (
+                        "database", "database_host", "connection", "dataset", "agent", "company_guid",
+                        "endpoint", "epoch", "components", "profile",
+                    )) or any(runtime.get(key) != restored.get(key) for key in ("data_directory", "provider_version"))):
+                raise PermissionDenied("This is outside the approved restored test connector.")
+            with database.cursor() as cursor:
+                cursor.execute("SELECT datname, session_user, shobj_description(oid, 'pg_database') "
+                               "FROM pg_database WHERE datname = current_database()")
+                if cursor.fetchone() != (approved["database"], approved["database_role"],
+                                         f"StockFlow restored connector {approved['epoch']}"):
+                    raise PermissionDenied("The restored test connector database identity does not match.")
+            return approved
+        if not approved["database"].startswith("stockflow_13b1_"):
             raise PermissionDenied("This is outside the approved isolated Docker database.")
         with database.cursor() as cursor:
             cursor.execute("""SELECT datname, current_setting('data_directory'), shobj_description(oid, 'pg_database')
@@ -127,7 +148,9 @@ def admission(contract):
 def actual_scope(approved):
     return {**{key: approved[key] for key in ("endpoint", "company", "company_guid", "epoch", "components")},
             "profile": approved.get("profile", ACTUAL),
-            "routine_ledger_additions": actual_profile_allowed(approved, ACTUAL_LEDGER_ADDITIONS)}
+            "routine_ledger_additions": actual_profile_allowed(approved, ACTUAL_LEDGER_ADDITIONS),
+            "observe_voucher_classes": approved.get("profile") == ACTUAL_SETUP,
+            "refresh_invoice_catalog": approved.get("profile") == ACTUAL_SETUP}
 
 
 def actual_profile_allowed(approved, profile):
@@ -198,14 +221,22 @@ def fingerprint_page(connection, revision, data):
 
 
 def checkpoint_diagnostics(connection, revision):
-    return {row.component: {
-        "actual": row.source.get("version") in ACTUAL_COMPONENTS,
-        "profile": row.source.get("version"),
-        "strategy": row.publication.snapshot.reconciliation[MASTER]["components"][row.component]["strategy"],
-        "initial": row.publication.snapshot.reconciliation[MASTER]["components"][row.component]["previous"] is None,
-        "cursor": row.cursor, "last_full": row.baseline.source_snapshot_at,
-        "last_observed": row.publication.source_snapshot_at, "recovery_reason": row.recovery_reason or None,
-    } for row in _rows(connection.pk, revision).select_related("publication__snapshot", "baseline").defer("evidence")}
+    result = {}
+    for row in _rows(connection.pk, revision).select_related("publication__snapshot", "baseline").defer("evidence"):
+        reconciliation = row.publication.snapshot.reconciliation
+        manifest = reconciliation.get(MASTER, {}).get("components", {}).get(row.component, {})
+        profile = row.source.get("version")
+        strategy = manifest.get("strategy")
+        # Prepared invoice catalogs use a complete verified capture with count-only component manifests.
+        if strategy is None and reconciliation.get("preparation_only") is True and profile == ACTUAL_SETUP:
+            strategy = "FULL"
+        result[row.component] = {
+            "actual": profile in ACTUAL_COMPONENTS, "profile": profile, "strategy": strategy,
+            "initial": strategy is not None and manifest.get("previous") is None,
+            "cursor": row.cursor, "last_full": row.baseline.source_snapshot_at,
+            "last_observed": row.publication.source_snapshot_at, "recovery_reason": row.recovery_reason or None,
+        }
+    return result
 
 
 def _identity(value):
@@ -288,7 +319,8 @@ def capture_contract(connection, actor, data):
     required = ACTUAL_COMPONENTS[requested] if actual else COMPONENTS.keys()
     complete = windows.keys() == required
     if routine and approved.get("profile") == ACTUAL_SETUP:
-        complete = complete or windows.keys() == (required | {"voucher_types"})
+        complete = (complete or windows.keys() == (required | {"voucher_types"})
+                    or windows.keys() == ACTUAL_COMPONENTS[ACTUAL_SETUP])
     if any(spec["strategy"] == "FULL" for spec in windows.values()) and (
         not complete
         or any(spec["strategy"] != "FULL" for spec in windows.values())
@@ -375,9 +407,39 @@ def legacy_start(connection_id, revision):
     _rows(connection_id, revision).filter(recovery_reason="").update(recovery_reason="legacy_refresh")
 
 
+def validate_voucher_class_page(packet, *, allowed):
+    if "voucher_classes" not in packet:
+        return
+    observed = packet["voucher_classes"]
+    page_ids = {row["identity"] for row in packet["records"]
+                if isinstance(row, dict) and isinstance(row.get("identity"), str)}
+    if (not allowed or packet["component"] != "voucher_types"
+            or not isinstance(observed, dict) or observed.keys() - page_ids):
+        raise ValidationError("GST class observations must belong to voucher types in this invoice setup page.")
+    for classes in observed.values():
+        if not isinstance(classes, dict) or any(
+            not isinstance(name, str) or not name or name.strip() != name or len(name) > 100 for name in classes
+        ):
+            raise ValidationError("Invalid observed GST class names.")
+        for allocation in classes.values():
+            if allocation is None:
+                continue
+            if (not isinstance(allocation, dict) or allocation.keys() != {"sales_ledger", "tax_ledgers"}
+                    or not isinstance(allocation["tax_ledgers"], list) or not allocation["tax_ledgers"]):
+                raise ValidationError("Invalid observed GST class allocations.")
+            ledgers = [allocation["sales_ledger"], *allocation["tax_ledgers"]]
+            if (any(not isinstance(name, str) or not name or name.strip() != name or len(name) > 255 for name in ledgers)
+                    or len(set(ledgers)) != len(ledgers)):
+                raise ValidationError("Invalid observed GST class ledgers.")
+
+
+def voucher_class_evidence(packets):
+    return {"voucher_classes": {key: value for packet in packets for key, value in packet.get("voucher_classes", {}).items()}}
+
+
 def _page(run, packet):
     contract = run.snapshot.reconciliation[MASTER]
-    if (not isinstance(packet, dict) or set(packet) != {
+    if (not isinstance(packet, dict) or set(packet) - {"voucher_classes"} != {
         "window", "component", "page", "lower", "upper", "terminal", "records",
     } or packet["window"] != contract["window"] or not isinstance(packet["component"], str)):
         raise ValidationError("Master page does not match the frozen window.")
@@ -393,6 +455,7 @@ def _page(run, packet):
     if (not isinstance(records, list) or len(records) > MAX_ROWS or (not records and not packet["terminal"])
             or len(json.dumps(packet, ensure_ascii=False).encode("utf-8")) > MAX_BYTES):
         raise ValidationError("Master page exceeds the bounded record or response contract.")
+    validate_voucher_class_page(packet, allowed=contract["source"]["version"] in (ACTUAL_SETUP, ACTUAL_LEDGER_ADDITIONS))
     offset = sum(contract["components"][key]["pages"] for key in COMPONENTS
                  if key in contract["components"] and list(COMPONENTS).index(key) < list(COMPONENTS).index(component))
     return offset + page
@@ -625,7 +688,7 @@ def finalize_master(run, snapshot, actor):
                 raise ValidationError("Master detail differs from the independently approved census.")
         records[component], changes[component] = _component_result(
             component, spec, packets[component], old_records, company_guid,
-            CATALOG_FIELDS.get(component) if catalog else None)
+            CATALOG_FIELDS.get(component) if catalog or routine else None)
         if routine:
             if any(row != records[component].get(identity) for identity, row in old_records.items()):
                 raise ValidationError("Existing ledger or group details changed and require separate review.")
@@ -702,14 +765,24 @@ def finalize_master(run, snapshot, actor):
         if not spec and (not old or prior[component] == usable[component]):
             continue
         evidence = {"records": items, "usable": dict.fromkeys((key.replace("-", "") for key in usable[component]), True)}
+        if component == "voucher_types":
+            if any("voucher_classes" in packet for packet in packets[component]):
+                evidence.update(voucher_class_evidence(packets[component]))
+            elif old and "voucher_classes" in old.evidence:
+                evidence["voucher_classes"] = {
+                    identity: classes for identity, classes in old.evidence["voucher_classes"].items()
+                    if identity in items and items[identity] == old.evidence["records"].get(identity)
+                }
         if not spec:
             old.evidence = evidence
             old.digest = _hash(evidence)
             old.save(update_fields=["evidence", "digest"])
             continue
+        # Routine catalog refresh re-observes the same independently verified records.
+        source = old.source if routine and component in CATALOG_FIELDS else contract["source"]
         TallyMasterCheckpoint.objects.update_or_create(
             connection=run.connection, workspace_revision=run.workspace_revision, component=component,
-            defaults={"baseline": run if full and not routine else old.baseline, "publication": run, "source": contract["source"],
+            defaults={"baseline": run if full and not routine else old.baseline, "publication": run, "source": source,
                       "cursor": spec["upper"], "evidence": evidence, "digest": _hash(evidence), "recovery_reason": ""},
         )
     if affected_ledgers:

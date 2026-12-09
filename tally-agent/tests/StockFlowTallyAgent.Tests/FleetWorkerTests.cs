@@ -136,6 +136,72 @@ public class FleetWorkerTests
     }
 
     [Fact]
+    public async Task RevokedUnconfirmedPairingCanReconnectWithoutSelectingACompany()
+    {
+        const string origin = "http://127.0.0.1:8014";
+        var handler = new PairingTransport();
+        using var fixture = new JournalFixture(handler);
+        var setup = new ConnectorSetup(fixture.Journal, fixture.Backend);
+        var original = await setup.PairAsync(origin, "sfp1.first", default);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => setup.PairAsync(origin, "sfp1.replacement", default));
+        handler.RevokeFirstToken = true;
+        handler.DeclineCode = true;
+        await Assert.ThrowsAsync<HttpRequestException>(() => setup.PairAsync(origin, "sfp1.declined", default));
+        Assert.Equal(original.AuthToken, (await fixture.Reopen().GetAsync()).AuthToken);
+
+        handler.DeclineCode = false;
+        var saved = await setup.PairAsync(origin, "sfp1.replacement", default);
+        Assert.NotEqual(original.AuthToken, saved.AuthToken);
+        Assert.Equal(setup.DeviceId, handler.Device);
+        Assert.Null(saved.TallyCompanyIdentifier);
+        Assert.Null(saved.TallyXmlUrl);
+        Assert.Equal(saved.PairedCompanyIdentifier, (await setup.ReadWorkspaceAsync(origin, default)).PairedCompanyIdentifier);
+    }
+
+    [Theory]
+    [InlineData("ADMIN")]
+    [InlineData("AGENT")]
+    public async Task AdminSignInAuthorizesDeviceWithoutSavingAdminSessionOrSelectingCompany(string role)
+    {
+        const string origin = "https://fixture.invalid:8014";
+        var handler = new PairingTransport { SignInRole = role };
+        using var fixture = new JournalFixture(handler);
+        var setup = new ConnectorSetup(fixture.Journal, fixture.Backend);
+
+        if (role != "ADMIN")
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                setup.SignInAsync(origin, "admin@example.invalid", "fixture-password", default));
+            Assert.Equal(new[] { "/api/auth/login/" }, handler.AdminRequests);
+            Assert.Null((await fixture.Reopen().GetAsync()).AuthToken);
+            return;
+        }
+
+        await setup.SignInAsync(origin, "admin@example.invalid", "fixture-password", default);
+        Assert.Equal(new[] { "/api/auth/login/", "/api/sync/state/", "/api/tally/device-pairing/" }, handler.AdminRequests);
+        Assert.Equal(setup.DeviceId, handler.Device);
+        var saved = await fixture.Reopen().GetAsync();
+        Assert.Equal("fixture-device-token", saved.AuthToken);
+        Assert.Null(saved.TallyCompanyIdentifier);
+        Assert.Null(saved.TallyXmlUrl);
+    }
+
+    [Fact]
+    public async Task SetupPairingRequiresASelectedCompanyBeforeRedeemingTheCode()
+    {
+        var handler = new PairingTransport();
+        using var fixture = new JournalFixture(handler);
+        var setup = new ConnectorSetup(fixture.Journal, fixture.Backend);
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            setup.PairAsync("http://127.0.0.1:8014", "sfp2.fixture", default));
+
+        Assert.Contains("select the Tally company", failure.Message);
+        Assert.Null((await fixture.Reopen().GetAsync()).AuthToken);
+    }
+
+    [Fact]
     public void MeasuresProtectedJournalGrowthWithoutRemovingAttempts()
     {
         using var fixture = new JournalFixture(new FleetTransport());
@@ -200,23 +266,55 @@ public class FleetWorkerTests
         public Guid Company { get; } = Guid.NewGuid();
         public Guid Device { get; private set; }
         public bool Offline { get; set; }
+        public bool RevokeFirstToken { get; set; }
+        public bool DeclineCode { get; set; }
+        public string SignInRole { get; set; } = "ADMIN";
+        public List<string> AdminRequests { get; } = [];
         private readonly Guid _installation = Guid.NewGuid();
+        private string _token = "fixture-device-token";
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Assert.Equal(8014, request.RequestUri!.Port);
             if (Offline) throw new HttpRequestException("Fixture offline");
+            var path = request.RequestUri.AbsolutePath;
+            if (path == "/api/auth/login/")
+            {
+                AdminRequests.Add(path);
+                Assert.Equal(HttpMethod.Post, request.Method);
+                Assert.Null(request.Headers.Authorization);
+                return JsonResponse(new { role = SignInRole, access = "fixture-admin-session", brand_id = 1 });
+            }
+            if (path == "/api/sync/state/")
+            {
+                AdminRequests.Add(path);
+                Assert.Equal("fixture-admin-session", request.Headers.Authorization?.Parameter);
+                return JsonResponse(new { company_id = 1, workspace = "dataset:2@3" });
+            }
+            if (path == "/api/tally/device-pairing/")
+            {
+                AdminRequests.Add(path);
+                Assert.Equal("fixture-admin-session", request.Headers.Authorization?.Parameter);
+                Assert.Equal("2", Assert.Single(request.Headers.GetValues("X-StockFlow-Commercial-Protocol")));
+                Assert.Equal("1:dataset:2@3", Assert.Single(request.Headers.GetValues("X-StockFlow-Workspace")));
+                return JsonResponse(new { code = "sfp1.fixture" });
+            }
             if (request.Method == HttpMethod.Post)
             {
                 Assert.Equal("/api/tally/connector/device-pairing/", request.RequestUri.AbsolutePath);
                 Assert.Null(request.Headers.Authorization);
-                Assert.True(request.Content?.Headers.ContentLength > 0);
+                if (request.RequestUri.GetLeftPart(UriPartial.Authority) == "http://127.0.0.1:8014")
+                    Assert.True(request.Content?.Headers.ContentLength > 0);
                 using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
                 Device = payload.RootElement.GetProperty("device").GetGuid();
+                if (DeclineCode) return new(HttpStatusCode.Forbidden);
+                if (RevokeFirstToken) _token = "fixture-replacement-token";
                 return JsonResponse(new { company_guid = Company, installation = _installation,
-                    secret = "fixture-secret", token = "fixture-device-token", company = "Fixture company", business = "Fixture business" });
+                    secret = "fixture-secret", token = _token, company = "Fixture company", business = "Fixture business" });
             }
-            Assert.Equal("fixture-device-token", request.Headers.Authorization?.Parameter);
+            if (RevokeFirstToken && request.Headers.Authorization?.Parameter == "fixture-device-token")
+                return new(HttpStatusCode.Unauthorized);
+            Assert.Equal(_token, request.Headers.Authorization?.Parameter);
             Assert.Equal(_installation.ToString("D"), Assert.Single(request.Headers.GetValues("X-Tally-Installation")));
             Assert.Equal("fixture-secret", Assert.Single(request.Headers.GetValues("X-Tally-Installation-Key")));
             return JsonResponse(new { company_id = 1, workspace = "dataset:2@3", company_guid = Company,

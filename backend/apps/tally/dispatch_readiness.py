@@ -36,7 +36,7 @@ from .services import (
     tax_ledger_classification, verified_company_guid,
 )
 from .stock_mapping import (
-    current_master_run, invoice_setup_stock_master, master_observed_at, master_sync_observed_at,
+    current_master_run, exclude_financial_captures, invoice_setup_stock_master, master_observed_at, master_sync_observed_at,
     piece_unit, seen_in_master_run, valid_hsn, verified_master_baseline,
 )
 
@@ -66,12 +66,11 @@ def dispatch_freshness_policy(context=None):
 
 
 def master_publication_id(context):
-    return TallySyncRun.objects.filter(
+    runs = TallySyncRun.objects.filter(
         company_id=context.brand_id, workspace_revision=context.provenance, status="COMPLETED",
         connection__in=operational_connections(context.brand_id, context=context),
-    ).exclude(snapshot__reconciliation__has_key="financial_capture").order_by(
-        "-completed_at", "-pk",
-    ).values_list("pk", flat=True).first()
+    )
+    return exclude_financial_captures(runs).order_by("-completed_at", "-pk").values_list("pk", flat=True).first()
 
 
 def dispatch_evidence_status(observed_at, limit, now):
@@ -215,7 +214,7 @@ def _catalog_stock_proof(context, connection, checkpoints, *, config=None):
         return None
     if installed_gst_item_pilot(connection, config):
         # The current identical catalog provides a fresh observation of this item's identity and unit.
-        observed_at = max(observed_at, checkpoint.baseline.started_at)
+        observed_at = max(observed_at, checkpoint.publication.source_snapshot_at)
     return {**proof, "observed_at": observed_at}
 
 
@@ -252,19 +251,36 @@ def dispatch_sales_ledger_options(context, customer_id):
     result["saved_ledger"] = next((row for row in result["ledgers"] if row["id"] == saved_ledger_id), None)
     if any(row["id"] == config.get("sales_ledger_id") for row in result["ledgers"]):
         result["default_ledger_id"] = config["sales_ledger_id"]
-    for voucher in _dispatch_voucher_types(connection, context):
+    catalog = _observed_dispatch_vouchers(connection, context, checkpoints=checkpoints)
+    eligible = set(_dispatch_voucher_types(connection, context, catalog=catalog).values_list("pk", flat=True))
+    candidates = _dispatch_voucher_rows(connection).filter(Q(pk__in=eligible) | _catalog_voucher_filter(catalog))
+    for voucher in candidates:
         if not _voucher_observed_at(voucher, connection, run, checkpoints):
             continue
         choice = {"id": voucher.pk, "name": voucher.name}
-        if classes := _approved_voucher_classes(context, voucher):
-            choice["classes"] = [{"name": entry["name"], "sales_ledger": entry["sales_ledger"]} for entry in classes]
+        if voucher.pk not in eligible:
+            choice["selectable"] = False
+        approved_classes = {entry["name"]: entry["sales_ledger"]
+                            for entry in _approved_voucher_classes(context, voucher, catalog=catalog)}
+        observed = catalog.get(voucher.external_id, {})
+        observed_classes = observed["classes"] if observed.get("name") == voucher.name else []
+        if class_names := dict.fromkeys([*observed_classes, *approved_classes]):
+            choice["classes"] = [
+                {"name": name, "sales_ledger": approved_classes[name]}
+                if name in approved_classes else {
+                    "name": name, "selectable": False, **((observed or {}).get("allocations", {}).get(name) or {}),
+                }
+                for name in class_names
+            ]
         result["voucher_types"].append(choice)
-    result["saved_voucher_type"] = next((row for row in result["voucher_types"] if row["id"] == saved_voucher_id), None)
-    if any(row["id"] == config.get("voucher_type_id") for row in result["voucher_types"]):
+    result["saved_voucher_type"] = next((row for row in result["voucher_types"]
+                                        if row["id"] == saved_voucher_id and row.get("selectable", True)), None)
+    if any(row["id"] == config.get("voucher_type_id") and row.get("selectable", True) for row in result["voucher_types"]):
         result["default_voucher_type_id"] = config["voucher_type_id"]
     if party and result["party_ledger"] and result["voucher_classes_ready"]:
         ledger_ids = {row["id"] for row in result["ledgers"]}
-        voucher_classes = {(row["id"], entry["name"]) for row in result["voucher_types"] for entry in row.get("classes", [])}
+        voucher_classes = {(row["id"], entry["name"]) for row in result["voucher_types"] if row.get("selectable", True)
+                           for entry in row.get("classes", []) if entry.get("selectable", True)}
         presets = [row for row in verified_item_invoice_setups(context, connection)
                    if row["invoice_stock_catalog_id"] == config.get("invoice_stock_catalog_id")
                    and row["sales_ledger_id"] in ledger_ids and (row["voucher_type_id"], row["voucher_class"]) in voucher_classes]
@@ -283,8 +299,6 @@ def dispatch_sales_ledger_options(context, customer_id):
                     result.update(default_ledger_id=selection["sales_ledger_id"],
                                   default_voucher_type_id=selection["voucher_type_id"],
                                   default_voucher_class=selection["voucher_class"])
-                    if not saved:
-                        result.update(saved_ledger=None, saved_voucher_type=None)
     if master := invoice_setup_stock_master(connection):
         result["stock_item"] = {"name": master.name, "catalog_draft": False}
     elif stock_proof:
@@ -297,20 +311,64 @@ def dispatch_sales_ledger_options(context, customer_id):
 
 
 def stockflow_only_dispatch_available(context):
-    return bool(_qualification_dispatch_scope(context) and not context.paused and not context.legacy)
+    from .prepared_sync import active_test_scope
+
+    return bool((_qualification_dispatch_scope(context) or active_test_scope(context))
+                and not context.paused and not context.legacy)
 
 
-def _dispatch_voucher_types(connection, context):
+def _observed_dispatch_vouchers(connection, context, *, checkpoints=None):
+    from .prepared_sync import active_test_scope
+
+    scope = _qualification_dispatch_scope(context)
+    prepared = active_test_scope(context) if not scope else None
+    if prepared:
+        scope = {**prepared, "workspace_revision": context.provenance}
+    catalog = scope.get("dispatch_sales_voucher_catalog") or {}
+    if (scope.get("connection") != connection.pk or scope.get("company_guid") != str(connection.dataset_observed_guid)):
+        return {}
+    previous = {}
+    if (catalog.get("epoch") == scope.get("epoch")
+            and all(fullmatch(r"[a-f0-9]{64}", str(catalog.get(key, ""))) for key in ("provider_sha256", "reference_sha256"))):
+        previous = catalog.get("types") or {}
+    if not checkpoints or "voucher_types" not in checkpoints:
+        checkpoints = _partial_dispatch_checkpoints(connection, context, components=("voucher_types",), scope=scope)
+    checkpoint = checkpoints.get("voucher_types")
+    if not checkpoint:
+        return previous
+    evidence = checkpoint.evidence
+    current = {
+        identity: {"name": evidence["records"][identity]["name"], "classes": sorted(classes), "allocations": classes}
+        for identity, classes in evidence.get("voucher_classes", {}).items()
+        if identity in evidence["records"] and identity.replace("-", "") in evidence["usable"]
+    }
+    return {**previous, **current}
+
+
+def _dispatch_voucher_rows(connection):
+    return TallyVoucherType.objects.filter(company_id=connection.company_id, connection=connection).order_by("name", "pk")
+
+
+def _catalog_voucher_filter(catalog):
+    observed = Q(pk__in=[])
+    for identity, row in catalog.items():
+        observed |= Q(external_id=identity, name=row["name"])
+    return observed
+
+
+def _dispatch_voucher_types(connection, context, *, catalog=None):
     config = connection.accounting_config or {}
+    vouchers = _dispatch_voucher_rows(connection)
     if installed_no_gst_accounting_evidence(connection, config):
-        return TallyVoucherType.objects.filter(pk=config["voucher_type_id"], connection=connection)
+        return vouchers.filter(pk=config["voucher_type_id"])
+    if catalog is None:
+        catalog = _observed_dispatch_vouchers(connection, context)
     approved_types = _qualification_dispatch_scope(context).get("dispatch_sales_voucher_types") or []
-    return TallyVoucherType.objects.filter(company_id=connection.company_id, connection=connection).filter(
-        Q(pk=config.get("voucher_type_id")) | Q(name__iexact="Sales") | Q(external_id__in=approved_types),
-    ).order_by("name", "pk")
+    return vouchers.filter(Q(pk=config.get("voucher_type_id")) | Q(name__iexact="Sales")
+                           | Q(external_id__in=approved_types) | _catalog_voucher_filter(catalog))
 
 
-def _approved_voucher_classes(context, voucher):
+def _approved_voucher_classes(context, voucher, *, catalog=None):
     scope = _qualification_dispatch_scope(context)
     if scope.get("connection") != voucher.connection_id:
         return []
@@ -319,11 +377,17 @@ def _approved_voucher_classes(context, voucher):
             or proof.get("voucher_type") != voucher.name or voucher.numbering_method.casefold() != "automatic"
             or not all(fullmatch(r"[a-f0-9]{64}", str(proof.get(key, ""))) for key in ("provider_sha256", "reference_sha256"))):
         return []
-    return [
-        {"name": entry["name"], "sales_ledger": entry["sales_ledger"], "tax_ledgers": sorted(entry["tax_ledgers"]),
-         "provider_sha256": proof["provider_sha256"], "reference_sha256": proof["reference_sha256"]}
-        for entry in proof.get("classes", [])
-    ]
+    if catalog is None:
+        catalog = _observed_dispatch_vouchers(voucher.connection, context)
+    observed = catalog.get(voucher.external_id, {}).get("allocations")
+    classes = []
+    for entry in proof.get("classes", []):
+        allocation = {"sales_ledger": entry["sales_ledger"], "tax_ledgers": sorted(entry["tax_ledgers"])}
+        if observed is not None and observed.get(entry["name"]) != allocation:
+            continue
+        classes.append({"name": entry["name"], **allocation, "provider_sha256": proof["provider_sha256"],
+                        "reference_sha256": proof["reference_sha256"]})
+    return classes
 
 
 def _gst_customer_hold(customer, errors):
@@ -444,8 +508,9 @@ def _voucher_observed_at(voucher, connection, run, checkpoints):
 
 
 def _partial_dispatch_checkpoints(connection, context, *,
-                                  components=("ledger_groups", "ledgers", "voucher_types", "stock_masters")):
-    scope = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
+                                  components=("ledger_groups", "ledgers", "voucher_types", "stock_masters"), scope=None):
+    if scope is None:
+        scope = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
     if (scope.get("connection"), scope.get("dataset"), scope.get("workspace_revision"), scope.get("company_guid")) != (
         connection.pk, context.dataset_id, context.provenance, str(connection.dataset_observed_guid),
     ) or not scope.get("epoch") or not scope.get("agent"):
@@ -609,7 +674,11 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
             block("gst_voucher_selection_unverified", "Choose a verified Sales voucher type, GST class, and matching Sales ledger for this customer’s place of supply.")
             return result
         sales_ledger_id, voucher_type_id, voucher_class = pilot["sales_ledger_id"], pilot["voucher_type_id"], pilot["voucher_class"]
-    stock_proof = (_catalog_stock_proof(current, connection, sales_checkpoints) if pilot
+    stock_config = {
+        **base_config, "voucher_type_id": voucher_type_id, "sales_ledger_id": sales_ledger_id,
+        "voucher_class": voucher_class,
+    }
+    stock_proof = (_catalog_stock_proof(current, connection, sales_checkpoints, config=stock_config) if pilot
                    else _catalog_no_gst_stock_proof(current, connection, sales_checkpoints))
     result["master_sync_run_id"] = run.pk if run else None
     if stock_proof:

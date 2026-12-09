@@ -80,6 +80,23 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
             return Response({**fleet.enroll(state, request.auth, request.data), "company_guid": state.scope["company_guid"]},
                             status=201, headers={"Cache-Control": "private, no-store"})
         owner = fleet.authenticate(state, request.auth, request)
+        from .invoice_setup_verification import ACTIONS, SLOT, connector_action
+        from . import installed_regularization
+        from . import ledger_voucher_sync
+
+        window = state.installations[owner].get("window", {})
+        if installed_regularization.SLOT in window and action not in (
+            "status", "close", "ack", installed_regularization.REPORT,
+        ):
+            raise WorkBlocked("The original read-only invoice window must close first.")
+        if isinstance(action, str) and action in ACTIONS:
+            return Response(connector_action(state, owner, request), headers={"Cache-Control": "private, no-store"})
+        if isinstance(action, str) and action in installed_regularization.ACTIONS:
+            return Response(installed_regularization.connector_action(state, owner, request),
+                            headers={"Cache-Control": "private, no-store"})
+        if isinstance(action, str) and action in ledger_voucher_sync.ACTIONS:
+            return Response(ledger_voucher_sync.connector_action(state, owner, request),
+                            headers={"Cache-Control": "private, no-store"})
         if action == "queue_actual_master":
             from .master_sync import PARTIAL_ACTUAL, require_actual
             from .scheduling import active_provider_work, claimed_work, request_rows
@@ -112,6 +129,12 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
             profile = installed_optional_profile(connection) or {}
             window = state.installations[owner].get("window")
             runtime = installed_optional_runtime(connection)
+            if runtime and runtime["installation"] == owner and window and window.get(SLOT):
+                result["unclosed_invoice_setup_window"] = {"window": window["id"],
+                    **{key: runtime[key] for key in ("data_directory", "provider_version")}}
+            if runtime and runtime["installation"] == owner and window and window.get(installed_regularization.SLOT):
+                result["unclosed_optional_regularization_window"] = {"window": window["id"],
+                    **{key: runtime[key] for key in ("data_directory", "provider_version")}}
             if (not state.pause and window and (runtime or profile).get("installation") == owner
                     and (job_id := window.get("optional_invoice")) and (runtime or job_id == profile.get("job_id"))
                     and TallyInvoiceSyncJob.objects.filter(pk=job_id, connection=connection, status="CLAIMED").exists()):
@@ -168,7 +191,7 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
                     job = report_optional_invoice(job_id=recovery_job, connector=request.auth, report=proof,
                                                   installed=installed, recovering=True)
                     return Response({"status": job.status})
-                if (window.get("master_request") or window.get("optional_invoice") or claimed_work(connection)
+                if (window.get("master_request") or window.get("optional_invoice") or window.get(SLOT) or claimed_work(connection)
                         or any(item.get("window") for key, item in state.installations.items() if key != owner)):
                     raise WorkBlocked("The original readback requires an idle provider and a new window.")
                 claim = claim_installed_optional_readback(job_id=recovery_job, connector=request.auth, installed=installed)
@@ -191,7 +214,8 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
             if action == "claim_optional_invoice":
                 from .models import TallyInvoiceSyncJob
 
-                if claimed_work(connection) or any(item.get("window") for key, item in state.installations.items() if key != owner):
+                if (window.get(SLOT) or claimed_work(connection)
+                        or any(item.get("window") for key, item in state.installations.items() if key != owner)):
                     raise WorkBlocked("The invoice requires an idle provider with no other admitted work.")
 
                 original_window = entry["window"].get("optional_invoice") == job_id

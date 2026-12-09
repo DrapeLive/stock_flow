@@ -207,6 +207,27 @@ class SyncClient {
     }
   }
 
+  Future<void> refreshAfterWorkspaceSwitch() async {
+    ApiClient.commercialRefreshPending = true;
+    await _store.beginRefresh();
+    await stop();
+    final generation = _generation;
+    await _queue;
+    final state =
+        await ApiClient.dio.get<Map<String, dynamic>>('/api/sync/state/');
+    final workspace = state.data?['workspace'];
+    final company = state.data?['company_id'];
+    if (generation != _generation || workspace is! String || company is! int) {
+      throw StateError('Could not verify the active workspace.');
+    }
+    _workspace = workspace;
+    _company = company;
+    await _resync(refreshItems: false);
+    SyncSignals.instance.customers.value++;
+    SyncSignals.instance.orders.value++;
+    if (enabled) unawaited(start());
+  }
+
   Future<void> _confirmWithoutRealtime() async {
     final generation = _generation;
     try {
@@ -337,8 +358,9 @@ class SyncClient {
             if (_workspace != null) 'workspace': _workspace,
           },
         );
-        if (generation != _generation || expectedWorkspace != _workspace)
+        if (generation != _generation || expectedWorkspace != _workspace) {
           return;
+        }
         final data = res.data ?? const <String, dynamic>{};
         if (data['resync_required'] == true) {
           final workspace = data['workspace'];
@@ -387,7 +409,7 @@ class SyncClient {
     });
   }
 
-  Future<void> _resync() async {
+  Future<void> _resync({bool refreshItems = true}) async {
     final generation = _generation;
     final workspace = _workspace;
     final company = _company;
@@ -397,7 +419,7 @@ class SyncClient {
     await AppCache.invalidateCommercial();
     SyncSignals.instance.customers.value++;
     SyncSignals.instance.orders.value++;
-    await ItemSyncService.instance.trigger(force: true);
+    if (refreshItems) await ItemSyncService.instance.trigger(force: true);
     final state =
         await ApiClient.dio.get<Map<String, dynamic>>('/api/sync/state/');
     if (generation != _generation ||

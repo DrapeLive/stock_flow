@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 
 import '../core/api/api_client.dart';
 import '../core/cache/app_cache.dart';
+import '../core/sync/ledger_mirror.dart';
 import '../core/sync/sync_signals.dart';
 import '../core/sync/sync_store.dart';
 import '../features/items/item_sync_service.dart';
@@ -626,7 +627,7 @@ class OrderRepo {
   }
 
   Future<Map<String, dynamic>> dispatchSalesLedgers(
-      int id, String? workspace) async {
+      int id, String workspace) async {
     try {
       final response = await ApiClient.dio.get<Map<String, dynamic>>(
         '/api/orders/$id/dispatch-sales-ledgers/',
@@ -640,7 +641,7 @@ class OrderRepo {
   }
 
   Future<void> saveDispatchDefaults(
-      int id, int salesLedgerId, int voucherTypeId, String? workspace) async {
+      int id, int salesLedgerId, int voucherTypeId, String workspace) async {
     try {
       await ApiClient.dio.patch(
         '/api/orders/$id/dispatch-sales-ledgers/',
@@ -650,6 +651,65 @@ class OrderRepo {
         },
         options: ApiClient.pinWorkspace(workspace),
       );
+    } catch (e) {
+      throw ApiClient.mapError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> verifyTallyInvoiceSetup(
+    int id, int salesLedgerId, int voucherTypeId, String voucherClass,
+    String workspace,
+  ) async {
+    try {
+      final response = await ApiClient.dio.post<Map<String, dynamic>>(
+        '/api/orders/$id/verify-tally-invoice-setup/',
+        data: {
+          'sales_ledger_id': salesLedgerId,
+          'voucher_type_id': voucherTypeId,
+          'voucher_class': voucherClass,
+        },
+        options: ApiClient.pinWorkspace(workspace),
+      );
+      return response.data!;
+    } catch (e) {
+      throw ApiClient.mapError(e);
+    }
+  }
+
+  Future<Map<String, dynamic>> tallyInvoiceSetupStatus(
+    int id, int requestId, String workspace,
+  ) async {
+    try {
+      final response = await ApiClient.dio.get<Map<String, dynamic>>(
+        '/api/orders/$id/verify-tally-invoice-setup/',
+        queryParameters: {'request': requestId},
+        options: ApiClient.pinWorkspace(workspace),
+      );
+      return response.data!;
+    } catch (e) {
+      throw ApiClient.mapError(e);
+    }
+  }
+
+  Future<int> prepareDispatchedInvoice(
+    int id, {
+    required int salesLedgerId,
+    required int voucherTypeId,
+    String? voucherClass,
+    required String workspace,
+  }) async {
+    try {
+      final res = await ApiClient.dio.post<Map<String, dynamic>>(
+        '/api/orders/$id/prepare-dispatch-invoice/',
+        data: {
+          'sales_ledger_id': salesLedgerId,
+          'voucher_type_id': voucherTypeId,
+          if (voucherClass != null) 'voucher_class': voucherClass,
+        },
+        options: ApiClient.pinWorkspace(workspace),
+      );
+      await _invalidateOrders();
+      return res.data!['invoice_id'] as int;
     } catch (e) {
       throw ApiClient.mapError(e);
     }
@@ -1301,6 +1361,21 @@ class DashboardRepo {
 // ---------------------------------------------------------------------------
 
 class TallyRepo {
+  Future<Map<String, dynamic>> workspaces({int? datasetId}) async {
+    final path = datasetId == null
+        ? '/api/tally/workspaces/'
+        : '/api/tally/workspaces/$datasetId/';
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(path);
+    return res.data ?? {};
+  }
+
+  Future<void> switchWorkspace(int datasetId, String confirmation) async {
+    await ApiClient.dio.post(
+      '/api/tally/workspaces/$datasetId/',
+      data: {'confirmation': confirmation, 'archive_current': true},
+    );
+  }
+
   Future<Map<String, dynamic>> requestSync({required int connectionId}) async {
     final res = await ApiClient.dio.post<Map<String, dynamic>>(
       '/api/tally/sync-requests/',
@@ -1563,6 +1638,20 @@ class TallyRepo {
     final res =
         await ApiClient.dio.get<List<dynamic>>('/api/tally/connections/');
     return res.data ?? [];
+  }
+
+  Future<Map<String, dynamic>> preparedLedgers(int connectionId,
+      {int page = 1}) async {
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/ledgers/',
+      queryParameters: {
+        'connection': connectionId,
+        'prepared': 'true',
+        'page': page,
+        'page_size': 50,
+      },
+    );
+    return res.data ?? {};
   }
 
   Future<Map<String, dynamic>> updateAccountingConfig(
@@ -2084,6 +2173,59 @@ class TallyRepo {
       },
     );
     return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> ledgerStatement(int ledgerId, {
+    int? customerId, int page = 1, String? version, String? from, String? to,
+    String? category, String? search, bool export = false,
+    Map<String, dynamic>? mirror,
+  }) async {
+    final response = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/ledgers/$ledgerId/statement/',
+      queryParameters: {
+        if (customerId != null) 'customer': customerId,
+        if (version != null) 'version': version,
+        if (from != null && to != null) ...{'from': from, 'to': to},
+        if (category != null) 'category': category,
+        if (search != null && search.isNotEmpty) 'search': search,
+        if (export) 'export': 'statement' else 'page': page,
+        if (mirror != null) ...mirror,
+      },
+    );
+    return response.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> ledgerVoucherDocument(
+    int ledgerId, int voucherId, {required int version, required String kind,
+    int? customerId, bool allowOffline = true}
+  ) async {
+    final session = LedgerMirror.sessionScope();
+    final scope = session == null ? null : '${LedgerMirror.ledgerScope(session, ledgerId, customerId)}$kind:$voucherId:$version';
+    try {
+      final response = await ApiClient.dio.get<Map<String, dynamic>>(
+        '/api/tally/ledgers/$ledgerId/vouchers/$voucherId/',
+        queryParameters: {'version': version, 'kind': kind, if (customerId != null) 'customer': customerId},
+      );
+      final document = response.data ?? <String, dynamic>{};
+      if (scope != null && session != null && document.isNotEmpty) {
+        if (LedgerMirror.sessionScope() != session) throw StateError('The active workspace changed.');
+        try {
+          await LedgerMirror.instance.saveDocument(scope, session, document);
+        } catch (_) {
+          // The verified online document is still available.
+        }
+      }
+      return document;
+    } on DioException catch (error) {
+      if (allowOffline && scope != null && session != null && AppCache.isNetworkFailure(error)) {
+        final saved = await LedgerMirror.instance.readDocument(scope, session);
+        if (saved != null) return {...saved, 'available_offline': true};
+      }
+      if (session != null && {401, 403, 404}.contains(error.response?.statusCode)) {
+        await LedgerMirror.instance.forgetLedger(session, ledgerId, customerId);
+      }
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> ledgerDetail(int id) async {

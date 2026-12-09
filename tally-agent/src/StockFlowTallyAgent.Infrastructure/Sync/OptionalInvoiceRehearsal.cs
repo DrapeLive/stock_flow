@@ -168,7 +168,7 @@ public sealed partial class TallyInvoiceSyncService
         using var payload = JsonDocument.Parse(claim.ApprovedPayload);
         var invoice = ApprovedRehearsalInvoice(payload.RootElement, claim.Scope, settings);
         if (recovery && (scope.GetProperty("recovery_id").GetGuid() == Guid.Empty
-            || invoice.ExternalReference != FormattableString.Invariant($"stockflow-invoice-{claim.Scope.InvoiceId}")))
+            || !XmlTallyDataSource.IsApprovedInvoiceReference(invoice.ExternalReference, claim.Scope.InvoiceId)))
             throw new InvalidOperationException("Recovery requires the exact original voucher reference and issued scope.");
         var expected = _voucherBuilder.BuildOptionalCreate(invoice, invoice.TallyCompanyName);
         var capture = await XmlTallyDataSource.ObserveRehearsedInvoiceAsync(invoice, payload.RootElement,

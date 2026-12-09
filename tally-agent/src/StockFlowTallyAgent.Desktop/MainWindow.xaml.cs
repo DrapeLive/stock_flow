@@ -27,6 +27,8 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _requestTimer;
     private readonly ConnectorPollSchedule _pollSchedule = new();
     private bool _requestRunning;
+    private DateTimeOffset _nextRegularizationCheck;
+    internal bool IsSyncInProgress => _requestRunning || _dash.IsSyncInProgress;
 #if STOCKFLOW_ACTUAL_MASTER_BUILD
     private static bool PollManualCustomerRequests => App.BackendOrigin == "https://backendtest.xlapparals.in";
 #else
@@ -78,13 +80,16 @@ public partial class MainWindow : Window
         };
         _requestTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         _requestTimer.Tick += PollSyncRequestsAsync;
-#if !STOCKFLOW_TEST_BUILD
-        Loaded += (_, _) => _requestTimer.Start();
-#elif STOCKFLOW_ACTUAL_MASTER_BUILD
-        if (PollManualCustomerRequests)
-            Loaded += (_, _) => _requestTimer.Start();
-#endif
         Closed += (_, _) => _requestTimer.Stop();
+    }
+
+    internal void StartPolling()
+    {
+#if !STOCKFLOW_TEST_BUILD
+        _requestTimer.Start();
+#elif STOCKFLOW_ACTUAL_MASTER_BUILD
+        if (PollManualCustomerRequests) _requestTimer.Start();
+#endif
     }
 
     private void Navigate(UserControl view, RadioButton selected)
@@ -108,6 +113,11 @@ public partial class MainWindow : Window
             var paired = settings.PairedCompanyIdentifier is not null;
             _pollSchedule.SelectConfiguration($"{settings.BackendUrl}\n{settings.AgentIdentifier}\n{settings.TallyCompanyIdentifier}\n{settings.AuthToken}\n{settings.ApiKey}");
             if (!_pollSchedule.CanConnect) return;
+            if (settings.PreparationOnly)
+            {
+                await _sync.ProcessPreparedMastersAsync(settings, manual: false);
+                return;
+            }
             if (PollManualCustomerRequests && !ConnectorSetup.HasConfirmedPairedCompany(settings)) return;
             if (!PollManualCustomerRequests && paired && (!settings.AutoSyncEnabled || !ConnectorSetup.HasConfirmedPairedCompany(settings)
                 || !_pollSchedule.IsMasterCheckDue(settings.AutoSyncIntervalMinutes)))
@@ -143,10 +153,27 @@ public partial class MainWindow : Window
             if (paired)
             {
                 _pollSchedule.SelectWorkspace(settings.CommercialWorkspace);
+                if (!await _sync.RecoverInterruptedRegularizationAsync(settings))
+                {
+                    if (TallySyncService.IsProviderHeld(settings))
+                        _dash.DisplayFleetStatus(XmlTallyDataSource.ProviderHeldMessage);
+                    return;
+                }
+                if (settings.InvoiceSetupCheckRequested)
+                {
+                    await _dash.RunSyncAsync((ct, _) => _sync.ProcessInvoiceSetupCheckAsync(settings, ct), manual: true);
+                    return;
+                }
                 if (settings.InstalledOptionalRequested && !settings.InvoiceClaimsPaused)
                 {
                     await _dash.RunSyncAsync(async (ct, _) =>
                         await _invoiceSync.SendApprovedOptionalAsync(ct), manual: true);
+                    return;
+                }
+                if (settings.InstalledOptionalObservationRequested && DateTimeOffset.UtcNow >= _nextRegularizationCheck)
+                {
+                    _nextRegularizationCheck = DateTimeOffset.UtcNow.AddMinutes(1);
+                    await _dash.RunSyncAsync((ct, _) => _invoiceSync.ObserveInstalledOptionalAsync(settings, ct));
                     return;
                 }
                 if (PollManualCustomerRequests && (settings.FleetPause is not null

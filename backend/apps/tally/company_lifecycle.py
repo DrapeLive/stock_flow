@@ -94,7 +94,7 @@ def _current_proof(brand, challenge_id, technical, connector, revision):
     return result, proof
 
 
-def _ready_source(brand, *, connection_id, revision, challenge_id, own_pause_id=None):
+def _ready_source(brand, *, connection_id, revision, challenge_id, own_pause_id=None, archive_open_orders=False):
     context = operating_context(brand.pk)
     if (not context.managed or context.mode != "TALLY" or context.revision != revision
             or brand.commercial_pause_id != own_pause_id):
@@ -107,7 +107,7 @@ def _ready_source(brand, *, connection_id, revision, challenge_id, own_pause_id=
     if source is None or connector is None:
         raise ValidationError("The exact managed source and registered connector are required.")
     destination, _ = _current_proof(brand, challenge_id, source, connector, revision)
-    readiness = _readiness_in_snapshot(brand.pk, own_pause_id=own_pause_id)
+    readiness = _readiness_in_snapshot(brand.pk, own_pause_id=own_pause_id, archive_open_orders=archive_open_orders)
     if (readiness["connection_id"] != source.pk or destination.get("dataset_id") != context.dataset_id
             or destination["resolution"] != "ACTIVE"):
         raise ValidationError("The verified operational source has changed.")
@@ -117,13 +117,13 @@ def _ready_source(brand, *, connection_id, revision, challenge_id, own_pause_id=
     return source, connector, readiness
 
 
-def _standalone_source(brand, dataset_id, revision, own_pause_id):
+def _standalone_source(brand, dataset_id, revision, own_pause_id, *, archive_open_orders=False):
     context = operating_context(brand.pk)
     if (not context.managed or context.mode != "STANDALONE" or context.dataset_id != dataset_id
             or context.revision != revision or brand.commercial_pause_id != own_pause_id):
         raise ValidationError("The exact managed standalone workspace, revision and pause are required.")
     list(CommercialDataset.objects.select_for_update().filter(brand=brand).order_by("pk"))
-    readiness = _readiness_in_snapshot(brand.pk, own_pause_id=own_pause_id)
+    readiness = _readiness_in_snapshot(brand.pk, own_pause_id=own_pause_id, archive_open_orders=archive_open_orders)
     blockers = readiness["operational"] + readiness["identity"] + readiness["historical"]
     if blockers:
         raise ValidationError(sorted({item["code"] for item in blockers}))
@@ -132,14 +132,16 @@ def _standalone_source(brand, dataset_id, revision, own_pause_id):
 
 def _retirement_source(grant, brand, *, paused=False):
     pause_id = UUID(grant["operation_id"]) if paused else None
+    archive_open_orders = grant.get("archive_open_orders", False)
     if grant["purpose"] == STANDALONE_RETIREMENT:
-        readiness = _standalone_source(brand, grant["source_dataset_id"], grant["previous_revision"], pause_id)
+        readiness = _standalone_source(brand, grant["source_dataset_id"], grant["previous_revision"], pause_id,
+                                       archive_open_orders=archive_open_orders)
         if readiness["fingerprint"] != grant["readiness_fingerprint"]:
             raise ValidationError("The approved switching readiness is stale.")
         return None, None
     source, connector, readiness = _ready_source(
         brand, connection_id=grant["source_connection_id"], revision=grant["previous_revision"],
-        challenge_id=grant["challenge_id"], own_pause_id=pause_id,
+        challenge_id=grant["challenge_id"], own_pause_id=pause_id, archive_open_orders=archive_open_orders,
     )
     if (source.dataset_id != grant["source_dataset_id"]
             or readiness["fingerprint"] != grant["readiness_fingerprint"]):
@@ -164,7 +166,7 @@ def _require_fleet(source, pause, expected=None):
 
 @transaction.atomic
 def authorize_disconnection(*, brand_id, actor_id, connection_id, expected_revision, challenge_id, reason,
-                            drain_reference="", fleet_pause=None):
+                            drain_reference="", fleet_pause=None, archive_open_orders=False):
     """Seal a settled-work snapshot and its mocked connector drain evidence."""
     if not reason.strip():
         raise ValidationError("A retirement reason is required.")
@@ -174,6 +176,7 @@ def authorize_disconnection(*, brand_id, actor_id, connection_id, expected_revis
         raise ValidationError("A retirement reason and synthetic drain evidence reference are required.")
     source, _, readiness = _ready_source(
         brand, connection_id=connection_id, revision=expected_revision, challenge_id=challenge_id,
+        archive_open_orders=archive_open_orders,
     )
     digest = _require_fleet(source, fleet_pause) if monitored else None
     return _grant(
@@ -181,19 +184,21 @@ def authorize_disconnection(*, brand_id, actor_id, connection_id, expected_revis
         previous_revision=expected_revision, challenge_id=str(challenge_id), reason=reason.strip(),
         synthetic_drain_reference=drain_reference.strip(), readiness_fingerprint=readiness["fingerprint"],
         fleet_pause=str(fleet_pause) if fleet_pause else None, fleet_digest=digest,
+        archive_open_orders=archive_open_orders, retained_open_order_ids=readiness.get("retained_open_order_ids", []),
         production_findings=[finding["code"] for finding in readiness["production"]],
     )
 
 
 @transaction.atomic
-def authorize_standalone_retirement(*, brand_id, actor_id, dataset_id, expected_revision, reason):
+def authorize_standalone_retirement(*, brand_id, actor_id, dataset_id, expected_revision, reason, archive_open_orders=False):
     if not reason.strip():
         raise ValidationError("A standalone retirement reason is required.")
     brand, actor = _locked_admin(brand_id, actor_id)
-    readiness = _standalone_source(brand, dataset_id, expected_revision, None)
+    readiness = _standalone_source(brand, dataset_id, expected_revision, None, archive_open_orders=archive_open_orders)
     return _grant(STANDALONE_RETIREMENT, brand, actor, source_dataset_id=dataset_id, source_connection_id=None,
                   previous_revision=expected_revision, reason=reason.strip(),
                   readiness_fingerprint=readiness["fingerprint"],
+                  archive_open_orders=archive_open_orders, retained_open_order_ids=readiness.get("retained_open_order_ids", []),
                   production_findings=[finding["code"] for finding in readiness["production"]])
 
 

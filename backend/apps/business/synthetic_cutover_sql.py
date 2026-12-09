@@ -48,6 +48,11 @@ def lifecycle_sql(enabled):
        OR EXISTS (SELECT 1 FROM public.orders_dispatchinvoice i JOIN public.customers_customer c ON c.id=i.customer_id
                   WHERE c.company_id=brand_pk AND i.dataset_id IS DISTINCT FROM c.dataset_id)
     THEN RAISE EXCEPTION 'Initial cutover would hide unassigned or inconsistent commercial roots'; END IF;
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements_text(lifecycle->'readiness'->'retained_open_order_ids') AS saved(id)
+               WHERE NOT EXISTS (SELECT 1 FROM public.orders_order o JOIN public.customers_customer c ON c.id=o.customer_id
+                                 WHERE o.id=saved.id::bigint AND c.company_id=brand_pk AND o.dataset_id=ANY(archives)
+                                   AND o.status IN ('DRAFT', 'PENDING', 'EDITING', 'PACKED')))
+    THEN RAISE EXCEPTION 'Retained orders must belong to the archived source workspaces'; END IF;
     IF EXISTS (SELECT 1 FROM public.business_commercialdataset d WHERE d.id=active_id AND d.mode='TALLY')
        AND 1 <> (SELECT count(*) FROM public.tally_tallycompanyconnection t
                  JOIN public.business_commercialdataset d ON d.id=t.dataset_id

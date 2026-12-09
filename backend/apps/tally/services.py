@@ -1,8 +1,10 @@
 import hashlib
+from base64 import b32encode
 from collections import defaultdict
 from copy import deepcopy
 import json
 import re
+from secrets import token_bytes
 import string
 import uuid
 from datetime import date, timedelta
@@ -645,6 +647,14 @@ def installed_optional_profile(connection):
             and baseline.get("connection") == connection.pk and baseline.get("dataset") == connection.dataset_id
             and baseline.get("company_guid") == str(connection.dataset_observed_guid)):
         return profile
+    from .master_sync import ACTUAL_SETUP
+    from .prepared_sync import active_test_scope
+
+    preview = active_test_scope(operating_context(connection.company_id))
+    if (preview.get("optional_sales_preview") is True and preview.get("profile") == ACTUAL_SETUP
+            and preview.get("connection") == connection.pk and preview.get("dataset") == connection.dataset_id
+            and preview.get("company_guid") == str(connection.dataset_observed_guid)):
+        return {"prepare": True}
     return None
 
 
@@ -756,7 +766,7 @@ def queue_installed_optional_invoice(job, actor):
     fleet.prevent_new(job.connection)
     context = operating_context(job.company_id)
     readiness = _current_dispatch_approval(
-        job.invoice, job.connection, context, review_bill_wise=reviewed_optional_job(job),
+        job.invoice, job.connection, context, review_bill_wise=uses_reviewed_bill_reference(job),
     )
     if readiness["approval_facts"] != job.invoice_snapshot.get("approval_facts"):
         raise ValidationError({"invoice": ["approved_snapshot_accounting_changed"]})
@@ -882,7 +892,7 @@ def _approve_dispatch_invoice(invoice, actor, company, source, context):
         frozen = readiness["invoice_snapshot"]
         frozen.update(
             invoice_id=locked.pk, invoice_number=locked.invoice_number, original_order_id=locked.original_order_id,
-            external_reference=f"stockflow-invoice-{locked.pk}", idempotency_key=f"dispatch-invoice:{locked.pk}",
+            external_reference=new_optional_invoice_reference(), idempotency_key=f"dispatch-invoice:{locked.pk}",
             company_id=company.pk, dataset_id=locked.dataset_id, workspace=context.event_scope,
             approval_facts=readiness["approval_facts"], freshness=readiness["freshness"],
             accounting_config_audit_id=readiness["accounting_config_audit_id"],
@@ -965,6 +975,10 @@ def prepare_invoice_sync_job(invoice, requested_by=None, *, source="MANUAL", con
 SUPERSEDED_BEFORE_SEND = Q(status="FAILED", error_code="SUPERSEDED_BEFORE_SEND")
 
 
+def new_optional_invoice_reference():
+    return "SF" + b32encode(token_bytes(10)).decode("ascii")
+
+
 def dispatch_invoice_job_key(invoice_id, digest, *, replacement=False):
     return f"dispatch-invoice:{invoice_id}:{digest}" if replacement else f"dispatch-invoice:{invoice_id}"
 
@@ -987,7 +1001,7 @@ def _bill_wise_correction(original, profile):
     return {**snapshot, "approval_sha256": canonical_hash(snapshot)}
 
 
-def reviewed_optional_job(job):
+def _reviewed_bill_wise_job(job):
     correction = job.invoice_snapshot.get("installed_gst_item_invoice")
     original = job.invoice.approved_tally_snapshot
     if _bill_wise_correction(original, correction) != job.invoice_snapshot:
@@ -1001,6 +1015,44 @@ def reviewed_optional_job(job):
         SUPERSEDED_BEFORE_SEND, pk=previous_id, company_id=job.company_id, connection_id=job.connection_id,
         invoice_id=job.invoice_id, workspace_revision=job.workspace_revision, invoice_snapshot=original,
     ).exists()
+
+
+def reviewed_optional_job(job):
+    if _reviewed_bill_wise_job(job):
+        return True
+    snapshot = job.invoice_snapshot
+    reference = snapshot.get("external_reference", "")
+    if not re.fullmatch(r"SF[A-Z2-7]{16}", reference):
+        return False
+    action = job.actions.filter(
+        company_id=job.company_id, connection_id=job.connection_id, action="OPTIONAL_REFERENCE_REISSUED",
+        details__approval_sha256=snapshot.get("approval_sha256"),
+    ).first()
+    if not action:
+        return False
+    evidence = action.details.get("provider_evidence") or {}
+    legacy_reference = f"stockflow-invoice-{job.invoice_id}"
+    if (evidence.get("old_reference") != legacy_reference
+            or action.details.get("observed_company_guid") != snapshot.get("tally_company_guid")
+            or not re.fullmatch(r"[a-f0-9]{64}", str(evidence.get("provider_sha256", "")))):
+        return False
+    previous = TallyInvoiceSyncJob.objects.filter(
+        SUPERSEDED_BEFORE_SEND, pk=action.details.get("previous_job_id"), company_id=job.company_id,
+        connection_id=job.connection_id, invoice_id=job.invoice_id, workspace_revision=job.workspace_revision,
+    ).first()
+    if (not previous or previous.invoice_snapshot.get("approval_sha256") != action.details.get("previous_approval_sha256")
+            or previous.invoice_snapshot.get("external_reference") != legacy_reference
+            or not (previous.invoice_snapshot == job.invoice.approved_tally_snapshot or _reviewed_bill_wise_job(previous))):
+        return False
+    payload = {**previous.invoice_snapshot, "external_reference": reference}
+    payload.pop("approval_sha256")
+    return {**payload, "approval_sha256": canonical_hash(payload)} == snapshot
+
+
+def uses_reviewed_bill_reference(job):
+    return (reviewed_optional_job(job) and
+            job.invoice_snapshot.get("installed_gst_item_invoice")
+            != job.invoice.approved_tally_snapshot.get("installed_gst_item_invoice"))
 
 
 def _prepare_invoice_sync_job(invoice, requested_by, source, connection, context):
@@ -1676,11 +1728,14 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
     """
     from . import gst
     from .models import TallyVoucherType, TallyLedger, TallyGstRate, TallyStockDeductionAuthorization
+    from .restored_invoice_setup import reference_for_setup
+
     issues = []
     config = config or {}
     pilot = installed_gst_item_pilot(connection, config)
     optional_setup = for_setup and installed_optional_profile(connection)
-    selected_catalog_item = None
+    setup_reference = reference_for_setup(connection, config) if optional_setup else None
+    selected_catalog_item = setup_reference["stock_item"] if setup_reference else None
 
     invoice_tax_mode = str(config.get("invoice_tax_mode") or "NORMAL_GST").strip().upper()
     if invoice_tax_mode not in {"NORMAL_GST", "NO_GST_TEST"}:
@@ -1694,6 +1749,15 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
         invoice_blocking=None,
     ):
         issues.append(diagnostic(code, message, severity, action, invoice_blocking))
+
+    reference_only = setup_reference and not pilot
+    if reference_only:
+        runtime_ready = bool(installed_optional_runtime(connection))
+        add("connector_invoice_execution_held",
+            "Sending is held until the invoice date and stock effect are verified." if runtime_ready
+            else "Sending to Tally is unavailable with this read-only connector.",
+            action="Verify GST evidence for the invoice date and approve the Optional invoice stock-effect check." if runtime_ready
+            else "Sending requires a write-enabled enrollment, GST evidence for the invoice date and stock-effect approval.")
 
     identity_matches = verified_company_identity_matches(connection)
     if not identity_matches and not connection.verified_company_identifier:
@@ -1750,7 +1814,7 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
             )
 
     if voucher is not None:
-        if needs_inventory_capability and voucher.is_inventory_voucher is None and not pilot:
+        if needs_inventory_capability and voucher.is_inventory_voucher is None and not (pilot or setup_reference):
             add(
                 "voucher_inventory_capability_unverified",
                 f"Tally did not report whether voucher type '{voucher_type}' is an inventory voucher.",
@@ -1788,7 +1852,7 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
         same_setup_type = for_setup and optional_type is not None and voucher is not None and optional_type.pk == voucher.pk
         if optional_type is None:
             add("optional_voucher_policy_violation", "Optional voucher policy does not reference an imported voucher type.", action="Select an imported voucher type ID.")
-        elif needs_inventory_capability and not same_setup_type and optional_type.is_inventory_voucher is None and not pilot:
+        elif needs_inventory_capability and not same_setup_type and optional_type.is_inventory_voucher is None and not (pilot or setup_reference):
             add("optional_capability_unverified", "Optional voucher inventory capability is unverified.", action="Verify the voucher type in the local Tally test company.")
         elif needs_inventory_capability and not same_setup_type and optional_type.is_inventory_voucher is False:
             add("optional_capability_unverified", "Optional voucher type is not inventory-capable.", action="Select a verified inventory-capable voucher type.")
@@ -1807,7 +1871,7 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
         auth = TallyStockDeductionAuthorization.objects.filter(
             company=connection.company, connection=connection
         ).first()
-        if not (config.get("tally_stock_deduction_allowed") is True
+        if not (setup_reference or config.get("tally_stock_deduction_allowed") is True
                 or (auth and auth.is_authorized)):
             add("tally_stock_deduction_not_allowed",
                 "Stock-effect approval is required before sending an Optional GST Item Invoice." if pilot else
@@ -1888,10 +1952,15 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
 
     masters = TallyStockMaster.objects.filter(connection=connection)
     master_total = masters.count()
-    if master_total == 0:
+    if master_total == 0 and not setup_reference:
         scope = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
         from .master_sync import CATALOG_PROFILES, _rows
+        from .prepared_sync import active_test_scope
 
+        context = operating_context(connection.company_id)
+        restored = active_test_scope(context)
+        if not scope and restored:
+            scope = {**restored, "workspace_revision": context.provenance}
         descriptive_catalog = (scope.get("connection") == connection.pk and scope.get("profile") in CATALOG_PROFILES
             and _rows(connection.pk, scope.get("workspace_revision")).filter(
                 component="stock_masters", source__version__in=CATALOG_PROFILES, recovery_reason="",
@@ -1929,7 +1998,7 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
                 action="Verify stock tax evidence and accounting mappings before inventory invoice sync."
                 if descriptive_catalog else "Run a stock master sync before inventory invoice sync.",
             )
-    else:
+    elif master_total:
         verified_ids = TallyStockMasterConfiguration.objects.filter(
             connection=connection, is_active=True, mapping_status="VERIFIED",
         ).values_list("verified_stock_master_id", flat=True)
@@ -1999,7 +2068,7 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
         connection=connection, is_active=True, gst_rate__isnull=False
     ).exists()
     if invoice_tax_mode == "NORMAL_GST":
-        if not gst_rate_rows.exists() and not config_gst_rate and not config_master_gst_rate and not pilot:
+        if not gst_rate_rows.exists() and not config_gst_rate and not config_master_gst_rate and not (pilot or setup_reference):
             add(
                 "gst_rate_not_extracted",
                 "No GST rates have been extracted from Tally GSTDETAILS.LIST and no fallback GST rate is configured. GST rate cannot be determined for the invoice date.",
@@ -2075,11 +2144,14 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
     result = {"ready": ready, "issues": issues}
     if optional_setup:
         result["optional_sales_setup"] = {
-            "manual_send_configured": bool(installed_optional_runtime(connection) and config.get("optional_voucher_enabled")),
+            "manual_send_configured": bool(not reference_only and installed_optional_runtime(connection)
+                                           and config.get("optional_voucher_enabled")),
             "uses_invoice_creation_date": installed_optional_uses_creation_date(connection, pilot),
             "invoice_representation": representation,
             "invoice_tax_mode": invoice_tax_mode,
             "stock_item": selected_catalog_item,
+            **({"test_reference": {"date": setup_reference["date"], "voucher_class": setup_reference["voucher_class"]}}
+               if setup_reference else {}),
         }
     return result
 
@@ -3123,7 +3195,7 @@ def _start_sync_inner(connection, agent, data):
         published = published.filter(sync_run__workspace_revision=revision,
             reconciliation__financial_capture__capture_type=capture["capture_type"])
     else:
-        published = published.filter(reconciliation__financial_capture__isnull=True)
+        published = published.filter(reconciliation__financial_capture__isnull=True, reconciliation__ledger_vouchers__isnull=True)
     latest = published.order_by("-snapshot_at").first()
     if latest and data["source_snapshot_at"] <= latest.snapshot_at:
         raise SyncConflict(
@@ -3693,10 +3765,17 @@ def sync_customers_from_ledgers(company_id):
     record_change(company_id, "financial", 0, "invalidated", dataset_id=operating_context(company_id).dataset_id)
 
 
-def upload_ledgers(run, batch_index, ledgers, *, staged_master=False):
+def upload_ledgers(run, batch_index, ledgers, *, staged_master=False, prepared_agent=None):
     with commercial_operation(run.company_id, lane="accounting"):
         run = TallySyncRun.objects.select_for_update().get(pk=run.pk)
-        require_operational_connection(run.connection)
+        if prepared_agent is None:
+            require_operational_connection(run.connection)
+        else:
+            from .prepared_sync import require_prepared_agent
+
+            if not staged_master:
+                raise SyncConflict("Prepared ledger imports require complete verified master pages.")
+            require_prepared_agent(run, prepared_agent)
         if run.workspace_revision != operating_context(run.company_id).provenance:
             raise SyncConflict("This sync run belongs to a previous workspace revision.")
         if run.status != "RUNNING":
@@ -3724,7 +3803,7 @@ def upload_ledgers(run, batch_index, ledgers, *, staged_master=False):
         groups_qs = TallyLedgerGroup.objects.filter(company_id=run.company_id, connection=run.connection)
         classifications = group_party_types(run.company_id, run.connection_id)
         group_map_by_id = {group.external_id: group for group in groups_qs}
-        managed = run.workspace_revision is not None
+        managed = run.workspace_revision is not None or prepared_agent is not None
         group_ids = _stable_master_ids(group_map_by_id, native_company) if managed else {}
         if managed:
             _stable_master_ids((item["external_id"] for item in ledgers), native_company)
@@ -3994,7 +4073,7 @@ def finalize_sync(run, *, actor=None):
                 snapshot_at__gte=run.source_snapshot_at,
             )
             .exclude(pk=snapshot.pk)
-            .filter(reconciliation__financial_capture__isnull=True)
+            .filter(reconciliation__financial_capture__isnull=True, reconciliation__ledger_vouchers__isnull=True)
             .exists()
         )
         if newer:
@@ -4013,7 +4092,7 @@ def finalize_sync(run, *, actor=None):
         previous_ids = list(
             TallyOutstandingSnapshot.objects.filter(
                 connection=run.connection, status="COMPLETE"
-            ).filter(reconciliation__financial_capture__isnull=True).values_list("id", flat=True)
+            ).filter(reconciliation__financial_capture__isnull=True, reconciliation__ledger_vouchers__isnull=True).values_list("id", flat=True)
         )
         if previous_ids:
             TallySyncRun.objects.filter(

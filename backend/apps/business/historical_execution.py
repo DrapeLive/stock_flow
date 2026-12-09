@@ -9,11 +9,11 @@ from .historical_ownership import ANALYZER_VERSION, SCHEMA_VERSION, _canonical_j
 from .historical_sources import CONNECTION, ROOTS
 
 
-def _approved_roots(manifest, *, allow_empty=False):
+def _approved_roots(manifest, *, cutover_plan=None):
     if (manifest["manifest_schema_version"], manifest["analyzer_version"]) != (SCHEMA_VERSION, ANALYZER_VERSION):
         raise ValidationError("Unsupported attribution analysis version.")
     readiness = manifest["readiness"]
-    if readiness["company_switch"] or readiness["attribution"]:
+    if readiness["attribution"] or (cutover_plan is None and readiness["company_switch"]):
         raise ValidationError("Unresolved ownership or open commercial work requires review.")
     datasets = {row["pk"]: row for row in manifest["datasets"]}
     histories = {row["connection_id"]: row for row in manifest["connection_histories"]}
@@ -37,7 +37,7 @@ def _approved_roots(manifest, *, allow_empty=False):
             "mode": dataset["mode"], "guid": dataset["verified_tally_company_guid"],
             "component": record["component_id"], "evidence_ids": evidence_ids,
         })
-    if not scope and not allow_empty:
+    if not scope and cutover_plan is None:
         raise ValidationError("The manifest has no eligible ownership changes.")
     return scope
 
@@ -49,6 +49,11 @@ def review_synthetic_attribution(*, approval_id, execution_id, brand_id, executo
             cursor.execute("SELECT phase2b_api.checkpoint()")
             checkpoint = cursor.fetchone()[0]
             manifest = _manifest_in_snapshot(brand_id)
+            cutover_plan = None
+            if cutover is not None:
+                from .initial_cutover import plan_initial_cutover
+
+                cutover_plan = plan_initial_cutover(manifest, **cutover)
             contract = {
                 "purpose": "DISPOSABLE_SYNTHETIC_ATTRIBUTION",
                 "approval_id": str(approval_id), "execution_id": str(execution_id),
@@ -58,13 +63,11 @@ def review_synthetic_attribution(*, approval_id, execution_id, brand_id, executo
                 "manifest_digest": manifest["manifest_digest"],
                 "preservation_digest": manifest["preservation"]["checkpoint_digest"],
                 "workspace_revision": manifest["workspace_revision"],
-                "database_checkpoint": checkpoint, "roots": _approved_roots(manifest, allow_empty=cutover is not None),
+                "database_checkpoint": checkpoint, "roots": _approved_roots(manifest, cutover_plan=cutover_plan),
             }
-            if cutover is not None:
-                from .initial_cutover import plan_initial_cutover
-
+            if cutover_plan is not None:
                 contract["purpose"] = "DISPOSABLE_SYNTHETIC_INITIAL_CUTOVER"
-                contract["cutover"] = plan_initial_cutover(manifest, **cutover)
+                contract["cutover"] = cutover_plan
             cursor.execute("SELECT phase2b_api.vote(%s::jsonb)", [_canonical_json(contract)])
             return cursor.fetchone()[0]
 

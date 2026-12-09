@@ -4,7 +4,7 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="28,24" MaxWidth="840" HorizontalAlignment="Stretch">
             <TextBlock Text="Set up Tally" Style="{StaticResource PageTitle}" />
-            <TextBlock Text="Find your open TallyPrime company, then connect this device to the approved XL Apparals workspace."
+            <TextBlock Text="Find and select your company in TallyPrime, then connect this device to your XL Apparals account."
                        Style="{StaticResource PageSubtitle}"/>
             <Border Style="{StaticResource Card}">
                 <StackPanel>
@@ -22,6 +22,9 @@
                     <TextBlock x:Name="CompanyStatus" Text="Open your company in TallyPrime, then choose Find companies."
                                Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{StaticResource Muted}"
                                AutomationProperties.LiveSetting="Polite"/>
+                    <Button x:Name="ResumeDiscoveryButton" Content="Resume company discovery"
+                            HorizontalAlignment="Left" Margin="0,8,0,0" Visibility="Collapsed"
+                            Click="ResumeDiscovery_Click"/>
                     <TextBlock x:Name="SelectionStatus" Margin="0,6,0,0" TextWrapping="Wrap" FontWeight="SemiBold"
                                Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
                     <Button x:Name="ConfirmButton" Content="Confirm company" HorizontalAlignment="Left"
@@ -35,28 +38,38 @@
                     <TextBlock x:Name="AccountStatus" Text="Checking setup…" Margin="0,8,0,0" TextWrapping="Wrap"
                                Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
                     <StackPanel x:Name="PairingForm" Visibility="Collapsed" Margin="0,16,0,0">
-                        <TextBlock Text="1. Copy this device’s ID" FontWeight="SemiBold"/>
-                        <DockPanel Margin="0,6,0,0">
-                            <Button x:Name="CopyDeviceButton" DockPanel.Dock="Right" Content="Copy device ID"
-                                    Padding="10,5" Margin="8,0,0,0" Click="CopyDevice_Click"/>
-                            <TextBox x:Name="DeviceIdBox" IsReadOnly="True" Padding="8,5"
-                                     FontFamily="Consolas" AutomationProperties.Name="Device ID"/>
-                        </DockPanel>
-                        <TextBlock x:Name="DeviceIdStatus" Visibility="Collapsed" Margin="0,4,0,0"
-                                   Foreground="{StaticResource Muted}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                        <TextBlock Text="2. Create a pairing code on your phone" Margin="0,16,0,4" FontWeight="SemiBold"/>
-                        <TextBlock Text="In the mobile app, go to Profile → Tally Integration → Connect Windows connector. Enter the device ID and choose Create pairing code."
-                                   Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
-                        <TextBlock Text="3. Enter the pairing code from XL Apparals" Margin="0,16,0,4" FontWeight="SemiBold"/>
-                        <DockPanel LastChildFill="True">
-                            <Button x:Name="PairButton" DockPanel.Dock="Right" Content="Connect device" Padding="12,6" Margin="8,0,0,0"
-                                    Style="{StaticResource PrimaryButton}" IsEnabled="False" Click="Pair_Click"/>
-                            <Button x:Name="PasteCodeButton" DockPanel.Dock="Right" Content="Paste code" Padding="10,5" Margin="8,0,0,0"
-                                    Click="PasteCode_Click"/>
-                            <PasswordBox x:Name="PairCodeBox" Padding="8,5" MaxLength="120"
-                                         AutomationProperties.Name="Pairing code from XL Apparals"
-                                         PasswordChanged="PairCode_Changed"/>
-                        </DockPanel>
+                        <Label Content="Admin _email" Target="{Binding ElementName=AdminEmailBox}" Padding="0" Margin="0,0,0,4"/>
+                        <TextBox x:Name="AdminEmailBox" Padding="8,5" MaxLength="254" AutomationProperties.Name="Admin email"/>
+                        <Label Content="Admin _password" Target="{Binding ElementName=AdminPasswordBox}" Padding="0" Margin="0,8,0,4"/>
+                        <PasswordBox x:Name="AdminPasswordBox" Padding="8,5" AutomationProperties.Name="Admin password"/>
+                        <Button Content="Sign in and connect device" HorizontalAlignment="Left"
+                                Margin="0,12,0,6" Style="{StaticResource PrimaryButton}" Click="AdminSignIn_Click"/>
+                        <Expander Header="Use a pairing code instead" Margin="0,8,0,0">
+                            <StackPanel Margin="0,8,0,0">
+                                <TextBlock Text="1. Copy this device’s ID" FontWeight="SemiBold"/>
+                                <DockPanel Margin="0,6,0,0">
+                                    <Button x:Name="CopyDeviceButton" DockPanel.Dock="Right" Content="Copy device ID"
+                                            Padding="10,5" Margin="8,0,0,0" Click="CopyDevice_Click"/>
+                                    <TextBox x:Name="DeviceIdBox" IsReadOnly="True" Padding="8,5"
+                                             FontFamily="Consolas" AutomationProperties.Name="Device ID"/>
+                                </DockPanel>
+                                <TextBlock x:Name="DeviceIdStatus" Visibility="Collapsed" Margin="0,4,0,0"
+                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock Text="2. Create a pairing code on your phone" Margin="0,16,0,4" FontWeight="SemiBold"/>
+                                <TextBlock Text="In the mobile app, go to Profile → Tally Integration → Connect Windows connector. Enter the device ID and choose Create pairing code."
+                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+                                <TextBlock Text="3. Enter the pairing code from XL Apparals" Margin="0,16,0,4" FontWeight="SemiBold"/>
+                                <DockPanel LastChildFill="True">
+                                    <Button x:Name="PairButton" DockPanel.Dock="Right" Content="Connect device" Padding="12,6" Margin="8,0,0,0"
+                                            Style="{StaticResource PrimaryButton}" IsEnabled="False" Click="Pair_Click"/>
+                                    <Button x:Name="PasteCodeButton" DockPanel.Dock="Right" Content="Paste code" Padding="10,5" Margin="8,0,0,0"
+                                            Click="PasteCode_Click"/>
+                                    <PasswordBox x:Name="PairCodeBox" Padding="8,5" MaxLength="120"
+                                                 AutomationProperties.Name="Pairing code from XL Apparals"
+                                                 PasswordChanged="PairCode_Changed"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Expander>
                         <TextBlock x:Name="PairingFeedback" Visibility="Collapsed" Margin="0,8,0,0"
                                    Foreground="{StaticResource Muted}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                     </StackPanel>
@@ -69,6 +82,10 @@
                               Margin="0,12,0,4" Click="StartWithWindows_Click"/>
                     <TextBlock x:Name="StartupStatus" TextWrapping="Wrap" Foreground="{StaticResource Muted}"
                                AutomationProperties.LiveSetting="Polite"/>
+                    <CheckBox x:Name="RunInBackgroundBox" Content="Run in background"
+                              Margin="0,12,0,4" Click="RunInBackground_Click"/>
+                    <TextBlock x:Name="BackgroundStatus" Text="Starts without a window. Use the notification area icon to reopen or exit the connector."
+                               TextWrapping="Wrap" Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
                     <Separator Margin="0,12"/>
                     <CheckBox x:Name="AutoSyncBox" Content="Check for approved syncs automatically" IsEnabled="False"
                               Margin="0,0,0,6"/>

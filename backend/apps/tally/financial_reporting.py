@@ -29,7 +29,7 @@ from .actual_financial import PROTOCOL as ACTUAL_FINANCE
 from .connection_lifecycle import master_record_id
 from .customer_workflow import authorized_customers, imported_customer_agents
 from .financial_capture import FINANCIAL, OUTSTANDING, financial_ledger_authority, financial_lines, financial_snapshots
-from .models import TallyBillOutstanding, TallyInvoiceSyncJob, TallyLedger, TallyVoucherVersion
+from .models import TallyBillOutstanding, TallyInvoiceSyncAction, TallyInvoiceSyncJob, TallyLedger, TallyVoucherVersion
 from .operating_scope import accounting
 from .permissions import admin_company
 from .voucher_history import HISTORY, bill_observation, published_bill_rows, voucher_versions
@@ -134,13 +134,17 @@ def _posted_snapshots(company):
     )
 
 
-def _posted_versions(snapshots):
+def _movement_versions(snapshots):
     census = TallyVoucherVersion.objects.filter(run__snapshot__in=snapshots, disposition__in=("VERIFIED", "HELD"))
     latest = census.filter(external_id=OuterRef("external_id"), run__connection_id=OuterRef("run__connection_id")).order_by(
         "-run__source_snapshot_at", "-pk",
     ).values("pk")[:1]
-    return census.filter(pk=Subquery(latest), disposition="VERIFIED", evidence__accounting_effect="POSTED",
+    return census.filter(pk=Subquery(latest), disposition="VERIFIED",
                          voucher__company_id=F("run__company_id"), voucher__connection_id=F("run__connection_id"))
+
+
+def _posted_versions(snapshots):
+    return _movement_versions(snapshots).filter(evidence__accounting_effect="POSTED")
 
 
 def _posting_names(company, connection_id, evidence):
@@ -172,6 +176,29 @@ def _posted_report_operation(request, company):
         yield
 
 
+def _recent_regularized_invoices(request, ledger, posted, dates):
+    from .installed_regularization import VERIFIED
+
+    if (request.query_params.get("page") not in (None, "1")
+            or not ledger.customer_id or ledger.customer.tally_ledger_id != ledger.pk):
+        return []
+    rows = TallyInvoiceSyncAction.objects.filter(
+        action=VERIFIED, company_id=ledger.company_id, connection_id=ledger.connection_id,
+        job__ledger=ledger, job__customer_id=ledger.customer_id, job__connection_id=ledger.connection_id,
+        job__invoice__dataset_id=ledger.connection.dataset_id, job__voucher_state="REGULAR_VERIFIED",
+        job__status="SYNCED",
+    ).exclude(job__tally_voucher_identifier__in=posted.order_by().values("external_id"))
+    if dates is not None:
+        rows = rows.filter(job__tally_voucher_date__range=dates)
+    return [
+        {"invoice_id": row.job.invoice_id, "voucher_date": row.job.tally_voucher_date,
+         "voucher_type": row.details["readback"]["accounting"]["voucher_type"],
+         "voucher_number": row.details["readback"]["voucher_number"],
+         "debit": row.details["readback"]["accounting"]["total"], "credit": "0.00", "currency": "INR"}
+        for row in rows.select_related("job").order_by("-job__tally_voucher_date", "-pk")[:20]
+    ]
+
+
 def ledger_posted_vouchers(request, company, ledger_id):
     from .services import SyncConflict
 
@@ -182,18 +209,24 @@ def ledger_posted_vouchers(request, company, ledger_id):
                                      or ledger.customer.tally_ledger_id != ledger.pk):
             raise NotFound()
         snapshots = _posted_snapshots(company).filter(connection_id=ledger.connection_id)
+        if getattr(request, "tally_recent_invoices_only", False):
+            snapshots = snapshots.none()
         published = snapshots.filter(status="COMPLETE").select_related("sync_run").order_by("-snapshot_at", "-pk").first()
         paginator = FinancialPagination()
         native = master_record_id(ledger.external_id, str(ledger.connection.dataset_observed_guid))
+        posted = _posted_versions(snapshots)
+        dates = period_filter(request.query_params, ())
+        recent = _recent_regularized_invoices(request, ledger, posted, dates) if native else []
         if published is None or native is None:
-            return Response({"count": 0, "next": None, "previous": None, "results": [], "source": None, "period": None})
+            return Response({"count": 0, "next": None, "previous": None, "results": [], "source": None, "period": None,
+                             "recent_regularized_invoices": recent})
         source = provenance(published, timezone.now())
         if request.query_params.get("capture") not in (None, source["capture_id"]):
             raise SyncConflict("Voucher activity changed. Reload the ledger before continuing.")
-        start, end = period_filter(request.query_params, [published])
+        start, end = dates or period_filter(request.query_params, [published])
         if not source["period_start"] <= start <= end <= source["period_end"]:
             raise ValidationError({"period": "Choose dates in the verified voucher period."})
-        rows = _posted_versions(snapshots).filter(
+        rows = posted.filter(
             evidence__postings__contains=[{"ledger_guid": native}], evidence__voucher_date__range=(start, end),
         ).order_by("-evidence__voucher_date", "evidence__voucher_number", "voucher_id")
         page = paginator.paginate_queryset(rows, request)
@@ -208,7 +241,7 @@ def ledger_posted_vouchers(request, company, ledger_id):
                             "currency": evidence.get("base_currency") or own[0]["currency"], **_tally_sides(own),
                             **{k: evidence[k] for k in ("voucher_date", "voucher_type", "voucher_number", "reference_number")}})
         response = paginator.get_paginated_response(results)
-        response.data.update(source=source, period={"from": start, "to": end})
+        response.data.update(source=source, period={"from": start, "to": end}, recent_regularized_invoices=recent)
         return response
 
 
@@ -541,7 +574,7 @@ def _report_member(rows, shared):
 
 
 @contextmanager
-def _reporting_operation(brand_id):
+def _reporting_operation(brand_id, *, committed_snapshot=False):
     if connection.vendor != "postgresql" or connection.in_atomic_block or not connection.get_autocommit():
         with commercial_operation(brand_id) as context:
             yield context, False
@@ -566,7 +599,8 @@ def _reporting_operation(brand_id):
 
     with transaction.atomic():
         with connection.cursor() as cursor:
-            cursor.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ" if committed_snapshot else
+                           "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             brand = Brand.objects.filter(pk=brand_id).values_list("commercial_pause_id", flat=True)
             cursor.execute(*_share_sql(brand))
             row = cursor.fetchone()
@@ -577,7 +611,8 @@ def _reporting_operation(brand_id):
             datasets = CommercialDataset.objects.filter(brand_id=brand_id).order_by("pk").values_list("pk", flat=True)
             cursor.execute(*_share_sql(datasets))
         # Accounting publishers use this lane exclusively to keep all report queries on committed evidence.
-        lock_operation_lane(brand_id, "accounting", shared=True)
+        if not committed_snapshot:
+            lock_operation_lane(brand_id, "accounting", shared=True)
         with commercial_report_context(brand_id) as context:
             yield context, True
 

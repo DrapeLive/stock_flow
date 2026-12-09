@@ -20,6 +20,7 @@ from rest_framework.exceptions import ValidationError
 from apps.business.datasets import commercial_operation
 from apps.notification.utils import notify_user_safely
 from apps.orders.models import DispatchInvoiceAudit
+from apps.sync.events import record_change
 from .company_observations import credential_fingerprint
 from .connection_lifecycle import guid, master_record_id, normalized_guid
 from .models import TallyAgent, TallyInvoiceSyncAction, TallyInvoiceSyncJob, TallyVoucher
@@ -50,7 +51,7 @@ def _require_disposable_database(*, financial=False):
 
 
 @contextmanager
-def _locked_job(connector, job_id, *, installed=False):
+def _locked_job(connector, job_id, *, installed=False, observing_installed=False):
     if not installed:
         _require_disposable_database()
     if not isinstance(connector, TallyAgent) or not connector.token_hash:
@@ -79,7 +80,7 @@ def _locked_job(connector, job_id, *, installed=False):
             from .master_sync import require_actual
 
             require_actual(technical, current)
-            if not installed_optional_job(job, technical) or job.request_source != "MANUAL":
+            if not observing_installed and (not installed_optional_job(job, technical) or job.request_source != "MANUAL"):
                 raise ValidationError("The isolated approval does not authorize this invoice.")
         from .services import dispatch_invoice_job_key, reviewed_optional_job
 
@@ -109,11 +110,11 @@ def _locked_job(connector, job_id, *, installed=False):
 
 
 def _check_current_readiness(job, technical, context, snapshot):
-    from .services import SUPERSEDED_BEFORE_SEND, reviewed_optional_job
+    from .services import SUPERSEDED_BEFORE_SEND, uses_reviewed_bill_reference
 
     if _optional_invoice_policy(technical, invoice=job.invoice) is None:
         raise ValidationError("The controlled Optional Sales policy is unavailable.")
-    readiness = _current_dispatch_approval(job.invoice, technical, context, review_bill_wise=reviewed_optional_job(job))
+    readiness = _current_dispatch_approval(job.invoice, technical, context, review_bill_wise=uses_reviewed_bill_reference(job))
     if readiness["approval_facts"] != snapshot["approval_facts"]:
         raise ValidationError("The approved accounting evidence changed.")
     if TallyInvoiceSyncJob.objects.filter(
@@ -353,24 +354,28 @@ def report_optional_invoice(*, job_id, connector, report, installed=None, recove
                 "SYNTHETIC_OPTIONAL_READBACK" if job.verified_at else "SYNTHETIC_INVOICE_REVIEW"),
             previous_status=previous, new_status=job.status, details={"report_sha256": digest},
         )
+        if installed and job.status == "OPTIONAL_PENDING":
+            record_change(job.company_id, "financial", 0, "invalidated", dataset_id=job.invoice.dataset_id)
         return job
 
 
-def _observation_voucher(job, *, require_receipt=False):
+def _observation_voucher(job, *, require_receipt=False, installed=False):
     details = job.reconciliation_details
     claim = details.get("synthetic_claim") or {}
-    identity = guid(job.tally_voucher_identifier)
+    identity = (master_record_id(job.tally_voucher_identifier, claim.get("company_guid"))
+                if installed else guid(job.tally_voucher_identifier))
+    readback_action = "OPTIONAL_READBACK" if installed else "SYNTHETIC_OPTIONAL_READBACK"
     if (not job.verified_at or not details.get("verified") or identity is None
         or not details.get("report_sha256") or type(details.get("master_id")) is not int
         or details["master_id"] < 1 or not guid(claim.get("installation_id"))
         or claim.get("claim_attempt") != 1 or job.attempt_count != 1 or job.claimed_by != claim.get("connector_id")
-        or not job.actions.filter(action="SYNTHETIC_OPTIONAL_READBACK", company_id=job.company_id, connection_id=job.connection_id,
+        or not job.actions.filter(action=readback_action, company_id=job.company_id, connection_id=job.connection_id,
                                   details__report_sha256=details["report_sha256"]).exists()):
         raise ValidationError("The original verified Optional association is required. Preserve any unknown outcome.")
     _verify_creation_receipt(job, claim, required=require_receipt)
     voucher = TallyVoucher.objects.select_for_update().filter(
         pk=details.get("voucher_id"), company_id=job.company_id, connection_id=job.connection_id,
-        external_id=str(identity), source_transport="SYNTHETIC",
+        external_id=str(identity), source_transport="XML" if installed else "SYNTHETIC",
     ).first()
     if voucher is None:
         raise ValidationError("The original verified voucher projection is unavailable.")

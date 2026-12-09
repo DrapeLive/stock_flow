@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\StockFlowTallyAgent.Core\StockFlowTallyAgent.Core.csproj" />
     <ProjectReference Include="..\StockFlowTallyAgent.Infrastructure\StockFlowTallyAgent.Infrastructure.csproj" />
+    <Using Remove="System.Drawing;System.Windows.Forms" />
   </ItemGroup>
 
   <ItemGroup>
@@ -16,6 +17,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
     <Product>XL Apparals Tally Connector</Product>
     <Title>XL Apparals Tally Connector</Title>
   </PropertyGroup>

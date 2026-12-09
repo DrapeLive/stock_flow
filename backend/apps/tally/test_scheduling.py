@@ -3,6 +3,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
+from types import SimpleNamespace
 from unittest import mock, skipUnless
 
 from django.test import SimpleTestCase, override_settings
@@ -22,6 +23,20 @@ from .test_activation import ActivationFixture
 
 
 class SchedulePolicyTests(SimpleTestCase):
+    def test_prepared_count_only_checkpoint_has_full_capture_diagnostics(self):
+        from .master_sync import ACTUAL_SETUP, MASTER, checkpoint_diagnostics
+
+        run = SimpleNamespace(source_snapshot_at=timezone.now(), snapshot=SimpleNamespace(reconciliation={
+            "preparation_only": True, MASTER: {"components": {"ledgers": {"records": 1}}},
+        }))
+        row = SimpleNamespace(component="ledgers", source={"version": ACTUAL_SETUP},
+                              baseline=run, publication=run, cursor=0, recovery_reason="")
+        with mock.patch("apps.tally.master_sync._rows") as rows:
+            rows.return_value.select_related.return_value.defer.return_value = [row]
+            result = checkpoint_diagnostics(SimpleNamespace(pk=1), 1)["ledgers"]
+        self.assertEqual((result["strategy"], result["initial"]), ("FULL", True))
+        self.assertEqual(result["last_observed"], run.source_snapshot_at)
+
     def test_capabilities_and_independent_times(self):
         now = timezone.now()
         values = {"invoice_poll": 30, "ledger_poll": 90, "master": 300, "outstanding": 300,

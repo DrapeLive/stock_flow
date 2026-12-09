@@ -999,8 +999,21 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
                  "tax_ledgers": [row["ledger"] for row in self.config["tax_ledgers"] if row["kind"] in {"CGST", "SGST"}]}
         source = {"epoch": "fixture-epoch", "voucher_type": voucher.name, "reference_sha256": "a" * 64,
                   "provider_sha256": "b" * 64, "classes": [proof]}
+        cash = TallyVoucherType.objects.create(
+            company=self.brand, connection=self.first, external_id=str(uuid4()), name="Cash sale subtype",
+            numbering_method="Automatic", last_seen_at=self.observed,
+        )
+        catalog = {
+            "epoch": source["epoch"], "reference_sha256": "c" * 64, "provider_sha256": "d" * 64,
+            "types": {
+                voucher.external_id: {"name": voucher.name, "classes": ["5%", "18%"]},
+                cash.external_id: {"name": cash.name, "classes": ["12%"]},
+            },
+        }
         scope = {"commercial_testing_brand": self.brand.pk, "connection": self.first.pk,
+                 "company_guid": str(self.first.dataset_observed_guid),
                  "dataset": self.a.pk, "epoch": source["epoch"], "workspace_revision": operating_context(self.brand.pk).provenance,
+                 "dispatch_sales_voucher_catalog": catalog,
                  "dispatch_sales_voucher_classes": {voucher.external_id: source}}
         with self.settings(TALLY_ACTUAL_DOCKER_QUALIFICATION=True, TALLY_ACTUAL_MASTER_BASELINE=scope,
                            TALLY_DISPATCH_FRESHNESS_POLICY=self.freshness):
@@ -1008,7 +1021,10 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             self.assertEqual(options.status_code, 200, options.data)
             self.assertEqual(options.data["party_ledger"], self.ledger.name)
             self.assertIn({"id": voucher.pk, "name": voucher.name,
-                           "classes": [{"name": "5%", "sales_ledger": proof["sales_ledger"]}]},
+                           "classes": [{"name": "5%", "sales_ledger": proof["sales_ledger"]},
+                                       {"name": "18%", "selectable": False}]},
+                          options.data["voucher_types"])
+            self.assertIn({"id": cash.pk, "name": cash.name, "classes": [{"name": "12%", "selectable": False}]},
                           options.data["voucher_types"])
             selections = {"voucher_type_id": voucher.pk, "sales_ledger_id": self.config["sales_ledger_id"]}
             rejected = self.dispatch_api({**selections, "voucher_class": "18%"})
@@ -1127,11 +1143,21 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
 
     def test_save_dispatch_defaults_without_creating_an_invoice(self):
         self.fresh_order()
+        self.customer.gst = "27BBBBB1111B1Z1"
+        self.customer.gst_registration_type = "REGULAR"
+        self.customer.save(update_fields=["gst", "gst_registration_type"])
+        self.config.update(invoice_representation="INVENTORY", invoice_tax_mode="NORMAL_GST")
+        self.save_config()
+        sales = self.imported_ledger("Customer-specific Sales", "Sales Accounts")
         before = self.dispatch_state()
         path = f"/api/orders/{self.order.pk}/dispatch-sales-ledgers/"
-        choices = {"sales_ledger_id": self.config["sales_ledger_id"], "voucher_type_id": self.config["voucher_type_id"]}
+        choices = {"sales_ledger_id": sales.pk, "voucher_type_id": self.config["voucher_type_id"]}
+        request_headers = headers(self.brand)
+        unscoped = self.admin_api().patch(path, choices, format="json")
+        self.assertEqual(unscoped.status_code, 409, unscoped.data)
+        self.assertEqual(unscoped.data["code"], "commercial_protocol_required")
         invalid = self.admin_api().patch(path, {**choices, "voucher_type_id": self.stock_master.pk + 100000},
-                                         format="json", **headers(self.brand))
+                                         format="json", **request_headers)
         self.assertEqual(invalid.status_code, 400)
         self.assertFalse(TallyCustomerSalesLedger.objects.filter(customer=self.customer).exists())
 
@@ -1140,6 +1166,19 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         self.assertEqual(saved.data["saved_ledger"]["id"], choices["sales_ledger_id"])
         self.assertEqual(saved.data["saved_voucher_type"]["id"], choices["voucher_type_id"])
         self.assertEqual(self.dispatch_state(), before)
+
+        self.fresh_order()
+        path = f"/api/orders/{self.order.pk}/dispatch-sales-ledgers/"
+        recommended = {"invoice_stock_catalog_id": None, "sales_ledger_id": self.config["sales_ledger_id"],
+                       "voucher_type_id": choices["voucher_type_id"], "voucher_class": "5%", "intra_state": True}
+        with (mock.patch("apps.tally.dispatch_readiness.verified_item_invoice_setups", return_value=[recommended]),
+              mock.patch("apps.tally.dispatch_readiness._approved_voucher_classes", return_value=[
+                  {"name": "5%", "sales_ledger": self.config["sales_ledger"]},
+              ])):
+            next_order = self.admin_api().get(path, **request_headers)
+        self.assertEqual(next_order.status_code, 200, next_order.data)
+        self.assertEqual(next_order.data["default_voucher_class"], "5%")
+        self.assertEqual(next_order.data["saved_ledger"], {"id": sales.pk, "name": sales.name})
 
     def test_manual_optional_uses_invoice_creation_date_in_company_time(self):
         self.fresh_order()
@@ -1209,6 +1248,54 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         after = self.dispatch_state()
         self.assertEqual(after["invoices"], before["invoices"])
         self.assertEqual(after["jobs"], before["jobs"])
+
+    def test_prepare_invoice_after_dispatch_checks_evidence_without_shipping_again(self):
+        scope = {"commercial_testing_brand": self.brand.pk, "dataset": self.a.pk,
+                 "workspace_revision": operating_context(self.brand.pk).provenance}
+        selections = {"sales_ledger_id": self.config["sales_ledger_id"], "voucher_type_id": self.config["voucher_type_id"]}
+        with self.settings(TALLY_ACTUAL_DOCKER_QUALIFICATION=True, TALLY_ACTUAL_MASTER_BASELINE=scope):
+            self.fresh_order()
+            api = self.admin_api()
+            order_path = f"/api/orders/{self.order.pk}/"
+            prepare = f"{order_path}prepare-dispatch-invoice/"
+            request_headers = headers(self.brand)
+            self.assertEqual(api.post(prepare, selections, format="json", **request_headers).status_code, 400)
+
+            self.order.items.filter(pk=self.lines[0].pk).update(packed_quantity=0)
+            dispatch = self.dispatch_api({"stockflow_only": True, "dispatch_type": "partial"})
+            self.assertEqual(dispatch.status_code, 200, dispatch.data)
+            dispatched = api.get(order_path, **request_headers)
+            self.assertIs(dispatched.data["can_prepare_dispatched_invoice"], True)
+            self.assertIsNone(dispatched.data["dispatch_invoice_id"])
+            before = self.dispatch_state()
+            with self.settings(TALLY_DISPATCH_FRESHNESS_POLICY={}):
+                blocked = api.post(prepare, selections, format="json", **request_headers)
+                self.assertEqual(blocked.status_code, 409, blocked.data)
+                self.assertEqual(blocked.data["code"], "accounting_readiness_blocked")
+                preview = blocked.data["shipment_preview"]
+                self.assertEqual(preview["order_id"], self.order.pk)
+                self.assertEqual(len(preview["lines"]), self.order.items.count())
+                self.assertTrue(all("tax" not in line for line in preview["lines"]))
+                self.assertEqual(Decimal(preview["subtotal"]), sum(Decimal(line["line_total"]) for line in preview["lines"]))
+            self.assertEqual(self.dispatch_state(), before)
+            with self.settings(TALLY_DISPATCH_FRESHNESS_POLICY=self.freshness):
+                created = api.post(prepare, selections, format="json", **request_headers)
+                self.assertEqual(created.status_code, 201, created.data)
+                repeat = api.post(prepare, selections, format="json", **request_headers)
+                self.assertEqual(repeat.status_code, 200, repeat.data)
+                self.assertEqual(repeat.data, created.data)
+            invoice = DispatchInvoice.objects.get(pk=created.data["invoice_id"])
+            self.assertEqual(invoice.review_status, "AWAITING_REVIEW")
+            self.assertEqual(invoice.subtotal, Decimal(preview["subtotal"]))
+            self.assertEqual(invoice.dispatched_at, Order.objects.get(pk=self.order.pk).dispatched_at)
+            self.assertEqual(
+                {row["order_item_id"]: row["quantity"] for row in invoice.item_snapshot},
+                dict(OrderItem.objects.filter(order=self.order).values_list("pk", "quantity")),
+            )
+            self.assertEqual(api.get(order_path, **request_headers).data["dispatch_invoice_id"], invoice.pk)
+            after = self.dispatch_state()
+            for part in ("orders", "items", "stock", "logs", "jobs"):
+                self.assertEqual(after[part], before[part])
 
     def test_stale_evidence_blocks_dispatch(self):
         self.fresh_order()
@@ -1563,6 +1650,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         }
 
     def test_admin_queues_one_installed_optional_send_and_connector_claims_it_once(self):
+        from apps.sync.models import SyncChange
         from . import fleet
         from .models import TallyFleetState
 
@@ -1584,6 +1672,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         }
         baseline = {
             "connection": self.first.pk, "dataset": self.a.pk, "company_guid": str(self.first.dataset_observed_guid),
+            "agent": self.first.agent.pk,
             "workspace_revision": scope["revision"], "endpoint": "http://127.0.0.1:9000/",
             "optional_sales": {"prepare": True, "manual_execution": True},
             "manual_customer_refresh": {"installation": device["installation"], "data_directory": r"C:\isolated\tally",
@@ -1597,9 +1686,11 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
                 return self.admin_api().post("/api/tally/invoice-sync/", {"invoice": invoice.pk, **fields},
                                              format="json", **brand_headers)
 
-            def device_call(action, window=None, proof=None):
+            def device_call(action, window=None, proof=None, **fields):
+                if action == "close":
+                    fields["window"] = window
                 return self.connector_api(self.token).post(
-                    "/api/tally/connector/fleet/", {"action": action, **({"proof": proof} if proof else {})},
+                    "/api/tally/connector/fleet/", {"action": action, **({"proof": proof} if proof else {}), **fields},
                     format="json", **device_headers, **({"HTTP_X_TALLY_PROVIDER_WINDOW": window} if window else {}),
                 )
 
@@ -1622,13 +1713,95 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             self.assertEqual(claim["scope"]["job_id"], prepared.data["id"])
             self.assertEqual(device_call("recheck_optional_invoice", window, claim["scope"]).data, {"authorized": True})
             self.assertGreaterEqual(device_call("recheck_optional_invoice", window, claim["scope"]).status_code, 400)
+            financial_changes = SyncChange.objects.filter(company_id=self.brand.pk, entity="financial", action="invalidated")
+            start_count = financial_changes.count()
             result = device_call("report_optional_invoice", window,
                                  self._optional_readback(claim, identity=f"{self.first.dataset_observed_guid}-00000049"))
             self.assertEqual(result.data, {"status": "OPTIONAL_PENDING"})
+            self.assertEqual(financial_changes.count(), start_count + 1)
             self.assertEqual(request_send(execute=True).data["status"], "OPTIONAL_PENDING")
+            statement_url = f"/api/tally/ledgers/{self.ledger.pk}/statement/"
+            invoice_day = json.loads(claim["approved_payload"])["invoice_date"]
+            statement_dates = {"from": invoice_day, "to": invoice_day}
+            statement = self.admin_api().get(statement_url, statement_dates, **brand_headers)
+            self.assertEqual(statement.status_code, 200, statement.data)
+            [optional_row] = statement.data["results"]
+            self.assertEqual((optional_row["kind"], optional_row["state"]), ("installed", "OPTIONAL"))
+            optional_index = self.admin_api().get(statement_url, {**statement_dates, "mirror": "index"}, **brand_headers)
+            self.assertEqual(optional_index.status_code, 200, optional_index.data)
+            document_url = f"/api/tally/ledgers/{self.ledger.pk}/vouchers/{optional_row['id']}/"
+            optional_version = {"kind": "installed", "version": optional_row["version"]}
+            optional_document = self.admin_api().get(document_url, optional_version, **brand_headers)
+            self.assertEqual(optional_document.status_code, 200, optional_document.data)
+            self.assertEqual(optional_document.data["invoice_reference"], invoice.invoice_number)
+            terminal = {"provider_idle": True, "ledger": "CLEAR", "invoice": "CLEAR"}
+            self.assertEqual(device_call("close", window=window, completion=terminal).status_code, 200)
+            job_id = prepared.data["id"]
+            TallyInvoiceSyncJob.objects.filter(pk=job_id).update(updated_at=timezone.now() - timedelta(minutes=2))
+            read_window = device_call("open").data["window"]
+            read_claim = device_call("claim_optional_regularization", read_window)
+            self.assertEqual(read_claim.status_code, 200, read_claim.data)
+            self.assertEqual(read_claim.data["master_id"], 73)
+            self.assertEqual(read_claim.data["claim"]["scope"]["job_id"], job_id)
+            self.assertEqual(read_claim.data["claim"]["scope"]["provider_window"], read_window)
+            workspace = "/api/tally/connector/workspace/"
+            owner_status = self.connector_api(self.token).get(workspace, **device_headers)
+            self.assertIs(owner_status.data["interrupted_optional_observation"], True)
+            self.assertFalse(self.connector_api(self.token).get(workspace, **brand_headers).data.get(
+                "interrupted_optional_observation",
+            ))
+            retained = device_call("status").data["unclosed_optional_regularization_window"]
+            self.assertEqual(retained["window"], read_window)
+            self.assertEqual(device_call("claim_optional_invoice", read_window).status_code, 409)
+            self.assertEqual(device_call("close", window=retained["window"], completion=terminal).status_code, 200)
+            recovered = self.connector_api(self.token).get(workspace, **device_headers)
+            self.assertIs(recovered.data["interrupted_optional_observation"], False)
+            read_window = device_call("open").data["window"]
+            read_claim = device_call("claim_optional_regularization", read_window)
+            self.assertEqual(read_claim.status_code, 200, read_claim.data)
+            readback = self._optional_readback(claim, identity=read_claim.data["voucher_guid"])["readback"]
+            readback.update(optional=False, voucher_number="REG-73")
+            wrong = {**readback, "master_id": 74}
+            self.assertEqual(device_call("report_optional_regularization", read_window, job=job_id, readback=wrong).status_code, 400)
+            self.assertEqual(TallyInvoiceSyncJob.objects.get(pk=job_id).status, "OPTIONAL_PENDING")
+            with mock.patch("apps.tally.installed_regularization.TallyInvoiceSyncAction.objects.create", side_effect=RuntimeError):
+                failed = device_call("report_optional_regularization", read_window, job=job_id, readback=readback)
+                self.assertEqual(failed.status_code, 500)
+            self.assertEqual(TallyInvoiceSyncJob.objects.get(pk=job_id).status, "OPTIONAL_PENDING")
+            self.assertTrue(TallyVoucher.objects.get(connection=self.first, external_id=readback["voucher_guid"]).is_optional)
+            self.assertEqual(financial_changes.count(), start_count + 1)
+            for _ in range(2):
+                result = device_call("report_optional_regularization", read_window, job=job_id, readback=readback)
+                self.assertEqual(result.data, {"status": "REGULAR_VERIFIED"})
+            self.assertEqual(financial_changes.count(), start_count + 2)
+            details = self.admin_api().get(f"/api/orders/invoices/{invoice.pk}/", **brand_headers).data["tally_mapping"]
+            self.assertEqual((details["status"], details["tally_voucher_number"]), ("SYNCED", "REG-73"))
+            stale_document = self.admin_api().get(document_url, optional_version, **brand_headers)
+            self.assertEqual(stale_document.status_code, 409, stale_document.data)
+            statement = self.admin_api().get(statement_url, statement_dates, **brand_headers)
+            self.assertEqual(statement.status_code, 200, statement.data)
+            [regular_row] = statement.data["results"]
+            self.assertEqual((regular_row["id"], regular_row["state"], regular_row["voucher_number"]),
+                             (optional_row["id"], "REGULAR", "REG-73"))
+            regular_index = self.admin_api().get(statement_url, {**statement_dates, "mirror": "index",
+                "known": optional_index.data["marker"]}, **brand_headers)
+            self.assertEqual(regular_index.status_code, 200, regular_index.data)
+            self.assertEqual(regular_index.data["index"][0]["key"], optional_index.data["index"][0]["key"])
+            self.assertNotEqual(regular_index.data["index"][0]["revision"], optional_index.data["index"][0]["revision"])
+            ledger = self.admin_api().get(f"/api/tally/ledgers/{self.ledger.pk}/", {"part": "vouchers"}, **brand_headers)
+            self.assertEqual(ledger.status_code, 200, ledger.data)
+            self.assertEqual([row["invoice_id"] for row in ledger.data["recent_regularized_invoices"]], [invoice.pk])
+            approved = json.loads(claim["approved_payload"])
+            sales_id = next(row["id"] for row in approved["approval_facts"]["ledgers"]
+                            if row["name"] == approved["accounting_config"]["sales_ledger"])
+            other_ledger = self.admin_api().get(f"/api/tally/ledgers/{sales_id}/", {"part": "vouchers"}, **brand_headers)
+            self.assertEqual(other_ledger.status_code, 200, other_ledger.data)
+            self.assertEqual(other_ledger.data["recent_regularized_invoices"], [])
+            self.assertEqual(device_call("close", window=read_window, completion=terminal).status_code, 200)
         job = invoice.tally_sync_jobs.get()
         self.assertEqual(job.attempt_count, 1)
         self.assertEqual(job.actions.filter(action="OPTIONAL_SEND_REQUESTED").count(), 1)
+        self.assertEqual(job.actions.filter(action="INSTALLED_REGULAR_VERIFIED").count(), 1)
 
     @skipUnless(os.environ.get("STOCKFLOW_PHASE3D_ISOLATED_DIRECTORY"), "requires the disposable fleet fixture")
     def test_installed_optional_sales_requires_the_exact_job_and_single_fleet_window(self):

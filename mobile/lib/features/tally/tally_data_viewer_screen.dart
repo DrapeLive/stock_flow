@@ -47,11 +47,15 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
   int _ledgerRequest = 0;
   bool _ledgerLoading = false;
   String _ledgerSearch = '';
+  Timer? _ledgerRefresh;
+  bool _checkingLedgerPublication = false;
+  String? _ledgerPublication;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 8, vsync: this);
+    _tabController.addListener(_watchLedgerPublications);
     ApiClient.commercialReadRevision.addListener(_scopeChanged);
     _loadConnections();
     _loadAllTabs();
@@ -60,6 +64,7 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
   @override
   void dispose() {
     ApiClient.commercialReadRevision.removeListener(_scopeChanged);
+    _ledgerRefresh?.cancel();
     _tabController.dispose();
     _searchController.dispose();
     super.dispose();
@@ -73,8 +78,59 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
       setState(() {
         _connections = res;
       });
+      _watchLedgerPublications();
     } catch (e) {
       // ignore
+    }
+  }
+
+  void _watchLedgerPublications() {
+    if (_tabController.index != 1 || _connections.isEmpty) {
+      _ledgerRefresh?.cancel();
+      _ledgerRefresh = null;
+      return;
+    }
+    _ledgerRefresh ??= Timer.periodic(
+        const Duration(seconds: 15), (_) => _checkLedgerPublication());
+  }
+
+  Future<void> _checkLedgerPublication() async {
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (!mounted ||
+        !ApiClient.hasToken ||
+        _checkingLedgerPublication ||
+        _loading ||
+        _ledgerLoading ||
+        ApiClient.commercialRefreshPending ||
+        (state != null && state != AppLifecycleState.resumed) ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    _checkingLedgerPublication = true;
+    final revision = _loadRevision;
+    try {
+      final status = await repos.tally.syncRuns(
+        connectionId: _selectedConnection > 0 ? _selectedConnection : null,
+        status: 'COMPLETED',
+        pageSize: 1,
+      );
+      if (!mounted || revision != _loadRevision || _tabController.index != 1) {
+        return;
+      }
+      final rows = status['results'] as List?;
+      final latest = rows != null && rows.isNotEmpty && rows.first is Map
+          ? (rows.first as Map)['sync_id']
+          : null;
+      if (latest is String && latest != _ledgerPublication) {
+        final refreshed = await _loadLedgers(retainOnFailure: true);
+        if (mounted && revision == _loadRevision && refreshed) {
+          _ledgerPublication = latest;
+        }
+      }
+    } catch (_) {
+      // The current list stays usable while a background status check fails.
+    } finally {
+      _checkingLedgerPublication = false;
     }
   }
 
@@ -175,15 +231,16 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
     }
   }
 
-  Future<void> _loadLedgers({bool append = false}) async {
-    if (append && (_ledgerLoading || _ledgersData['next'] == null)) return;
+  Future<bool> _loadLedgers(
+      {bool append = false, bool retainOnFailure = false}) async {
+    if (append && (_ledgerLoading || _ledgersData['next'] == null)) return false;
     final revision = _loadRevision;
     final request = ++_ledgerRequest;
     final page = append ? _ledgerPage + 1 : 1;
     bool current() => mounted && revision == _loadRevision && request == _ledgerRequest;
     setState(() {
       _ledgerLoading = true;
-      if (!append) {
+      if (!append && !retainOnFailure) {
         _ledgersData = {};
         _ledgerSearch = _searchController.text.trim();
       }
@@ -198,7 +255,7 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
         groupId: _selectedGroup,
         agentId: _selectedAgent,
       );
-      if (!current()) return;
+      if (!current()) return false;
       setState(() {
         _ledgerPage = page;
         _ledgersData = append
@@ -211,8 +268,12 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
               }
             : res;
       });
+      return true;
     } catch (e) {
-      if (current()) setState(() => _error = ApiClient.mapError(e).message);
+      if (current() && !retainOnFailure) {
+        setState(() => _error = ApiClient.mapError(e).message);
+      }
+      return false;
     } finally {
       if (current()) setState(() => _ledgerLoading = false);
     }
@@ -252,6 +313,7 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
         _loading = false;
         _error = null;
       });
+      _watchLedgerPublications();
       if (ApiClient.hasToken && !ApiClient.commercialRefreshPending) {
         _loadConnections();
         _loadAllTabs();
@@ -273,6 +335,7 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
     _outstandingCustomersData = {};
     _vouchersData = {};
     _overviewData = {};
+    _ledgerPublication = null;
   }
 
   void _selectConnection(int? value) {

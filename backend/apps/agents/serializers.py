@@ -132,8 +132,11 @@ class AgentSerializer(serializers.ModelSerializer):
         return value
 
     def get_total_customers(self, obj):
+        from apps.business.datasets import operating_context
         from apps.tally.customer_workflow import company_customers
-        return company_customers(obj.user.brand_id).filter(agent=obj).count()
+
+        context = operating_context(obj.user.brand_id)
+        return context.scope(company_customers(obj.user.brand_id)).filter(agent=obj).count()
 
     def get_assigned_items(self, obj):
         request = self.context.get("request")

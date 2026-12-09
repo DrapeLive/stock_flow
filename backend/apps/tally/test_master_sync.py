@@ -985,6 +985,218 @@ class MasterSyncTests(MasterSyncFixture):
 class CustomerOnlyMasterSyncTests(MasterSyncFixture):
     create_financial_history = False
 
+    def test_manual_sync_publishes_vouchers_only_after_complete_batches(self):
+        from hashlib import sha256
+        from apps.business.test_phase_one_cutover import headers
+        from .dispatch_readiness import master_publication_id
+        from .ledger_voucher_sync import PROFILE as VOUCHER_PROFILE, _wire_vouchers
+        from .models import TallyFinancialCheckpoint, TallyVoucher, TallyVoucherVersion
+
+        self.first.refresh_from_db()
+        company = str(self.first.dataset_observed_guid)
+        buyer, sales = [f"{company}-{i:08x}" for i in (11, 12)]
+        self.ledger.external_id = buyer
+        self.ledger.save(update_fields=["external_id"])
+        masters = self.baseline()
+        records = {"ledger_groups": masters["ledger_groups"], "ledgers": [
+            self.upsert(buyer, self.ledger.name, group_external_id=self.child),
+            self.upsert(sales, "Sales", group_external_id=self.group_id),
+        ]}
+        baseline = {
+            "database": connection.settings_dict["NAME"], "connection": self.first.pk, "dataset": self.a.pk,
+            "agent": self.first.agent.pk, "company_guid": company, "company": "Fixture",
+            "workspace_revision": operating_context(self.brand.pk).provenance, "epoch": self.epoch,
+            "endpoint": "http://127.0.0.1:9000/", "profile": ACTUAL_CUSTOMERS, "restored_connector": True,
+            "manual_customer_refresh": {"installation": self.owner["installation"], "data_directory": r"C:\fixture",
+                                        "provider_version": "1.0.0.0"},
+            "components": {key: {"count": len(rows), "digest": canonical_hash(sorted(rows, key=lambda r: r["identity"]))}
+                           for key, rows in records.items()},
+        }
+        with self.settings(TALLY_ACTUAL_MASTER_BASELINE=baseline):
+            window = self.window(self.owner)
+            lease = self.acquire(self.owner, window)
+            self.headers = {"device": self.owner, "window": window, "lease": lease}
+            admitted = self.send(self.fleet_url, {"action": "start_master", "request": lease["id"],
+                                                "actual_master": True, "ledger_vouchers": True})
+            self.assertEqual(admitted.status_code, 200, admitted.data)
+            self.assertIn("ledger_vouchers", admitted.data["actual_master"])
+            early = self.send(self.fleet_url, {"action": "ledger_vouchers_start"})
+            self.assertEqual(early.status_code, 403)
+            master_records = records
+            body, url, pages = self.envelope({}, records, "FULL", 0)
+            body["master_capture"]["profile"] = ACTUAL_CUSTOMERS
+            created = self.send("/api/tally/sync/start/", body)
+            self.assertEqual(created.status_code, 201, created.data)
+            for page in pages:
+                self.assertEqual(self.send(url + "/master-pages/", page).status_code, 200)
+            done = self.send(url + "/finalize/")
+            self.assertEqual(done.status_code, 200, done.data)
+            context = operating_context(self.brand.pk)
+            master_publication = master_publication_id(context)
+            self.assertIsNotNone(master_publication)
+            self.ledger.refresh_from_db()
+            request_headers = headers(self.brand)
+            customer = {"customer": self.ledger.customer_id}
+            path = f"/api/tally/ledgers/{self.ledger.pk}/"
+            api = self.admin_api()
+
+            records = [{"voucher_guid": f"{company}-{i:08x}", "master_id": i, "alter_id": i + 100,
+                        "voucher_date": "2026-08-03", "voucher_number": "DUP/1", "voucher_type": "Sales" if i == 20 else "Receipt",
+                        "reference_number": "", "party_ledger_guid": buyer, "state": "REGULAR",
+                        "accounting_effect": "POSTED", "postings": [
+                            {"ledger_guid": ledger, "amount": amount, "is_deemed_positive": None,
+                             "currency": None, "allocations": []}
+                            for ledger, amount in ((buyer, "-20.00"), (sales, "20.00"))]}
+                       for i in (20, 21)]
+            records[1]["postings"][0]["amount"] = "30.00"
+            records[1]["postings"][1]["amount"] = "-30.00"
+            digest = sha256("".join(f"{r['voucher_guid']}/{r['master_id']}/{r['alter_id']}/{r['voucher_date']}\n"
+                                    for r in records).encode()).hexdigest()
+            item = {"tally_stock_item_name": "Sample Shirt", "billed_quantity": "2.50 Box = 25 pcs",
+                    "actual_quantity": "3.00 Box = 30 pcs", "source_rate": "459.125/Box",
+                    "source_amount": "1147.81", "discount": "", "hsn": "62052000", "direction": ""}
+            records[0].update(entry_mode="Item Invoice", persisted_view="Invoice Voucher View", narration="From Tally",
+                              item_lines=[item, {**item, "billed_quantity": "1 Box", "source_rate": "500.00/Box"}])
+            records[1].update(entry_mode="Accounting Invoice", item_lines=[])
+            books = {"as_of": "2026-08-03", "amounts": {buyer: "-125.00", sales: "0.00"}}
+            start = {"action": "ledger_vouchers_start", "count": 2, "batches": 2, "digest": digest, "item_details": True,
+                     "books_opening": books, "fingerprint_upload": True}
+            foreign = {**start, "books_opening": {**books, "amounts": {str(uuid4()): "5.00"}}}
+            self.assertEqual(self.send(self.fleet_url, foreign).status_code, 400)
+            started = self.send(self.fleet_url, start)
+            self.assertEqual(started.status_code, 200, started.data)
+            self.assertTrue(started.data["fingerprint_upload"])
+            self.assertFalse(started.data["has_baseline"])
+            run = started.data["run"]
+            self.assertEqual(self.send(self.fleet_url, start).data["run"], run)
+            changed = {**start, "books_opening": {**books, "as_of": "2026-08-02"}}
+            self.assertEqual(self.send(self.fleet_url, changed).status_code, 409)
+            finish = {"action": "ledger_vouchers_finish", "run": run}
+            for i, record in enumerate(records):
+                page = {"action": "ledger_vouchers_page", "run": run, "page": {"batch_index": i,
+                        "company_guid": company, "envelope_sha256": digest, "vouchers": [record]}}
+                staged = self.send(self.fleet_url, page)
+                self.assertEqual(staged.status_code, 200, staged.data)
+                self.assertTrue(self.send(self.fleet_url, page).data["duplicate"])
+                self.assertEqual(api.get(path + "statement/", customer, **request_headers).data["count"], 0)
+                if i == 0:
+                    self.assertEqual(self.send(self.fleet_url, finish).status_code, 409)
+            self.assertEqual(self.send(self.fleet_url, finish).data, {"status": "COMPLETED", "vouchers": 2})
+            self.assertEqual(self.send(self.fleet_url, finish).data, {"status": "COMPLETED", "vouchers": 2})
+            self.assertIsNone(current_master_run(self.first, context))
+            self.assertEqual(master_publication_id(context), master_publication)
+            statement = api.get(path + "statement/", customer, **request_headers)
+            self.assertEqual(statement.status_code, 200, statement.data)
+            self.assertFalse(statement.data["complete"])
+            summary = statement.data["summary"]
+            self.assertEqual((summary["opening"], summary["opening_basis"]), ("-125.00", "TALLY_BOOKS"))
+            self.assertEqual((summary["debit"], summary["credit"], summary["totals_basis"]),
+                             ("20.00", "30.00", "SYNCED_VOUCHERS"))
+            self.assertIsNone(summary["closing"])
+            self.assertTrue(all(row["balance"] is None for row in statement.data["results"]))
+            filtered = api.get(path + "statement/", {**customer, "category": "sales"}, **request_headers).data
+            self.assertEqual(filtered["count"], 1)
+            self.assertEqual(filtered["summary"], summary)
+            wider = api.get(path + "statement/", {**customer, "from": "2026-08-02", "to": "2026-08-03"},
+                            **request_headers).data["summary"]
+            self.assertEqual((wider["books_opening"], wider["books_opening_as_of"]), ("-125.00", "2026-08-03"))
+            self.assertIsNone(wider["opening"])
+            self.assertIsNone(wider["debit"])
+            self.assertEqual(api.get(path + "statement/", {**customer, "export": "statement",
+                "version": statement.data["version"]}, **request_headers).status_code, 400)
+            self.assertEqual(statement.data["count"], 2)
+            self.assertEqual(TallyVoucher.objects.filter(connection=self.first).count(), 2)
+            details = {}
+            for row in statement.data["results"]:
+                detail = api.get(path + f"vouchers/{row['id']}/", {**customer, "kind": "capture",
+                                 "version": row["version"]}, **request_headers)
+                self.assertEqual(detail.status_code, 200, detail.data)
+                self.assertEqual(detail.data["reference"], "")
+                details[detail.data["voucher_format"]] = detail.data
+            invoice = details["Item Invoice"]
+            self.assertEqual(invoice["narration"], "From Tally")
+            self.assertEqual([line["source_rate"] for line in invoice["item_lines"]], ["459.125/Box", "500.00/Box"])
+            self.assertEqual(invoice["item_lines"][0]["quantity_pieces"], "2.50 Box = 25 pcs")
+            self.assertEqual(invoice["item_lines"][0]["actual_quantity"], "3.00 Box = 30 pcs")
+            self.assertEqual(invoice["item_lines"][0]["amount"], "1147.81")
+            self.assertEqual(details["Accounting Invoice"]["item_lines"], [])
+            self.assertEqual(len(details["Accounting Invoice"]["postings"]), 2)
+            self.assertFalse(TallyFinancialCheckpoint.objects.exists())
+            self.assertEqual(self.close(self.owner, window).status_code, 200)
+
+            index = api.get(path + "statement/", {**customer, "mirror": "index"}, **request_headers)
+            self.assertEqual(index.status_code, 200, index.data)
+            self.assertEqual(len(index.data["index"]), 2)
+            old_revisions = {entry["key"]: entry["revision"] for entry in index.data["index"]}
+            cached = api.get(path + "statement/", {**customer, "mirror": "index", "known": index.data["marker"]},
+                             **request_headers)
+            self.assertTrue(cached.data["unchanged"])
+            self.assertNotIn("index", cached.data)
+
+            window = self.window(self.owner)
+            lease = self.acquire(self.owner, window)
+            self.headers = {"device": self.owner, "window": window, "lease": lease}
+            admitted = self.send(self.fleet_url, {"action": "start_master", "request": lease["id"],
+                                                "actual_master": True, "ledger_vouchers": True})
+            self.assertEqual(admitted.status_code, 200, admitted.data)
+            previous = {row.component: {"publication": str(row.publication.sync_id), "cursor": row.cursor}
+                        for row in TallyMasterCheckpoint.objects.filter(connection=self.first)}
+            body, url, pages = self.envelope(previous, master_records, "FULL", 0)
+            body["master_capture"]["profile"] = ACTUAL_CUSTOMERS
+            self.assertEqual(self.send("/api/tally/sync/start/", body).status_code, 201)
+            for page in pages:
+                self.assertEqual(self.send(url + "/master-pages/", page).status_code, 200)
+            self.assertEqual(self.send(url + "/finalize/").status_code, 200)
+
+            records[0]["alter_id"] += 1
+            records[0]["narration"] = "Edited in Tally"
+            digest = sha256("".join(f"{r['voucher_guid']}/{r['master_id']}/{r['alter_id']}/{r['voucher_date']}\n"
+                                    for r in records).encode()).hexdigest()
+            replay = self.send(self.fleet_url, {**start, "digest": digest, "batches": 1})
+            self.assertEqual(replay.status_code, 200, replay.data)
+            self.assertTrue(replay.data["has_baseline"])
+            run = replay.data["run"]
+            ids = [record["voucher_guid"] for record in records]
+            match = self.send(self.fleet_url, {"action": "ledger_vouchers_match", "run": run, "identities": ids})
+            self.assertEqual(match.status_code, 200, match.data)
+            proofs = match.data["fingerprints"]
+            self.assertNotEqual(proofs[ids[0]], canonical_hash(records[0]))
+            self.assertEqual(proofs[ids[1]], canonical_hash(records[1]))
+            compact = {"voucher_guid": ids[1], "wire_sha256": proofs[ids[1]]}
+            page = {"batch_index": 0, "company_guid": company, "envelope_sha256": digest}
+            batch = {"action": "ledger_vouchers_page", "run": run}
+            rejected = self.send(self.fleet_url, {**batch, "page": {**page,
+                "vouchers": [records[0], {**compact, "wire_sha256": "0" * 64}]}})
+            self.assertEqual(rejected.status_code, 409, rejected.data)
+            upload = {**batch, "page": {**page, "vouchers": [records[0], compact]}}
+            staged = self.send(self.fleet_url, upload)
+            self.assertEqual(staged.status_code, 200, staged.data)
+            self.assertTrue(self.send(self.fleet_url, upload).data["duplicate"])
+            self.assertEqual(self.send(self.fleet_url, {**finish, "run": run}).status_code, 200)
+            self.assertEqual(set(TallyVoucherVersion.objects.filter(run_id=run).values_list("disposition", flat=True)),
+                             {"VERIFIED", "REPLAY"})
+            receipt = TallyVoucherVersion.objects.get(run_id=run, external_id=ids[1])
+            self.assertEqual(receipt.evidence["wire_sha256"], proofs[ids[1]])
+            scope = receipt.run.snapshot.reconciliation[VOUCHER_PROFILE]
+            repeated, fingerprints = _wire_vouchers(receipt.run, {**scope, "previous_run": run}, [compact])
+            self.assertEqual(repeated[0]["voucher_guid"], ids[1])
+            self.assertEqual(repeated[0]["postings"][0]["currency"], None)
+            self.assertEqual(fingerprints, {ids[1]: proofs[ids[1]]})
+
+            updated = api.get(path + "statement/", {**customer, "mirror": "index", "known": index.data["marker"]},
+                              **request_headers)
+            self.assertEqual(updated.status_code, 200, updated.data)
+            changed = [entry for entry in updated.data["index"] if old_revisions.get(entry["key"]) != entry["revision"]]
+            self.assertEqual(len(changed), 1)
+            query = {**customer, "mirror": "rows", "key": [changed[0]["key"]]}
+            self.assertEqual(api.get(path + "statement/", {**query, "version": index.data["version"]},
+                                     **request_headers).status_code, 409)
+            result = api.get(path + "statement/", {**query, "version": updated.data["version"]}, **request_headers)
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual(result.data["rows"][0]["revision"], changed[0]["revision"])
+            self.assertEqual(result.data["rows"][0]["record"]["voucher_type"], "Sales")
+            self.assertEqual(self.close(self.owner, window).status_code, 200)
+
     def test_verified_ledger_additions_keep_the_independent_baseline_and_replay_safely(self):
         from datetime import timedelta
         from .dispatch_readiness import dispatch_company_observed_at, dispatch_freshness_policy, dispatch_sales_ledger_options
@@ -1159,11 +1371,55 @@ class CustomerOnlyMasterSyncTests(MasterSyncFixture):
                 self.assertEqual(saved.data["accounting_config"]["invoice_stock_catalog_id"], self.stock_id)
                 self.assertNotIn("invoice_stock_master_id", saved.data["accounting_config"])
                 self.assertFalse(saved.data["ready"])
+                existing = {**saved.data["accounting_config"], "voucher_class": "5%", "supplier_gstin": "32AAAFX2362C1ZP"}
+                self.first.accounting_config = existing
+                self.first.save(update_fields=["accounting_config"])
+                saved = admin.patch(route, {"accounting_config": {
+                    "invoice_representation": "INVENTORY",
+                    "invoice_stock_catalog_id": self.stock_id,
+                    "invoice_stock_master_id": None,
+                }}, format="json", **headers(self.brand))
+                self.assertEqual(saved.status_code, 200, saved.data)
+                self.assertEqual(saved.data["accounting_config"], {
+                    **existing, "invoice_representation": "INVENTORY", "voucher_mode": "INVENTORY", "unit": "", "unit_id": None,
+                })
                 denied = admin.patch(route, {"invoice_stock_catalog_id": str(uuid4())}, format="json", **headers(self.brand))
                 self.assertEqual(denied.status_code, 400, denied.data)
                 self.first.refresh_from_db()
                 self.assertEqual(self.first.accounting_config["invoice_stock_catalog_id"], self.stock_id)
                 self.assertFalse(TallyStockMaster.objects.filter(connection=self.first).exists())
+
+                from .models import TallyStockDeductionAuthorization
+
+                submitted = {"invoice_representation": "INVENTORY", "invoice_stock_master_id": None,
+                             "invoice_stock_catalog_id": self.stock_id, "tally_stock_deduction_allowed": True}
+                auth = TallyStockDeductionAuthorization.objects.filter(connection=self.first)
+                denied = admin.patch(route, {"accounting_config": submitted}, format="json", **headers(self.brand))
+                self.assertEqual(denied.status_code, 403, denied.data)
+                self.assertFalse(auth.exists())
+                with (mock.patch("apps.tally.views.installed_optional_profile",
+                                 return_value={"prepare": True, "verified_gst_item_profiles": [{}]}),
+                      mock.patch("apps.tally.views.installed_optional_runtime", return_value=True),
+                      mock.patch("apps.tally.views.installed_gst_item_pilot", return_value=None) as pilot):
+                    denied = admin.patch(route, {"accounting_config": submitted}, format="json", **headers(self.brand))
+                    self.assertEqual(denied.status_code, 400, denied.data)
+                    self.assertFalse(auth.exists())
+
+                    pilot.return_value = {"voucher_class": "5%"}
+                    approved = admin.patch(route, {"accounting_config": submitted}, format="json", **headers(self.brand))
+                    self.assertEqual(approved.status_code, 200, approved.data)
+                    self.assertTrue(approved.data["optional_stock_effect_approved"])
+                    self.assertEqual(approved.data["accounting_config"], {
+                        **saved.data["accounting_config"], "tally_stock_deduction_allowed": True,
+                    })
+                    self.assertEqual(auth.get().authorized_by_id, self.admin.pk)
+                    self.assertTrue(auth.get().risk_acknowledged)
+
+                    submitted["tally_stock_deduction_allowed"] = False
+                    revoked = admin.patch(route, {"accounting_config": submitted}, format="json", **headers(self.brand))
+                    self.assertEqual(revoked.status_code, 200, revoked.data)
+                    self.assertFalse(revoked.data["optional_stock_effect_approved"])
+                    self.assertFalse(auth.get().is_authorized)
 
             self.assertEqual(self.close(self.owner, self.headers["window"]).status_code, 200)
             before_refresh = self.committed()
@@ -1172,14 +1428,47 @@ class CustomerOnlyMasterSyncTests(MasterSyncFixture):
             body["master_capture"]["profile"] = ACTUAL_LEDGER_ADDITIONS
             body["master_capture"]["components"]["ledgers"]["census_digest"] = canonical_hash(
                 sorted(row["identity"] for row in rows["ledgers"]))
-            self.publish(body, url, pages)
+            voucher_page = next(page for page in pages if page["component"] == "voucher_types")
+            sales_type = voucher_rows[0]["identity"]
+            allocation = {"sales_ledger": "Sales at 12%", "tax_ledgers": ["Output IGST"]}
+            catalog = {sales_type: {"New 12%": allocation}}
+            voucher_page["voucher_classes"] = catalog
+            body["master_capture"]["components"]["voucher_types"]["digest"] = canonical_hash([voucher_page])
+            self.assertEqual(self.send("/api/tally/sync/start/", body).status_code, 201)
+            for page in pages:
+                staged = self.send(url + "/master-pages/", page)
+                self.assertEqual(staged.status_code, 200, staged.data)
+            checkpoint = TallyMasterCheckpoint.objects.get(connection=self.first, component="voucher_types")
+            self.assertNotIn("voucher_classes", checkpoint.evidence)
+            replay = self.send(url + "/master-pages/", voucher_page)
+            self.assertEqual(replay.status_code, 200, replay.data)
+            self.assertTrue(replay.data["duplicate"])
+            finalized = self.send(url + "/finalize/")
+            self.assertEqual(finalized.status_code, 200, finalized.data)
             current = self.committed()
             self.assertEqual(current["stock_masters"], before_refresh["stock_masters"])
             for component in refresh_rows:
                 self.assertNotEqual(current[component][0], before_refresh[component][0])
-                self.assertEqual(current[component][2], before_refresh[component][2])
+                if component != "voucher_types":
+                    self.assertEqual(current[component][2], before_refresh[component][2])
+            checkpoint = TallyMasterCheckpoint.objects.get(connection=self.first, component="voucher_types")
+            self.assertEqual(checkpoint.evidence["voucher_classes"], catalog)
 
-        from .dispatch_readiness import dispatch_sales_ledger_options
+            self.assertEqual(self.close(self.owner, self.headers["window"]).status_code, 200)
+            stock = TallyMasterCheckpoint.objects.select_related("publication").get(
+                connection=self.first, component="stock_masters")
+            body, url, pages = self.envelope(self.open_request(actual=True), rows, "FULL", 0)
+            body["master_capture"]["profile"] = ACTUAL_LEDGER_ADDITIONS
+            body["master_capture"]["components"]["ledgers"]["census_digest"] = canonical_hash(
+                sorted(row["identity"] for row in rows["ledgers"]))
+            self.publish(body, url, pages)
+            refreshed = TallyMasterCheckpoint.objects.select_related("publication").get(pk=stock.pk)
+            self.assertEqual(refreshed.baseline_id, stock.baseline_id)
+            self.assertEqual(refreshed.source, stock.source)
+            self.assertEqual(refreshed.digest, stock.digest)
+            self.assertGreater(refreshed.publication.source_snapshot_at, stock.publication.source_snapshot_at)
+
+        from .dispatch_readiness import _catalog_stock_proof, _partial_dispatch_checkpoints, dispatch_sales_ledger_options
 
         self.first.accounting_config.update(invoice_stock_catalog_id=verified_item_id, invoice_representation="ACCOUNTING",
                                             invoice_tax_mode="NO_GST_TEST", sync_intent="OPTIONAL", optional_voucher_enabled=True)
@@ -1196,6 +1485,15 @@ class CustomerOnlyMasterSyncTests(MasterSyncFixture):
                 options = dispatch_sales_ledger_options(context, None)
                 self.assertEqual(options["stock_item"], {"name": "Invoice Shirt", "catalog_draft": draft})
                 self.assertIn("invoice_hold_reason", options)
+                sales = next(voucher for voucher in options["voucher_types"] if voucher["name"] == "Sales")
+                self.assertIn({"name": "New 12%", "selectable": False, **allocation}, sales["classes"])
+        with (self.settings(TALLY_ACTUAL_DOCKER_QUALIFICATION=True, TALLY_ACTUAL_MASTER_BASELINE={
+                **setup, "commercial_testing_brand": self.brand.pk,
+                "optional_sales": {"no_gst_stock_item": {**proof, "observed_at": "2020-01-01T00:00:00+00:00"}},
+              }),
+              mock.patch("apps.tally.dispatch_readiness.installed_gst_item_pilot", return_value={"recurring_opt_in": True})):
+            observed = _catalog_stock_proof(context, self.first, _partial_dispatch_checkpoints(self.first, context))
+            self.assertEqual(observed["observed_at"], refreshed.publication.source_snapshot_at)
 
         from .models import TallyVoucherType
 

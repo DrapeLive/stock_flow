@@ -1,6 +1,7 @@
 using System.Net.Http;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Security;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -18,7 +19,10 @@ using StockFlowTallyAgent.Infrastructure.Sync;
 
 namespace StockFlowTallyAgent.Infrastructure.Http;
 
-public sealed record CompanyXmlObservation(Guid Guid, string Company, string PayloadSha256);
+public sealed record CompanyXmlObservation(Guid Guid, string Company, string PayloadSha256)
+{
+    internal DateOnly? BooksFrom { get; init; }
+}
 
 public partial class XmlTallyDataSource : ITallyDataSource
 {
@@ -237,7 +241,35 @@ public partial class XmlTallyDataSource : ITallyDataSource
             throw new ArgumentException("FromDate cannot be after ToDate.");
         var company = await VerifyCompanyAsync(url, expectedName, expectedGuid, ct);
         progress?.Report(new("Reading voucher headers from Tally…"));
+        var expected = await ReadVoucherCensusAsync(url, company, fromDate, toDate, ct);
+        return await ReadWholeVouchersAsync(url, fromDate, toDate, company, expected, ct, progress);
+    }
+
+    internal async Task<IReadOnlyList<Voucher>> ReadLedgerVouchersAsync(string url, string name, Guid companyGuid,
+        CancellationToken ct, IProgress<SyncProgress>? progress)
+    {
+        var company = await VerifyCompanyAsync(url, name, companyGuid.ToString(), ct)
+            ?? throw new InvalidDataException("The Tally company was not confirmed for voucher export.");
+        var from = new DateTime(1900, 1, 1);
+        var to = new DateTime(2099, 12, 31);
+        progress?.Report(new("Reading Tally voucher headers…"));
+        var opening = await ReadVoucherCensusAsync(url, company, from, to, ct);
+        if (opening.Count > 100_000)
+            throw new InvalidDataException("Tally returned more than 100,000 vouchers in this read.");
+        var vouchers = await ReadWholeVouchersAsync(url, from, to, company, opening, ct, progress, strictWhole: true,
+            ledgerBrowsing: true);
+        var closing = await ReadVoucherCensusAsync(url, company, from, to, ct);
+        if (opening.Count != closing.Count || opening.Any(row => !closing.TryGetValue(row.Key, out var last) || last != row.Value))
+            throw new InvalidDataException("Vouchers changed in Tally during the read. Run Sync now again when Tally is idle.");
+        await RequireExactCompanyAsync(url, name, companyGuid, ct);
+        return vouchers;
+    }
+
+    private async Task<Dictionary<long, (string Id, long Alter, DateTime Date)>> ReadVoucherCensusAsync(
+        string url, string? company, DateTime? fromDate, DateTime? toDate, CancellationToken ct)
+    {
         var metadata = await PostXmlAsync(url, BuildVoucherCollectionRequest(fromDate, toDate, company, metadataOnly: true), ct);
+        ThrowIfTallyFailed(metadata);
         var headers = metadata.Descendants("VOUCHER").Where(node => node.HasElements).ToArray();
         var expected = new Dictionary<long, (string Id, long Alter, DateTime Date)>();
         var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -254,12 +286,12 @@ public partial class XmlTallyDataSource : ITallyDataSource
                 || !expected.TryAdd(masterId, (guid, alterId, date)))
                 throw new InvalidOperationException("Voucher headers contain missing or duplicate source identities.");
         }
-        return await ReadWholeVouchersAsync(url, fromDate, toDate, company, expected, ct, progress);
+        return expected;
     }
 
     private async Task<IReadOnlyList<Voucher>> ReadWholeVouchersAsync(string url, DateTime? fromDate, DateTime? toDate,
         string? company, IReadOnlyDictionary<long, (string Id, long Alter, DateTime Date)> expected, CancellationToken ct,
-        IProgress<SyncProgress>? progress = null, bool strictWhole = false)
+        IProgress<SyncProgress>? progress = null, bool strictWhole = false, bool ledgerBrowsing = false)
     {
         var result = new Dictionary<long, Voucher>();
         var masterIds = expected.Keys.ToArray();
@@ -270,13 +302,13 @@ public partial class XmlTallyDataSource : ITallyDataSource
         {
             await Task.Delay(pace, ct);
             var ids = masterIds.Skip(offset).Take(batchSize).ToArray();
-            var request = BuildVoucherCollectionRequest(fromDate, toDate, company);
+            var request = BuildVoucherCollectionRequest(fromDate, toDate, company, observation: ledgerBrowsing);
             var filter = string.Join(" OR ", ids.Select(id => FormattableString.Invariant($"$MasterID = {id}")));
             var started = Stopwatch.GetTimestamp();
             var bytes = 0;
             var page = await PostXmlAsync(url, WithVoucherFilter(request, filter), ct, observeBytes: size => bytes = size);
             var nodes = page.Descendants("VOUCHER").Where(node => node.HasElements).ToArray();
-            var vouchers = ParseVouchers(page, strictWhole);
+            var vouchers = ParseVouchers(page, strictWhole, ledgerBrowsing);
             var required = ids.ToHashSet();
             if (nodes.Length != ids.Length || vouchers.Count != ids.Length)
                 throw new InvalidOperationException("Tally returned an incomplete voucher batch.");
@@ -617,7 +649,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
         ObserveCompanyCoreAsync(url, companySelector, ct);
 
     private async Task<CompanyXmlObservation> ObserveCompanyCoreAsync(string url, string companySelector,
-        CancellationToken ct, Guid? recoverCompany = null)
+        CancellationToken ct, Guid? recoverCompany = null, bool includeBooksFrom = false)
     {
         if (string.IsNullOrWhiteSpace(companySelector))
             throw new ArgumentException("An explicit company selector is required.", nameof(companySelector));
@@ -628,7 +660,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
               <SUBTYPE>Company</SUBTYPE><ID TYPE="Name">{selector}</ID></HEADER>
               <BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
               <SVCURRENTCOMPANY>{selector}</SVCURRENTCOMPANY></STATICVARIABLES>
-              <FETCHLIST><FETCH>Name</FETCH><FETCH>GUID</FETCH></FETCHLIST>
+              <FETCHLIST><FETCH>Name</FETCH><FETCH>GUID</FETCH>{(includeBooksFrom ? "<FETCH>BooksFrom</FETCH>" : "")}</FETCHLIST>
               </DESC></BODY>
             </ENVELOPE>
             """;
@@ -655,7 +687,12 @@ public partial class XmlTallyDataSource : ITallyDataSource
             !Guid.TryParse(guids[0].Value.Trim(), out var guid) || guid == Guid.Empty)
             throw new InvalidOperationException("Tally company observation is incomplete or outside the requested scope.");
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes(xml.ToString(SaveOptions.DisableFormatting)));
-        return new CompanyXmlObservation(guid, names[0].Value.Trim(), Convert.ToHexString(digest).ToLowerInvariant());
+        var from = nodes[0].Elements("BOOKSFROM").Take(2).ToArray();
+        return new CompanyXmlObservation(guid, names[0].Value.Trim(), Convert.ToHexString(digest).ToLowerInvariant())
+        {
+            BooksFrom = from.Length == 1 && DateOnly.TryParseExact(from[0].Value.Trim(), "yyyyMMdd",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : null
+        };
     }
 
     private static string BuildCompanyRequest() => """
@@ -1550,7 +1587,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
     public IReadOnlyList<Voucher> ParseVouchers(XDocument xml)
         => ParseVouchers(xml, strictWhole: false);
 
-    private IReadOnlyList<Voucher> ParseVouchers(XDocument xml, bool strictWhole)
+    private IReadOnlyList<Voucher> ParseVouchers(XDocument xml, bool strictWhole, bool ledgerBrowsing = false)
     {
         var vouchers = new List<Voucher>();
         var root = xml.Root;
@@ -1611,7 +1648,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
                         Amount = FinancialAmount.Parse(lNode.Element("AMOUNT")?.Value).Value,
                         IsDeemedPositive = lNode.Element("ISDEEMEDPOSITIVE")?.Value?.Equals("Yes", StringComparison.OrdinalIgnoreCase) ?? false
                     };
-                    if (strictWhole && (string.IsNullOrWhiteSpace(entry.LedgerName) || entry.Amount is null))
+                    if (strictWhole && (string.IsNullOrWhiteSpace(entry.LedgerName) || !ledgerBrowsing && entry.Amount is null))
                         throw new InvalidDataException("A voucher posting has no usable ledger or amount.");
 
                     var billName = lNode.Element("BILLNAME")?.Value;
@@ -1626,7 +1663,8 @@ public partial class XmlTallyDataSource : ITallyDataSource
                     if (dueDate != DateTime.MinValue)
                         entry.DueDate = dueDate;
 
-                    foreach (var bNode in lNode.Elements("BILLALLOCATIONS.LIST").Where(node => node.HasElements))
+                    foreach (var bNode in ledgerBrowsing ? Enumerable.Empty<XElement>() :
+                        lNode.Elements("BILLALLOCATIONS.LIST").Where(node => node.HasElements))
                     {
                         var amount = FinancialAmount.Parse(bNode.Element("AMOUNT")?.Value).Value;
                         if (strictWhole && amount is null)
@@ -1735,7 +1773,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
     {
         string[] fields = ["Name", "GUID", "NUMBERINGMETHOD", "PREFIX", "SUFFIX", "STARTINGNUMBER",
             "WIDTHOFNUMBER", "PREVENTDUPLICATES", "ISINVENTORYVOUCHER"];
-        if (includeClasses) fields = [..fields, "VoucherClassList"];
+        if (includeClasses) fields = [..fields, "Parent", "VoucherClassList"];
         return BuildCollectionRequest(
             "StockFlowVoucherTypes",
             "Voucher Type",

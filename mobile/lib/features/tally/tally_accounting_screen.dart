@@ -542,6 +542,9 @@ class _TallyAccountingScreenState extends State<TallyAccountingScreen> {
     final optionalSetup = result['optional_sales_setup'] as Map?;
     final item = optionalSetup?['stock_item'] as Map?;
     final manualSend = optionalSetup?['manual_send_configured'] == true;
+    final testReference = optionalSetup?['test_reference'] as Map?;
+    final referenceDate =
+        DateTime.tryParse(testReference?['date']?.toString() ?? '');
     final usesCreationDate =
         optionalSetup?['uses_invoice_creation_date'] == true;
     final date = DateTime.tryParse(item?['voucher_date']?.toString() ?? '');
@@ -570,14 +573,19 @@ class _TallyAccountingScreenState extends State<TallyAccountingScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-            blockers > 0
-                ? '${blockers == 1 ? 'One check needs' : '$blockers checks need'} attention before invoice sync.'
-                : result['ready'] == true
-                    ? manualSend
-                        ? 'Saved setup is ready for manual Optional invoices.'
-                        : 'Accounting setup checks passed.'
-                    : 'Setup verification is pending.',
+            testReference != null
+                ? 'Saved setup matches a verified test invoice.'
+                : blockers > 0
+                    ? '${blockers == 1 ? 'One check needs' : '$blockers checks need'} attention before invoice sync.'
+                    : result['ready'] == true
+                        ? manualSend
+                            ? 'Saved setup is ready for manual Optional invoices.'
+                            : 'Accounting setup checks passed.'
+                        : 'Setup verification is pending.',
             style: const TextStyle(fontWeight: FontWeight.w700)),
+        if (testReference != null && referenceDate != null)
+          Text('Class ${testReference['voucher_class']} on '
+              '${DateFormat('d MMMM y').format(referenceDate)}'),
         if (manualSend && result['ready'] == true) ...[
           const SizedBox(height: 8),
           if (usesCreationDate || date != null)
@@ -632,7 +640,7 @@ class _TallyAccountingScreenState extends State<TallyAccountingScreen> {
       'not applicable'
     }.contains(numbering.toLowerCase());
     return TallyPage(
-      title: 'Invoice Setup',
+      title: 'Accounting Controls',
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
         onPressed: () => context.canPop()
@@ -681,10 +689,13 @@ class _TallyAccountingScreenState extends State<TallyAccountingScreen> {
                         }
                       }
                       final liveReady = _readiness?['ready'];
-                      final state = _installedOptional && liveReady is bool
-                          ? (liveReady ? 'VERIFIED' : 'NEEDS_REVIEW')
-                          : (conn?['accounting_config_state']?.toString() ??
-                              '');
+                      final setup = _readiness?['optional_sales_setup'] as Map?;
+                      final state = setup?['test_reference'] is Map
+                          ? 'DRAFT'
+                          : _installedOptional && liveReady is bool
+                              ? (liveReady ? 'VERIFIED' : 'NEEDS_REVIEW')
+                              : (conn?['accounting_config_state']?.toString() ??
+                                  '');
                       if (state.isEmpty) return const SizedBox.shrink();
                       return Wrap(
                         crossAxisAlignment: WrapCrossAlignment.center,

@@ -4,7 +4,10 @@ from .admin_health import AdminTallyHealthView
 from .incident_views import DiagnosticAcknowledgmentView, DiagnosticIncidentView
 from .fleet_views import AdminFleetView, ConnectorFleetView
 from .device_pairing import AdminDevicePairingView, RedeemDevicePairingView
+from .prepared_sync import PreparedMasterConnectorView
+from .workspace_switch import WorkspaceSwitchView
 from .observation_views import ConnectorIdentityChallengeView, ConnectorWorkspaceView, IssueCompanyIdentityChallengeView
+from .customer_ledger import CustomerLedgerStatementView, CustomerVoucherDocumentView
 
 from .views import (
     AdminAgentListView,
@@ -97,6 +100,9 @@ urlpatterns = [
     path("connector/fleet/", ConnectorFleetView.as_view()),
     path("device-pairing/", AdminDevicePairingView.as_view()),
     path("connector/device-pairing/", RedeemDevicePairingView.as_view()),
+    path("connector/prepared-masters/", PreparedMasterConnectorView.as_view()),
+    path("workspaces/", WorkspaceSwitchView.as_view(), name="tally-workspaces"),
+    path("workspaces/<int:dataset_id>/", WorkspaceSwitchView.as_view(), name="tally-workspace-switch"),
     path("diagnostics/", AdminTallyHealthView.as_view(), name="tally-admin-diagnostics"),
     path("diagnostics/<str:finding_id>/", AdminTallyHealthView.as_view(), name="tally-admin-diagnostic-detail"),
     path("incidents/", DiagnosticIncidentView.as_view(), name="tally-admin-incidents"),
@@ -196,6 +202,8 @@ urlpatterns = [
     path("groups/<int:pk>/", GroupDetailView.as_view(), name="tally-group-detail"),
     path("ledgers/", AdminLedgerListView.as_view(), name="tally-ledgers"),
     path("ledgers/<int:pk>/", AdminLedgerDetailView.as_view(), name="tally-ledger-detail"),
+    path("ledgers/<int:ledger_id>/statement/", CustomerLedgerStatementView.as_view(), name="tally-ledger-statement"),
+    path("ledgers/<int:ledger_id>/vouchers/<int:voucher_id>/", CustomerVoucherDocumentView.as_view(), name="tally-ledger-voucher"),
     path("ledgers/<int:ledger_id>/link/", LedgerLinkView.as_view(), name="tally-ledger-link"),
     path("ledgers/<int:ledger_id>/unlink/", LedgerUnlinkView.as_view(), name="tally-ledger-unlink"),
     path("ledgers/unmatched/", UnmatchedLedgersView.as_view(), name="tally-ledgers-unmatched"),

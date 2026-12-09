@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -89,9 +90,13 @@ public partial class XmlTallyDataSource
 
     internal async Task<MasterSourceWindow> ReadFullMastersAsync(string endpoint, string name, Guid company, Guid epoch,
         JsonElement reference, CancellationToken ct, bool customersOnly = false, IProgress<SyncProgress>? progress = null,
-        bool catalog = false, bool invoiceSetup = false, bool ledgerAdditions = false)
+        bool catalog = false, bool invoiceSetup = false, bool ledgerAdditions = false, bool readBooksOpening = false,
+        bool observeVoucherClasses = false, bool refreshInvoiceCatalog = false)
     {
-        var required = ledgerAdditions && invoiceSetup ? new[] { "ledger_groups", "ledgers", "voucher_types" }
+        var readInvoiceCatalog = ledgerAdditions && invoiceSetup && refreshInvoiceCatalog;
+        string[] invoiceCatalog = ["stock_groups", "units", "stock_masters"];
+        IEnumerable<string> required = readInvoiceCatalog ? ["ledger_groups", "ledgers", "voucher_types", .. invoiceCatalog]
+            : ledgerAdditions && invoiceSetup ? new[] { "ledger_groups", "ledgers", "voucher_types" }
             : customersOnly || ledgerAdditions ? new[] { "ledger_groups", "ledgers" }
             : invoiceSetup ? new[] { "ledger_groups", "ledgers", "stock_groups", "units", "stock_masters", "voucher_types" }
             : catalog ? new[] { "ledger_groups", "ledgers", "stock_groups", "units", "stock_masters" }
@@ -103,18 +108,45 @@ public partial class XmlTallyDataSource
         long verified = 0;
         progress?.Report(new("Reading Tally masters", verified, total));
         var observedAt = DateTimeOffset.UtcNow;
-        await RequireExactCompanyAsync(endpoint, name, company, ct);
+        var booksFrom = await ObserveScopeAsync();
+        var openingAmounts = new Dictionary<string, string>();
+        Dictionary<string, Dictionary<string, JsonElement?>>? voucherClasses = null;
+        var catalogDiffers = false;
         var firstCensus = ledgerAdditions ? await ReadLedgerIdentityCensusAsync(endpoint, name, company, ct) : null;
-        var result = await NormalizeMastersAsync(name, company, async (_, request) => await PostXmlAsync(endpoint, request, ct), (component, proof) =>
+        var result = await NormalizeMastersAsync(name, company, async (component, request) =>
+        {
+            var document = await PostXmlAsync(endpoint, request, ct);
+            if (observeVoucherClasses && component == "voucher_types" && document is not null)
+                voucherClasses = ReadSalesVoucherClasses(document, company);
+            if (component == "ledgers" && booksFrom is not null && document is not null)
+                foreach (var row in MasterObjects(document, "LEDGER"))
+                {
+                    var fields = row.Elements("OPENINGBALANCE").Take(2).ToArray();
+                    if (fields.Length == 1 && FinancialAmount.Parse(fields[0].Value).Value is decimal amount)
+                        openingAmounts.Add(NativeIdentity(row, company), FinancialAmount.ToWire(amount)!);
+                }
+            return document;
+        }, (component, proof) =>
         {
             if (ledgerAdditions && component == "ledgers") return;
             var expected = reference.GetProperty(component);
             if (proof.RecordCount != expected.GetProperty("count").GetInt32()
                 || proof.DetailDigest != expected.GetProperty("digest").GetString())
+            {
+                if (readInvoiceCatalog && invoiceCatalog.Contains(component))
+                {
+                    catalogDiffers = true;
+                    return;
+                }
                 throw new MasterReferenceMismatchException(component, expected.GetProperty("count").GetInt32(), proof.RecordCount);
+            }
             verified += proof.RecordCount;
             progress?.Report(new($"Reading Tally masters · {component.Replace('_', ' ')} verified", verified, total));
-        }, customersOnly: customersOnly || ledgerAdditions, catalog: catalog, invoiceSetup: invoiceSetup);
+        }, customersOnly: customersOnly || ledgerAdditions && !readInvoiceCatalog, catalog: catalog, invoiceSetup: invoiceSetup,
+            includeLedgerOpening: booksFrom is not null, includeVoucherClasses: observeVoucherClasses);
+        if (catalogDiffers)
+            foreach (var component in invoiceCatalog)
+                result.Remove(component);
         string? censusDigest = null;
         if (firstCensus is not null)
         {
@@ -125,8 +157,63 @@ public partial class XmlTallyDataSource
                 throw new InvalidDataException("The ledger census changed during extraction. Retry the sync after Tally is idle.");
             censusDigest = MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(firstCensus));
         }
-        await RequireExactCompanyAsync(endpoint, name, company, ct);
-        return new(company, epoch, Guid.NewGuid(), observedAt, result, censusDigest);
+        var booksFromAfter = await ObserveScopeAsync();
+        var openings = booksFrom is DateOnly date && date == booksFromAfter && openingAmounts.Count is > 0 and <= 10000
+            ? new LedgerBooksOpening(date, openingAmounts) : null;
+        return new(company, epoch, Guid.NewGuid(), observedAt, result, censusDigest, openings, voucherClasses);
+
+        async Task<DateOnly?> ObserveScopeAsync()
+        {
+            var observation = await ObserveCompanyCoreAsync(endpoint, name, ct, includeBooksFrom: readBooksOpening);
+            if (observation.Guid != company)
+                throw new CompanyMismatchException("Approved isolated company", "Different company GUID");
+            return readBooksOpening ? observation.BooksFrom : null;
+        }
+    }
+
+    private static Dictionary<string, Dictionary<string, JsonElement?>>? ReadSalesVoucherClasses(
+        XDocument document, Guid company)
+    {
+        var vouchers = MasterObjects(document, "VOUCHERTYPE").ToArray();
+        if (!vouchers.Any(row => row.Elements("VOUCHERCLASSLIST.LIST").Any()))
+            return null;
+
+        var catalog = new Dictionary<string, Dictionary<string, JsonElement?>>();
+        foreach (var voucher in vouchers)
+        {
+            if (ObservationField(voucher, "PARENT") != "Sales" && FirstValue(voucher, "NAME") != "Sales")
+                continue;
+
+            var classes = new Dictionary<string, JsonElement?>();
+            foreach (var group in voucher.Elements("VOUCHERCLASSLIST.LIST")
+                         .GroupBy(row => ObservationField(row, "CLASSNAME"), StringComparer.OrdinalIgnoreCase))
+            {
+                if (group.Key is not { Length: > 0 and <= 100 } name)
+                    continue;
+                var rows = group.ToArray();
+                // Preserve every observed spelling, withhold allocations when the name is ambiguous.
+                foreach (var label in rows.Select(row => ObservationField(row, "CLASSNAME")!).Distinct())
+                    classes.Add(label, rows.Length == 1 ? ClassAllocation(rows[0]) : null);
+            }
+            catalog.Add(NativeIdentity(voucher, company), classes);
+        }
+        return catalog;
+
+        static JsonElement? ClassAllocation(XElement row)
+        {
+            var sales = row.Elements("LEDGERFORINVENTORYLIST.LIST").Where(entry => entry.HasElements).ToArray();
+            var taxes = row.Elements("LEDGERENTRIESLIST.LIST")
+                .Where(entry => ObservationField(entry, "METHODTYPE") == "GST")
+                .Select(entry => ObservationField(entry, "NAME")).Order(StringComparer.Ordinal).ToArray();
+            if (sales is not [var allocation] || ObservationField(allocation, "NAME") is not { Length: > 0 and <= 255 } ledger
+                || !decimal.TryParse(ObservationField(allocation, "CLASSRATE"), NumberStyles.Number,
+                    CultureInfo.InvariantCulture, out var rate) || rate != 100m
+                || taxes.Length == 0 || taxes.Any(name => name is not { Length: > 0 and <= 255 })
+                || taxes.Contains(ledger, StringComparer.OrdinalIgnoreCase)
+                || taxes.Distinct(StringComparer.OrdinalIgnoreCase).Count() != taxes.Length)
+                return null;
+            return JsonSerializer.SerializeToElement(new { sales_ledger = ledger, tax_ledgers = taxes });
+        }
     }
 
     private async Task<string[]> ReadLedgerIdentityCensusAsync(string endpoint, string name, Guid company, CancellationToken ct)
@@ -214,7 +301,7 @@ public partial class XmlTallyDataSource
 
     internal async Task<Dictionary<string, XDocument>> CaptureInvoiceSetupEvidenceAsync(string endpoint,
         CompanyXmlObservation approved, string stockIdentity, string voucherIdentity, CancellationToken ct,
-        bool includeVoucherClasses = false)
+        bool includeVoucherClasses = false, bool includeGstHistory = false)
     {
         var captures = new Dictionary<string, XDocument>();
         await RequireExactCompanyAsync(endpoint, approved.Company, approved.Guid, ct);
@@ -226,10 +313,14 @@ public partial class XmlTallyDataSource
         })
         {
             string[] requestedFields = includeVoucherClasses && element == "VOUCHERTYPE" ? [..fields, "VoucherClassList"] : fields;
+            if (includeGstHistory && element == "STOCKITEM")
+                requestedFields = ["Name", "GUID", "BaseUnits", "HSNDetails.LIST", "GSTDetails",
+                    "GSTDetails.StatewiseDetails.RateDetails.GSTRate", "GSTDetails.StatewiseDetails.RateDetails.GSTRatePerUnit"];
             var target = MasterCaptureSync.RecordIdentity(identity, approved.Guid);
             var request = BuildCollectionRequest("StockFlowInvoiceSetupEvidence", type, approved.Company, requestedFields);
             var document = await PostXmlAsync(endpoint, WithVoucherFilter(request, $"$GUID = \"{target}\""), ct);
-            if (NativeIdentity(MasterObjects(document, element).Single(), approved.Guid) != target)
+            var rows = MasterObjects(document, element).ToArray();
+            if (rows.Length != 1 || NativeIdentity(rows[0], approved.Guid) != target)
                 throw new InvalidDataException("The provider returned a different invoice master.");
             captures.Add(output, document);
         }
@@ -238,14 +329,15 @@ public partial class XmlTallyDataSource
     }
 
     internal async Task<XDocument> CaptureInvoiceLedgersAsync(string endpoint, CompanyXmlObservation company,
-        IReadOnlyList<string> identities, CancellationToken ct)
+        IReadOnlyList<string> identities, CancellationToken ct, bool setupCheckOnly = false)
     {
         var targets = identities.Select(identity => MasterCaptureSync.RecordIdentity(identity, company.Guid)).ToHashSet();
         if (targets.Count != identities.Count || targets.Count is < 1 or > 8)
             throw new InvalidDataException("The invoice requires a bounded set of distinct ledger identities.");
         var names = string.Join(" OR ", targets.Select(identity => $"$GUID = \"{identity}\""));
-        var request = BuildCollectionRequest("StockFlowInvoiceLedgers", "Ledger", company.Company,
-            "Name", "GUID", "Parent", "GSTRegistrationType", "PartyGSTIN", "LedGSTRegDetails", "StateName", "CountryName", "IsBillWiseOn");
+        string[] fields = setupCheckOnly ? ["Name", "GUID", "Parent"] :
+            ["Name", "GUID", "Parent", "GSTRegistrationType", "PartyGSTIN", "LedGSTRegDetails", "StateName", "CountryName", "IsBillWiseOn"];
+        var request = BuildCollectionRequest("StockFlowInvoiceLedgers", "Ledger", company.Company, fields);
         await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
         var result = await PostXmlAsync(endpoint, WithVoucherFilter(request, names), ct);
         await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
@@ -312,7 +404,8 @@ public partial class XmlTallyDataSource
         }
     }
 
-    private static Dictionary<string, string> MasterRequests(string name, bool includeLedgerBalances = false) => new()
+    private static Dictionary<string, string> MasterRequests(string name, bool includeLedgerBalances = false,
+        bool includeLedgerOpening = false) => new()
     {
         ["ledger_groups"] = BuildGroupCollectionRequest(name),
         ["ledgers"] = BuildCollectionRequest("StockFlowLedgers", "Ledger", name, [
@@ -321,7 +414,8 @@ public partial class XmlTallyDataSource
             "LedgerPhone", "PhoneNumber", "ContactDetails", "LedgerMobile", "MobileNumber", "Email", "IncomeTaxNumber",
             "PartyGSTIN", "GSTRegistrationType", "LedGSTRegDetails", "BillCreditPeriod", "BankName", "BankBranch",
             "BankAccountNumber", "IFSCODE", "IFSCCODE", "PaymentDetails", "SWIFTCode", "BankAccountHolder",
-            ..(includeLedgerBalances ? new[] { "OpeningBalance", "ClosingBalance" } : Array.Empty<string>())]),
+            ..(includeLedgerBalances ? new[] { "OpeningBalance", "ClosingBalance" }
+                : includeLedgerOpening ? new[] { "OpeningBalance" } : Array.Empty<string>())]),
         ["stock_groups"] = BuildStockGroupCollectionRequest(name),
         ["units"] = BuildUnitCollectionRequest(name),
         ["stock_masters"] = BuildCollectionRequest("StockFlowStockItems", "StockItem", name,
@@ -333,10 +427,13 @@ public partial class XmlTallyDataSource
 
     private async Task<Dictionary<string, MasterSourceComponent>> NormalizeMastersAsync(string name, Guid? company,
         Func<string, string, Task<XDocument?>> readDocument, Action<string, MasterSourceComponent> compare,
-        Action<string, string>? onIncomplete = null, bool customersOnly = false, bool catalog = false, bool invoiceSetup = false)
+        Action<string, string>? onIncomplete = null, bool customersOnly = false, bool catalog = false,
+        bool invoiceSetup = false, bool includeLedgerOpening = false, bool includeVoucherClasses = false)
     {
         var result = new Dictionary<string, MasterSourceComponent>();
-        var requests = MasterRequests(name);
+        var requests = MasterRequests(name, includeLedgerOpening: includeLedgerOpening);
+        if (includeVoucherClasses)
+            requests["voucher_types"] = BuildVoucherTypeCollectionRequest(name, includeClasses: true);
         if (catalog)
         {
             requests["stock_groups"] = BuildCollectionRequest("StockFlowStockGroups", "Stock Group", name,

@@ -19,12 +19,14 @@ class _TallySyncControlState extends State<TallySyncControl> {
   static const _maxWait = Duration(minutes: 10);
 
   Timer? _timer;
+  Timer? _idleTimer;
   Map<String, dynamic>? _request;
   Map<String, dynamic>? _fleet;
   bool _sending = false, _checking = false, _waiting = false, _timedOut = false;
   String? _error;
   DateTime? _watchStarted;
   int _missedPolls = 0;
+  bool _observed = false;
   bool get _active => const ['QUEUED', 'CLAIMED'].contains(_request?['status']);
   int? get _requestId {
     final id = _request?['id'];
@@ -35,10 +37,22 @@ class _TallySyncControlState extends State<TallySyncControl> {
   void initState() {
     super.initState();
     _check();
+    if (widget.connection['ledger_sync_enabled'] == true) {
+      _idleTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        final state = WidgetsBinding.instance.lifecycleState;
+        if (mounted &&
+            _timer == null &&
+            ModalRoute.of(context)?.isCurrent != false &&
+            (state == null || state == AppLifecycleState.resumed)) {
+          _check();
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
+    _idleTimer?.cancel();
     _timer?.cancel();
     _timer = null;
     super.dispose();
@@ -50,6 +64,7 @@ class _TallySyncControlState extends State<TallySyncControl> {
     if (oldWidget.connection['id'] != widget.connection['id']) {
       _stop();
       _request = null;
+      _observed = false;
       _fleet = null;
       _waiting = false;
       _timedOut = false;
@@ -139,7 +154,11 @@ class _TallySyncControlState extends State<TallySyncControl> {
       final fleet = data['fleet'];
       setState(() =>
           _fleet = fleet is Map ? Map<String, dynamic>.from(fleet) : null);
-      final id = _requestId;
+      final id = widget.connection['ledger_sync_enabled'] == true && !_waiting
+          ? null
+          : _requestId;
+      final previouslyObserved = _observed;
+      _observed = true;
       Map<String, dynamic>? row;
       for (final raw in results) {
         if (raw is! Map) continue;
@@ -166,6 +185,10 @@ class _TallySyncControlState extends State<TallySyncControl> {
         return;
       }
       final wasWaiting = _waiting;
+      final newPublication = widget.connection['ledger_sync_enabled'] == true &&
+          previouslyObserved &&
+          status == 'COMPLETED' &&
+          current['id'] != _requestId;
       if (id == null) {
         _watchStarted =
             DateTime.tryParse(current['requested_at']?.toString() ?? '') ??
@@ -190,7 +213,7 @@ class _TallySyncControlState extends State<TallySyncControl> {
         }
       } else {
         _stop();
-        if (status == 'COMPLETED' && wasWaiting) {
+        if (status == 'COMPLETED' && (wasWaiting || newPublication)) {
           await AppCache.invalidate('customers');
           if (mounted) await widget.onCompleted();
         }

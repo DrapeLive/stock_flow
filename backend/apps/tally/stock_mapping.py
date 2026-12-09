@@ -8,12 +8,16 @@ from .master_sync import PARTIAL_ACTUAL, verified_masters_enabled
 from .models import TallyStockMaster, TallySyncRun
 
 
+def exclude_financial_captures(runs):
+    return runs.exclude(snapshot__reconciliation__has_any_keys=["financial_capture", "ledger_vouchers"])
+
+
 def completed_master_runs(connection_id, company_id, workspace_revision):
-    runs = TallySyncRun.objects.filter(
+    runs = exclude_financial_captures(TallySyncRun.objects.filter(
         company_id=company_id, connection_id=connection_id,
         workspace_revision=workspace_revision, status="COMPLETED",
         completed_at__isnull=False,
-    ).exclude(snapshot__reconciliation__has_key="financial_capture").exclude(
+    )).exclude(
         snapshot__reconciliation__has_key="master_capture",
         snapshot__reconciliation__master_capture__source__version__in=PARTIAL_ACTUAL)
     if verified_masters_enabled():

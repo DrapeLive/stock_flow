@@ -118,6 +118,65 @@ public sealed partial class TallyInvoiceSyncService
         }
     }
 
+    public async Task<string?> ObserveInstalledOptionalAsync(ConnectionSettings settings, CancellationToken ct = default)
+    {
+        if (_client is not TallyBackendClient backend || _settings is not SqliteSettingsRepository journal
+            || !settings.InstalledOptionalObservationRequested || !settings.ManagedFleet)
+            return null;
+        return await new FleetWorker(backend, journal).RunAsync(settings, async scoped =>
+        {
+            JsonElement response;
+            try
+            {
+                response = await backend.FleetAsync(scoped, new { action = "claim_optional_regularization" }, ct);
+            }
+            catch (HttpRequestException error) when ((int?)error.StatusCode is 400 or 409)
+            {
+                return "Invoice status check is waiting for the approved provider and ledger.";
+            }
+            var work = response.GetProperty("claim");
+            if (work.ValueKind == JsonValueKind.Null) return null;
+            var claim = work.Deserialize<OptionalInvoiceClaim>(RehearsalJson)!;
+            var transport = new InstalledOptionalInvoiceBackend(backend);
+            var endpoint = TallySyncService.ResolveXmlUrl(scoped);
+            OptionalInvoiceReadback? readback = null;
+            try
+            {
+                transport.PinTransport(scoped, response);
+                endpoint = transport.Endpoint!;
+                var company = ValidateRehearsalScope(claim, scoped, journal.GetAccountingInstallation(), "OBSERVE_INSTALLED_OPTIONAL");
+                using var payload = JsonDocument.Parse(claim.ApprovedPayload);
+                var approved = payload.RootElement;
+                var invoice = ApprovedRehearsalInvoice(approved, claim.Scope, scoped);
+                var expectedXml = _voucherBuilder.BuildOptionalCreate(invoice, invoice.TallyCompanyName);
+                using var http = XmlTallyDataSource.LocalReadOnlyClient(endpoint);
+                var source = new XmlTallyDataSource(http) { QualificationLog = _logger };
+                Task<System.Xml.Linq.XDocument> Exchange(string request, CancellationToken token) =>
+                    source.ExchangeInstalledOptionalAsync(endpoint, transport.Directory!, transport.Version!,
+                        invoice.TallyCompanyName, company, request, token);
+                readback = await XmlTallyDataSource.ObserveInstalledRegularizationAsync(invoice, approved, expectedXml,
+                    company, response.GetProperty("master_id").GetInt32(), response.GetProperty("voucher_guid").GetString()!, Exchange, ct);
+            }
+            catch (Exception error) when (error is InvalidOperationException or HttpRequestException or IOException
+                or JsonException or FormatException or KeyNotFoundException or OperationCanceledException
+                or System.Xml.XmlException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+            {
+                _logger.Info($"Regularization check for invoice job {claim.Scope.JobId} stopped ({error.GetType().Name}).");
+            }
+            if (XmlTallyDataSource.IsProviderHeld(endpoint))
+                throw new InvalidOperationException(XmlTallyDataSource.ProviderHeldMessage);
+            using var reportDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            var report = await backend.FleetAsync(scoped, new
+            {
+                action = "report_optional_regularization", job = claim.Scope.JobId,
+                readback = readback is null ? (JsonElement?)null : JsonSerializer.SerializeToElement(readback, RehearsalJson)
+            }, reportDeadline.Token);
+            return report.GetProperty("status").GetString() == "REGULAR_VERIFIED"
+                ? "Regular voucher verified. Its StockFlow invoice and customer ledger activity are updated."
+                : null;
+        }, ct: ct);
+    }
+
     private sealed class InstalledOptionalInvoiceBackend(TallyBackendClient backend) : IOptionalInvoiceBackend
     {
         public string? Endpoint { get; private set; }

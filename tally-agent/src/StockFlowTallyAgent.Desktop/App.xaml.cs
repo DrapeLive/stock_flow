@@ -1,17 +1,28 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using StockFlowTallyAgent.Desktop.Services;
 using StockFlowTallyAgent.Desktop.Views;
+using StockFlowTallyAgent.Core.Interfaces;
 using StockFlowTallyAgent.Infrastructure;
+using System.ComponentModel;
 using System.IO;
 using System.Net.Http;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using System.Windows;
+using Forms = System.Windows.Forms;
 
 namespace StockFlowTallyAgent.Desktop;
 
 public partial class App : Application
 {
     private readonly IServiceProvider _services;
+    private readonly string _profileDirectory;
+    private string BackgroundPreferencePath => Path.Combine(_profileDirectory, "run-in-background");
+    private Forms.NotifyIcon? _trayIcon;
+    private Mutex? _instance;
+    private bool _exiting;
+    internal bool RunInBackground { get; private set; }
 
 #if STOCKFLOW_ACTUAL_MASTER_BUILD
     internal static string? BackendOrigin { get; } = ReadApprovedOrigin() ?? "http://127.0.0.1:8014";
@@ -46,11 +57,12 @@ public partial class App : Application
             "StockFlowTallyAgent");
 #if STOCKFLOW_ISOLATED_BACKEND_PROFILE
         // The protected credentials and recovery journal belong to one backend origin.
-        var originHash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(BackendOrigin!));
+        var originHash = SHA256.HashData(Encoding.UTF8.GetBytes(BackendOrigin!));
         dataDir = Path.Combine(dataDir, "profiles", Convert.ToHexString(originHash));
 #endif
 #endif
 
+        _profileDirectory = dataDir;
         var services = new ServiceCollection();
 #if STOCKFLOW_ACTUAL_MASTER_BUILD
         services.AddTallyAgentInfrastructure(dataDir, actualMasterQualification: true);
@@ -78,21 +90,117 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        RunInBackground = File.Exists(BackgroundPreferencePath);
         try
         {
+            var profileHash = SHA256.HashData(Encoding.UTF8.GetBytes(_profileDirectory.ToUpperInvariant()));
+            _instance = new Mutex(false, $@"Local\StockFlowTallyAgent.{Convert.ToHexString(profileHash)}", out var firstInstance);
+            if (!firstInstance)
+            {
+                Shutdown();
+                return;
+            }
             var main = _services.GetRequiredService<MainWindow>();
+            MainWindow = main;
 #if STOCKFLOW_ACTUAL_MASTER_BUILD
             main.Title += " [Tally Qualification]";
 #elif STOCKFLOW_TEST_BUILD
             main.Title += " [Phase 13B.0 Test Build]";
 #endif
-            main.Show();
+            main.Closing += HideOnClose;
+            if (RunInBackground) ShowTrayIcon();
+            else main.Show();
+            main.StartPolling();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.ToString(), "Startup Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (RunInBackground)
+                _services.GetRequiredService<IFileLogger>().Error("Connector startup failed", ex);
+            else
+                MessageBox.Show(ex.ToString(), "Startup Error", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown();
         }
+    }
+
+    internal void SetRunInBackground(bool enabled)
+    {
+        if (enabled == RunInBackground) return;
+        if (enabled)
+        {
+            try
+            {
+                ShowTrayIcon();
+                using var preference = File.Open(BackgroundPreferencePath, FileMode.OpenOrCreate);
+            }
+            catch
+            {
+                RemoveTrayIcon();
+                throw;
+            }
+        }
+        else
+        {
+            File.Delete(BackgroundPreferencePath);
+            RemoveTrayIcon();
+        }
+        RunInBackground = enabled;
+    }
+
+    private void HideOnClose(object? sender, CancelEventArgs e)
+    {
+        if (!RunInBackground || _exiting) return;
+        e.Cancel = true;
+        MainWindow.Hide();
+    }
+
+    private void OpenWindow()
+    {
+        MainWindow.Show();
+        if (MainWindow.WindowState == WindowState.Minimized) MainWindow.WindowState = WindowState.Normal;
+        MainWindow.Activate();
+    }
+
+    private void ShowTrayIcon()
+    {
+        var menu = new Forms.ContextMenuStrip();
+        menu.Items.Add("Open connector", null, (_, _) => Dispatcher.InvokeAsync(OpenWindow));
+        menu.Items.Add("Exit connector", null, (_, _) => Dispatcher.InvokeAsync(ExitFromTray));
+        _trayIcon = new Forms.NotifyIcon
+        {
+            Icon = System.Drawing.SystemIcons.Application,
+            Text = "XL Apparals Tally Connector",
+            ContextMenuStrip = menu
+        };
+        _trayIcon.DoubleClick += (_, _) => Dispatcher.InvokeAsync(OpenWindow);
+        _trayIcon.Visible = true;
+    }
+
+    private void ExitFromTray()
+    {
+        if (((MainWindow)MainWindow).IsSyncInProgress)
+        {
+            _trayIcon?.ShowBalloonTip(4000, "XL Apparals Tally Connector",
+                "Synchronization is in progress. Try exiting again after it finishes.", Forms.ToolTipIcon.Info);
+            return;
+        }
+        _exiting = true;
+        Shutdown();
+    }
+
+    private void RemoveTrayIcon()
+    {
+        if (_trayIcon is null) return;
+        var menu = _trayIcon.ContextMenuStrip;
+        _trayIcon.Dispose();
+        menu?.Dispose();
+        _trayIcon = null;
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        RemoveTrayIcon();
+        _instance?.Dispose();
+        base.OnExit(e);
     }
 
     private sealed class PinnedBackendHandler(string origin)

@@ -148,17 +148,19 @@ export default function Page() {
 
   const dispatchOptionsReady = dispatchLedgerOrder === id && !!dispatchLedgerOptions && !savingDispatchDefaults;
   const voucherChoiceRequired = dispatchLedgerOptions?.required && !!dispatchLedgerOptions.voucher_types;
-  const voucherClasses = dispatchLedgerOptions?.voucher_types?.find((voucher) => String(voucher.id) === dispatchVoucherType)?.classes ?? [];
+  const selectedVoucher = dispatchLedgerOptions?.voucher_types?.find((voucher) => String(voucher.id) === dispatchVoucherType);
+  const voucherSelectable = selectedVoucher?.selectable !== false;
+  const voucherClasses = selectedVoucher?.classes ?? [];
   const selectedClass = voucherClasses.find((entry) => entry.name === dispatchVoucherClass);
   const classLedgerMatches = !selectedClass || dispatchLedgerOptions?.ledgers.some(
     (ledger) => String(ledger.id) === dispatchSalesLedger && ledger.name === selectedClass.sales_ledger,
   );
-  const canPrepareInvoice = dispatchOptionsReady && !dispatchLedgerOptions?.invoice_hold_reason &&
-    (!dispatchVoucherClass || (dispatchLedgerOptions?.voucher_classes_ready && classLedgerMatches)) &&
+  const canPrepareInvoice = dispatchOptionsReady && !dispatchLedgerOptions?.invoice_hold_reason && voucherSelectable &&
+    (!dispatchVoucherClass || (dispatchLedgerOptions?.voucher_classes_ready && selectedClass?.selectable !== false && classLedgerMatches)) &&
     (!dispatchLedgerOptions?.required || (!!dispatchSalesLedger && (!voucherChoiceRequired || !!dispatchVoucherType)));
 
   const saveDispatchDefaults = async () => {
-    if (!dispatchOptionsReady || !dispatchSalesLedger || !dispatchVoucherType) return;
+    if (!dispatchOptionsReady || !dispatchSalesLedger || !dispatchVoucherType || !voucherSelectable) return;
     if (dispatchWorkspace !== captureCommercialWorkspace()) {
       toastError("The workspace changed. Open Dispatch again.");
       return;
@@ -377,17 +379,26 @@ export default function Page() {
                   setDispatchVoucherClass("");
                 }} className="mt-1 w-full rounded border px-3 py-2">
                   <option value="">Select a Sales voucher type</option>
-                  {dispatchLedgerOptions?.voucher_types?.map((voucher) => <option key={voucher.id} value={voucher.id}>{voucher.name}</option>)}
+                  {dispatchLedgerOptions?.voucher_types?.map((voucher) => (
+                    <option key={voucher.id} value={voucher.id}>
+                      {voucher.name}{voucher.selectable === false && " (preview only)"}
+                    </option>
+                  ))}
                 </select>
               </label>}
               {voucherClasses.length > 0 && <label className="block text-sm">
                 GST voucher class
-                <select value={dispatchVoucherClass} disabled={savingDispatchDefaults || !dispatchLedgerOptions?.voucher_classes_ready}
+                <select value={dispatchVoucherClass} disabled={savingDispatchDefaults}
                   onChange={(e) => setDispatchVoucherClass(e.target.value)} className="mt-1 w-full rounded border px-3 py-2">
                   <option value="">No class</option>
-                  {voucherClasses.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
+                  {voucherClasses.map((entry) => (
+                    <option key={entry.name} value={entry.name}
+                      disabled={!dispatchLedgerOptions?.voucher_classes_ready || !voucherSelectable || entry.selectable === false}>
+                      {entry.name}{entry.selectable === false && " (verification pending)"}
+                    </option>
+                  ))}
                 </select>
-                {!dispatchLedgerOptions?.voucher_classes_ready && <span>Choose Item Invoice and Normal GST in Invoice Setup to use a class.</span>}
+                {!dispatchLedgerOptions?.voucher_classes_ready && <span>GST classes apply to GST Item Invoices.</span>}
                 {selectedClass && !classLedgerMatches && <span>Sales ledger for this class · {selectedClass.sales_ledger}</span>}
               </label>}
               {dispatchLedgerOptions?.party_ledger && <p className="text-sm">Party account · {dispatchLedgerOptions.party_ledger}</p>}
@@ -404,7 +415,7 @@ export default function Page() {
                 </label>
               )}
               {voucherChoiceRequired && <>
-                <button type="button" onClick={saveDispatchDefaults} disabled={!dispatchOptionsReady || !dispatchSalesLedger || !dispatchVoucherType}
+                <button type="button" onClick={saveDispatchDefaults} disabled={!dispatchOptionsReady || !dispatchSalesLedger || !dispatchVoucherType || !voucherSelectable}
                   className="rounded border px-3 py-2 text-sm font-medium disabled:opacity-50">
                   {savingDispatchDefaults ? "Saving…" : "Save for this customer"}
                 </button>

@@ -111,10 +111,7 @@ class JsonBody implements mock.Matcher {
         return false;
       }
     }
-    if (decoded is! Map) return false;
-    final map = decoded;
-    if (map.length != expected.length) return false;
-    return expected.entries.every((e) => map[e.key] == e.value);
+    return equals(expected).matches(decoded, {});
   }
 }
 

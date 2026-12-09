@@ -306,6 +306,7 @@ def require_ledger_coverage(run, rows):
 
 def publish_vouchers(run, capture):
     from .financial_capture import _verified_customer
+    from .ledger_voucher_sync import BROWSING_SOURCE
     from .services import SyncConflict
     from .voucher_history import VERIFIED_SOURCE, _find_vouchers, _projection, _protected_references, _staged
 
@@ -360,7 +361,7 @@ def publish_vouchers(run, capture):
         row.disposition = "HELD" if evidence["accounting_effect"] == "UNKNOWN" else "VERIFIED"
         target = targets.get(row.external_id)
         if (row.external_id in identifiers or evidence["reference_number"] in references
-            or (target and (not old or target.source_transport != VERIFIED_SOURCE))):
+            or (target and target.source_transport != BROWSING_SOURCE and (not old or target.source_transport != VERIFIED_SOURCE))):
             if row.disposition != "HELD":
                 raise SyncConflict("The approved voucher overlaps protected execution or reconciliation evidence.")
             target = None
