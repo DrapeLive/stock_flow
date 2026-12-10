@@ -18,6 +18,7 @@ from .operating_scope import AccountingAdminWriteMixin, operational_connections
 from .permissions import IsTallyAdmin, admin_company
 from .scheduling import WorkBlocked, active_request_administrator
 from .setup_pairing import issue_setup_code, redeem_setup_code
+from .source_reviews import successor_for_invitation
 
 
 def discovery_pairing_enabled():
@@ -37,6 +38,16 @@ class AdminDevicePairingView(AccountingAdminWriteMixin, APIView):
         if not active_request_administrator(request.user.pk, brand.pk):
             raise PermissionDenied("An active workspace administrator is required.")
         action = request.data.get("action", "issue")
+        if action == "prepare_company":
+            selected = guid(request.data.get("company_guid"))
+            device = guid(request.data.get("device"))
+            if not discovery_pairing_enabled() or not self._commercial_locked.available:
+                raise PermissionDenied("Company discovery is unavailable for this workspace.")
+            if not selected or not device:
+                raise ValidationError("Select the Tally company and identify this device.")
+            successor = successor_for_invitation(brand.pk, self._commercial_locked, selected, request.data.get("company_name"))
+            return issue_setup_code(brand, request.user, device, self._commercial_locked, company_guid=selected,
+                                    successor=successor)
         if discovery_pairing_enabled() and action == "issue" and not operational_connections(brand.pk).exists():
             device = guid(request.data.get("device"))
             if not device or not device.int or not self._commercial_locked.available:
@@ -130,7 +141,7 @@ class RedeemDevicePairingView(APIView):
                             status=201, headers={"Cache-Control": "private, no-store"})
 
 
-def paired_agent(request, token):
+def paired_agent(request, token, *, allow_archived=False):
     from rest_framework.exceptions import AuthenticationFailed
 
     parts = token.split("_", 3) if len(token) <= 140 else []
@@ -138,14 +149,26 @@ def paired_agent(request, token):
             or not guid(parts[2]) or not 30 <= len(parts[3]) <= 90):
         raise AuthenticationFailed("Invalid installation token.")
     _, state_id, key, secret = parts
-    state = TallyFleetState.objects.select_related("connection__company").filter(pk=int(state_id)).first()
+    state = TallyFleetState.objects.select_related("connection__company", "connection__dataset").filter(pk=int(state_id)).first()
     entry = state.installations.get(key, {}) if state else {}
     if (not entry.get("paired") or entry.get("revoked") or not entry.get("secret")
             or not compare_digest(entry["secret"], fleet.digest(secret))
             or request.headers.get("X-Tally-Installation") != key
-            or request.headers.get("X-Tally-Installation-Key") != secret
-            or not fleet.current_credential(state)
-            or not operational_connections(state.scope["brand"]).filter(pk=state.connection_id).exists()):
+            or request.headers.get("X-Tally-Installation-Key") != secret):
+        raise AuthenticationFailed("Invalid or revoked installation token.")
+    archived = False
+    if allow_archived and request.method == "GET" and request.query_params.get("sync_status") != "true":
+        from . import company_onboarding
+        from .master_sync import financial_year_switch_configured
+
+        technical = state.connection
+        approved = (company_onboarding.governed(technical.pk) if company_onboarding.enabled()
+                    else financial_year_switch_configured(technical.company_id))
+        archived = (approved and technical.is_enabled
+                    and not technical.retired_at and technical.status != "DISABLED" and technical.dataset_id
+                    and technical.dataset.status == "ARCHIVED" and state.pause.get("purpose") == "RETIREMENT")
+    if (not fleet.current_credential(state, historical=archived)
+            or not archived and not operational_connections(state.scope["brand"]).filter(pk=state.connection_id).exists()):
         raise AuthenticationFailed("Invalid or revoked installation token.")
     return TallyAgent.objects.select_related("connection__company").filter(pk=state.scope["registration"],
         is_active=True, revoked_at__isnull=True).first()

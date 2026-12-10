@@ -6,8 +6,10 @@ using StockFlowTallyAgent.Infrastructure;
 using System.ComponentModel;
 using System.IO;
 using System.Net.Http;
+using System.Net.Security;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Windows;
 using Forms = System.Windows.Forms;
@@ -204,8 +206,31 @@ public partial class App : Application
     }
 
     private sealed class PinnedBackendHandler(string origin)
-        : DelegatingHandler(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false })
+        : DelegatingHandler(CreateTransport(origin))
     {
+        private static HttpClientHandler CreateTransport(string origin)
+        {
+            var transport = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
+#if STOCKFLOW_ISOLATED_BACKEND_PROFILE
+            var pin = typeof(App).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .SingleOrDefault(entry => entry.Key == "StockFlowIsolatedTlsSha256")?.Value;
+            if (pin is not null)
+            {
+                if (new Uri(origin) is not { IsLoopback: true, Scheme: "https" } || pin.Length != 64)
+                    throw new InvalidOperationException("The isolated TLS certificate requires an HTTPS loopback origin.");
+                var digest = Convert.FromHexString(pin);
+                transport.ServerCertificateCustomValidationCallback = (_, certificate, chain, errors) =>
+                    certificate is not null
+                    && CryptographicOperations.FixedTimeEquals(certificate.GetCertHash(HashAlgorithmName.SHA256), digest)
+                    && certificate.NotBefore.ToUniversalTime() <= DateTime.UtcNow
+                    && certificate.NotAfter.ToUniversalTime() > DateTime.UtcNow
+                    && (errors == SslPolicyErrors.None || (errors == SslPolicyErrors.RemoteCertificateChainErrors
+                        && chain?.ChainStatus.All(status => status.Status == X509ChainStatusFlags.UntrustedRoot) == true));
+            }
+#endif
+            return transport;
+        }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             if (request.RequestUri is not { UserInfo: "" } uri || uri.GetLeftPart(UriPartial.Authority) != origin)

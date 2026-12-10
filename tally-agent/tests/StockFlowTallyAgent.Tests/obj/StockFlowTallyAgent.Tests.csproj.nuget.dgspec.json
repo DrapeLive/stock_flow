@@ -132,6 +132,10 @@
             "System.Security.Cryptography.ProtectedData": {
               "target": "Package",
               "version": "[10.0.13, )"
+            },
+            "System.Text.Json": {
+              "target": "Package",
+              "version": "[10.0.16, )"
             }
           },
           "imports": [

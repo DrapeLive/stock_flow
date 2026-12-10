@@ -189,6 +189,26 @@ public partial class DashboardView : UserControl
         return true;
     }
 
+    internal async Task<bool> RefreshPreparedReadinessAsync(ConnectionSettings settings)
+    {
+        if (_syncRunning) return false;
+        var readiness = await _sync.ReadPreparedSyncReadinessAsync(settings);
+        if (_syncRunning) return false;
+        SyncNowButton.Content = "Sync now";
+        SyncNowButton.IsEnabled = readiness.CanSync;
+        if (readiness.CanSync && _publicationConfirmed)
+        {
+            SetState("Completed");
+            SyncReadinessText.Text = "Initial ledger import complete. Review workspace activation in Tally Integration.";
+        }
+        else
+        {
+            SetState(readiness.State);
+            SyncReadinessText.Text = readiness.Message;
+        }
+        return readiness.CanSync;
+    }
+
     private async Task RefreshAsync()
     {
         if (_refreshing) return;
@@ -198,6 +218,8 @@ public partial class DashboardView : UserControl
             EvidenceText.Text = "Current synchronization evidence unavailable.";
             OptionalSalesButton.Visibility = Visibility.Collapsed;
             var settings = await _settings.GetAsync();
+            if (settings.PreparationOnly && settings.FleetInstallation is not null && App.BackendOrigin is { } enrolledOrigin)
+                settings = await _setup.ReadWorkspaceAsync(enrolledOrigin, CancellationToken.None);
             var target = FirstNonEmpty(settings.Dsn, settings.ConnectionString);
 
             DsnText.Text = string.IsNullOrWhiteSpace(target)
@@ -217,13 +239,10 @@ public partial class DashboardView : UserControl
                 : "Agent: registered";
             if (settings.PreparationOnly)
             {
-                var enabled = await _sync.CanSyncPreparedAsync(settings);
-                SyncNowButton.Content = "Sync now";
-                SyncNowButton.IsEnabled = enabled && !_syncRunning;
                 RegistrationText.Text = $"XL Apparals connected · {settings.BusinessName}";
-                DsnText.Text = "Company verified · Awaiting workspace activation";
-                EvidenceText.Text = enabled ? "Read-only ledger sync is available."
-                    : "Ledger sync is unavailable for this company.";
+                DsnText.Text = "Company identity verified · Preparation only";
+                EvidenceText.Text = string.Empty;
+                await RefreshPreparedReadinessAsync(settings);
             }
             else if (App.BackendOrigin is { } origin && (settings.PairedCompanyIdentifier is not null || settings.FleetInstallation is not null))
             {
@@ -241,7 +260,10 @@ public partial class DashboardView : UserControl
                 DsnText.Text = verified is not null ? (pinned.InstalledOptionalSales ? "Tally available" : "Tally available · Read-only")
                     : pinned.TallyCompanyIdentifier is null ? "Confirm your Tally company in Setup."
                     : "Open the approved company in TallyPrime, then refresh.";
-                SyncNowButton.IsEnabled = (verified is not null || pinned.FleetPause is not null) && !_syncRunning;
+                SyncNowButton.IsEnabled = pinned.OperationalCompany && (verified is not null || pinned.FleetPause is not null) && !_syncRunning;
+                SyncReadinessText.Text = !pinned.OperationalCompany
+                    ? "Open Tally Integration to review the active company."
+                    : SyncNowButton.IsEnabled || _syncRunning ? string.Empty : DsnText.Text;
                 LastSyncText.Text = "";
                 if (verified is not null) CompanyText.Text = $"Company: {verified.Name}";
             }
@@ -250,8 +272,21 @@ public partial class DashboardView : UserControl
             {
                 SyncNowButton.IsEnabled = false;
                 RegistrationText.Text = "Open Setup to connect this device to XL Apparals.";
+                SyncReadinessText.Text = RegistrationText.Text;
                 DsnText.Text = "Confirm your company in Setup to verify Tally.";
                 EvidenceText.Text = "Customers and ledgers · Awaiting approval\nStock and tax · Held\nFinancial synchronization · Held";
+            }
+#endif
+#if !STOCKFLOW_ACTUAL_MASTER_BUILD
+            else if (!_syncRunning)
+            {
+#if STOCKFLOW_TEST_BUILD
+                SyncNowButton.IsEnabled = false;
+                SyncReadinessText.Text = "Provider synchronization is unavailable in this manual test build.";
+#else
+                SyncNowButton.IsEnabled = true;
+                SyncReadinessText.Text = string.Empty;
+#endif
             }
 #endif
 
@@ -261,7 +296,7 @@ public partial class DashboardView : UserControl
                 : string.Join(Environment.NewLine, logs.Select(log =>
                     $"{log.Timestamp.ToLocalTime():g} - {log.Action} - {(log.Success ? "Success" : "Failed")} - {log.Message}"));
 
-            if (!_syncRunning)
+            if (!_syncRunning && !settings.PreparationOnly)
             {
                 var lastSync = logs.FirstOrDefault(log => log.Action == "Sync");
                 if (_publicationConfirmed)
@@ -274,6 +309,7 @@ public partial class DashboardView : UserControl
                 {
                     SetState("Provider busy or unverified");
                     DsnText.Text = XmlTallyDataSource.ProviderHeldMessage;
+                    SyncReadinessText.Text = DsnText.Text;
                     SyncNowButton.IsEnabled = false;
                 }
             }
@@ -284,12 +320,16 @@ public partial class DashboardView : UserControl
         {
             RegistrationText.Text = ex.StatusCode is null ? "XL Apparals is unavailable. Check connectivity and refresh."
                 : "XL Apparals could not verify this device. Ask your administrator to check its access.";
+            SyncReadinessText.Text = RegistrationText.Text;
+            SetState("Action required");
             SyncNowButton.IsEnabled = false;
         }
         catch (Exception ex)
         {
             _logger.Error("Dashboard refresh failed", ex);
-            StatusText.Text = $"Could not load dashboard: {ex.GetType().Name}";
+            SyncNowButton.IsEnabled = false;
+            SetState("Action required");
+            SyncReadinessText.Text = "Could not check sync readiness. Check Tally, the backend connection and connector settings, then refresh status.";
         }
         finally { _refreshing = false; }
     }

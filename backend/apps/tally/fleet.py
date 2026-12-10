@@ -61,9 +61,10 @@ def state_for(connection):
         workspace_revision=operating_context(connection.company_id).provenance).first()
 
 
-def scope_for(connection, connector):
+def scope_for(connection, connector, *, revision=None):
     return {"brand": connection.company_id, "dataset": connection.dataset_id, "connection": connection.pk,
-            "company_guid": str(connection.dataset_observed_guid), "revision": operating_context(connection.company_id).provenance,
+            "company_guid": str(connection.dataset_observed_guid),
+            "revision": revision if revision is not None else operating_context(connection.company_id).provenance,
             "registration": connector.pk, "credential": credential_fingerprint(connector)}
 
 
@@ -71,10 +72,11 @@ def public_scope(state):
     return {key: state.scope[key] for key in ("brand", "dataset", "connection", "company_guid", "revision")}
 
 
-def current_credential(state):
+def current_credential(state, *, historical=False):
     agent = TallyAgent.objects.filter(connection_id=state.connection_id, pk=state.scope["registration"],
         revoked_at__isnull=True, is_active=True, is_preparation_only=False).exclude(token_hash="").first()
-    return agent is not None and scope_for(state.connection, agent) == state.scope
+    revision = state.workspace_revision if historical else None
+    return agent is not None and scope_for(state.connection, agent, revision=revision) == state.scope
 
 
 def monitor_exists(brand_id):
@@ -258,6 +260,7 @@ def operate(state, owner, action, body):
 def start_master(state, owner, request):
     from . import master_sync
     from . import accounting_incremental
+    from .company_onboarding import governed
     from .scheduling import require_claim
     from .invoice_setup_verification import SLOT
     from .ledger_voucher_sync import PROFILE, permitted
@@ -281,7 +284,8 @@ def start_master(state, owner, request):
     if request.data.get("synthetic_master") is True and request.data.get(accounting_incremental.ADMISSION) is True:
         raise ValidationError("Admit exactly one provider profile per request.")
     actual = None
-    if getattr(settings, "TALLY_ACTUAL_DOCKER_QUALIFICATION", False) and request.data.get(master_sync.ADMISSION) is not True:
+    if ((getattr(settings, "TALLY_ACTUAL_DOCKER_QUALIFICATION", False) or governed(state.connection_id))
+            and request.data.get(master_sync.ADMISSION) is not True):
         raise PermissionDenied("Only the approved XML master profile is available in this service.")
     if request.data.get(master_sync.ADMISSION) is True:
         if (request.data.get("synthetic_master") is True or request.data.get(accounting_incremental.ADMISSION) is True):
@@ -396,7 +400,7 @@ def open_pause(state, actor, purpose):
     return status(state)
 
 
-def blockers(state, *, record_limit=None, records=None):
+def blockers(state, *, record_limit=None, records=None, historical=False):
     def reason(code, installation=None, record=None):
         return {"code": code, "installation": installation, "record": record}
 
@@ -404,7 +408,7 @@ def blockers(state, *, record_limit=None, records=None):
     results = []
     if not pause.get("census") or sorted(state.installations) != pause["census"]:
         results.append(reason("UNACCOUNTED_INSTALLATION"))
-    if not current_credential(state):
+    if not current_credential(state, historical=historical):
         results.append(reason("INSTALLATION_CREDENTIAL_CHANGED"))
     for key in pause.get("census", []):
         entry = state.installations.get(key, {})
@@ -458,9 +462,9 @@ def status(state, *, record_limit=None):
                               for key, entry in sorted(state.installations.items())], "blockers": findings}
 
 
-def verified_drain(state, expected_pause):
+def verified_drain(state, expected_pause, *, historical=False):
     if (not state or not state.pause or state.pause["purpose"] not in ("RETIREMENT", "CREDENTIAL_REPLACEMENT")
-            or state.pause["id"] != str(expected_pause) or blockers(state)):
+            or state.pause["id"] != str(expected_pause) or blockers(state, historical=historical)):
         raise WorkBlocked("Positive drain of every installation and operation is required.")
     return canonical_digest({"scope": state.scope, "pause": state.pause,
         "windows": {key: entry.get("last_window") for key, entry in state.installations.items()}})

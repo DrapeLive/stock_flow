@@ -120,7 +120,7 @@ void main() {
     addTearDown(container.dispose);
   });
 
-  testWidgets('Held invoice setup lets the user save Sales choices separately',
+  testWidgets('Dispatch opens invoice preparation without checking accounting first',
       (tester) async {
     useTallSurface(tester);
     await _pumpOrderStatus(tester, container, _packedOrderJson());
@@ -135,10 +135,6 @@ void main() {
       'default_voucher_type_id': 14,
       'stock_item': {'name': 'Invoice Shirt', 'catalog_draft': true},
     });
-    dioAdapter.onPatch('/api/orders/1/dispatch-sales-ledgers/',
-      (server) => server.reply(200, {}),
-      data: const JsonBody({'sales_ledger_id': 8, 'voucher_type_id': 14}),
-    );
     dioAdapter.onPost(
       '/api/orders/1/dispatch/',
       (server) => server.reply(200, {'stockflow_only': true}),
@@ -161,23 +157,25 @@ void main() {
     await tester.tap(find.text('Confirm Dispatch'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text(hold), findsOneWidget);
+    expect(find.text(hold), findsNothing);
     expect(find.text('Dispatch and prepare invoice'), findsNothing);
-    expect(find.text('Sales ledger'), findsOneWidget);
-    expect(find.text('Sales voucher type'), findsOneWidget);
-    expect(find.text('Invoice stock item: Invoice Shirt (catalog draft)'), findsOneWidget);
-    await tester.ensureVisible(find.text('Save for this customer'));
-    await tester.tap(find.text('Save for this customer'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Saved for this customer'), findsOneWidget);
+    expect(find.text('Sales ledger'), findsNothing);
+    expect(find.text('Sales voucher type'), findsNothing);
+    expect(find.text('Verify in Tally'), findsNothing);
 
     final dispatched = _packedOrderJson()..['status'] = 'DISPATCHED';
     mockGet('/api/orders/1/', body: dispatched);
-    await tester.tap(find.text('Dispatch without invoice'));
+    mockGet('/api/orders/1/prepare-dispatch-invoice/', body: {
+      'order_id': 1, 'shipment': '#1', 'customer': 'Sample Buyer',
+      'company': 'Sample Tally', 'subtotal': '4000.00',
+      'invoice_format': 'ACCOUNTING', 'options': {'company_sales_rules': true},
+      'ready': false, 'blockers': [{'message': hold}],
+    });
+    await tester.tap(find.text('Dispatch'));
     await tester.pumpAndSettle();
-    expect(find.text('Order has been dispatched'), findsOneWidget);
-    expect(writes.map((request) => request.method), ['PATCH', 'POST']);
+    expect(find.text('Sample Buyer'), findsOneWidget);
+    expect(find.text(hold), findsOneWidget);
+    expect(writes.map((request) => request.method), ['POST']);
     for (final request in writes) {
       expect(request.headers['X-StockFlow-Workspace'], '7:dataset:4@2');
       expect(request.headers['X-StockFlow-Commercial-Protocol'], '2');
@@ -283,23 +281,21 @@ void main() {
       'default_voucher_type_id': 14,
     };
     const hold = 'Verify GST for the invoice stock item.';
-    mockGet('/api/orders/1/dispatch-sales-ledgers/',
-        body: {...options, 'invoice_hold_reason': hold});
-    const selections = JsonBody({'sales_ledger_id': 8, 'voucher_type_id': 14});
-    dioAdapter.onPost(
-      '/api/orders/1/prepare-dispatch-invoice/',
-      (server) => server.reply(409, {
-        'code': 'accounting_readiness_blocked',
-        'blocking': [{'message': hold}],
-        'shipment_preview': {
-          'order_id': 1,
-          'subtotal': '4000.00',
-          'lines': [
-            {'item_name': 'Shipped shirt', 'quantity': 2, 'piece_count': 4, 'line_total': '4000.00'},
-          ],
-        },
-      }),
-      data: selections,
+    const prepare = '/api/orders/1/prepare-dispatch-invoice/';
+    const selections = {'sales_ledger_id': 8, 'voucher_type_id': 14};
+    final preview = {
+      'order_id': 1, 'shipment': '#1', 'customer': 'Sample Buyer',
+      'company': 'Sample Tally', 'subtotal': '4000.00',
+      'invoice_format': 'ACCOUNTING', 'options': options,
+      'shipment_items': [
+        {'item_name': 'Shipped shirt', 'quantity': 2, 'piece_count': 4, 'line_total': '4000.00'},
+      ],
+    };
+    mockGet(prepare, body: preview);
+    dioAdapter.onGet(
+      prepare,
+      (server) => server.reply(200, {...preview, 'ready': false, 'blockers': [{'message': hold}]}),
+      queryParameters: selections,
     );
     final router = GoRouter(routes: [
       GoRoute(path: '/', builder: (_, __) => const OrderStatusScreen(orderId: 1)),
@@ -315,40 +311,44 @@ void main() {
     await tester.tap(find.text('Prepare Tally Invoice').hitTestable());
     await tester.pumpAndSettle();
     expect(find.text(hold), findsOneWidget);
-    expect(find.text('Dispatch without invoice'), findsNothing);
-    await tester.tap(find.text('Prepare for Review'));
-    await tester.pumpAndSettle();
-    expect(find.text('Shipment review for order #1'), findsOneWidget);
-    expect(find.text('Shipped shirt'), findsOneWidget);
-    expect(find.text('2 sets × 4 pcs'), findsOneWidget);
-    expect(find.text('Tally sending is on hold'), findsOneWidget);
-    expect(find.text(hold), findsOneWidget);
-    expect(find.text('Send to Tally'), findsNothing);
-    await tester.tap(find.text('Close'));
-    await tester.pumpAndSettle();
-
-    mockGet('/api/orders/1/dispatch-sales-ledgers/', body: options);
-    dioAdapter.onPost(
-      '/api/orders/1/prepare-dispatch-invoice/',
-      (server) => server.reply(201, {'invoice_id': 81}),
-      data: selections,
+    expect(find.textContaining('Shipped shirt'), findsOneWidget);
+    expect(find.text('Accounting Invoice'), findsOneWidget);
+    final prepareButton = find.ancestor(
+      of: find.text('Prepare Invoice'),
+      matching: find.byWidgetPredicate((widget) => widget is FilledButton),
     );
-    await tester.tap(find.text('Prepare Tally Invoice').hitTestable());
+    expect(tester.widget<FilledButton>(prepareButton).onPressed, isNull);
+    expect(find.text('Dispatch without invoice'), findsNothing);
+
+    dioAdapter.onGet(
+      prepare,
+      (server) => server.reply(200, {...preview, 'ready': true, 'preview_digest': 'current-preview'}),
+      queryParameters: selections,
+    );
+    dioAdapter.onPost(
+      prepare,
+      (server) => server.reply(201, {'invoice_id': 81}),
+      data: const JsonBody({...selections, 'preview_digest': 'current-preview'}),
+    );
+    await tester.tap(find.byTooltip('Invoice actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Refresh invoice'));
     await tester.pumpAndSettle();
     mockGet('/api/orders/1/', body: {...shipped, 'dispatch_invoice_id': 81});
     mockGet('/api/orders/invoices/81/', body: {'review_status': 'AWAITING_REVIEW'});
-    await tester.tap(find.text('Prepare for Review'));
+    await tester.tap(prepareButton);
     await tester.pumpAndSettle();
     expect(find.text('Invoice review #81'), findsOneWidget);
   });
 
-  testWidgets('The order can verify its selected item and GST class in Tally',
+  testWidgets('Dispatch verifies the saved item and GST class automatically',
       (tester) async {
     useTallSurface(tester);
     await _pumpOrderStatus(tester, container, _packedOrderJson());
     mockGet('/api/orders/1/dispatch-sales-ledgers/', body: {
       'required': true,
       'can_verify_invoice_setup': true,
+      'can_prepare_verified_dispatch': true,
       'voucher_classes_ready': true,
       'invoice_hold_reason': 'GST setup needs verification.',
       'stock_item': {'name': 'Sample Shirt', 'catalog_draft': true},
@@ -385,67 +385,89 @@ void main() {
     await tester.tap(find.text('Confirm Dispatch'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.ensureVisible(find.text('Verify in Tally'));
-    await tester.tap(find.text('Verify in Tally'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Verify in Tally'), findsNothing);
     expect(find.textContaining('Waiting for the paired Windows connector'), findsOneWidget);
     await tester.pump(const Duration(seconds: 2));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.textContaining('HSN 62052000 · Unit Nos · GST 5%'), findsOneWidget);
     expect(find.textContaining('CGST 2.5%, SGST 2.5%'), findsOneWidget);
-    expect(find.textContaining('still requires invoice execution approval'), findsOneWidget);
+    expect(find.text('Dispatch and prepare invoice'), findsOneWidget);
+    expect(find.textContaining('Review the invoice before sending'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
   });
 
-  testWidgets('Shipment review shows checked GST totals and only sending requirements',
+  testWidgets('Shipment preparation refreshes the selected class and shows checked GST totals',
       (tester) async {
     useTallSurface(tester);
     final shipped = _packedOrderJson()
       ..['status'] = 'DISPATCHED'
       ..['can_prepare_dispatched_invoice'] = true;
     await _pumpOrderStatus(tester, container, shipped);
-    mockGet('/api/orders/1/dispatch-sales-ledgers/', body: {
-      'required': true,
-      'invoice_hold_reason': 'Stock item needs verification.',
-      'ledgers': [{'id': 8, 'name': 'Sales'}],
-      'default_ledger_id': 8,
-      'voucher_types': [{'id': 14, 'name': 'Sales'}],
-      'default_voucher_type_id': 14,
-    });
-    dioAdapter.onPost(
-      '/api/orders/1/prepare-dispatch-invoice/',
-      (server) => server.reply(409, {
-        'code': 'accounting_readiness_blocked',
-        'blocking': [{'message': 'Stock item needs verification.'}],
-        'shipment_preview': {
-          'order_id': 1,
-          'subtotal': '3240.00',
-          'invoice': {
-            'item': 'Sample Shirt', 'hsn': '62052000', 'unit': 'Nos',
-            'gst_rate': '5', 'voucher_type': 'GST SALE', 'voucher_class': '5%',
-            'sales_ledger': 'Sales@5%', 'date': '2026-12-09', 'total': '3402.00',
-            'lines': [{'quantity_pieces': 9, 'rate': '360.00', 'amount': '3240.00'}],
-            'taxes': [
-              {'ledger': 'CGST 2.5%', 'amount': '81.00'},
-              {'ledger': 'SGST 2.5%', 'amount': '81.00'},
-            ],
-            'sending_requirements': ['Stock-effect approval is required.'],
-          },
-        },
-      }),
-      data: const JsonBody({'sales_ledger_id': 8, 'voucher_type_id': 14}),
-    );
+
+    const prepare = '/api/orders/1/prepare-dispatch-invoice/';
+    const verify = '/api/orders/1/verify-tally-invoice-setup/';
+    const selection = {'sales_ledger_id': 8, 'voucher_type_id': 14, 'voucher_class': '5%'};
+    final preview = {
+      'order_id': 1, 'shipment': '#1', 'customer': 'Sample Buyer',
+      'company': 'Sample Tally', 'subtotal': '3240.00',
+      'invoice_format': 'INVENTORY', 'import_preference': 'MANUAL',
+      'options': {
+        'ledgers': [{'id': 8, 'name': 'Sales@5%'}],
+        'default_ledger_id': 8, 'default_voucher_type_id': 14,
+        'configured_voucher_class': '5%', 'voucher_classes_ready': true,
+        'voucher_types': [
+          {'id': 14, 'name': 'GST SALE', 'classes': [
+            {'name': '5%', 'sales_ledger': 'Sales@5%', 'selectable': false},
+          ]},
+        ],
+      },
+    };
+    mockGet(prepare, body: preview);
+    dioAdapter.onGet(prepare, (server) => server.reply(200, {
+      ...preview, 'class_check': {'status': 'REQUIRED', 'can_refresh': true},
+    }), queryParameters: selection);
+    dioAdapter.onPost(verify, (server) => server.reply(200,
+        {'request': 35, 'status': 'QUEUED'}), data: const JsonBody(selection));
+    dioAdapter.onGet(verify, (server) => server.reply(200,
+        {'request': 35, 'status': 'VERIFIED'}), queryParameters: {'request': 35});
+
     await tester.tap(find.text('Prepare Tally Invoice').hitTestable());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('Checking'), findsOneWidget);
+    dioAdapter.onGet(prepare, (server) => server.reply(200, {
+      ...preview,
+      'class_check': {'status': 'VERIFIED', 'message': 'Verified against Tally.'},
+      'blockers': [{'message': 'Stock-effect approval is required.'}],
+      'invoice': {
+        'invoice_date': '2026-12-09', 'discount': '0.00', 'taxable': '3240.00',
+        'total': '3402.00',
+        'lines': [
+          {'tally_stock_item_name': 'Sample Shirt', 'hsn': '62052000',
+           'unit': 'Nos', 'gst_rate': '5', 'quantity_pieces': 9,
+           'rate': '360.00', 'amount': '3240.00'},
+        ],
+        'taxes': [
+          {'ledger': 'CGST 2.5%', 'amount': '81.00'},
+          {'ledger': 'SGST 2.5%', 'amount': '81.00'},
+        ],
+      },
+    }), queryParameters: selection);
+    await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Prepare for Review'));
-    await tester.pumpAndSettle();
-    expect(find.text('Invoice preview for order #1'), findsOneWidget);
-    expect(find.text('Sample Shirt'), findsOneWidget);
+    expect(find.text('Verify in Tally'), findsNothing);
+    expect(find.textContaining('Sample Shirt'), findsOneWidget);
     expect(find.textContaining('3,402.00'), findsOneWidget);
     expect(find.text('Stock-effect approval is required.'), findsOneWidget);
-    expect(find.text('Stock item needs verification.'), findsNothing);
+    final prepareButton = find.ancestor(
+      of: find.text('Prepare Invoice'),
+      matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+    );
+    expect(tester.widget<FilledButton>(prepareButton).onPressed, isNull);
   });
 
   testWidgets(

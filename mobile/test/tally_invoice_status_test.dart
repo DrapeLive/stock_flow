@@ -40,6 +40,28 @@ void main() {
             ))
             .onPressed,
         isNull);
+    dioAdapter.onGet(
+      '/api/tally/invoice-sync/',
+      (server) => server.reply(200, {
+        'count': 1,
+        'results': [
+          {
+            'id': 21,
+            'invoice_number': 'INV-6-01',
+            'customer_name': 'Fixture buyer',
+            'order': 6,
+            'review_status': 'AWAITING_REVIEW',
+            'total': '2100.00',
+          }
+        ],
+      }),
+      queryParameters: {'view': 'pending', 'page': 1, 'page_size': 100},
+    );
+    await tester.tap(find.text('Pending invoices'));
+    await tester.pumpAndSettle();
+    expect(find.text('INV-6-01 · Fixture buyer'), findsOneWidget);
+    expect(find.text('Order #6 · Awaiting review'), findsOneWidget);
+    expect(find.text('Queue invoice'), findsNothing);
   });
 
   test('Tally invoice number stays pending until read back', () {

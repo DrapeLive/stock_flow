@@ -170,6 +170,10 @@ class SyncConsumer(AsyncJsonWebsocketConsumer):
         payload = event["payload"]
         if payload["company_id"] != self.company_id:
             return
+        if payload["entity"] == "workspace":
+            if not await _live_identity(self.identity, check_workspace=True):
+                await self.close(code=CLOSE_STALE)
+            return
         if payload["entity"] in COMMERCIAL_ENTITIES:
             allowed = await _commercial_delivery(self.identity, payload, event.get("commercial_scope"))
             if allowed is None:

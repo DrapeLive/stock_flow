@@ -161,7 +161,7 @@ class _TallyAccountingScreenState extends State<TallyAccountingScreen> {
       if (!mounted || _connectionId != connectionId) return;
       final stockMasters =
           (results[3] as Map)['results'] as List<dynamic>? ?? const [];
-      final catalog = _hostedDraftEnabled && stockMasters.isEmpty
+      final catalog = stockMasters.isEmpty || _invoiceStockCatalogId != null
           ? await repos.tally.stockMasters(
               connectionId: connectionId, pageSize: 500, catalog: true)
           : null;
@@ -187,6 +187,12 @@ class _TallyAccountingScreenState extends State<TallyAccountingScreen> {
         _error = ApiClient.mapError(e).message;
       });
     }
+  }
+
+  void _setStockUnit(String name) {
+    _unit.text = name;
+    final units = _units.whereType<Map>().where((unit) => unit['name'] == name);
+    _unitId = units.length == 1 ? units.single['id'] as int? : null;
   }
 
   Future<void> _loadReadiness(int? connectionId, {bool preview = false}) async {
@@ -640,7 +646,7 @@ class _TallyAccountingScreenState extends State<TallyAccountingScreen> {
       'not applicable'
     }.contains(numbering.toLowerCase());
     return TallyPage(
-      title: 'Accounting Controls',
+      title: 'Invoice Diagnostics',
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
         onPressed: () => context.canPop()
@@ -912,6 +918,11 @@ class _TallyAccountingScreenState extends State<TallyAccountingScreen> {
                           onSelected: (value) => setState(() {
                             _invoiceStockCatalogId = value;
                             _invoiceStockMasterId = null;
+                            final stock = _catalogStock.firstWhere(
+                              (row) => row['external_id'] == value,
+                              orElse: () => {},
+                            );
+                            _setStockUnit((stock['unit'] ?? '').toString());
                           }),
                         ),
                         const SizedBox(height: 8),
@@ -957,17 +968,8 @@ class _TallyAccountingScreenState extends State<TallyAccountingScreen> {
                                   setState(() {
                                     _invoiceStockMasterId = value;
                                     _invoiceStockCatalogId = null;
-                                    _unit.text =
-                                        (master['unit'] ?? '').toString();
-                                    final unit = _units
-                                        .whereType<Map>()
-                                        .where((u) =>
-                                            (u['name']?.toString() ?? '') ==
-                                            _unit.text)
-                                        .toList();
-                                    _unitId = unit.length == 1
-                                        ? unit.single['id'] as int
-                                        : null;
+                                    _setStockUnit(
+                                        (master['unit'] ?? '').toString());
                                   });
                                 },
                         ),

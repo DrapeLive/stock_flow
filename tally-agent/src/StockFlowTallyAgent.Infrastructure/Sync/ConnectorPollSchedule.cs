@@ -28,11 +28,14 @@ public sealed class ConnectorPollSchedule(Func<DateTimeOffset>? clock = null)
 
     public void ConfigurationRejected() => _configurationRejected = true;
 
-    public void SelectWorkspace(string? workspace)
+    public void SelectWorkspace(string? workspace, bool preserveMasterCheck = false)
     {
         if (_workspace == workspace) return;
         _workspace = workspace;
+        var hadMasterCheck = _lastCompleted.TryGetValue(MasterCheck, out var lastMasterCheck);
         _lastCompleted.Clear();
+        if (preserveMasterCheck && hadMasterCheck)
+            _lastCompleted[MasterCheck] = lastMasterCheck;
     }
 
     public bool IsDue(string operation, IReadOnlyDictionary<string, int?> intervals)

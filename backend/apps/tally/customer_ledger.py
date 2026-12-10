@@ -5,7 +5,6 @@ from datetime import timedelta
 from decimal import Decimal
 from re import fullmatch
 
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db.models import F, Q
 from django.db.models.functions import Lower
@@ -101,7 +100,9 @@ def _snapshots(request, company, ledger):
         snapshots = snapshots.none()
     published = snapshots.filter(status="COMPLETE").select_related("sync_run").order_by("-snapshot_at", "-pk").first()
     if published is None:
-        baseline = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
+        from .master_sync import active_actual_baseline
+
+        baseline = active_actual_baseline()
         if baseline.get("restored_connector") is not True or baseline.get("connection") != ledger.connection_id:
             return snapshots.none(), None
         observed = TallyOutstandingSnapshot.objects.filter(company=company, connection_id=ledger.connection_id,

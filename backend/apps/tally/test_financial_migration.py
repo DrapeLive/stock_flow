@@ -17,8 +17,11 @@ class FinancialCaptureMigrationTests(TransactionTestCase):
 
     def test_populated_upgrade_preserves_legacy_amounts_and_reverse_requires_known_amounts(self):
         leaves = MigrationExecutor(connection).loader.graph.leaf_nodes()
-        targets = [(app, "0046_financial_capture_provenance" if app == "tally" else name) for app, name in leaves]
-        previous = [(app, "0045_lifecycle_authority" if app == "tally" else name) for app, name in leaves]
+        shared = [(app, name) for app, name in leaves if app not in {"business", "tally"}]
+        # The successor dataset migration depends on a later Tally migration.
+        shared.append(("business", "0009_brand_commercial_pause"))
+        targets = [*shared, ("tally", "0046_financial_capture_provenance")]
+        previous = [*shared, ("tally", "0045_lifecycle_authority")]
         try:
             old = self.migrate(previous)
             model = lambda name: old.get_model("tally", name)

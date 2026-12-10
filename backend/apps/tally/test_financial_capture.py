@@ -93,6 +93,93 @@ class FinancialCaptureTests(fixtures.ActivationFixture):
         ledger.save(update_fields=["customer"])
         return customer, ledger
 
+    def test_independent_supplier_capture_reconciles_goods_payments_aging_and_zero(self):
+        from datetime import date
+        from decimal import Decimal
+        from apps.business.datasets import operating_context
+        from .models import TallyLedgerGroup
+        from .serializers import SupplierBalanceBatchSerializer
+        from .supplier_finance import CATEGORIES
+        from .test_voucher_history import VoucherHistoryTests
+
+        group = TallyLedgerGroup.objects.create(company=self.brand, connection=self.first, external_id=str(uuid4()),
+                                                name="Sundry Creditors")
+        supplier, zero = [TallyLedger.objects.create(company=self.brand, connection=self.first, external_id=str(uuid4()),
+                          name=name, parent_group=group, party_type="SUPPLIER") for name in ("Supplier A", "Supplier Zero")]
+        self.counter = TallyLedger.objects.create(company=self.brand, connection=self.first, external_id=str(uuid4()),
+                                                 name="Purchase and payment control")
+        self.master = 10
+        self.company = self.first.external_id
+        self.allocation = lambda *args, **kwargs: VoucherHistoryTests.allocation(self, *args, **kwargs)
+        prior = {**VoucherHistoryTests.bill(self, "Prior bill", "-40.00", ledger=supplier,
+                                            due_date="2026-09-30"), "bill_date": "2026-09-23"}
+        current = {**VoucherHistoryTests.bill(self, "Current bill", "-65.00", ledger=supplier,
+                                              due_date="2026-10-18"), "bill_date": "2026-10-15"}
+        vouchers = [VoucherHistoryTests.make_voucher(self, name, kind, amount, [
+            self.allocation(amount, bill, classification),
+        ], ledger=supplier) for name, kind, amount, bill, classification in [
+            ("Purchase", "PURCHASE", "-100.00", current, "NEW_BILL"),
+            ("Partial payment", "PAYMENT", "30.00", current, "AGAINST_BILL"),
+            ("Return", "DEBIT_NOTE", "10.00", current, "AGAINST_BILL"),
+            ("Charge", "CREDIT_NOTE", "-5.00", current, "AGAINST_BILL"),
+            ("Advance", "PAYMENT", "20.00", None, "ADVANCE"),
+        ]]
+        categories = sorted(CATEGORIES)
+        start = self.make_capture(count=2, capture_type="SUPPLIER_PAYABLES", voucher_categories=categories,
+                                  bill_count=2, period_start="2026-10-01", period_end="2026-10-31",
+                                  accounting_date="2026-11-01")
+        start.update(expected_voucher_batches=1, total_voucher_count=5)
+        scope = headers(self.brand)
+        capture = start[FINANCIAL]
+        envelope = {key: capture[key] for key in ("company_guid", "envelope_sha256")}
+        ledger_page = {**envelope, "batch_index": 0, "rows": [
+            self.row("-85.00", "CREDIT", ledger=supplier, opening_balance="-40.00", gross_payable="105.00",
+                     gross_debit="20.00", on_account_payable="0.00", on_account_debit="20.00"),
+            self.row("0.00", "ZERO", ledger=zero, opening_balance="0.00", gross_payable="0.00",
+                     gross_debit="0.00", on_account_payable="0.00", on_account_debit="0.00"),
+        ]}
+        voucher_page = {**envelope, "batch_index": 0, "vouchers": vouchers, "bills": [prior, current]}
+        ledger_input = SupplierBalanceBatchSerializer(data=ledger_page)
+        self.assertTrue(ledger_input.is_valid(), ledger_input.errors)
+        reference = {
+            "scope": {"brand": self.brand.pk, "connection": self.first.pk, "dataset": self.a.pk,
+                "revision": operating_context(self.brand.pk).provenance, "source_snapshot_at": self.as_of.isoformat(),
+                **envelope, **{key: capture[key] for key in ("period_start", "period_end", "accounting_date",
+                                                            "bill_count", "voucher_categories")}},
+            "ledger_pages": [canonical_hash(ledger_input.validated_data)],
+            "voucher_pages": [canonical_hash(voucher_page)],
+        }
+        report = "/api/tally/supplier-payables/"
+        self.assertEqual(self.admin_api().get(report, **scope).data["availability"], "UNAVAILABLE")
+        self.assertEqual(self.connector_post("/api/tally/sync/start/", start).status_code, 403)
+        with self.settings(TALLY_SYNTHETIC_SUPPLIER_REFERENCE=reference):
+            opened = self.connector_post("/api/tally/sync/start/", start)
+            self.assertEqual(opened.status_code, 201, opened.data)
+            run = opened.data["sync_id"], start
+            url = f"/api/tally/sync/{run[0]}/"
+            self.assertEqual(self.connector_post(url + "ledgers/", ledger_page).status_code, 200)
+            staged = self.connector_post(url + "vouchers/", voucher_page)
+            self.assertEqual(staged.status_code, 200, staged.data)
+            self.assertTrue(self.connector_post(url + "vouchers/", voucher_page).data["duplicate"])
+            self.assertEqual(self.admin_api().get(report, **scope).data["availability"], "UNAVAILABLE")
+            done = self.endpoint(run, "finalize")
+            self.assertEqual(done.status_code, 200, done.data)
+        totals = self.admin_api().get(report, **scope).data["currencies"][0]
+        self.assertEqual((totals["gross_payable"], totals["gross_debit"], totals["aging_overdue_1_30"]),
+                         ("105.00", "20.00", "65.00"))
+        details = self.admin_api().get(f"{report}{supplier.pk}/", **scope).data
+        self.assertEqual((details["ledger"]["opening"], details["ledger"]["closing"]), ("-40.00", "-85.00"))
+        bills = self.admin_api().get(f"{report}{supplier.pk}/", {"part": "bills"}, **scope).data["results"]
+        self.assertEqual([row["bill_date"] for row in bills], [date(2026, 9, 23).isoformat(), date(2026, 10, 15).isoformat()])
+        history = self.admin_api().get(f"{report}{supplier.pk}/", {"part": "vouchers"}, **scope).data["results"]
+        self.assertEqual(sum(Decimal(row["supplier_posting_amount"]) for row in history), Decimal("-45.00"))
+        self.assertEqual(self.admin_api().get(f"{report}{zero.pk}/", **scope).data["ledger"]["gross_payable"], "0.00")
+        self.assertEqual(self.admin_api(self.agent.user).get(report, **scope).status_code, 403)
+        self.assertEqual(self.summary()["availability"], "UNAVAILABLE")
+        zero.party_type = "OTHER"
+        zero.save(update_fields=["party_type"])
+        self.assertEqual(self.admin_api().get(report, **scope).data["availability"], "UNAVAILABLE")
+
     def test_financial_publication_preserves_last_verified_capture(self):
         self.job.reconciliation_details = {"creation_receipt": {"synthetic": True, "master_id": 73}}
         self.job.save(update_fields=["reconciliation_details"])

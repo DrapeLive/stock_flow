@@ -402,13 +402,17 @@ class ActualFinancialTests(ActivationFixture):
             self.assertEqual(balance["opening"]["amount"], "-25.00")
             self.assertEqual(balance["source"]["accounting_as_of"], "2026-11-01")
             self.assertEqual(report.data["coverage"]["outstanding_scope"], "UNAVAILABLE")
+            bills = api.get(f"/api/tally/customers/{self.customer.pk}/outstanding/",
+                            {"report": "financial", "part": "bills"}, **headers(self.brand))
+            self.assertEqual(bills.data["availability"], "UNAVAILABLE")
+            self.assertNotIn("verified_zero_bills", bills.data)
 
     def test_official_outstanding_requires_complete_ledger_census_and_separate_approval(self):
         other, second = self.linked_customer("Explicit zero buyer")
         second.external_id = self.company + "-00000003"
         second.save(update_fields=["external_id"])
         row = {"ledger_guid": self.ledger.external_id, "currency": "INR", "receivable": "75.00", "credit": "10.00",
-               "bills": [{"bill_reference": "B-1", "bill_date": "2026-10-01", "due_date": "2026-10-15",
+               "bills": [{"bill_reference": "B-1", "bill_date": "2026-03-31", "due_date": "2026-10-15",
                           "side": "RECEIVABLE", "amount": "75.00"},
                          {"bill_reference": "OFFSET", "bill_date": "2026-10-01", "due_date": None,
                           "side": "CREDIT", "amount": "10.00"}]}
@@ -431,6 +435,12 @@ class ActualFinancialTests(ActivationFixture):
         self.assertEqual(self.summary()["total_credit"], "10.00")
         admin = self.admin_api().get(f"/api/tally/customers/{other.pk}/outstanding/", **headers(self.brand))
         self.assertEqual(admin.data["receivable_amount"], "0.00")
+        empty_bills = self.admin_api().get(f"/api/tally/customers/{other.pk}/outstanding/",
+            {"report": "financial", "part": "bills"}, **headers(self.brand))
+        self.assertEqual(empty_bills.status_code, 200, empty_bills.data)
+        self.assertEqual((empty_bills.data["availability"], empty_bills.data["coverage"], empty_bills.data["results"]),
+                         ("VERIFIED", "COMPLETE", []))
+        self.assertEqual(empty_bills.data["verified_zero_bills"]["accounting_as_of"], "2026-11-01")
         agent = self.admin_api(self.agent.user).get(f"/api/tally/customers/{self.customer.pk}/outstanding/",
                                                    **headers(self.brand))
         self.assertEqual(agent.status_code, 200, agent.data)
@@ -441,6 +451,7 @@ class ActualFinancialTests(ActivationFixture):
         by_side = {row["status"]: row for row in bills.data["results"]}
         self.assertEqual(set(by_side), {"PENDING", "CREDIT"})
         self.assertEqual(by_side["PENDING"]["aging_status"], "OVERDUE")
+        self.assertEqual(by_side["PENDING"]["bill_date"], "2026-03-31")
         self.assertEqual(by_side["PENDING"]["as_of"], "2026-11-01")
         self.assertIsNone(by_side["PENDING"]["bill_guid"])
         self.assertTrue(by_side["PENDING"]["snapshot_row_id"])

@@ -6,6 +6,7 @@ from itertools import pairwise
 from typing import NamedTuple
 
 from django.conf import settings
+from django.db.models import Subquery
 from django.db.models.fields.json import KeyTextTransform
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
@@ -162,7 +163,9 @@ def checkpoint_page(connection, revision, publication, after):
         ids = current_versions(state)
         if after:
             ids = ids.filter(external_id__gt=_identity(after))
-        rows = list(ids.values_list("external_id", "evidence__incremental_hash", "evidence__alter_id")[:501])
+        # Select the bounded identity page before decoding each winner's evidence.
+        rows = list(TallyVoucherVersion.objects.filter(pk__in=Subquery(ids.values("pk")[:501]))
+                    .order_by("external_id").values_list("external_id", "evidence__incremental_hash", "evidence__alter_id"))
         result.update(fingerprints={key: [digest, version] for key, digest, version in rows[:500]},
                       next=rows[499][0] if len(rows) > 500 else None)
     return result
@@ -213,7 +216,7 @@ def verify_master_dependencies(run, ledgers, versions):
         raise ValidationError("A voucher's type does not match the verified master identity.")
 
 
-def verify_window(run, window, versions):
+def verify_window(run, window, versions, *, has_bills=False):
     current = validate_previous(run, window)
     if _hash(list(run.voucher_batches.order_by("batch_index").values_list("payload_hash", flat=True))) != window["page_digest"]:
         raise ValidationError("Accounting terminal manifest differs from staged receipt hashes.")
@@ -230,6 +233,13 @@ def verify_window(run, window, versions):
         return current, {}
     rows = current_versions(current) if current else None
     full = window["strategy"] == "FULL"
+    if not full and not native and not versions and not has_bills:
+        # A no-change fingerprint window needs the complete census of passports only.
+        keys = rows.values_list("external_id", "evidence__incremental_hash", "evidence__alter_id")
+        passports = {key: [digest, revision] for key, digest, revision in keys.iterator(chunk_size=2000)}
+        if len(passports) != window["coverage_count"] or _hash(passports) != window["coverage_digest"]:
+            raise ValidationError("Accounting detail and committed coverage do not reconcile.")
+        return current, {}
     # Reuse immutable versions for fingerprints. The checkpoint itself stays constant size.
     prior = {}
     if rows is not None:

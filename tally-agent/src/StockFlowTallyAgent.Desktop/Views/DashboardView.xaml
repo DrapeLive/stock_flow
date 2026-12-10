@@ -35,13 +35,16 @@
                     </Border>
                     <WrapPanel>
                         <Button x:Name="SyncNowButton" Content="Sync now" Style="{StaticResource PrimaryButton}"
-                                Margin="0,0,8,8" Click="SyncNow_Click"/>
+                                Margin="0,0,8,8" Click="SyncNow_Click" IsEnabled="False"/>
                         <Button x:Name="CancelSyncButton" Content="Cancel sync" Margin="0,0,8,8"
                                 Click="CancelSync_Click" Visibility="Collapsed"/>
                         <Button Content="Refresh status" Margin="0,0,8,8" Click="Refresh_Click"/>
                         <Button x:Name="OptionalSalesButton" Content="Send approved Optional Sales" Margin="0,0,8,8"
                                 Click="OptionalSales_Click" Visibility="Collapsed"/>
                     </WrapPanel>
+                    <TextBlock x:Name="SyncReadinessText" Text="Checking the company’s sync readiness…"
+                               Style="{StaticResource OptionalLine}" Foreground="{StaticResource Muted}"
+                               AutomationProperties.LiveSetting="Polite"/>
                     <TextBlock x:Name="StatusText" Style="{StaticResource OptionalLine}" Foreground="{StaticResource Muted}"
                                AutomationProperties.LiveSetting="Polite"/>
                 </StackPanel>

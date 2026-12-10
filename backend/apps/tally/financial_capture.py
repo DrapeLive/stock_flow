@@ -23,6 +23,7 @@ from .stock_mapping import completed_master_runs
 
 FINANCIAL = "financial_capture"
 OUTSTANDING = "OUTSTANDING"
+SUPPLIER_PAYABLES = "SUPPLIER_PAYABLES"
 PROTOCOL = "SYNTHETIC_FINANCE_V1"
 
 
@@ -50,6 +51,7 @@ def capture_contract(connection, agent, data):
             raise ValidationError("Posted movements require an approved actual financial capture.")
         _require_disposable_database(financial=True)
     incremental = accounting_incremental.WINDOW in capture
+    supplier = capture["capture_type"] == SUPPLIER_PAYABLES
     if not incremental:
         prevent_new(connection)
     current = _registered_connector(connection, agent)
@@ -59,16 +61,19 @@ def capture_contract(connection, agent, data):
     if data.get("sync_request_id") and not incremental:
         raise ValidationError("A financial capture carries its own scope.")
     _require_same_profile(connection.pk, context.provenance, capture)
+    if supplier and (actual or incremental or capture["transport"] != "XML"):
+        raise PermissionDenied("Supplier publication is available only through the isolated synthetic contract.")
     if actual:
         capture = actual_financial.start_contract(connection, current, data, capture)
         return {**capture, "amount_representation": "SIGNED_FIXED_POINT", "brand_id": connection.company_id,
                 "dataset_id": context.dataset_id, "connection_id": connection.pk, "workspace_revision": context.provenance,
                 "connector_id": current.pk, "credential_sha256": credential_fingerprint(current)}
     options = ("period_start", "period_end", "accounting_date", "voucher_categories", "bill_count")
-    if capture["capture_type"] == HISTORY:
+    if capture["capture_type"] in (HISTORY, SUPPLIER_PAYABLES):
         if data.get("sync_id") is not None and not incremental:
             raise ValidationError("Start voucher history with a server-issued run identity.")
-        if (any(key not in capture for key in options) or data["expected_batches"] or data["total_ledger_count"]
+        if (any(key not in capture for key in options)
+            or (not supplier and (data["expected_batches"] or data["total_ledger_count"]))
             or not data.get("expected_voucher_batches") or data.get("total_voucher_count", 0) > 100000):
             raise ValidationError("Voucher history requires a bounded period, categories and explicit bill and voucher counts.")
         if (not capture["period_start"] <= capture["period_end"] <= capture["accounting_date"] <= data["source_snapshot_at"].date()
@@ -77,9 +82,15 @@ def capture_contract(connection, agent, data):
         capture = {**capture, "period_start": capture["period_start"].isoformat(),
                    "period_end": capture["period_end"].isoformat(), "accounting_date": capture["accounting_date"].isoformat(),
                    "voucher_categories": sorted(capture["voucher_categories"])}
+        if supplier:
+            from .supplier_finance import require_reference
+
+            require_reference(connection, context.provenance, capture, data)
+        elif "PURCHASE" in capture["voucher_categories"]:
+            raise ValidationError("Purchase evidence requires the supplier capture.")
         if incremental:
             capture[accounting_incremental.WINDOW] = accounting_incremental.contract(connection, agent, data, capture)
-        elif (getattr(settings, "TALLY_SYNTHETIC_ACCOUNTING_ENABLED", False)
+        elif (not supplier and getattr(settings, "TALLY_SYNTHETIC_ACCOUNTING_ENABLED", False)
               and accounting_incremental.checkpoint(connection.pk, context.provenance)):
             raise ValidationError("Period-only history cannot advance an existing company-wide voucher checkpoint.")
     elif incremental:
@@ -328,9 +339,19 @@ def stage_financial_batch(run, actor, data):
             raise SyncConflict("A financial ledger occurs in more than one batch.")
         now = timezone.now()
         staged = []
+        supplier = capture["capture_type"] == SUPPLIER_PAYABLES
+        if supplier:
+            from .supplier_finance import require_supplier, validate_balance
         for row in rows:
             ledger = ledgers[row["ledger_guid"]]
-            customer = _verified_customer(run, ledger)
+            if supplier:
+                require_supplier(ledger)
+                validate_balance(row)
+                customer = None
+            else:
+                customer = _verified_customer(run, ledger)
+                if {"gross_payable", "gross_debit", "on_account_payable", "on_account_debit"} & row.keys():
+                    raise ValidationError("Supplier amounts require the supplier contract.")
             amount, balance_type = row["amount"], row["balance_type"]
             receivable, credit = _normalized_balance(amount, balance_type)
             if capture["capture_type"] == OUTSTANDING and "opening_balance" in row:
@@ -371,6 +392,8 @@ def finalize_financial_capture(run, snapshot, actor):
         or len(rows) != run.total_ledger_count or (totals["records"] or 0) != len(rows)):
         raise SyncConflict("Financial transport batches or counts are incomplete.")
     for row in rows:
+        if capture["capture_type"] == SUPPLIER_PAYABLES:
+            continue
         if actual and capture["capture_type"] == actual_financial.LEDGER_BALANCE and not row.ledger.is_customer:
             if row.customer_id is not None:
                 raise SyncConflict("A non-customer ledger balance has customer attribution.")
@@ -391,6 +414,10 @@ def finalize_financial_capture(run, snapshot, actor):
     published = {}
     if capture["capture_type"] == HISTORY:
         published = actual_financial.publish_vouchers(run, capture) if actual else publish_financial_vouchers(run, snapshot, capture)
+    elif capture["capture_type"] == SUPPLIER_PAYABLES:
+        from .supplier_finance import reconcile_supplier_capture
+
+        published = reconcile_supplier_capture(run, snapshot, capture, rows)
     previous = list(scope.values_list("pk", "sync_run_id"))
     TallyOutstandingSnapshot.objects.filter(pk__in=[key for key, _ in previous]).update(status="SUPERSEDED")
     TallySyncRun.objects.filter(pk__in=[key for _, key in previous]).update(status="SUPERSEDED")
@@ -428,7 +455,9 @@ def financial_snapshots(company, capture_type=OUTSTANDING, *, include_movements=
         sync_run__connection_id=F("connection_id"),
         reconciliation__financial_capture__dataset_id=context.dataset_id,
     ).filter(profiles)
-    return snapshots if capture_type is None else snapshots.filter(reconciliation__financial_capture__capture_type=capture_type)
+    if capture_type is None:
+        return snapshots.exclude(reconciliation__financial_capture__capture_type=SUPPLIER_PAYABLES)
+    return snapshots.filter(reconciliation__financial_capture__capture_type=capture_type)
 
 
 def financial_lines(company, snapshots, *, authorized_ledgers=None):

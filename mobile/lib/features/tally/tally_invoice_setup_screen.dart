@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../data/repositories.dart';
+import 'tally_sales_rules.dart';
 import 'tally_ui.dart';
 
 typedef _StockSelection = (int?, String?);
@@ -59,12 +60,14 @@ class _TallyInvoiceSetupScreenState extends State<TallyInvoiceSetupScreen> {
       Map? stock;
       if (id != null) {
         stock = await repos.tally.stockMasters(connectionId: id, pageSize: 500);
-        if (hosted && (stock['results'] as List? ?? []).isEmpty) {
-          stock = await repos.tally.stockMasters(
+        if ((stock['results'] as List? ?? []).isEmpty ||
+            config['invoice_stock_catalog_id'] is String) {
+          final catalog = await repos.tally.stockMasters(
             connectionId: id,
             pageSize: 500,
             catalog: true,
           );
+          if ((catalog['results'] as List? ?? []).isNotEmpty) stock = catalog;
         }
       }
       if (!mounted) return;
@@ -88,9 +91,10 @@ class _TallyInvoiceSetupScreenState extends State<TallyInvoiceSetupScreen> {
             .toList();
         _editable = id != null &&
             (connection['installed_optional_preparation'] != true || hosted);
-        _stockEffectSupported = hosted &&
-            connection['installed_gst_item_setup'] == true;
-        _stockEffectApproved = connection['optional_stock_effect_approved'] == true;
+        _stockEffectSupported =
+            hosted && connection['installed_gst_item_setup'] == true;
+        _stockEffectApproved =
+            connection['optional_stock_effect_approved'] == true;
         _stockEffectChange = null;
         _loading = false;
       });
@@ -185,6 +189,10 @@ class _TallyInvoiceSetupScreenState extends State<TallyInvoiceSetupScreen> {
                   if (!_editable)
                     const Text(
                         'Invoice setup editing is on hold for this company.'),
+                  TallySalesRules(
+                      key: ValueKey(_connectionId),
+                      connectionId: _connectionId!),
+                  const SizedBox(height: 12),
                   TallyCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -206,51 +214,65 @@ class _TallyInvoiceSetupScreenState extends State<TallyInvoiceSetupScreen> {
                               ? (value) => setState(() => _format = value)
                               : null,
                         ),
-                        const SizedBox(height: 16),
-                        LayoutBuilder(
-                          builder: (context, constraints) =>
-                              DropdownMenu<_StockSelection>(
-                            key: ValueKey((_connectionId, _stock)),
-                            enabled: editable && _items.isNotEmpty,
-                            width: constraints.maxWidth,
-                            menuHeight: 320,
-                            enableFilter: true,
-                            requestFocusOnTap: true,
-                            label:
-                                const Text('Invoice stock item (from Tally)'),
-                            initialSelection: _stock,
-                            dropdownMenuEntries: [
-                              for (final item in _items)
-                                DropdownMenuEntry(
-                                  value: _identity(item),
-                                  label: item['name'].toString(),
-                                ),
-                            ],
-                            onSelected: (value) {
-                              if (value != null) setState(() => _stock = value);
-                            },
+                        if (_format == 'INVENTORY') ...[
+                          const SizedBox(height: 16),
+                          const TallySectionTitle('Stock mapping'),
+                          LayoutBuilder(
+                            builder: (context, constraints) =>
+                                DropdownMenu<_StockSelection>(
+                              key: ValueKey((_connectionId, _stock)),
+                              enabled: editable && _items.isNotEmpty,
+                              width: constraints.maxWidth,
+                              menuHeight: 320,
+                              enableFilter: true,
+                              requestFocusOnTap: true,
+                              label:
+                                  const Text('Invoice stock item (from Tally)'),
+                              initialSelection: _stock,
+                              dropdownMenuEntries: [
+                                for (final item in _items)
+                                  DropdownMenuEntry(
+                                    value: _identity(item),
+                                    label:
+                                        "${item['name']}${item['unit'] == null ? '' : " · ${item['unit']}"}",
+                                  ),
+                              ],
+                              onSelected: (value) {
+                                if (value != null)
+                                  setState(() => _stock = value);
+                              },
+                            ),
                           ),
-                        ),
-                        if (_items.isEmpty)
-                          const Text(
-                              'Sync stock items in Tally Connector to populate this list.'),
-                        if (_stock != null && editable)
-                          TextButton(
-                            onPressed: () => setState(() => _stock = null),
-                            child: const Text('Clear stock item'),
+                          TextButton.icon(
+                            onPressed: () => context.push(
+                                '/admin/profile/tally/stock-mappings?connection=$_connectionId'),
+                            icon: const Icon(Icons.inventory_2_outlined),
+                            label: const Text('Product and category mappings'),
                           ),
+                          if (_items.isEmpty)
+                            const Text(
+                                'Sync stock items in Tally Connector to populate this list.'),
+                          if (_stock != null && editable)
+                            TextButton(
+                              onPressed: () => setState(() => _stock = null),
+                              child: const Text('Clear stock item'),
+                            ),
+                        ],
                         if (_showStockEffect)
                           CheckboxListTile(
                             contentPadding: EdgeInsets.zero,
                             controlAffinity: ListTileControlAffinity.leading,
-                            title: const Text('Allow Optional GST stock-effect testing'),
+                            title: const Text(
+                                'Allow Optional GST stock-effect testing'),
                             subtitle: const Text(
                                 'Sending a test invoice may change stock in this Tally company. The connector checks stock before and after each send.'),
                             value: _stockEffectChange ?? _stockEffectApproved,
                             onChanged: editable
                                 ? (value) => setState(() {
                                       _stockEffectChange =
-                                          value == _stockEffectApproved ? null : value;
+                                          value == _stockEffectApproved
+                                              ? null
+                                              : value;
                                     })
                                 : null,
                           ),
@@ -258,8 +280,26 @@ class _TallyInvoiceSetupScreenState extends State<TallyInvoiceSetupScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  const Text(
-                      'Choose the sales voucher type, GST class, and sales ledger when dispatching an order.'),
+                  TallyCard(
+                    child: Column(children: [
+                      ListTile(
+                        title: const Text('Advanced settings'),
+                        subtitle: const Text(
+                            'Inventory and additional accounting rules'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => context.push(
+                            '/admin/profile/tally/rules?connection=$_connectionId'),
+                      ),
+                      ListTile(
+                        title: const Text('Diagnostics'),
+                        subtitle: const Text(
+                            'Company verification and accounting checks'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => context
+                            .push('/admin/profile/tally/accounting-controls'),
+                      ),
+                    ]),
+                  ),
                 ],
               ],
             ),

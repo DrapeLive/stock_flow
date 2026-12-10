@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 from django.conf import settings
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import close_old_connections
+from django.db import close_old_connections, transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError as APIValidationError
 
@@ -104,7 +104,10 @@ class CompoundLifecycleRehearsal:
 
     @skipUnless(ISOLATED, "requires the disposable Phase 12C rehearsal")
     def test_phase12c_unknown_second_invoice_prevents_retirement(self):
+        incremental = os.environ.get("STOCKFLOW_PHASE12D3_COMMERCIAL_REHEARSAL") == "1"
         with (self.lifecycle_environment(), self.optional_settings(),
+              self.settings(TALLY_SYNTHETIC_MASTER_ENABLED=True, TALLY_SYNTHETIC_ACCOUNTING_ENABLED=True)
+                  if incremental else nullcontext(),
               mock.patch("apps.orders.views.notify_user_safely"),
               mock.patch("apps.tally.tasks.evaluate_diagnostic_work.apply_async")):
             sale = self.workflow_population()
@@ -171,6 +174,7 @@ class CompoundLifecycleRehearsal:
     def test_phase12c_release_mixed_workload(self):
         from threading import Barrier, BrokenBarrierError, Event
         from time import perf_counter, process_time
+        from pathlib import Path
         from django.db import connection, connections
         from .incident_delivery import deliver_next
         from .incident_models import DiagnosticDelivery
@@ -181,6 +185,10 @@ class CompoundLifecycleRehearsal:
         self.race = partial(self.race, timeout=150)
         readers = int(os.environ["STOCKFLOW_PHASE13A_MIXED"])
         continuous = bool(os.environ.get("STOCKFLOW_PHASE13A1_TRACE"))
+        capacity_result = os.environ.get("STOCKFLOW_OVERLAP_CAPACITY_RESULT")
+        observation_seconds = int(os.environ.get("STOCKFLOW_PHASE13A1_DURATION", "300"))
+        if capacity_result:
+            self.assertTrue(continuous, "Capacity overlap requires continuous monitored readers.")
         if continuous:
             from .contention_rehearsal import monitor
         self.mixed_parties = [capture.FinancialCaptureTests.linked_customer(self, f"Release buyer {i}")[1]
@@ -231,7 +239,7 @@ class CompoundLifecycleRehearsal:
                         if "receivable" in totals.get("INR", {}):
                             self.assertEqual(totals["INR"]["receivable"], "680.00")
                     samples.append({"start_s": round(offset, 3), **stats})
-                    if perf_counter() - start > 900:
+                    if perf_counter() - start > max(900, observation_seconds):
                         raise TimeoutError("Combined synthetic workload exceeded its observation window.")
                 return samples
             finally:
@@ -276,6 +284,13 @@ class CompoundLifecycleRehearsal:
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()")
                     sessions, = cursor.fetchone()
+                if capacity_result:
+                    result = Path(capacity_result)
+                    while not result.exists() and not stop.wait(1):
+                        pass
+                    self.assertFalse(stop.is_set(), "Continuous demand stopped before the capacity workload finished.")
+                    self.assertEqual(result.read_text(encoding="ascii").strip(), "PASS",
+                                     "The overlapping capacity workload did not pass.")
             finally:
                 stop.set()
                 cohort.abort()
@@ -935,7 +950,7 @@ class CompoundLifecycleRehearsal:
             name="B automatic sales", is_inventory_voucher=True, numbering_method="Automatic")
         self.config.update(sales_ledger_id=sales.pk, sales_ledger=sales.name, tax_ledgers=taxes,
                            voucher_type_id=standard.pk, voucher_type=standard.name)
-        # The disconnected evidence must block a real order before B is configured.
+        # A current contradictory identity must block dispatch even after a verified switch.
         order = Order.objects.get(pk=self.workflow_call("post", "/api/orders/", {
             "customer": customer.pk, "agent": self.agent.pk,
         }, status=201)["id"])
@@ -945,7 +960,11 @@ class CompoundLifecycleRehearsal:
         }, status=201)
         self.workflow_call("post", f"/api/orders/{order.pk}/place-order/", {})
         self.workflow_pack(order, full=True)
-        identity_rejected = self.assert_dispatch_blocked("company_identity_mismatch")
+        # Keep this negative control out of the fixture used to prove clean retirement.
+        with transaction.atomic():
+            self.observe(technical, self.admin, technical.agent, uuid4())
+            identity_rejected = self.assert_dispatch_blocked("company_identity_mismatch")
+            transaction.set_rollback(True)
         self.lifecycle_verify_current_company(technical)
         rejected = self.assert_dispatch_blocked("accounting_config_unverified")
         with self.settings(TALLY_TEST_COMPANY_IDENTIFIERS=frozenset({technical.external_id})):

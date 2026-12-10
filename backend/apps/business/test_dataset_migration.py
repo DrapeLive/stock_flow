@@ -32,6 +32,16 @@ def _digest(value):
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
+def legacy_rows(test, model, fields):
+    columns = list(fields)
+    for review in ("successor_review_id", "tally_successor_review_id"):
+        if review in columns:
+            # The migration adds an empty link to existing records.
+            test.assertFalse(model.objects.filter(**{f"{review}__isnull": False}).exists())
+            columns.remove(review)
+    return list(model.objects.order_by("pk").values(*columns))
+
+
 @skipUnless(connection.vendor == "postgresql", "requires PostgreSQL and actual migration replay")
 class CommercialDatasetMigrationTests(TransactionTestCase):
     def migrate_and_state(self, targets):
@@ -102,12 +112,12 @@ class CommercialDatasetMigrationTests(TransactionTestCase):
 
     def preserved_rows(self, apps):
         return {
-            f"{app}.{model}": list(apps.get_model(app, model).objects.order_by("pk").values(*[
+            f"{app}.{model}": legacy_rows(self, apps.get_model(app, model), [
                 field.attname for field in apps.get_model(app, model)._meta.concrete_fields
                 if not field.name.startswith("dataset") and field.name not in (
                     "first_managed_at", "workspace_revision", "draft_workspace_revision", "commercial_pause_id", "retired_at",
                 )
-            ]))
+            ])
             for app, models in PRESERVED.items() for model in models
         }
 

@@ -3,13 +3,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
   accessToken: "fixture-session",
+  role: "AGENT",
   workspace: "8:dataset:10@1",
   listeners: new Set<() => void>(),
   get: vi.fn(),
 }));
 
 vi.mock("@/context/AuthContext", () => ({
-  useAuth: () => ({ user: fixture.accessToken ? { id: 1 } : null, accessToken: fixture.accessToken }),
+  useAuth: () => ({ user: fixture.accessToken ? { id: 1, role: fixture.role } : null, accessToken: fixture.accessToken }),
 }));
 vi.mock("@/lib/api/axios", () => ({ api: { get: fixture.get } }));
 vi.mock("@/lib/api/commercialWorkspace", () => ({
@@ -32,6 +33,7 @@ import FinancialPanel from "@/components/pages/agent/FinancialPanel";
 beforeEach(() => {
   fixture.get.mockReset();
   fixture.accessToken = "fixture-session";
+  fixture.role = "AGENT";
   fixture.workspace = "8:dataset:10@1";
 });
 
@@ -40,6 +42,21 @@ afterEach(cleanup);
 function response(workspace: string, amount: string, mode = "TALLY") {
   return { data: { workspace, mode, currencies: [{ currency: "INR", receivable: amount }] } };
 }
+
+it("uses the scoped administrator report and links to the administrator customer page", async () => {
+  fixture.role = "ADMIN";
+  fixture.get.mockResolvedValueOnce(response(fixture.workspace, "120.00"))
+    .mockResolvedValueOnce({ data: { workspace: fixture.workspace, mode: "TALLY", results: [{ id: 18, name: "Buyer" }] } });
+  const panel = render(<FinancialPanel administrator />);
+  fireEvent.click(screen.getByRole("button", { name: "Company financial overview" }));
+  expect(await screen.findByText("INR 120.00")).toBeTruthy();
+  expect(fixture.get.mock.calls[0][0]).toBe("/api/tally/outstanding/summary/");
+  fireEvent.click(screen.getByRole("button", { name: "customers" }));
+  expect((await screen.findByRole("link", { name: "Buyer" })).getAttribute("href")).toBe("/admin/users/customers/18");
+  fixture.role = "AGENT";
+  panel.rerender(<FinancialPanel administrator />);
+  expect(screen.queryByRole("link", { name: "Buyer" })).toBeNull();
+});
 
 it("discards late customer and workspace responses and clears finance on logout", async () => {
   let first: (value: unknown) => void = () => {};
@@ -110,4 +127,25 @@ it("keeps an agent report unavailable until the restored generation publishes", 
   expect(await screen.findByText("INR 60000.00")).toBeTruthy();
   console.log("PHASE9D_BROWSER " + JSON.stringify({ restoredWorkspace: fixture.workspace, oldAmountVisible: oldVisible,
     freshAmountVisible: Boolean(screen.queryByText("INR 60000.00")), archiveLinkVisible: Boolean(screen.queryByRole("button", { name: "Archive" })) }));
+});
+
+it("shows carried bills with snapshot identities and distinguishes an explicitly verified zero", async () => {
+  const scope = { workspace: fixture.workspace, mode: "TALLY", availability: "VERIFIED" };
+  const source = { capture_id: "fixture-capture", report: "OUTSTANDING", freshness: "FRESH",
+    source_as_of: "2026-04-01", accounting_as_of: "2026-04-01" };
+  fixture.get.mockResolvedValueOnce({ data: scope })
+    .mockResolvedValueOnce({ data: { ...scope, coverage: "COVERED_SUBTOTAL", results: [{
+      snapshot_row_id: "carried-bill", bill_guid: null, bill_reference: "FY-A-01", bill_date: "2026-03-31",
+      due_date: "2026-04-05", status: "PENDING", currency: "INR", pending_amount: "75.00", source,
+    }] } })
+    .mockResolvedValueOnce({ data: { ...scope, coverage: "COMPLETE", results: [], verified_zero_bills: source } });
+  render(<FinancialPanel customerId={101} />);
+  fireEvent.click(screen.getByRole("button", { name: "Customer finances" }));
+  await waitFor(() => expect(fixture.get).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole("button", { name: "bills" }));
+  expect(await screen.findByText("FY-A-01 · PENDING · INR 75.00")).toBeTruthy();
+  expect(screen.getByText("Bill date 2026-03-31 · Due 2026-04-05")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByText("No outstanding bills or bill credits in this Tally snapshot.")).toBeTruthy();
+  expect(screen.queryByText("No verified amounts are available.")).toBeNull();
 });

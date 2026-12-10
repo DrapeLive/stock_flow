@@ -22,6 +22,7 @@ namespace StockFlowTallyAgent.Infrastructure.Http;
 public sealed record CompanyXmlObservation(Guid Guid, string Company, string PayloadSha256)
 {
     internal DateOnly? BooksFrom { get; init; }
+    internal DateOnly? StartingFrom { get; init; }
 }
 
 public partial class XmlTallyDataSource : ITallyDataSource
@@ -648,8 +649,30 @@ public partial class XmlTallyDataSource : ITallyDataSource
     public Task<CompanyXmlObservation> ObserveCompanyAsync(string url, string companySelector, CancellationToken ct = default) =>
         ObserveCompanyCoreAsync(url, companySelector, ct);
 
+    internal async Task<CompanyXmlObservation> ObserveSuccessorAsync(string endpoint, string name, Guid company,
+        TallySuccessorRuntime approved, CancellationToken ct, bool healthCheck = false)
+    {
+        if (!string.Equals(endpoint.TrimEnd('/'), approved.Endpoint.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The Tally endpoint differs from the verified split.");
+        TallyRuntimeDirectory.Verify(new Uri(endpoint), approved.DataDirectory, approved.ProviderVersion);
+        var observation = await ObserveCompanyCoreAsync(endpoint, name, ct, healthCheck ? company : null,
+            includeBooksFrom: true, includeFiscal: true, checkRecovery: healthCheck ? CheckRuntime : null);
+        if (!healthCheck)
+            CheckRuntime(observation);
+        return observation;
+
+        void CheckRuntime(CompanyXmlObservation result)
+        {
+            TallyRuntimeDirectory.Verify(new Uri(endpoint), approved.DataDirectory, approved.ProviderVersion);
+            if (result.Guid != company || result.StartingFrom != approved.StartingFrom
+                || result.BooksFrom != approved.BooksFrom || result.Company != name)
+                throw new CompanyMismatchException("Approved successor", "Different Tally identity or fiscal period");
+        }
+    }
+
     private async Task<CompanyXmlObservation> ObserveCompanyCoreAsync(string url, string companySelector,
-        CancellationToken ct, Guid? recoverCompany = null, bool includeBooksFrom = false)
+        CancellationToken ct, Guid? recoverCompany = null, bool includeBooksFrom = false, bool includeFiscal = false,
+        Action<CompanyXmlObservation>? checkRecovery = null)
     {
         if (string.IsNullOrWhiteSpace(companySelector))
             throw new ArgumentException("An explicit company selector is required.", nameof(companySelector));
@@ -660,7 +683,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
               <SUBTYPE>Company</SUBTYPE><ID TYPE="Name">{selector}</ID></HEADER>
               <BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
               <SVCURRENTCOMPANY>{selector}</SVCURRENTCOMPANY></STATICVARIABLES>
-              <FETCHLIST><FETCH>Name</FETCH><FETCH>GUID</FETCH>{(includeBooksFrom ? "<FETCH>BooksFrom</FETCH>" : "")}</FETCHLIST>
+              <FETCHLIST><FETCH>Name</FETCH><FETCH>GUID</FETCH>{(includeBooksFrom ? "<FETCH>BooksFrom</FETCH>" : "")}{(includeFiscal ? "<FETCH>StartingFrom</FETCH>" : "")}</FETCHLIST>
               </DESC></BODY>
             </ENVELOPE>
             """;
@@ -670,6 +693,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
             verified = ReadCompanyObservation(reply, companySelector);
             if (verified.Guid != expected)
                 throw new CompanyMismatchException("Approved isolated company", "Different company GUID");
+            checkRecovery?.Invoke(verified);
         } : null);
         return verified ?? ReadCompanyObservation(xml, companySelector);
     }
@@ -687,12 +711,18 @@ public partial class XmlTallyDataSource : ITallyDataSource
             !Guid.TryParse(guids[0].Value.Trim(), out var guid) || guid == Guid.Empty)
             throw new InvalidOperationException("Tally company observation is incomplete or outside the requested scope.");
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes(xml.ToString(SaveOptions.DisableFormatting)));
-        var from = nodes[0].Elements("BOOKSFROM").Take(2).ToArray();
         return new CompanyXmlObservation(guid, names[0].Value.Trim(), Convert.ToHexString(digest).ToLowerInvariant())
         {
-            BooksFrom = from.Length == 1 && DateOnly.TryParseExact(from[0].Value.Trim(), "yyyyMMdd",
-                CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : null
+            BooksFrom = ReadDate("BOOKSFROM"),
+            StartingFrom = ReadDate("STARTINGFROM")
         };
+
+        DateOnly? ReadDate(string field)
+        {
+            var values = nodes[0].Elements(field).Take(2).ToArray();
+            return values.Length == 1 && DateOnly.TryParseExact(values[0].Value.Trim(), "yyyyMMdd",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : null;
+        }
     }
 
     private static string BuildCompanyRequest() => """
@@ -742,6 +772,8 @@ public partial class XmlTallyDataSource : ITallyDataSource
             companyName,
             "GUID",
             "Name",
+            "UsedFor",
+            "IsDeleted",
             "GSTRegNumber",
             "StateName",
             "GSTRegistrationDetails",

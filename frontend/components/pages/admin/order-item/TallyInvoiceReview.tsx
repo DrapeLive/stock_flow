@@ -121,7 +121,7 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
     </table>
     <p role="status" className="text-sm">{status}</p>
     {mapping.error_message && <p className="text-sm text-red-700">{mapping.error_message}</p>}
-    {invoice.review_status === "AWAITING_REVIEW" && <button type="button" disabled={busy || !mapping.ledger_name}
+    {invoice.review_status === "AWAITING_REVIEW" && !mapping.prepared && <button type="button" disabled={busy || !mapping.ledger_name}
       className="rounded border px-3 py-2 text-sm" onClick={() => void submit(true)}>Approve invoice</button>}
     {(mapping.can_send_optional || mapping.can_prepare) && <button type="button" disabled={busy}
       className="rounded border px-3 py-2 text-sm" onClick={() => void submit(false)}>

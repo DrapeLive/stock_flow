@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 from apps.business.commercial_views import CommercialWriteMixin, check_workspace
 from apps.business.datasets import commercial_operation, operating_context
 
-from .authentication import TallyApiKeyAuthentication, TallyObservationAuthentication
+from .authentication import TallyApiKeyAuthentication, TallyObservationAuthentication, TallyWorkspaceAuthentication
 from .company_observations import consume_challenge, issue_challenge, next_challenge
 from .permissions import IsTallyAdmin, IsTallyAgent, IsTallyConnector, admin_company
 from .models import TallyAgent, TallyCompanyConnection
@@ -81,18 +81,26 @@ class ConnectorIdentityChallengeView(APIView):
 
 
 class ConnectorWorkspaceView(APIView):
-    authentication_classes = [TallyObservationAuthentication, TallyApiKeyAuthentication]
+    authentication_classes = [TallyWorkspaceAuthentication, TallyApiKeyAuthentication]
     permission_classes = [IsTallyConnector]
 
     def get(self, request):
         context = operating_context(request.auth.company.pk)
         body = context.metadata()
-        if isinstance(request.auth, TallyAgent) and not request.auth.is_preparation_only:
-            body["poll_intervals"] = {operation: seconds for operation, seconds in configured_intervals(context).items()
-                                      if operation in ("ledger_poll", "invoice_poll")}
+        if isinstance(request.auth, TallyAgent):
             body["business"] = request.auth.company.name
             body["connector_id"] = str(request.auth.identifier)
             body["company_guid"] = str(request.auth.connection.dataset_observed_guid or "")
+            body["company_name"] = request.auth.connection.name
+            if request.auth.connection.successor_review_id:
+                from .source_reviews import qualified_successor
+
+                body["successor"] = qualified_successor(request.auth.connection.successor_review)
+            body["preparation_only"] = request.auth.is_preparation_only
+            body["operational_company"] = context.available and request.auth.connection.dataset_id == context.dataset_id
+            if not request.auth.is_preparation_only:
+                body["poll_intervals"] = {operation: seconds for operation, seconds in configured_intervals(context).items()
+                                          if operation in ("ledger_poll", "invoice_poll")}
         if request.query_params.get("sync_status") == "true" and isinstance(request.auth, TallyAgent):
             from .financial_capture import _registered_connector
             from .operating_scope import require_operational_connection
@@ -110,7 +118,10 @@ class ConnectorWorkspaceView(APIView):
             body["managed_fleet"] = True
             state = fleet.state_for(request.auth.connection) if isinstance(request.auth, TallyAgent) else None
             body["fleet_pause"] = state.pause.get("id") if state else None
-            if state and getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None):
+            from .company_onboarding import governed
+
+            durable = bool(state and governed(state.connection_id))
+            if state and (durable or getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None)):
                 from .master_sync import PARTIAL_ACTUAL, require_actual
 
                 try:
@@ -121,6 +132,7 @@ class ConnectorWorkspaceView(APIView):
                     body["approved_xml_master"] = True
                     body["master_profile"] = approval.get("profile", "TALLY_XML_FULL_V1")
                     from .services import installed_optional_profile, installed_optional_requests, installed_optional_runtime
+                    from .invoice_setup_verification import pending, verification_runtime
 
                     optional = installed_optional_profile(request.auth.connection)
                     optional_installation = optional.get("installation") if optional else None
@@ -130,20 +142,33 @@ class ConnectorWorkspaceView(APIView):
                             and optional.get("data_directory") and optional.get("provider_version")):
                         _, owner = fleet.connector_access(request)
                         body["installed_optional_sales"] = owner == optional_installation
+                    read_runtime = verification_runtime(request.auth.connection)
+                    if read_runtime and read_runtime["installation"] == request.headers.get("X-Tally-Installation"):
+                        _, owner = fleet.connector_access(request)
+                        body["invoice_setup_check_requested"] = pending(state, owner)
                     invoice_runtime = installed_optional_runtime(request.auth.connection)
-                    if invoice_runtime and invoice_runtime["installation"] == request.headers.get("X-Tally-Installation"):
+                    contract = request.headers.get("X-Tally-Optional-Contract")
+                    if (invoice_runtime and invoice_runtime["installation"] == request.headers.get("X-Tally-Installation")
+                            and (not invoice_runtime.get("controlled_review") or contract in {"1", "2"})):
                         _, owner = fleet.connector_access(request)
                         if owner == invoice_runtime["installation"]:
                             from .installed_regularization import SLOT as REGULARIZATION_SLOT, due_jobs
-                            from .invoice_setup_verification import pending
-
                             body["installed_optional_sales"] = True
-                            body["invoice_setup_check_requested"] = pending(state, owner)
-                            body["installed_optional_requested"] = not state.pause and installed_optional_requests(
+                            pending = installed_optional_requests(
                                 request.auth.connection, state.workspace_revision,
-                            ).filter(status__in=("QUEUED", "CLAIMED", "PROCESSING")).exists()
+                            ).filter(status__in=("QUEUED", "CLAIMED", "PROCESSING"))
+                            if contract != "2":
+                                pending = pending.exclude(invoice_snapshot__has_key="operation_profile")
+                            from .optional_execution_authority import releasable_send_requests
+
+                            body["installed_optional_requested"] = not state.pause and (
+                                pending.exists() or contract == "2" and releasable_send_requests(
+                                    request.auth.connection, context,
+                                ).exists()
+                            )
                             body["installed_optional_observation_requested"] = (
-                                not state.pause and not any(item.get("window") for item in state.installations.values())
+                                not invoice_runtime.get("controlled_review") and not state.pause
+                                and not any(item.get("window") for item in state.installations.values())
                                 and due_jobs(state, owner, invoice_runtime).exists()
                             )
                             own_window = state.installations[owner].get("window") or {}
@@ -152,7 +177,7 @@ class ConnectorWorkspaceView(APIView):
                             )
                     runtime = approval.get("manual_customer_refresh")
                     if (body["master_profile"] in PARTIAL_ACTUAL and isinstance(runtime, dict)
-                            and getattr(settings, "TALLY_ACTUAL_HTTPS_HOST", "") and not state.pause
+                            and (durable or getattr(settings, "TALLY_ACTUAL_HTTPS_HOST", "")) and not state.pause
                             and runtime.get("installation") and runtime["installation"] == request.headers.get("X-Tally-Installation")
                             and runtime.get("data_directory") and runtime.get("provider_version")):
                         from .scheduling import request_rows
@@ -160,7 +185,7 @@ class ConnectorWorkspaceView(APIView):
                         _, owner = fleet.connector_access(request)
                         if owner == runtime["installation"]:
                             evidence = {key: runtime[key] for key in ("data_directory", "provider_version")}
-                            if type(runtime.get("desktop_requested_by")) is int:
+                            if durable or type(runtime.get("desktop_requested_by")) is int:
                                 body["manual_desktop_refresh"] = evidence
                             now = timezone.now()
                             TallyCompanyConnection.objects.filter(pk=state.connection_id).filter(

@@ -94,6 +94,12 @@ public sealed partial class TallyInvoiceSyncService
             var approved = payload.RootElement;
             var invoice = ApprovedRehearsalInvoice(approved, scope, settings);
             var xml = _voucherBuilder.BuildOptionalCreate(invoice, invoice.TallyCompanyName);
+            if (approved.TryGetProperty("wire_sha256", out var expectedWire))
+            {
+                var wire = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(xml));
+                if (!string.Equals(Convert.ToHexString(wire), expectedWire.GetString(), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The generated Tally XML differs from the exact execution approval.");
+            }
             using var http = installed is null ? null : XmlTallyDataSource.LocalOptionalInvoiceClient(installed.Endpoint!, () => xml);
             var source = http is null ? null : new XmlTallyDataSource(http) { QualificationLog = _logger };
             var exchange = source is null ? _mockedExchange! : (request, token) =>
@@ -101,9 +107,11 @@ public sealed partial class TallyInvoiceSyncService
                     invoice.TallyCompanyName, company, request, token);
             await XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, exchange, ct, installed is not null);
             var stockBefore = XmlTallyDataSource.UsesVerifiedGstProfile(approved, installed is not null)
-                ? await XmlTallyDataSource.ReadOptionalClosingStockAsync(invoice, approved, company, exchange, ct)
+                ? await XmlTallyDataSource.ReadOptionalImpactAsync(invoice, approved, company, exchange, ct)
                 : null;
-            attempt = MoveInvoice(journal, attempt, attempt with { Stage = LedgerStage.Preflight });
+            attempt = MoveInvoice(journal, attempt, attempt with {
+                Stage = LedgerStage.Preflight, InvoiceStockBefore = stockBefore,
+            });
             RequireLease();
             if (!await backend.RecheckAsync(settings, scope, ct))
                 throw new InvalidOperationException("The original invoice claim is no longer authorized.");
@@ -118,11 +126,19 @@ public sealed partial class TallyInvoiceSyncService
             var readback = await XmlTallyDataSource.ReadRehearsedOptionalInvoiceAsync(invoice, approved,
                 xml, company, receipt.MasterId, exchange, ct, installed is not null);
             if (stockBefore is not null && stockBefore !=
-                await XmlTallyDataSource.ReadOptionalClosingStockAsync(invoice, approved, company, exchange, ct))
-                throw new InvalidOperationException("The Optional invoice changed closing stock. Check the original voucher.");
-            var report = JsonSerializer.Serialize(new { scope, status = "OPTIONAL_PENDING", receipt, readback }, RehearsalJson);
+                await XmlTallyDataSource.ReadOptionalImpactAsync(invoice, approved, company, exchange, ct))
+                throw new InvalidOperationException("The Optional invoice changed stock or posted balances. Check the original voucher.");
+            var report = JsonSerializer.Serialize(new { scope, status = "OPTIONAL_PENDING", receipt, readback,
+                impact_sha256 = ImpactDigest(approved, stockBefore) }, RehearsalJson);
             attempt = MoveInvoice(journal, attempt, attempt with {
                 Stage = LedgerStage.Verified, LedgerGuid = readback.VoucherGuid, InvoiceReportJson = report,
+            });
+        }
+        catch (OptionalInvoiceCompanyUnavailableException) when (installed is not null && attempt.Stage == LedgerStage.Claimed)
+        {
+            var report = JsonSerializer.Serialize(new { scope, status = "NEEDS_REVIEW", company_unavailable = true }, RehearsalJson);
+            attempt = MoveInvoice(journal, attempt, attempt with {
+                Stage = LedgerStage.ReportPending, ReportStatus = "NEEDS_REVIEW", InvoiceReportJson = report,
             });
         }
         catch (OptionalBillReferenceRequiredException error) when (installed is not null && attempt.Stage == LedgerStage.Claimed)

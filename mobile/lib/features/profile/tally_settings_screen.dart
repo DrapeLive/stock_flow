@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/sync_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
 import '../../shared/widgets.dart';
@@ -103,7 +104,7 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool recoverWorkspace = true}) async {
     setState(() {
       _loading = true;
       _error = null;
@@ -121,8 +122,26 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
       });
     } catch (e) {
       if (!mounted) return;
+      final failure = ApiClient.mapError(e);
+      final data = failure.data;
+      if (recoverWorkspace && failure.statusCode == 409 &&
+          (ApiClient.commercialRefreshPending ||
+              (data is Map && data['code'] == 'workspace_revision_mismatch'))) {
+        try {
+          await SyncClient.instance.refreshAfterWorkspaceSwitch();
+          if (mounted) await _load(recoverWorkspace: false);
+          return;
+        } catch (_) {
+          if (!mounted) return;
+          setState(() {
+            _error = 'Could not reload the active workspace. Refresh to try again.';
+            _loading = false;
+          });
+          return;
+        }
+      }
       setState(() {
-        _error = ApiClient.mapError(e).message;
+        _error = failure.message;
         _loading = false;
       });
     }
@@ -441,6 +460,20 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
     );
   }
 
+  Widget _companyWorkspacesTile() => TallyCard(
+        padding: EdgeInsets.zero,
+        child: ListTile(
+          leading: const Icon(Icons.swap_horiz),
+          title: const Text('Company workspaces'),
+          subtitle: const Text('Review company status and switch workspaces'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () async {
+            final switched = await context.push<bool>(tallyWorkspacesPath);
+            if (mounted && switched == true) await _load();
+          },
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final connections =
@@ -481,14 +514,8 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
       (
         Icons.tune_outlined,
         'Invoice Setup',
-        'Invoice format and stock item',
+        'Sales rules, GST and stock mapping',
         '/admin/profile/tally/accounting',
-      ),
-      (
-        Icons.rule_outlined,
-        'Accounting Controls',
-        'GST registration and stock-effect approval',
-        '/admin/profile/tally/accounting-controls',
       ),
       (
         Icons.receipt_long_outlined,
@@ -512,45 +539,32 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
       actions: [
         IconButton(
           tooltip: 'Refresh',
-          onPressed: _load,
+          onPressed: _loading ? null : _load,
           icon: const Icon(Icons.refresh),
         ),
       ],
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                _companyWorkspacesTile(),
+                const LinearProgressIndicator(),
+              ],
+            )
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
+                  _companyWorkspacesTile(),
                   if (_error != null) TallyErrorBox(_error!),
-                  if (_overview['workspace_switch_enabled'] == true)
-                    TallyCard(
-                      padding: EdgeInsets.zero,
-                      child: ListTile(
-                        leading: const Icon(Icons.swap_horiz),
-                        title: const Text('Company workspaces'),
-                        subtitle: const Text(
-                            'Switch companies or restore an archive'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () async {
-                          final switched =
-                              await Navigator.of(context).push<bool>(
-                            MaterialPageRoute(
-                              builder: (_) => const TallyWorkspaceScreen(),
-                            ),
-                          );
-                          if (mounted && switched == true) await _load();
-                        },
-                      ),
-                    ),
                   TallyCard(
                     padding: EdgeInsets.zero,
                     child: ListTile(
                       leading: const Icon(Icons.desktop_windows_outlined),
                       title: const Text('Connect Windows connector'),
                       subtitle:
-                          const Text('Set up a device with a one-time code'),
+                          const Text('Sign in on Windows or use a pairing code'),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () async {
                         await context.push(tallyConnectorSetupPath);

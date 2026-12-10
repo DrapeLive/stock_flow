@@ -30,6 +30,10 @@
                     <Button x:Name="ConfirmButton" Content="Confirm company" HorizontalAlignment="Left"
                             Margin="0,12,0,0" Style="{StaticResource PrimaryButton}" IsEnabled="False"
                             Click="ConfirmCompany_Click"/>
+                    <WrapPanel x:Name="AdditionalCompanyActions" Margin="0,8,0,0" Visibility="Collapsed">
+                        <Button Content="Use saved company setup" Margin="0,0,8,0" Click="UseSavedCompany_Click"/>
+                        <Button Content="Connect another company" Click="AddCompany_Click"/>
+                    </WrapPanel>
                 </StackPanel>
             </Border>
             <Border Style="{StaticResource Card}">
@@ -44,7 +48,7 @@
                         <PasswordBox x:Name="AdminPasswordBox" Padding="8,5" AutomationProperties.Name="Admin password"/>
                         <Button Content="Sign in and connect device" HorizontalAlignment="Left"
                                 Margin="0,12,0,6" Style="{StaticResource PrimaryButton}" Click="AdminSignIn_Click"/>
-                        <Expander Header="Use a pairing code instead" Margin="0,8,0,0">
+                        <Expander x:Name="ManualPairing" Header="Use a pairing code instead" Margin="0,8,0,0">
                             <StackPanel Margin="0,8,0,0">
                                 <TextBlock Text="1. Copy this device’s ID" FontWeight="SemiBold"/>
                                 <DockPanel Margin="0,6,0,0">
@@ -98,6 +102,10 @@
                         <Button x:Name="SaveSyncPreferencesButton" Content="Save sync settings" Click="SaveSyncPreferences_Click"/>
                     </WrapPanel>
                     <TextBlock x:Name="SyncPreferencesStatus" Margin="0,6,0,0" TextWrapping="Wrap"
+                               Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
+                    <CheckBox x:Name="ManagedInvoicePauseBox" Content="Pause new Tally invoice jobs"
+                              Visibility="Collapsed" Margin="0,12,0,4" Click="ManagedInvoicePause_Click"/>
+                    <TextBlock x:Name="ManagedInvoicePauseStatus" TextWrapping="Wrap"
                                Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite"/>
                 </StackPanel>
             </Border>

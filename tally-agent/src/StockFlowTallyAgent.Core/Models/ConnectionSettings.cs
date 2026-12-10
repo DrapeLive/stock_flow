@@ -2,6 +2,13 @@ using System.Text.Json.Serialization;
 
 namespace StockFlowTallyAgent.Core.Models;
 public sealed record CustomerRefreshRuntime(string DataDirectory, string ProviderVersion);
+public sealed record TallySuccessorRuntime(
+    [property: JsonPropertyName("epoch")] Guid Epoch,
+    [property: JsonPropertyName("endpoint")] string Endpoint,
+    [property: JsonPropertyName("data_directory")] string DataDirectory,
+    [property: JsonPropertyName("provider_version")] string ProviderVersion,
+    [property: JsonPropertyName("starting_from")] DateOnly StartingFrom,
+    [property: JsonPropertyName("books_from")] DateOnly BooksFrom);
 
 public class ConnectionSettings
 {
@@ -16,6 +23,7 @@ public class ConnectionSettings
     public string BackendUrl { get; set; } = "";
     public string? TallyCompanyIdentifier { get; set; }
     public string? PairedCompanyIdentifier { get; set; }
+    public TallySuccessorRuntime? SuccessorRuntime { get; set; }
     public bool PreparationOnly { get; set; }
     public string? AgentIdentifier { get; set; }
     public string? AuthToken { get; set; }
@@ -36,8 +44,10 @@ public class ConnectionSettings
     [JsonIgnore] public string? WorkLease { get; private set; }
     [JsonIgnore] public string? CommercialWorkspace { get; private set; }
     [JsonIgnore] public bool ManagedFleet { get; set; }
+    [JsonIgnore] public bool OperationalCompany { get; set; } = true;
     [JsonIgnore] public bool ApprovedXmlMaster { get; set; }
     [JsonIgnore] public string? MasterProfile { get; set; }
+    [JsonIgnore] public string? RegisteredCompanyName { get; set; }
     [JsonIgnore] public CustomerRefreshRuntime? QueuedCustomerRefresh { get; set; }
     [JsonIgnore] public CustomerRefreshRuntime? ManualDesktopRefresh { get; set; }
     [JsonIgnore] public bool InstalledOptionalSales { get; set; }

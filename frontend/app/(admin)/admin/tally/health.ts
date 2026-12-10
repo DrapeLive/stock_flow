@@ -8,7 +8,9 @@ import { syncClient } from "@/lib/sync/syncClient";
 
 type ScopedResponse = { workspace: { company_id: number; workspace: string } };
 
-export function useTallyRead<T extends ScopedResponse>(path: string | null, query: string, refresh = 0) {
+export function useTallyRead<T extends ScopedResponse>(
+  path: string | null, query: string, refresh = 0, poll?: (data: T) => boolean,
+) {
   const { user, accessToken } = useAuth();
   const scope = useSyncExternalStore(syncClient.subscribeWorkspace, captureCommercialWorkspace, () => null);
   const company = scope?.split(":")[0];
@@ -19,16 +21,23 @@ export function useTallyRead<T extends ScopedResponse>(path: string | null, quer
   useEffect(() => {
     if (!path || !scope || !company || !authorized) return;
     const controller = new AbortController();
+    let next: ReturnType<typeof setTimeout> | undefined;
     const save = (data: T | null) => {
-      if (!controller.signal.aborted && captureCommercialWorkspace() === scope) setResponse({ key, data });
+      if (controller.signal.aborted || captureCommercialWorkspace() !== scope) return;
+      setResponse({ key, data });
+      if (data && poll?.(data)) next = setTimeout(read, 5000);
     };
     const params = Object.fromEntries(new URLSearchParams(query));
-    void api.get<T>(path, {
+    const read = () => void api.get<T>(path, {
       ...commercialRequest(scope), params: { ...params, company }, signal: controller.signal,
     }).then(({ data }) => save(`${data.workspace.company_id}:${data.workspace.workspace}` === scope ? data : null))
       .catch(() => save(null));
-    return () => controller.abort();
-  }, [authorized, company, key, path, query, scope]);
+    read();
+    return () => {
+      clearTimeout(next);
+      controller.abort();
+    };
+  }, [authorized, company, key, path, poll, query, scope]);
 
   const current = authorized && response?.key === key;
   return { data: current ? response.data : null, pending: Boolean(authorized && path && !current), scope, company, key };

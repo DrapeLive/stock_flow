@@ -35,6 +35,20 @@ public class InvoiceSafetyTests
     }
 
     [Fact]
+    public void ItemInvoiceRejectsPartialStockAllocation()
+    {
+        var invoice = Invoice();
+        var builder = new TallySalesVoucherXmlBuilder();
+        invoice.Godown = "Warehouse 2";
+        Assert.Throws<InvalidOperationException>(() => builder.Build(invoice, "Tally-A"));
+        invoice.BatchName = "Lot 11";
+        invoice.TrackingNumber = "Shipment 31";
+        var allocation = XDocument.Parse(builder.Build(invoice, "Tally-A")).Descendants("BATCHALLOCATIONS.LIST").Single();
+        Assert.Equal(new[] { "Warehouse 2", "Lot 11", "Shipment 31" },
+            new[] { "GODOWNNAME", "BATCHNAME", "TRACKINGNUMBER" }.Select(field => allocation.Element(field)!.Value));
+    }
+
+    [Fact]
     public void ItemInvoiceExplicitlyAllocatesInventoryAndFixtureTaxes()
     {
         var invoice = Invoice(true);
@@ -223,7 +237,12 @@ public class InvoiceSafetyTests
         Assert.Equal("Invoice Voucher View", voucher.Attribute("OBJVIEW")!.Value);
         Assert.Equal("Item Invoice", voucher.Element("VCHENTRYMODE")!.Value);
         Assert.Equal("No", voucher.Element("ISOPTIONAL")!.Value);
-        Assert.Equal(invoice.InvoiceNumber, xml.Descendants("BILLALLOCATIONS.LIST").Single().Element("NAME")!.Value);
+        var bill = Assert.Single(xml.Descendants("BILLALLOCATIONS.LIST"));
+        Assert.Equal(invoice.InvoiceNumber, bill.Element("NAME")!.Value);
+        Assert.Equal("New Ref", bill.Element("BILLTYPE")!.Value);
+        var party = Assert.IsType<XElement>(bill.Parent);
+        Assert.Equal(invoice.LedgerName, party.Element("LEDGERNAME")!.Value);
+        Assert.Equal(party.Element("AMOUNT")!.Value, bill.Element("AMOUNT")!.Value);
         Assert.Equal("380.00/pcs", xml.Descendants("RATE").First().Value);
     }
 

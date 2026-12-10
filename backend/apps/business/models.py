@@ -40,6 +40,9 @@ class CommercialDataset(models.Model):
     mode = models.CharField(max_length=10, choices=Mode.choices)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.PREPARING)
     verified_tally_company_guid = models.UUIDField(null=True, blank=True, editable=False)
+    tally_successor_review = models.OneToOneField(
+        "tally.TallyManagementAudit", on_delete=models.PROTECT, null=True, editable=False, related_name="+",
+    )
     tally_identity_verified_at = models.DateTimeField(null=True, blank=True, editable=False)
     activated_at = models.DateTimeField(null=True, blank=True)
     archived_at = models.DateTimeField(null=True, blank=True)
@@ -54,7 +57,7 @@ class CommercialDataset(models.Model):
             ),
             models.UniqueConstraint(
                 fields=["brand", "verified_tally_company_guid"],
-                condition=Q(verified_tally_company_guid__isnull=False),
+                condition=Q(verified_tally_company_guid__isnull=False, tally_successor_review__isnull=True),
                 name="dataset_unique_guid_per_brand",
             ),
             models.CheckConstraint(

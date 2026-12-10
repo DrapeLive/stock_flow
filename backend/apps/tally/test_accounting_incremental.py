@@ -456,7 +456,7 @@ class IncrementalAccountingTests(ActivationFixture):
             reverses_voucher_guid=original["voucher_guid"], reverses_allocation_guid=applied["source_id"])], change_marker=7)
         self.publish(*self.envelope(self.open_request(), [reverse], [{**bill, "amount": "100.00"}], "NATIVE", 7,
                                     coverage=[original, reverse]))
-        totals = self.summary(report="financial").data["currencies"][0]
+        totals = self.summary(report="financial", **{"from": "2026-10-01", "to": "2026-10-31"}).data["currencies"][0]
         self.assertEqual((totals["receipt"], totals["payment"], totals["reversal"]), ("20.00", "20.00", "20.00"))
 
         # Hold the later payment with absent details outside October. Its old version must stay suppressed.
@@ -476,16 +476,20 @@ class IncrementalAccountingTests(ActivationFixture):
         from django.db.migrations.executor import MigrationExecutor
 
         previous = [("tally", "0052_master_checkpoints")]
-        current = [("tally", "0053_financial_checkpoint")]
-        MigrationExecutor(connection).migrate(previous)
+        executor = MigrationExecutor(connection)
+        latest = executor.loader.graph.leaf_nodes()
+        executor.migrate(previous)
         try:
             self.assertTrue(TallyVoucher.objects.filter(pk=self.voucher.pk).exists())
         finally:
-            MigrationExecutor(connection).migrate(current)
+            MigrationExecutor(connection).migrate(latest)
         self.assertFalse(TallyFinancialCheckpoint.objects.exists())
         self.publish(*self.envelope(self.open_request(), [], [], "FULL", 7))
-        with self.assertRaises(IrreversibleError):
-            MigrationExecutor(connection).migrate(previous)
+        try:
+            with self.assertRaises(IrreversibleError):
+                MigrationExecutor(connection).migrate(previous)
+        finally:
+            MigrationExecutor(connection).migrate(latest)
         self.assertEqual(self.committed().cursor, 7)
 
     @skipUnless(os.environ.get("STOCKFLOW_PHASE12D2_WINDOWS_ROUNDTRIP"), "opt-in Windows loopback bridge")

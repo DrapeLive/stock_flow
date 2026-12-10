@@ -17,7 +17,8 @@ internal sealed record LedgerAttempt(
     long JobId, int Attempt, string SnapshotDigest, LedgerStage Stage = LedgerStage.Claimed,
     bool MayHaveSent = false, int? MasterId = null, string? LedgerGuid = null,
     string? ReportStatus = null, bool BackendAcknowledged = false,
-    string? InvoiceScopeJson = null, string? InvoiceReceiptJson = null, string? InvoiceReportJson = null);
+    string? InvoiceScopeJson = null, string? InvoiceReceiptJson = null, string? InvoiceReportJson = null,
+    string? InvoiceStockBefore = null);
 
 public partial class SqliteSettingsRepository
 {
@@ -151,7 +152,11 @@ public partial class SqliteSettingsRepository
             || next with { Stage = current.Stage, MayHaveSent = current.MayHaveSent, MasterId = current.MasterId,
                 LedgerGuid = current.LedgerGuid, ReportStatus = current.ReportStatus,
                 BackendAcknowledged = current.BackendAcknowledged,
-                InvoiceReceiptJson = current.InvoiceReceiptJson, InvoiceReportJson = current.InvoiceReportJson } != current
+                InvoiceReceiptJson = current.InvoiceReceiptJson, InvoiceReportJson = current.InvoiceReportJson,
+                InvoiceStockBefore = current.InvoiceStockBefore } != current
+            || (next.InvoiceStockBefore != current.InvoiceStockBefore &&
+                (current.InvoiceScopeJson is null || current.InvoiceStockBefore is not null
+                 || next.Stage != LedgerStage.Preflight || string.IsNullOrWhiteSpace(next.InvoiceStockBefore)))
             || (next.InvoiceReceiptJson != current.InvoiceReceiptJson &&
                 (current.InvoiceScopeJson is null || current.InvoiceReceiptJson is not null || next.Stage != LedgerStage.Receipt))
             || (next.InvoiceReportJson != current.InvoiceReportJson &&

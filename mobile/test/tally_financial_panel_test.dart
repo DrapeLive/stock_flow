@@ -5,12 +5,80 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/data/repositories.dart';
 import 'package:stock_flow_admin/features/tally/tally_financial_panel.dart';
 import 'package:stock_flow_admin/providers.dart';
 
 import 'helpers.dart';
 
 void main() {
+  testWidgets('shows an official bill with a snapshot identity', (tester) async {
+    await resetTestInfra();
+    seedAdminSession();
+    useTallSurface(tester);
+    const workspace = '8:dataset:10@1';
+    ApiClient.setWorkspace(workspace);
+    const path = '/api/tally/customers/101/outstanding/';
+    const params = {'report': 'financial', 'page': 1, 'page_size': 15};
+    const scope = {'workspace': workspace, 'mode': 'TALLY'};
+    mockGet(path, query: {...params, 'part': 'overview'}, body: scope);
+    mockGet(path, query: {...params, 'part': 'bills'}, body: {
+      ...scope,
+      'availability': 'VERIFIED',
+      'results': [
+        {
+          'bill_guid': null,
+          'snapshot_row_id': 'fixture-carried-bill',
+          'bill_reference': 'FY-A-01',
+          'bill_date': '2026-03-31',
+          'status': 'PENDING',
+          'currency': 'INR',
+          'pending_amount': '75.00',
+        }
+      ],
+    });
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester,
+        const Scaffold(body: TallyFinancialPanel(customerId: 101)), container);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Customer finances'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Bills'));
+    await tester.pumpAndSettle();
+    expect(find.text('FY-A-01 · PENDING · INR 75.00'), findsOneWidget);
+    expect(find.text('Bill date 2026-03-31 · Due unavailable'), findsOneWidget);
+  });
+
+  testWidgets('a voucher document response cannot cross a workspace change',
+      (tester) async {
+    await resetTestInfra();
+    ApiClient.setToken('fixture');
+    ApiClient.setWorkspace('8:dataset:10@1');
+    ApiClient.init();
+    RequestOptions? request;
+    RequestInterceptorHandler? transport;
+    ApiClient.dio.interceptors
+        .add(InterceptorsWrapper(onRequest: (options, handler) {
+      request = options;
+      transport = handler;
+    }));
+
+    final document = repos.tally.ledgerVoucherDocument(1, 2,
+        version: 3, kind: 'invoice');
+    final rejected = expectLater(document, throwsA(isA<ApiException>()
+        .having((error) => error.statusCode, 'statusCode', 409)));
+    for (var frame = 0; frame < 6 && transport == null; frame++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(request?.headers['X-StockFlow-Workspace'], '8:dataset:10@1');
+    ApiClient.setWorkspace('8:dataset:20@2');
+    transport!
+        .resolve(Response(requestOptions: request!, data: {'total': '490.00'}));
+    await tester.pump();
+    await rejected;
+  });
+
   testWidgets('archive displays original generation and clears on restoration',
       (tester) async {
     await resetTestInfra();

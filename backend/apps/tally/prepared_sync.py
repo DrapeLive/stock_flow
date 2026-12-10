@@ -2,6 +2,7 @@
 
 import json
 from datetime import timedelta
+from secrets import compare_digest
 from uuid import uuid4
 
 from django.conf import settings
@@ -14,32 +15,33 @@ from rest_framework.views import APIView
 
 from apps.business.datasets import commercial_operation, operating_context
 
+from . import company_onboarding, fleet
 from .authentication import TallyObservationAuthentication
 from .connection_lifecycle import guid
 from .master_sync import (
-    ACTUAL_COMPONENTS, ACTUAL_CUSTOMERS, ACTUAL_SETUP, CATALOG_FIELDS, MAX_BYTES, MAX_ROWS,
+    ACTUAL_CUSTOMERS, ACTUAL_SETUP, CATALOG_FIELDS, MAX_BYTES, MAX_ROWS, complete_actual_components,
     _component_result, _dependencies, _hash, validate_voucher_class_page, voucher_class_evidence,
 )
 from .models import (
-    TallyCompanyConnection, TallyLedger, TallyLedgerGroup, TallyMasterCheckpoint, TallyOutstandingSnapshot,
+    TallyCompanyConnection, TallyGstRegistration, TallyLedger, TallyLedgerGroup, TallyMasterCheckpoint, TallyOutstandingSnapshot,
     TallySyncRequest, TallySyncRun, TallyUnitOfMeasure, TallyVoucherType,
 )
 from .permissions import IsTallyAgent
-from .services import upload_ledgers, upsert_groups, upsert_units, upsert_voucher_types
+from .services import upload_ledgers, upsert_groups, upsert_gst_registrations, upsert_units, upsert_voucher_types
 
 
 KIND = "PREPARED_CUSTOMER_MASTERS"
 COMPONENTS = {"ledger_groups", "ledgers"}
 LIFETIME = timedelta(minutes=3)
+EXPIRED = "The last read did not complete. Check Tally and request a new sync when it is ready."
 
 
 def _page_count(component):
     return max(1, (component["count"] + MAX_ROWS - 1) // MAX_ROWS)
 
 
-def approved_baseline(brand_id):
-    scope = getattr(settings, "TALLY_PREPARED_LEDGER_BASELINE", {})
-    if (not scope or brand_id != scope["brand"]
+def _approved_baseline(scope, brand_id):
+    if (not isinstance(scope, dict) or not scope or brand_id != scope.get("brand")
             or (database.settings_dict["NAME"], database.settings_dict["HOST"]) != (scope["database"], scope["database_host"])
             or any(getattr(settings, flag, False) for flag in (
                 "TALLY_OUTBOUND_WRITES_ENABLED", "TALLY_INVOICE_WRITES_ENABLED", "TALLY_LEDGER_WRITES_ENABLED", "TALLY_TEST_IMPORT_ENABLED",
@@ -47,25 +49,41 @@ def approved_baseline(brand_id):
             ))):
         return None
     profile = scope.get("profile", ACTUAL_CUSTOMERS)
-    if profile not in (ACTUAL_CUSTOMERS, ACTUAL_SETUP) or scope["components"].keys() != ACTUAL_COMPONENTS[profile]:
+    if profile not in (ACTUAL_CUSTOMERS, ACTUAL_SETUP) or not complete_actual_components(profile, scope["components"].keys()):
         return None
     return scope
 
 
-def active_test_scope(context):
-    scope = approved_baseline(context.brand_id)
-    if (scope and context.managed and not context.paused and context.dataset_id == scope["dataset"]
+def approved_baseline(brand_id):
+    return _approved_baseline(getattr(settings, "TALLY_PREPARED_LEDGER_BASELINE", {}), brand_id)
+
+
+def approved_baselines(brand_id):
+    if company_onboarding.enabled():
+        return company_onboarding.preparation_scopes(brand_id)
+    scopes = [scope for entry in getattr(settings, "TALLY_PREPARED_LEDGER_BASELINES", ())
+              if (scope := _approved_baseline(entry, brand_id))]
+    if legacy := approved_baseline(brand_id):
+        scopes.append(legacy)
+    for field in ("dataset", "connection", "company_guid"):
+        if len({scope[field] for scope in scopes}) != len(scopes):
+            return []
+    return scopes
+
+
+def active_test_scope(context, *, allow_paused=False):
+    if (context.managed and (allow_paused or not context.paused)
             and getattr(settings, "TALLY_READ_ONLY_WORKSPACE_SWITCH_ENABLED", False)):
-        return scope
+        return next((scope for scope in approved_baselines(context.brand_id) if context.dataset_id == scope["dataset"]), {})
     return {}
 
 
 def prepared_scope(brand_id, connection_id):
-    scope = approved_baseline(brand_id)
-    if not scope or str(connection_id) != str(scope["connection"]):
+    scope = next((row for row in approved_baselines(brand_id) if str(connection_id) == str(row["connection"])), None)
+    if not scope:
         return None
     context = operating_context(brand_id)
-    active = bool(active_test_scope(context))
+    active = context.dataset_id == scope["dataset"] and bool(active_test_scope(context))
     if (not active and context.event_scope != scope["workspace"]) or context.paused:
         return None
     technical = TallyCompanyConnection.objects.filter(
@@ -105,7 +123,7 @@ def expire_prepared_claim(technical):
     expired = requests_for(technical).filter(status="CLAIMED", claim_expires_at__lte=now)
     TallySyncRun.objects.filter(pk__in=expired.values("sync_run_id"), status="RUNNING").update(status="FAILED", completed_at=now)
     return expired.update(status="FAILED", completed_at=now,
-                          error_message="The last read did not complete. Check Tally and request a new sync when it is ready.")
+                          error_message=EXPIRED)
 
 
 class PreparedMasterConnectorView(APIView):
@@ -116,18 +134,31 @@ class PreparedMasterConnectorView(APIView):
         agent = request.auth
         if not isinstance(request.data, dict):
             raise ValidationError("Expected a prepared master request.")
+        action = request.data.get("action")
+        if action in ("status", "claim"):
+            from .automatic_onboarding import advance
+
+            advance(request, agent)
         with commercial_operation(agent.company.pk) as context:
             approved = prepared_scope(agent.company.pk, agent.connection_id)
             if not approved or approved[1]["agent"] != agent.pk:
+                if (action == "fail" and agent.is_preparation_only and company_onboarding.governed(agent.connection_id)):
+                    technical = agent.connection
+                    self.require_installation(technical, request)
+                    job = self.claimed(technical, agent, request.data)
+                    capture = job.sync_run.snapshot.reconciliation.get("master_capture", {})
+                    if job.status == "CLAIMED" and capture.get("preparation_decision"):
+                        return self.fail(job)
                 raise PermissionDenied("A verified read-only import is unavailable for this installation.")
             technical, scope = approved
+            if scope.get("preparation_decision"):
+                self.require_installation(technical, request, owner=scope["manual_customer_refresh"]["installation"])
             profile = scope.get("profile", ACTUAL_CUSTOMERS)
             now = timezone.now()
             if not technical.connector_last_seen_at or technical.connector_last_seen_at < now - timedelta(seconds=30):
                 TallyCompanyConnection.objects.filter(pk=technical.pk).update(connector_last_seen_at=now)
-            action = request.data.get("action")
             if action == "status":
-                return Response({"enabled": True})
+                return Response({"enabled": True, "automatic": bool(scope.get("automatic_contract"))})
             if action == "claim":
                 expired = expire_prepared_claim(technical)
                 queue = requests_for(technical)
@@ -135,6 +166,12 @@ class PreparedMasterConnectorView(APIView):
                     return Response({"request": None})
                 if request.data.get("manual") is True:
                     queue_prepared(technical)
+                elif scope.get("automatic_contract") and not queue.filter(status="QUEUED").exists():
+                    attempts = queue.filter(
+                        sync_run__snapshot__reconciliation__master_capture__preparation_decision=scope["preparation_decision"],
+                    )
+                    if not attempts.exclude(status="FAILED", error_message=EXPIRED).exists() and attempts.count() < 2:
+                        queue_prepared(technical)
                 job = queue.filter(status="QUEUED").first()
                 if not job:
                     return Response({"request": None})
@@ -152,6 +189,8 @@ class PreparedMasterConnectorView(APIView):
                     sync_run=run, snapshot_at=job.claimed_at,
                     reconciliation={"master_capture": {"source": {"version": profile, "epoch": scope["epoch"],
                         "company_guid": scope["company_guid"]},
+                        **({"preparation_decision": scope["preparation_decision"]}
+                           if scope.get("preparation_decision") else {}),
                         "components": {key: {"records": part["count"]} for key, part in scope["components"].items()}},
                         "preparation_only": True})
                 return Response({"request": job.pk, "claim": job.claimed_by, "profile": profile,
@@ -159,11 +198,9 @@ class PreparedMasterConnectorView(APIView):
                     key: scope[key] for key in ("company_guid", "epoch", "components", "endpoint", "data_directory", "provider_version")
                 }})
 
-            request_id = request.data.get("request")
-            if type(request_id) is not int or not isinstance(request.data.get("claim"), str):
-                raise ValidationError("The original preparation claim is required.")
-            job = requests_for(technical).filter(pk=request_id, claimed_by=request.data["claim"], sync_run__agent=agent).first()
-            if not job:
+            job = self.claimed(technical, agent, request.data)
+            if (job.sync_run.snapshot.reconciliation["master_capture"].get("preparation_decision")
+                    != scope.get("preparation_decision")):
                 raise PermissionDenied("The original preparation claim is required.")
             if action == "finish" and job.status == "COMPLETED":
                 return Response({"status": "COMPLETED", "ledgers": job.sync_run.total_ledger_count})
@@ -174,14 +211,37 @@ class PreparedMasterConnectorView(APIView):
             if action == "finish":
                 return self.complete(job, agent, scope)
             if action == "fail":
-                now = timezone.now()
-                TallySyncRun.objects.filter(pk=job.sync_run_id).update(status="FAILED", completed_at=now)
-                job.status = "FAILED"
-                job.completed_at = now
-                job.error_message = "Ledger import stopped. Check the approved Tally company and the connector status before retrying."
-                job.save(update_fields=["status", "completed_at", "error_message"])
-                return Response({"status": "FAILED"})
+                return self.fail(job)
             raise ValidationError("Unknown prepared master action.")
+
+    @staticmethod
+    def require_installation(technical, request, *, owner=None):
+        state, key = company_onboarding.installation(technical)
+        proof = request.headers.get("X-Tally-Installation-Key", "")
+        if (state is None or (owner and (state.pause or owner != key))
+                or request.headers.get("X-Tally-Installation") != key or not 30 <= len(proof) <= 90
+                or not compare_digest(state.installations[key]["secret"], fleet.digest(proof))):
+            raise PermissionDenied("Use the approved standby installation.")
+
+    @staticmethod
+    def claimed(technical, agent, data):
+        request_id = data.get("request")
+        if type(request_id) is not int or not 0 < request_id < 2**63 or not isinstance(data.get("claim"), str):
+            raise ValidationError("The original preparation claim is required.")
+        job = requests_for(technical).filter(pk=request_id, claimed_by=data["claim"], sync_run__agent=agent).first()
+        if not job:
+            raise PermissionDenied("The original preparation claim is required.")
+        return job
+
+    @staticmethod
+    def fail(job):
+        now = timezone.now()
+        TallySyncRun.objects.filter(pk=job.sync_run_id).update(status="FAILED", completed_at=now)
+        job.status = "FAILED"
+        job.completed_at = now
+        job.error_message = "Ledger import stopped. Check the approved Tally company and the connector status before retrying."
+        job.save(update_fields=["status", "completed_at", "error_message"])
+        return Response({"status": "FAILED"})
 
     @staticmethod
     def stage(run, page, reference):
@@ -243,6 +303,9 @@ class PreparedMasterConnectorView(APIView):
             upsert_units(run, changes["units"].values())
             upsert_voucher_types(run, changes["voucher_types"].values())
             models.extend(((TallyUnitOfMeasure, "units"), (TallyVoucherType, "voucher_types")))
+        if "gst_registrations" in changes:
+            upsert_gst_registrations(run, changes["gst_registrations"].values())
+            models.append((TallyGstRegistration, "gst_registrations"))
         for model, key in models:
             if model.objects.filter(connection=run.connection).count() != scope["components"][key]["count"]:
                 raise ValidationError("The prepared projection contains records outside the verified capture.")

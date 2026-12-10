@@ -34,7 +34,9 @@ class CommercialRelationshipMigrationTests(TransactionTestCase):
     def snapshot(self, apps):
         rows = self.preserved_rows(apps)
         for app, model in (("business", "CommercialDataset"), ("orders", "OrderLog")):
-            rows[f"{app}.{model}"] = list(apps.get_model(app, model).objects.order_by("pk").values())
+            historical = apps.get_model(app, model)
+            rows[f"{app}.{model}"] = phase_one_a.legacy_rows(self, historical,
+                (field.attname for field in historical._meta.concrete_fields))
         return rows
 
     def test_phase_one_b_adds_empty_relationships_and_reverses_without_business_changes(self):

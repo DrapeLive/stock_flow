@@ -6,6 +6,7 @@ from datetime import timedelta
 import json
 import os
 from pathlib import Path
+from re import fullmatch
 from tempfile import gettempdir
 from uuid import uuid4
 
@@ -80,7 +81,8 @@ def _locked_job(connector, job_id, *, installed=False, observing_installed=False
             from .master_sync import require_actual
 
             require_actual(technical, current)
-            if not observing_installed and (not installed_optional_job(job, technical) or job.request_source != "MANUAL"):
+            if not observing_installed and (not installed_optional_job(job, technical)
+                    or job.request_source != "MANUAL" and not job.invoice_snapshot.get("operation_profile")):
                 raise ValidationError("The isolated approval does not authorize this invoice.")
         from .services import dispatch_invoice_job_key, reviewed_optional_job
 
@@ -110,22 +112,28 @@ def _locked_job(connector, job_id, *, installed=False, observing_installed=False
 
 
 def _check_current_readiness(job, technical, context, snapshot):
-    from .services import SUPERSEDED_BEFORE_SEND, uses_reviewed_bill_reference
+    from .services import uses_reviewed_bill_reference
 
     if _optional_invoice_policy(technical, invoice=job.invoice) is None:
         raise ValidationError("The controlled Optional Sales policy is unavailable.")
     readiness = _current_dispatch_approval(job.invoice, technical, context, review_bill_wise=uses_reviewed_bill_reference(job))
     if readiness["approval_facts"] != snapshot["approval_facts"]:
         raise ValidationError("The approved accounting evidence changed.")
-    if TallyInvoiceSyncJob.objects.filter(
-        Q(invoice_id=job.invoice_id) | Q(invoice__isnull=True, order_id=job.order_id),
-    ).exclude(pk=job.pk).exclude(SUPERSEDED_BEFORE_SEND, invoice_id=job.invoice_id,
-                                company_id=job.company_id, connection=technical,
-                                workspace_revision=job.workspace_revision).exists():
-        raise ValidationError("An earlier invoice outcome requires review.")
+    _check_other_attempts(job)
     if TallyVoucher.objects.filter(company_id=job.company_id, connection__dataset_id=context.dataset_id,
                                   reference_number=snapshot["external_reference"]).exists():
         raise ValidationError("An existing voucher candidate requires review.")
+
+
+def _check_other_attempts(job):
+    from .services import SUPERSEDED_BEFORE_SEND
+
+    if TallyInvoiceSyncJob.objects.filter(
+        Q(invoice_id=job.invoice_id) | Q(invoice__isnull=True, order_id=job.order_id),
+    ).exclude(pk=job.pk).exclude(SUPERSEDED_BEFORE_SEND, invoice_id=job.invoice_id,
+                                company_id=job.company_id, connection_id=job.connection_id,
+                                workspace_revision=job.workspace_revision).exists():
+        raise ValidationError("An earlier invoice outcome requires review.")
 
 
 def claim_optional_invoice(*, job_id, connector, installation_id, installed=None):
@@ -232,8 +240,11 @@ def observation_accounting(snapshot):
 
 
 def _installed_readback_origin(job, current, installed, snapshot):
-    if (snapshot.get("invoice_representation"), snapshot.get("invoice_tax_mode")) != ("ACCOUNTING", "NO_GST_TEST"):
-        raise ValidationError("Receipt recovery requires the verified ledger-only Optional invoice profile.")
+    representation = (snapshot.get("invoice_representation"), snapshot.get("invoice_tax_mode"))
+    gst_profile = snapshot.get("installed_gst_item_invoice") or {}
+    if (representation != ("ACCOUNTING", "NO_GST_TEST") and
+            (representation != ("INVENTORY", "NORMAL_GST") or gst_profile.get("recurring_opt_in") is not True)):
+        raise ValidationError("Receipt recovery requires a verified installed Optional invoice profile.")
     original = job.reconciliation_details.get("installed_transport")
     if not isinstance(original, dict) or any(original.get(key) != installed[key] for key in (
         "installation", "data_directory", "provider_version",
@@ -278,13 +289,19 @@ def report_optional_invoice(*, job_id, connector, report, installed=None, recove
         if not recovering and previous not in {"CLAIMED", "PROCESSING"}:
             raise ValidationError("The original attempt already has a different result.")
         details = {**job.reconciliation_details, "report_sha256": digest}
+        if "company_unavailable" in report and (not installed or recovering or previous != "CLAIMED"
+                or set(report) != {"scope", "status", "company_unavailable"}
+                or report["status"] != "NEEDS_REVIEW" or report["company_unavailable"] is not True):
+            raise ValidationError("Company unavailability can only be reported before the original installed send.")
         if "party_bill_wise" in report:
+            from .master_sync import active_actual_baseline
+
             proof = report["party_bill_wise"]
             profile = snapshot.get("installed_gst_item_invoice") or {}
             if (not installed or recovering or previous != "CLAIMED" or set(report) != {"scope", "status", "party_bill_wise"}
                     or report["status"] != "NEEDS_REVIEW" or not isinstance(proof, dict)
                     or set(proof) != {"party_identity", "bill_wise", "source_epoch", "provider_sha256"}
-                    or proof["source_epoch"] != settings.TALLY_ACTUAL_MASTER_BASELINE["epoch"]
+                    or proof["source_epoch"] != active_actual_baseline().get("epoch")
                     or _bill_wise_correction(snapshot, {**profile, "bill_wise": True, "party_bill_wise_proof": proof}) is None):
                 raise ValidationError("The bill reference observation must match a verified party and an unsent installed invoice.")
             details["party_bill_wise"] = proof
@@ -292,6 +309,8 @@ def report_optional_invoice(*, job_id, connector, report, installed=None, recove
             job.status = "NEEDS_REVIEW"
             job.error_code = "OUTCOME_UNKNOWN" if previous == "PROCESSING" else "REHEARSAL_STOPPED"
             job.error_message = (
+                "Open only the original Tally company, then review this unsent invoice before retrying."
+                if report.get("company_unavailable") else
                 "The connector stopped before sending. Verify the invoice setup and customer ledger before retrying."
                 if installed and previous == "CLAIMED" else
                 "Optional Sales stopped. Verify the original voucher in Tally before making changes."
@@ -301,6 +320,11 @@ def report_optional_invoice(*, job_id, connector, report, installed=None, recove
             receipt, readback = report.get("receipt"), report.get("readback")
             if not isinstance(receipt, dict) or not isinstance(readback, dict):
                 raise ValidationError("A correlated receipt and voucher readback are required.")
+            if installed and snapshot.get("operation_profile"):
+                impact = report.get("impact_sha256")
+                if not isinstance(impact, str) or not fullmatch(r"[a-f0-9]{64}", impact):
+                    raise ValidationError("Verified before-and-after stock and posting ledger evidence is required.")
+                details["impact_sha256"] = impact
             raw_identity = readback.get("voucher_guid")
             voucher_guid = master_record_id(raw_identity, technical.dataset_observed_guid) if installed else guid(raw_identity)
             master = receipt.get("master_id")
@@ -315,7 +339,8 @@ def report_optional_invoice(*, job_id, connector, report, installed=None, recove
                 }.items())
                 or canonical_hash(readback.get("accounting")) != canonical_hash(approved_accounting(snapshot))):
                 raise ValidationError("Voucher readback does not match the single acknowledged Optional CREATE.")
-            _check_current_readiness(job, technical, context, snapshot)
+            # The original attempt has sent. Expired send evidence cannot invalidate its exact readback.
+            _check_other_attempts(job)
             normalized_identity = str(voucher_guid).replace("-", "")
             exists = TallyVoucher.objects.filter(company_id=job.company_id, connection__dataset_id=context.dataset_id).alias(
                 identity=normalized_guid("external_id"),

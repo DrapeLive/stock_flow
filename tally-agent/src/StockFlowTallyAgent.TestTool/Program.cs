@@ -32,7 +32,7 @@ class Program
         }
         if (args.FirstOrDefault() == "--master-reference")
             return await NormalizeReferenceAsync(args);
-        if (args.FirstOrDefault() is "--audit-master-reference" or "--audit-stock-catalog")
+        if (args.FirstOrDefault() is "--audit-master-reference" or "--audit-stock-catalog" or "--audit-invoice-registrations")
             return await AuditMasterReferenceAsync(args);
         if (args.FirstOrDefault() is "--master-evidence" or "--tax-evidence" or "--verify-customer-copy" or "--customer-evidence" or "--invoice-evidence")
             return await CaptureMasterEvidenceAsync(args);
@@ -111,6 +111,7 @@ class Program
 
     static async Task<int> AuditMasterReferenceAsync(string[] args)
     {
+        var invoiceRegistrations = args[0] == "--audit-invoice-registrations";
         var catalog = args[0] == "--audit-stock-catalog";
         if (args.Length != 4 || Path.GetFullPath(args[2]).TrimEnd('\\').Equals(
                 Path.GetFullPath(args[3]).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
@@ -170,9 +171,11 @@ class Program
             var captureErrors = new Dictionary<string, string>();
             var references = await connector.InspectMasterDocumentsAsync(identity,
                 sources.ToDictionary(pair => pair.Key, pair => pair.Value.Document),
-                (key, error) => exportErrors.Add(key, error), catalog: catalog);
+                (key, error) => exportErrors.Add(key, error), catalog: catalog || invoiceRegistrations,
+                invoiceRegistrations: invoiceRegistrations);
             var actual = await connector.InspectMasterDocumentsAsync(identity, captures,
-                (key, error) => captureErrors.Add(key, error), catalog: catalog);
+                (key, error) => captureErrors.Add(key, error), catalog: catalog || invoiceRegistrations,
+                invoiceRegistrations: invoiceRegistrations);
             var components = XmlTallyDataSource.MasterObjectTypes.ToDictionary(pair => pair.Key, pair =>
             {
                 var key = pair.Key;

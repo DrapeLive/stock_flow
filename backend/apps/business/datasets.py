@@ -275,12 +275,13 @@ def prepare_standalone_dataset(*, tenant, name):
     )
 
 
-def prepare_tally_dataset(*, tenant, identity, name):
-    """Reuse the same tenant/GUID row in any lifecycle state, including archived."""
+def prepare_tally_dataset(*, tenant, identity, name, successor_review=None):
+    """Reuse the original or independently authorized successor in any lifecycle state."""
     return _datasets(tenant).get_or_create(
         brand=tenant,
         mode=CommercialDataset.Mode.TALLY,
         verified_tally_company_guid=_verified_guid(tenant, identity),
+        tally_successor_review=successor_review,
         defaults={"name": _dataset_name(name), "tally_identity_verified_at": identity.verified_at},
     )
 

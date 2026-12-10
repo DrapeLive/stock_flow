@@ -12,6 +12,7 @@ class TallyPage extends StatelessWidget {
     this.actions,
     this.tabs,
     this.footer,
+    this.backgroundColor,
   });
 
   final String title;
@@ -20,14 +21,16 @@ class TallyPage extends StatelessWidget {
   final List<Widget>? actions;
   final PreferredSizeWidget? tabs;
   final Widget? footer;
+  final Color? backgroundColor;
 
   @override
   Widget build(BuildContext context) {
     final titleSize = MediaQuery.textScalerOf(context).scale(18);
     return Scaffold(
-      backgroundColor: AppColors.grayBg,
+      backgroundColor: backgroundColor ?? AppColors.grayBg,
       appBar: AppBar(
         centerTitle: false,
+        backgroundColor: backgroundColor,
         toolbarHeight:
             (titleSize * 2.4 + 8).clamp(kToolbarHeight, double.infinity),
         leading: leading,
@@ -44,7 +47,7 @@ class TallyPage extends StatelessWidget {
       bottomNavigationBar: footer == null
           ? null
           : Material(
-              color: Colors.white,
+              color: backgroundColor ?? Colors.white,
               child: SafeArea(
                 top: false,
                 minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),

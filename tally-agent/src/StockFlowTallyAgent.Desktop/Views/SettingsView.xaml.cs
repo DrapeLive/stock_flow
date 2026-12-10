@@ -1,7 +1,10 @@
+using System.IO;
 using System.Net.Http;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
+using Microsoft.Data.Sqlite;
 using StockFlowTallyAgent.Core.Interfaces;
 using StockFlowTallyAgent.Core.Models;
 using StockFlowTallyAgent.Desktop.Services;
@@ -21,6 +24,9 @@ public partial class SettingsView : UserControl
     private bool _setupBusy;
     private ConnectionSettings? _verifiedWorkspace;
     private string? _heldDiscoveryEndpoint;
+    private Guid? _pairedCompany;
+    private ConnectionSettings? _preparation;
+    private LocalTallyCompany? _additionalCompany;
 
     public SettingsView(ISettingsRepository settings, ITallyDataSource tally, IFileLogger logger, HttpClient http,
         TallySyncService sync, ConnectorSetup setup)
@@ -159,24 +165,12 @@ public partial class SettingsView : UserControl
         }
         AdminPasswordBox.Clear();
         ShowPairingFeedback("Signing in to XL Apparals…");
-        try
-        {
-            var paired = await _setup.SignInAsync(origin, email, password, CancellationToken.None,
+        var paired = _additionalCompany is { } selected
+            ? await _setup.AddCompanyAsync(origin, email, password, selected, CancellationToken.None)
+            : await _setup.SignInAsync(origin, email, password, CancellationToken.None,
                 CompaniesBox.SelectedItem as LocalTallyCompany);
-            AdminEmailBox.Clear();
-            await CompletePairingAsync(paired);
-        }
-        catch (HttpRequestException ex)
-        {
-            ShowPairingFeedback(ex.StatusCode switch
-            {
-                null => "XL Apparals is unavailable. Check the connection and try again.",
-                System.Net.HttpStatusCode.Conflict => "The workspace could not authorize this device. Check its pairing status in the mobile app.",
-                System.Net.HttpStatusCode.Forbidden => "This account or workspace cannot authorize the connector.",
-                System.Net.HttpStatusCode.TooManyRequests => "Too many attempts. Wait a minute and try again.",
-                _ => "XL Apparals could not connect this device. Check the workspace and try again."
-            });
-        }
+        AdminEmailBox.Clear();
+        await CompletePairingAsync(paired);
     }, pairing: true);
 
     private async void Pair_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
@@ -211,7 +205,7 @@ public partial class SettingsView : UserControl
         PairCodeBox.Clear();
         PairingForm.Visibility = Visibility.Collapsed;
         AccountStatus.Text = $"Device connected to {paired.BusinessName ?? "XL Apparals"}.";
-        await DiscoverAsync();
+        await DiscoverAsync(scanUnpaired: !paired.PreparationOnly);
     }
 
     private async void FindTally_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(() => DiscoverAsync());
@@ -220,18 +214,15 @@ public partial class SettingsView : UserControl
     {
         var previouslySelected = CompaniesBox.SelectedItem as LocalTallyCompany;
         _verifiedWorkspace = null;
+        ManagedInvoicePauseBox.Visibility = Visibility.Collapsed;
+        _additionalCompany = null;
+        ManualPairing.Visibility = Visibility.Visible;
         _heldDiscoveryEndpoint = null;
         ResumeDiscoveryButton.Visibility = Visibility.Collapsed;
         CompaniesBox.ItemsSource = null;
         var current = await _settings.GetAsync();
-        if (current.PreparationOnly)
-        {
-            PairingForm.Visibility = Visibility.Collapsed;
-            AccountStatus.Text = $"Device linked to {current.BusinessName ?? "XL Apparals"}.";
-            CompanyStatus.Text = $"{current.CompanyName} verified. Workspace activation is required before sync.";
-            SelectionStatus.Visibility = Visibility.Collapsed;
-            return;
-        }
+        _preparation = current.PreparationOnly ? current : null;
+        _pairedCompany = Guid.TryParse(current.PairedCompanyIdentifier, out var paired) ? paired : null;
         var fresh = string.IsNullOrWhiteSpace(current.AuthToken) && string.IsNullOrWhiteSpace(current.ApiKey)
             && string.IsNullOrWhiteSpace(current.TallyCompanyIdentifier) && current.FleetInstallation is null;
         var canPair = fresh && App.BackendOrigin is not null;
@@ -242,6 +233,8 @@ public partial class SettingsView : UserControl
             if (DeviceIdBox.Text.Length == 0)
                 DeviceIdBox.Text = _setup.DeviceId.ToString("D");
         }
+        else if (current.PreparationOnly && current.FleetInstallation is null)
+            AccountStatus.Text = $"Device enrolled for {current.CompanyName}. Open Tally Integration to review the read-only import approval.";
         else if (string.IsNullOrEmpty(current.AuthToken))
             AccountStatus.Text = fresh
                 ? "Ask your administrator for the Windows connector configured for your XL Apparals server."
@@ -251,8 +244,16 @@ public partial class SettingsView : UserControl
             try
             {
                 current = await _setup.ReadWorkspaceAsync(origin, CancellationToken.None);
-                _verifiedWorkspace = current;
-                AccountStatus.Text = $"Device connected to {current.BusinessName ?? "XL Apparals"}.";
+                _preparation = current.PreparationOnly ? current : null;
+                _verifiedWorkspace = current.PreparationOnly ? null : current;
+                if (!current.PreparationOnly && current.OperationalCompany && current.InstalledOptionalSales)
+                {
+                    ManagedInvoicePauseBox.IsChecked = current.InvoiceClaimsPaused;
+                    ManagedInvoicePauseBox.Visibility = Visibility.Visible;
+                }
+                AccountStatus.Text = current.PreparationOnly
+                    ? $"Device enrolled for {current.CompanyName}. Open Tally Integration to review the read-only import approval."
+                    : $"Device connected to {current.BusinessName ?? "XL Apparals"}.";
             }
             catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized
                 && ConnectorSetup.CanReconnectUnconfirmedPairing(current, origin))
@@ -277,7 +278,8 @@ public partial class SettingsView : UserControl
 
         CompanyStatus.Text = "Looking for open companies in TallyPrime…";
         Guid? company = Guid.TryParse(current.PairedCompanyIdentifier ?? current.TallyCompanyIdentifier, out var id) ? id : null;
-        var result = await LocalTallyDiscovery.ScanAsync(current.TallyXmlUrl, company, current.CompanyName);
+        var result = await LocalTallyDiscovery.ScanAsync(current.TallyXmlUrl, company, current.CompanyName,
+            includeOtherCompanies: scanUnpaired);
         CompatibleDsnBox.ItemsSource = result.Inventory.DataSources;
         ShowCompanies(result.Companies, previouslySelected);
         if (_verifiedWorkspace is not null && !result.Companies.Any(IsApproved)
@@ -289,6 +291,8 @@ public partial class SettingsView : UserControl
         }
         else if (result.Companies.Count == 0 && result.Inventory.Endpoints.Any(XmlTallyDataSource.IsProviderHeld))
             CompanyStatus.Text = "Tally discovery is paused. Check the paired workspace and that reports open normally in TallyPrime.";
+        else if (result.HasAmbiguousCompany)
+            CompanyStatus.Text = LocalTallyDiscovery.AmbiguousCompanyMessage;
         else if (result.Companies.Count == 0)
             CompanyStatus.Text = $"Open {current.CompanyName ?? "your company"} in TallyPrime and choose Find companies. The local XML server must be available.";
         else if (_verifiedWorkspace is not null && !result.Companies.Any(IsApproved))
@@ -300,6 +304,32 @@ public partial class SettingsView : UserControl
             + $"Compatible ODBC drivers {string.Join(", ", result.Inventory.Drivers.DefaultIfEmpty("none"))}\n"
             + $"Compatible DSNs {string.Join(", ", result.Inventory.DataSources.DefaultIfEmpty("none"))}";
     }
+
+    private async void AddCompany_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
+    {
+        if (App.BackendOrigin is not { } origin || CompaniesBox.SelectedItem is not LocalTallyCompany selected
+            || IsApproved(selected))
+            return;
+        if (await _setup.HasSavedCompanyAsync(origin, selected, CancellationToken.None))
+        {
+            CompanyStatus.Text = "This company already has a setup. Choose Use saved company setup.";
+            return;
+        }
+        _additionalCompany = selected;
+        ManualPairing.Visibility = Visibility.Collapsed;
+        PairingForm.Visibility = Visibility.Visible;
+        AccountStatus.Text = $"Sign in as an administrator to connect {selected.Name}.";
+        ShowPairingFeedback("This company will be prepared for a verified read-only import.");
+    });
+
+    private async void UseSavedCompany_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
+    {
+        if (App.BackendOrigin is not { } origin || CompaniesBox.SelectedItem is not LocalTallyCompany selected)
+            return;
+        await _setup.UseSavedCompanyAsync(origin, selected, CancellationToken.None);
+        await LoadAsync();
+        await DiscoverAsync();
+    });
 
     private async void ResumeDiscovery_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
     {
@@ -325,19 +355,37 @@ public partial class SettingsView : UserControl
             : company with { Label = $"{company.Label} · Approved for sync" }).ToArray();
         CompaniesBox.ItemsSource = rows;
         CompaniesBox.SelectedItem = rows.FirstOrDefault(row => previouslySelected is not null && row.Id == previouslySelected.Id
+            && string.Equals(row.Name, previouslySelected.Name, StringComparison.OrdinalIgnoreCase)
             && row.Endpoint == previouslySelected.Endpoint);
         UpdateCompanySelection();
     }
 
     private bool IsApproved(LocalTallyCompany company) =>
-        _verifiedWorkspace is { } workspace && ConnectorSetup.IsApprovedCompany(workspace, company.Id);
+        _verifiedWorkspace is { } workspace && ConnectorSetup.IsApprovedSelection(workspace, company);
 
-    private void CompanySelection_Changed(object sender, SelectionChangedEventArgs e) => UpdateCompanySelection();
+    private bool IsPrepared(LocalTallyCompany company) =>
+        _preparation is { } preparation && ConnectorSetup.IsApprovedSelection(preparation, company);
+
+    private void CompanySelection_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_additionalCompany is not null && !Equals(_additionalCompany, CompaniesBox.SelectedItem))
+        {
+            _additionalCompany = null;
+            PairingForm.Visibility = Visibility.Collapsed;
+            AdminPasswordBox.Clear();
+            AccountStatus.Text = "Choose a company setup to continue.";
+        }
+        UpdateCompanySelection();
+    }
 
     private void UpdateCompanySelection()
     {
         CompaniesBox.IsEnabled = !_setupBusy && CompaniesBox.HasItems;
         ConfirmButton.IsEnabled = false;
+        AdditionalCompanyActions.Visibility = App.BackendOrigin is not null && _pairedCompany.HasValue
+            && CompaniesBox.SelectedItem is LocalTallyCompany selected && !IsApproved(selected) && !IsPrepared(selected)
+            ? Visibility.Visible : Visibility.Collapsed;
+        AdditionalCompanyActions.IsEnabled = !_setupBusy;
         if (CompaniesBox.SelectedItem is not LocalTallyCompany company)
         {
             SelectionStatus.Visibility = Visibility.Collapsed;
@@ -345,8 +393,14 @@ public partial class SettingsView : UserControl
         }
 
         SelectionStatus.Visibility = Visibility.Visible;
-        if (_verifiedWorkspace is null)
-            SelectionStatus.Text = "This company will be verified when you connect with a setup pairing code.";
+        if (IsPrepared(company))
+            SelectionStatus.Text = "This company is enrolled for preparation. Synchronization requires separate approval in Tally Integration.";
+        else if (_pairedCompany.HasValue && company.Id != _pairedCompany)
+            SelectionStatus.Text = "Use this device’s saved setup or connect this company with admin sign-in.";
+        else if (_verifiedWorkspace is null)
+            SelectionStatus.Text = "Sign in as an administrator to connect this company.";
+        else if (ConnectorSetup.IsApprovedCompany(_verifiedWorkspace, company.Id) && !IsApproved(company))
+            SelectionStatus.Text = ConnectorSetup.SourceReviewRequired;
         else if (!IsApproved(company))
             SelectionStatus.Text = $"This workspace is approved for {_verifiedWorkspace.CompanyName ?? "a different company"}. Select that company to sync.";
         else if (XmlTallyDataSource.IsProviderHeld(company.Endpoint))
@@ -402,8 +456,29 @@ public partial class SettingsView : UserControl
         PairingForm.IsEnabled = DiscoverButton.IsEnabled = CompaniesBox.IsEnabled = ConfirmButton.IsEnabled =
             ResumeDiscoveryButton.IsEnabled = false;
         try { await action(); }
-        catch (InvalidOperationException ex) { ShowSetupError(ex.Message, pairing); }
-        catch (Exception) { ShowSetupError("Setup could not complete. Check Tally and XL Apparals, then try again.", pairing); }
+        catch (Exception ex)
+        {
+            var cause = ex is ConnectorEnrollmentException { InnerException: { } inner } ? inner : ex;
+            var stage = ex is ConnectorEnrollmentException enrollment ? enrollment.Stage : "Setup";
+            var status = (cause as HttpRequestException)?.StatusCode;
+            var sqlite = (cause as SqliteException)?.SqliteErrorCode;
+            _logger.Info($"{stage} stopped ({cause.GetType().Name}; HTTP {(int?)status}; SQLite {sqlite}).");
+            var message = cause switch
+            {
+                SqliteException { SqliteErrorCode: 13 } => "The drive holding the connector profile is full. Free some space and try again.",
+                IOException when (cause.HResult & 0xffff) is 39 or 112
+                    => "The drive holding the connector profile is full. Free some space and try again.",
+                SqliteException { SqliteErrorCode: 5 or 6 } => "The connector database is busy. Close other connector windows and try again.",
+                SqliteException or CryptographicException or UnauthorizedAccessException or IOException when ex is not ConnectorEnrollmentException
+                    => "Windows could not access the connector's protected local settings. Check profile permissions and disk space, then try again.",
+                InvalidOperationException when ex is not ConnectorEnrollmentException => ex.Message,
+                HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } when ex is not ConnectorEnrollmentException
+                    => "XL Apparals could not verify the server's HTTPS certificate. Check the connector build.",
+                _ when ex is ConnectorEnrollmentException => ex.Message,
+                _ => "Setup could not complete. Check Tally and XL Apparals, then try again."
+            };
+            ShowSetupError(message, pairing);
+        }
         finally
         {
             _setupBusy = false;
@@ -650,6 +725,38 @@ public partial class SettingsView : UserControl
             _logger.Error("Tally company mapping failed", ex);
             StatusText.Text = $"Mapping failed: {ex.GetType().Name}";
         }
+    }
+
+    private async void ManagedInvoicePause_Click(object sender, RoutedEventArgs e)
+    {
+        var origin = App.BackendOrigin;
+        var selected = _verifiedWorkspace;
+        if (origin is null || selected is null) return;
+        var pause = ManagedInvoicePauseBox.IsChecked == true;
+        ManagedInvoicePauseBox.IsEnabled = false;
+        try
+        {
+            var pinned = await _setup.ReadWorkspaceAsync(origin, CancellationToken.None);
+            var saved = await _settings.GetAsync();
+            if (!pinned.OperationalCompany || !pinned.InstalledOptionalSales
+                || pinned.CommercialWorkspace != selected.CommercialWorkspace
+                || pinned.PairedCompanyIdentifier != selected.PairedCompanyIdentifier
+                || saved.FleetInstallation != pinned.FleetInstallation
+                || saved.PairedCompanyIdentifier != pinned.PairedCompanyIdentifier)
+                throw new InvalidOperationException("The enrolled workspace changed.");
+            saved.InvoiceClaimsPaused = pause;
+            await _settings.SaveAsync(saved);
+            selected.InvoiceClaimsPaused = pause;
+            ManagedInvoicePauseStatus.Text = pause ? "New invoice work is paused."
+                : "This connector will process approved invoice jobs in the background.";
+        }
+        catch (Exception error)
+        {
+            _logger.Info($"Saving invoice preference failed ({error.GetType().Name}).");
+            ManagedInvoicePauseBox.IsChecked = selected.InvoiceClaimsPaused;
+            ManagedInvoicePauseStatus.Text = "Refresh the connected company and try again.";
+        }
+        finally { ManagedInvoicePauseBox.IsEnabled = true; }
     }
 
     private async void Save_Click(object sender, RoutedEventArgs e)

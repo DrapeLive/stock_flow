@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/formatters.dart';
 import '../../core/utils/tally_invoice_status.dart';
 import '../../data/repositories.dart';
 import 'tally_ui.dart';
@@ -19,6 +20,9 @@ class _TallyInvoiceSyncScreenState extends State<TallyInvoiceSyncScreen> {
   List<dynamic> _connections = [];
   List<dynamic> _jobs = [];
   String _status = '';
+  bool _pending = false;
+  int _page = 1;
+  bool _hasMore = false;
   int? _busyJob;
   bool _loading = true;
   String? _error;
@@ -45,8 +49,10 @@ class _TallyInvoiceSyncScreenState extends State<TallyInvoiceSyncScreen> {
       final results = await Future.wait([
         repos.tally.connections(),
         repos.tally.invoiceSyncJobs(
-          status: _status.isEmpty ? null : _status,
+          pending: _pending,
+          status: _pending || _status.isEmpty ? null : _status,
           search: _search.text.trim(),
+          page: _page,
           pageSize: 100,
         ),
       ]);
@@ -56,6 +62,7 @@ class _TallyInvoiceSyncScreenState extends State<TallyInvoiceSyncScreen> {
         final page = results[1] as Map<String, dynamic>;
         _outboundWrites = page['outbound_writes_enabled'] as bool?;
         _jobs = page['results'] as List<dynamic>? ?? [];
+        _hasMore = page['next'] != null;
         _loading = false;
       });
     } catch (e) {
@@ -472,6 +479,52 @@ class _TallyInvoiceSyncScreenState extends State<TallyInvoiceSyncScreen> {
     if (updated == true && mounted) await _load();
   }
 
+  Widget _pendingList() {
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        children: [
+          for (final row in _jobs.cast<Map>())
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('${row['invoice_number']} · ${row['customer_name']}'),
+              subtitle: Text(
+                  'Order #${row['order']} · ${switch (row['review_status']) {
+                'APPROVED' => 'Approved',
+                'NEEDS_CORRECTION' => 'Needs correction',
+                _ => 'Awaiting review',
+              }}'),
+              trailing: Text(formatInr(num.parse('${row['total']}'))),
+              onTap: () async {
+                await context.push('/admin/invoice/${row['id']}');
+                if (mounted) await _load();
+              },
+            ),
+          if (_page > 1 || _hasMore)
+            OverflowBar(
+              children: [
+                if (_page > 1)
+                  TextButton(
+                      onPressed: () {
+                        _page--;
+                        _load();
+                      },
+                      child: const Text('Previous')),
+                if (_hasMore)
+                  TextButton(
+                      onPressed: () {
+                        _page++;
+                        _load();
+                      },
+                      child: const Text('Next')),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final disabled = _outboundWrites == false ||
@@ -493,12 +546,15 @@ class _TallyInvoiceSyncScreenState extends State<TallyInvoiceSyncScreen> {
           icon: const Icon(Icons.refresh),
         ),
       ],
-      footer: FilledButton.icon(
-        onPressed:
-            _loading || disabled || _connections.isEmpty ? null : _queueInvoice,
-        icon: const Icon(Icons.add),
-        label: const Text('Queue invoice'),
-      ),
+      footer: _pending
+          ? null
+          : FilledButton.icon(
+              onPressed: _loading || disabled || _connections.isEmpty
+                  ? null
+                  : _queueInvoice,
+              icon: const Icon(Icons.add),
+              label: const Text('Queue invoice'),
+            ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : Column(
@@ -509,7 +565,29 @@ class _TallyInvoiceSyncScreenState extends State<TallyInvoiceSyncScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (_error != null) TallyErrorBox(_error!),
-                      if (disabled)
+                      Row(
+                        children: [
+                          for (final (pending, label) in const [
+                            (false, 'Sync jobs'),
+                            (true, 'Pending invoices')
+                          ])
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                label: Text(label),
+                                selected: _pending == pending,
+                                onSelected: (_) {
+                                  setState(() {
+                                    _pending = pending;
+                                    _page = 1;
+                                  });
+                                  _load();
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (disabled && !_pending)
                         Container(
                           margin: const EdgeInsets.only(bottom: 8),
                           padding: const EdgeInsets.all(10),
@@ -525,190 +603,204 @@ class _TallyInvoiceSyncScreenState extends State<TallyInvoiceSyncScreen> {
                         ),
                       TextField(
                         controller: _search,
-                        onSubmitted: (_) => _load(),
+                        onSubmitted: (_) {
+                          _page = 1;
+                          _load();
+                        },
                         decoration: const InputDecoration(
                           hintText: 'Search invoice, customer or ledger',
                           prefixIcon: Icon(Icons.search),
                         ),
                       ),
                       const SizedBox(height: 8),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (final option in const [
-                              ('', 'All'),
-                              ('VALID', 'Valid'),
-                              ('QUEUED', 'Queued'),
-                              ('FAILED', 'Failed'),
-                              ('NEEDS_REVIEW', 'Needs review'),
-                              ('OPTIONAL_PENDING', 'Optional pending'),
-                              ('VERIFIED', 'Verified'),
-                            ])
-                              Padding(
-                                padding: const EdgeInsets.only(right: 6),
-                                child: ChoiceChip(
-                                  label: Text(option.$2),
-                                  selected: _status == option.$1,
-                                  onSelected: (_) {
-                                    setState(() => _status = option.$1);
-                                    _load();
-                                  },
+                      if (!_pending)
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final option in const [
+                                ('', 'All'),
+                                ('VALID', 'Valid'),
+                                ('QUEUED', 'Queued'),
+                                ('FAILED', 'Failed'),
+                                ('NEEDS_REVIEW', 'Needs review'),
+                                ('OPTIONAL_PENDING', 'Optional pending'),
+                                ('VERIFIED', 'Verified'),
+                              ])
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: ChoiceChip(
+                                    label: Text(option.$2),
+                                    selected: _status == option.$1,
+                                    onSelected: (_) {
+                                      setState(() => _status = option.$1);
+                                      _load();
+                                    },
+                                  ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),
                 Expanded(
-                  child: _jobs.isEmpty
-                      ? const TallyEmpty(
-                          'No invoice sync jobs match this filter.',
-                          icon: Icons.receipt_long_outlined,
-                        )
-                      : RefreshIndicator(
-                          onRefresh: _load,
-                          child: ListView.builder(
-                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                            itemCount: _jobs.length,
-                            itemBuilder: (context, index) {
-                              final job = _jobs[index] as Map;
-                              final status = (job['status'] ?? '').toString();
-                              final reconciliation =
-                                  job['reconciliation_details'] as Map?;
-                              final observation =
-                                  reconciliation?['review_observation'] ??
-                                      reconciliation?['last_observation'];
-                              final canRetry = !disabled &&
-                                  status == 'FAILED' &&
-                                  job['error_code'] == 'VALIDATION_FAILED';
-                              final canReconcile = const {
-                                    'OPTIONAL_PENDING',
-                                    'NEEDS_REVIEW',
-                                    'FAILED'
-                                  }.contains(status) &&
-                                  reconciliation?['managed_observation'] !=
-                                      true &&
-                                  reconciliation
-                                          ?.containsKey('synthetic_claim') !=
-                                      true;
-                              final canTest = !disabled &&
-                                  tallyBool(
-                                    job['test_import_enabled'],
-                                  );
-                              final busy = _busyJob == tallyInt(job['id']);
-                              return Container(
-                                margin: const EdgeInsets.only(bottom: 8),
-                                child: TallyCard(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      TallySectionTitle(
-                                        'StockFlow reference ${tallyText(job['invoice_number'])}',
-                                        trailing: TallyStatusPill(status),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        '${tallyText(job['customer_name'])} • ${tallyText(job['ledger_name'])}',
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          color: AppColors.textMuted,
-                                        ),
-                                      ),
-                                      Text(
-                                        'Tally invoice number: ${tallyInvoiceNumberLabel(job['tally_voucher_number'])}',
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          color: AppColors.textMuted,
-                                        ),
-                                      ),
-                                      if (tallyVoucherObservationLabel(
-                                              observation)
-                                          case final label?)
-                                        Text(label),
-                                      if ((job['error_message'] ?? '')
-                                          .toString()
-                                          .isNotEmpty)
-                                        Text(
-                                          job['error_message'].toString(),
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            color: Color(0xFFB91C1C),
-                                          ),
-                                        ),
-                                      const SizedBox(height: 4),
-                                      Wrap(
-                                        spacing: 4,
+                  child: _pending && _jobs.isNotEmpty
+                      ? _pendingList()
+                      : _jobs.isEmpty
+                          ? TallyEmpty(
+                              _pending
+                                  ? 'No pending invoices match this filter.'
+                                  : 'No invoice sync jobs match this filter.',
+                              icon: Icons.receipt_long_outlined,
+                            )
+                          : RefreshIndicator(
+                              onRefresh: _load,
+                              child: ListView.builder(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                                itemCount: _jobs.length,
+                                itemBuilder: (context, index) {
+                                  final job = _jobs[index] as Map;
+                                  final status =
+                                      (job['status'] ?? '').toString();
+                                  final reconciliation =
+                                      job['reconciliation_details'] as Map?;
+                                  final observation =
+                                      reconciliation?['review_observation'] ??
+                                          reconciliation?['last_observation'];
+                                  final canRetry = !disabled &&
+                                      status == 'FAILED' &&
+                                      job['error_code'] == 'VALIDATION_FAILED';
+                                  final canReconcile = const {
+                                        'OPTIONAL_PENDING',
+                                        'NEEDS_REVIEW',
+                                        'FAILED'
+                                      }.contains(status) &&
+                                      reconciliation?['managed_observation'] !=
+                                          true &&
+                                      reconciliation?.containsKey(
+                                              'synthetic_claim') !=
+                                          true;
+                                  final canTest = !disabled &&
+                                      tallyBool(
+                                        job['test_import_enabled'],
+                                      );
+                                  final busy = _busyJob == tallyInt(job['id']);
+                                  return Container(
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    child: TallyCard(
+                                      padding: const EdgeInsets.all(12),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
-                                          TextButton.icon(
-                                            onPressed: busy
-                                                ? null
-                                                : () =>
-                                                    _action(job, 'validate'),
-                                            icon: const Icon(
-                                              Icons.fact_check_outlined,
-                                              size: 16,
-                                            ),
-                                            label: const Text('Validate'),
+                                          TallySectionTitle(
+                                            'StockFlow reference ${tallyText(job['invoice_number'])}',
+                                            trailing: TallyStatusPill(status),
                                           ),
-                                          Tooltip(
-                                            message: canRetry
-                                                ? 'Re-queue this failed validation'
-                                                : 'Retry is only available after a failed validation',
-                                            child: TextButton.icon(
-                                              onPressed: busy || !canRetry
-                                                  ? null
-                                                  : () => _action(job, 'retry'),
-                                              icon: const Icon(
-                                                Icons.replay,
-                                                size: 16,
-                                              ),
-                                              label: const Text('Retry'),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '${tallyText(job['customer_name'])} • ${tallyText(job['ledger_name'])}',
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: AppColors.textMuted,
                                             ),
                                           ),
-                                          if (canReconcile)
-                                            TextButton.icon(
-                                              onPressed: busy
-                                                  ? null
-                                                  : () =>
-                                                      _action(job, 'reconcile'),
-                                              icon: const Icon(
-                                                Icons.rule,
-                                                size: 16,
-                                              ),
-                                              label: const Text('Reconcile'),
+                                          Text(
+                                            'Tally invoice number: ${tallyInvoiceNumberLabel(job['tally_voucher_number'])}',
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: AppColors.textMuted,
                                             ),
-                                          if (canTest &&
-                                              tallyInt(job['invoice']) != 0)
-                                            TextButton.icon(
-                                              onPressed: busy
-                                                  ? null
-                                                  : () => _action(job, 'test'),
-                                              icon: const Icon(
-                                                Icons.science_outlined,
-                                                size: 16,
+                                          ),
+                                          if (tallyVoucherObservationLabel(
+                                                  observation)
+                                              case final label?)
+                                            Text(label),
+                                          if ((job['error_message'] ?? '')
+                                              .toString()
+                                              .isNotEmpty)
+                                            Text(
+                                              job['error_message'].toString(),
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: Color(0xFFB91C1C),
                                               ),
-                                              label: const Text('Test import'),
                                             ),
-                                          TextButton(
-                                            onPressed: () => _details(job),
-                                            child: const Text('Details'),
+                                          const SizedBox(height: 4),
+                                          Wrap(
+                                            spacing: 4,
+                                            children: [
+                                              TextButton.icon(
+                                                onPressed: busy
+                                                    ? null
+                                                    : () => _action(
+                                                        job, 'validate'),
+                                                icon: const Icon(
+                                                  Icons.fact_check_outlined,
+                                                  size: 16,
+                                                ),
+                                                label: const Text('Validate'),
+                                              ),
+                                              Tooltip(
+                                                message: canRetry
+                                                    ? 'Re-queue this failed validation'
+                                                    : 'Retry is only available after a failed validation',
+                                                child: TextButton.icon(
+                                                  onPressed: busy || !canRetry
+                                                      ? null
+                                                      : () =>
+                                                          _action(job, 'retry'),
+                                                  icon: const Icon(
+                                                    Icons.replay,
+                                                    size: 16,
+                                                  ),
+                                                  label: const Text('Retry'),
+                                                ),
+                                              ),
+                                              if (canReconcile)
+                                                TextButton.icon(
+                                                  onPressed: busy
+                                                      ? null
+                                                      : () => _action(
+                                                          job, 'reconcile'),
+                                                  icon: const Icon(
+                                                    Icons.rule,
+                                                    size: 16,
+                                                  ),
+                                                  label:
+                                                      const Text('Reconcile'),
+                                                ),
+                                              if (canTest &&
+                                                  tallyInt(job['invoice']) != 0)
+                                                TextButton.icon(
+                                                  onPressed: busy
+                                                      ? null
+                                                      : () =>
+                                                          _action(job, 'test'),
+                                                  icon: const Icon(
+                                                    Icons.science_outlined,
+                                                    size: 16,
+                                                  ),
+                                                  label:
+                                                      const Text('Test import'),
+                                                ),
+                                              TextButton(
+                                                onPressed: () => _details(job),
+                                                child: const Text('Details'),
+                                              ),
+                                            ],
                                           ),
                                         ],
                                       ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
                 ),
               ],
             ),

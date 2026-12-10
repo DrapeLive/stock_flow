@@ -1,12 +1,33 @@
 using System.Net;
 using System.Net.Http;
+using StockFlowTallyAgent.Core.Models;
 using StockFlowTallyAgent.Infrastructure.Http;
+using StockFlowTallyAgent.Infrastructure.Sync;
 
 namespace StockFlowTallyAgent.Tests;
 
 public class LocalTallyDiscoveryTests
 {
     public LocalTallyDiscoveryTests() => XmlTallyDataSource.ResetTestEndpoints();
+
+    [Fact]
+    public void ASharedGuidNeverConfirmsAnotherNameAgainstExistingCredentials()
+    {
+        var nativeGuid = Guid.NewGuid();
+        var settings = new ConnectionSettings
+        {
+            PairedCompanyIdentifier = nativeGuid.ToString("D"),
+            TallyCompanyIdentifier = nativeGuid.ToString("D"),
+            CompanyName = "September copy",
+            RegisteredCompanyName = "Registered company",
+        };
+        var original = new LocalTallyCompany("Registered company", nativeGuid, "http://127.0.0.1:9000");
+        var copy = original with { Name = "September copy" };
+        Assert.True(ConnectorSetup.IsApprovedSelection(settings, original));
+        Assert.False(ConnectorSetup.IsApprovedSelection(settings, copy));
+        Assert.Equal(ConnectorSetup.SourceReviewRequired, Assert.Throws<InvalidOperationException>(
+            () => ConnectorSetup.RequireApprovedSelection(settings, copy)).Message);
+    }
 
     [Fact]
     public async Task MissingTallyDoesNotProbeThePreviousPort()
@@ -49,6 +70,64 @@ public class LocalTallyDiscoveryTests
 
         Assert.Equal(expected, Assert.Single(result.Companies).Id);
         Assert.Equal(1, requestCount);
+    }
+
+    [Fact]
+    public async Task ManualDiscoveryListsAdditionalCompaniesAlongsideThePairedCompany()
+    {
+        var paired = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var endpoint = "http://127.0.0.1:9307";
+        var inventory = new LocalTallyInventory([], [], [endpoint], [], []);
+        var handler = new CompanyListHandler(paired, second);
+        var result = await LocalTallyDiscovery.ProbeAsync(inventory, endpoint, paired, "Fixture",
+            _ => new HttpClient(handler), default, includeOtherCompanies: true);
+
+        Assert.Equal(new[] { paired, second }.Order(), result.Companies.Select(row => row.Id).Order());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DiscoveryReportsSharedCompanyIdentityAndRequiresOneCopyOpen(bool sameName)
+    {
+        var company = Guid.NewGuid();
+        var endpoint = "http://127.0.0.1:9310";
+        var alias = "http://[::1]:9310";
+        var inventory = new LocalTallyInventory([], [], [endpoint, alias], [], []);
+        var secondName = sameName ? "Fixture" : "September copy";
+        var rows = $"<ENVELOPE><COMPANY><NAME>Fixture</NAME><GUID>{company:D}</GUID></COMPANY>"
+            + $"<COMPANY><NAME>{secondName}</NAME><GUID>{company:D}</GUID></COMPANY></ENVELOPE>";
+        var opened = new List<string>();
+
+        var ambiguous = await LocalTallyDiscovery.ProbeAsync(inventory, endpoint, null, null, url =>
+        {
+            opened.Add(url);
+            return new HttpClient(new DiscoveryHandler(rows));
+        }, default, includeOtherCompanies: true);
+
+        Assert.True(ambiguous.HasAmbiguousCompany);
+        Assert.Empty(ambiguous.Companies);
+        Assert.Equal(endpoint, Assert.Single(opened));
+        Assert.False(XmlTallyDataSource.IsProviderHeld(endpoint));
+
+        var resolved = await LocalTallyDiscovery.ProbeAsync(inventory, endpoint, company, "Fixture",
+            _ => new HttpClient(new DiscoveryHandler(CompanyXml(company))), default, includeOtherCompanies: true);
+        Assert.False(resolved.HasAmbiguousCompany);
+        Assert.Equal(company, Assert.Single(resolved.Companies).Id);
+    }
+
+    private sealed class CompanyListHandler(Guid paired, Guid second) : HttpMessageHandler
+    {
+        private bool _observed;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var xml = _observed ? $"<ENVELOPE><COMPANY><NAME>Other company</NAME><GUID>{second:D}</GUID></COMPANY></ENVELOPE>"
+                : CompanyXml(paired);
+            _observed = true;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(xml) });
+        }
     }
 
     [Fact]

@@ -6,6 +6,8 @@ from threading import Barrier
 from unittest import mock, skipUnless
 from uuid import UUID, uuid4
 
+from rest_framework.test import APIClient
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import close_old_connections, connection
 from django.db.migrations.exceptions import IrreversibleError
@@ -14,11 +16,17 @@ from django.test import override_settings
 from django.utils import timezone
 
 from apps.business.test_phase_one_cutover import headers
+from apps.business.datasets import operating_context
+from apps.customers.models import Customer
 
 from . import fleet
 from .activation import authorize_activation
 from .company_lifecycle import authorize_disconnection, pause_disconnection, retire_connection
-from .models import TallyAgent, TallyFleetState, TallyLedgerSyncJob, TallySyncRequest
+from .master_sync import ACTUAL_CUSTOMERS, MASTER, _hash, active_actual_baseline
+from .models import (
+    TallyAgent, TallyCompanyConnection, TallyFleetState, TallyLedger, TallyLedgerGroup, TallyLedgerSyncJob,
+    TallyOutstandingSnapshot, TallySyncRequest, TallySyncRun,
+)
 from .test_activation import ActivationFixture
 from . import test_financial_capture, test_scheduling
 
@@ -63,6 +71,161 @@ class FleetTests(ActivationFixture):
             self.assertEqual(enrollment.status_code, 201, enrollment.data)
             owners.append(enrollment.data)
         return owners
+
+    def test_financial_year_handoff_reuses_enrollments_and_requires_positive_drain(self):
+        cache.clear()
+        self.initialize(0)
+        original = headers(self.brand)
+        admin = self.admin_api()
+        original_journal = str(uuid4())
+        invitation = admin.post("/api/tally/device-pairing/", {"device": original_journal}, format="json", **original)
+        original_pair = APIClient().post("/api/tally/connector/device-pairing/",
+            {"code": invitation.data["code"], "device": original_journal}, format="json")
+        self.assertEqual(original_pair.status_code, 201, original_pair.data)
+        device, original_token = original_pair.data, original_pair.data["token"]
+        root = {"commercial_testing_brand": self.brand.pk, "database": connection.settings_dict["NAME"],
+                "database_host": connection.settings_dict["HOST"], "connection": self.first.pk,
+                "dataset": self.a.pk, "agent": self.first.agent.pk, "company": self.first.name,
+                "workspace_revision": 1, "company_guid": self.first.external_id, "epoch": str(uuid4()),
+                "profile": ACTUAL_CUSTOMERS, "endpoint": "http://127.0.0.1:9000",
+                "manual_customer_refresh": {"installation": device["installation"], "data_directory": "Year A",
+                                            "provider_version": "fixture"},
+                "components": {"ledger_groups": {"count": 1, "digest": "a" * 64},
+                               "ledgers": {"count": 1, "digest": "b" * 64}}}
+        run = TallySyncRun.objects.create(company=self.brand, connection=self.first, agent=self.first.agent,
+            workspace_revision=1, source_snapshot_at=timezone.now(), completed_at=timezone.now(), status="COMPLETED")
+        TallyOutstandingSnapshot.objects.create(company=self.brand, connection=self.first, sync_run=run,
+            snapshot_at=timezone.now(), status="COMPLETE", reconciliation={MASTER: {
+                "source": {"epoch": root["epoch"], "company_guid": root["company_guid"]},
+                "reference_digest": _hash(root["components"]),
+            }})
+        destination_guid, journal, group, buyer, sales_group_id, new_sales = (str(uuid4()) for _ in range(6))
+        sales = TallyLedger.objects.create(company=self.brand, connection=self.first, external_id=str(uuid4()),
+                                           name="Garment Sales")
+        self.first.accounting_config = {"sales_ledger_id": sales.pk}
+        self.first.accounting_config_state = "VERIFIED"
+        self.first.save(update_fields=["accounting_config", "accounting_config_state"])
+        prepared_url = "/api/tally/connector/prepared-masters/"
+        with self.settings(TALLY_FINANCIAL_YEAR_SWITCH_ENABLED=True, TALLY_ACTUAL_MASTER_BASELINE=root,
+                           TALLY_DISCOVERY_PAIRING_ENABLED=True):
+            issued = admin.post("/api/tally/device-pairing/", {"action": "prepare_company", "device": journal,
+                "company_guid": destination_guid}, format="json", **original)
+            self.assertEqual(issued.status_code, 201, issued.data)
+            enrolled = APIClient().post("/api/tally/connector/device-pairing/", {"code": issued.data["code"],
+                "device": journal, "observed_guid": destination_guid, "observed_company": "Next financial year",
+                "payload_sha256": "b" * 64}, format="json")
+            self.assertEqual(enrolled.status_code, 201, enrolled.data)
+            self.assertTrue(enrolled.data["preparation_only"])
+            before_flip = self.post(self.fleet_url, {"action": "open"}, enrolled.data, token=enrolled.data["token"])
+            self.assertEqual(before_flip.status_code, 401, before_flip.data)
+            other = TallyCompanyConnection.objects.get(company=self.brand, external_id=destination_guid)
+            rows = {"ledger_groups": [{"identity": group, "marker": 0, "operation": "UPSERT",
+                        "data": {"external_id": group, "name": "Sundry Debtors"}},
+                        {"identity": sales_group_id, "marker": 0, "operation": "UPSERT",
+                         "data": {"external_id": sales_group_id, "name": "Sales Accounts"}}],
+                    "ledgers": [{"identity": buyer, "marker": 0, "operation": "UPSERT",
+                        "data": {"external_id": buyer, "name": "B Buyer", "group_external_id": group}},
+                        {"identity": new_sales, "marker": 0, "operation": "UPSERT",
+                         "data": {"external_id": new_sales, "name": "Garment Sales", "group_external_id": sales_group_id}}]}
+            for records in rows.values():
+                records.sort(key=lambda row: row["identity"])
+            prepared = {**root, "brand": self.brand.pk, "dataset": other.dataset_id, "connection": other.pk,
+                        "agent": other.agent.pk, "company_guid": destination_guid, "company": other.name,
+                        "workspace": operating_context(self.brand.pk).event_scope, "epoch": str(uuid4()),
+                        "data_directory": "Year B", "provider_version": "fixture",
+                        "components": {name: {"count": len(records), "digest": _hash(records)} for name, records in rows.items()},
+                        "manual_customer_refresh": {"installation": enrolled.data["installation"], "data_directory": "Year B",
+                                                    "provider_version": "fixture"}, "workspace_revision": 3}
+            settings = {"TALLY_PREPARED_LEDGER_BASELINE": prepared,
+                        "TALLY_FINANCIAL_YEAR_MASTER_BASELINES": [prepared, {**root, "workspace_revision": 5}]}
+            with self.settings(**settings, TALLY_SYNTHETIC_FLEET_ENABLED=False):
+                connector = self.connector_api(enrolled.data["token"])
+                claim = connector.post(prepared_url, {"action": "claim", "manual": True}, format="json")
+                self.assertEqual(claim.status_code, 200, claim.data)
+                proof = {key: claim.data[key] for key in ("request", "claim")}
+                window = str(uuid4())
+                for name, records in rows.items():
+                    result = connector.post(prepared_url, {**proof, "action": "page", "page": {
+                        "window": window, "component": name, "page": 0, "lower": 0, "upper": 0,
+                        "terminal": True, "records": records}}, format="json")
+                    self.assertEqual(result.status_code, 200, result.data)
+                finished = connector.post(prepared_url, {**proof, "action": "finish"}, format="json")
+                self.assertEqual(finished.status_code, 200, finished.data)
+                destination_url = f"/api/tally/workspaces/{other.dataset_id}/"
+                candidate = TallyLedger.objects.get(connection=other, external_id=new_sales)
+                self.assertEqual(admin.get(destination_url).data["accounting_suggestions"]["matches"], [{
+                    "field": "Sales ledger", "name": "Garment Sales", "status": "MATCH",
+                    "candidate": {"id": candidate.pk, "name": "Garment Sales"},
+                }])
+                self.job.status = "QUEUED"
+                self.job.save(update_fields=["status"])
+                pending = admin.get(destination_url).data
+                self.assertIn({"code": "UNRESOLVED_INVOICE_JOB", "count": 1}, pending["blockers"])
+                self.assertEqual(pending["archive"]["pending_invoices"], 1)
+                self.job.status = "VALIDATION_ONLY"
+                self.job.save(update_fields=["status"])
+
+                def switch(path, owner, token):
+                    scope = headers(self.brand)
+                    with self.settings(TALLY_SYNTHETIC_FLEET_ENABLED=True):
+                        opened = self.post(self.fleet_url, {"action": "open"}, owner, token=token)
+                        self.assertEqual(opened.status_code, 200, opened.data)
+                    preview = admin.get(path)
+                    self.assertTrue(preview.data.get("can_pause_for_switch"), preview.data)
+                    self.assertNotIn("confirmation", preview.data)
+                    pause = admin.post(path, {"action": "pause_for_switch"}, format="json", **scope)
+                    self.assertEqual(pause.status_code, 200, pause.data)
+                    self.assertNotIn("confirmation", admin.get(path).data)
+                    with self.settings(TALLY_SYNTHETIC_FLEET_ENABLED=True):
+                        ack = self.post(self.fleet_url, {"action": "ack", "pause": pause.data["pause"],
+                                                       "completion": self.clear}, owner, token=token)
+                        self.assertEqual(ack.status_code, 409, ack.data)
+                        closed = self.post(self.fleet_url, {"action": "close", "window": opened.data["window"],
+                                                          "completion": self.clear}, owner, token=token)
+                        self.assertEqual(closed.status_code, 200, closed.data)
+                        ack = self.post(self.fleet_url, {"action": "ack", "pause": pause.data["pause"],
+                                                       "completion": self.clear}, owner, token=token)
+                        self.assertEqual(ack.data["state"], "DRAINED", ack.data)
+                    approved = admin.get(path)
+                    self.assertEqual(approved.data["blockers"], [], approved.data)
+                    changed = admin.post(path, {"archive_current": True, "confirmation": approved.data["confirmation"]},
+                                         format="json", **scope)
+                    self.assertEqual(changed.status_code, 200, changed.data)
+
+                switch(destination_url, device, original_token)
+                self.assertEqual(active_actual_baseline()["connection"], other.pk)
+                other.refresh_from_db()
+                self.assertEqual(other.accounting_config, {})
+                archived = self.connector_api(original_token).get("/api/tally/connector/workspace/",
+                    HTTP_X_TALLY_INSTALLATION=device["installation"], HTTP_X_TALLY_INSTALLATION_KEY=device["secret"])
+                self.assertEqual(archived.status_code, 200, archived.data)
+                self.assertFalse(archived.data["operational_company"])
+                rejected = self.post(self.fleet_url, {"action": "open"}, device, token=original_token)
+                self.assertEqual(rejected.status_code, 401, rejected.data)
+                with self.settings(TALLY_SYNTHETIC_FLEET_ENABLED=True):
+                    denied = self.post(self.fleet_url, {"action": "status"}, enrolled.data, token=enrolled.data["token"], scope=original)
+                    self.assertEqual(denied.status_code, 409, denied.data)
+                    ready = self.post(self.fleet_url, {"action": "status"}, enrolled.data, token=enrolled.data["token"])
+                    self.assertEqual(ready.data["state"], "ACTIVE", ready.data)
+                customer = Customer.objects.get(dataset_id=other.dataset_id)
+                assignment = admin.post("/api/tally/assignments/", {"group": TallyLedgerGroup.objects.get(connection=other, external_id=group).pk,
+                    "agent": self.agent.pk}, format="json", **headers(self.brand))
+                self.assertEqual(assignment.status_code, 201, assignment.data)
+                agent = APIClient()
+                agent.force_authenticate(self.agent.user)
+                self.assertEqual([row["id"] for row in agent.get("/api/customers/").data["results"]], [customer.pk])
+                order = agent.post("/api/orders/", {"customer": customer.pk}, format="json", **headers(self.brand))
+                self.assertEqual(order.status_code, 201, order.data)
+                switch(f"/api/tally/workspaces/{self.a.pk}/", enrolled.data, enrolled.data["token"])
+                self.assertEqual(active_actual_baseline()["connection"], self.first.pk)
+                self.assertEqual(operating_context(self.brand.pk).provenance, 5)
+                with self.settings(TALLY_SYNTHETIC_FLEET_ENABLED=True):
+                    restored = self.post(self.fleet_url, {"action": "status"}, device, token=original_token)
+                    self.assertEqual(restored.data["state"], "ACTIVE", restored.data)
+                self.assertEqual(admin.get(f"/api/orders/{order.data['id']}/").status_code, 404)
+                self.stock.refresh_from_db()
+                self.order.refresh_from_db()
+                self.assertEqual((self.stock.stock, self.order.dataset_id), (37, self.a.pk))
 
     def test_device_pairing_binds_one_installation_and_rejects_replay(self):
         from rest_framework.test import APIClient
@@ -402,16 +565,21 @@ class FleetTests(ActivationFixture):
         old = [("tally", "0048_sync_request_scheduling")]
         new = [("tally", "0049_tallyfleetstate")]
         latest = MigrationExecutor(connection).loader.graph.leaf_nodes()
+        saved = self.first.agent.pk
         MigrationExecutor(connection).migrate(old)
         try:
-            saved = self.first.agent.pk
-            MigrationExecutor(connection).migrate(new)
-            self.assertEqual(TallyAgent.objects.get(connection=self.first).pk, saved)
-            self.assertFalse(TallyFleetState.objects.exists())
-            self.initialize(1)
+            executor = MigrationExecutor(connection)
+            executor.migrate(new)
+            historical = executor.loader.project_state(new).apps
+            registration = historical.get_model("tally", "TallyAgent")
+            fleet_state = historical.get_model("tally", "TallyFleetState")
+            self.assertEqual(registration.objects.get(connection_id=self.first.pk).pk, saved)
+            self.assertFalse(fleet_state.objects.exists())
+            fleet_state.objects.create(connection_id=self.first.pk, workspace_revision=1,
+                                       scope={"registration": saved}, installations={str(uuid4()): {"enrolled": True}})
             with self.assertRaises(IrreversibleError):
                 MigrationExecutor(connection).migrate(old)
-            self.assertTrue(TallyFleetState.objects.exists())
+            self.assertTrue(fleet_state.objects.exists())
         finally:
             MigrationExecutor(connection).migrate(latest)
         print("PHASE10B_MIGRATION " + json.dumps({"registration": saved, "unsafe_reverse_rejected": True}), flush=True)

@@ -53,7 +53,36 @@ from .services import (
     upsert_stock_masters,
 )
 from .switching_readiness import switching_readiness
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied as ApiPermissionDenied, ValidationError
+
+
+class CatalogInvoiceDraftTests(SimpleTestCase):
+    def test_dispatch_options_with_durable_runtime_and_no_legacy_profile(self):
+        from .dispatch_readiness import verified_item_invoice_setups
+
+        with (mock.patch("apps.tally.dispatch_readiness.installed_optional_runtime", return_value={"installation": "enrolled"}),
+              mock.patch("apps.tally.dispatch_readiness.installed_optional_profile", return_value=None)):
+            self.assertEqual(verified_item_invoice_setups(mock.Mock(), mock.Mock()), [])
+
+    def test_durable_invoice_setup_requires_a_usable_current_catalog_item(self):
+        from .views import _invoice_catalog_record
+
+        identity = str(uuid4())
+        stock = {"name": "Imported catalog item", "unit": "pcs"}
+        checkpoint = mock.Mock(evidence={"records": {identity: stock}, "usable": {identity.replace("-", ""): True}})
+        connection = mock.Mock(pk=13)
+        company = mock.Mock(pk=2)
+        with (mock.patch("apps.tally.company_onboarding.enabled", return_value=True),
+              mock.patch("apps.tally.company_onboarding.active_scope", return_value={"profile": "TALLY_XML_INVOICE_SETUP_V1"}) as approval,
+              mock.patch("apps.tally.views.installed_gst_item_pilot", return_value=None),
+              mock.patch("apps.tally.views._catalog_checkpoint", return_value=checkpoint) as current):
+            self.assertEqual(_invoice_catalog_record(company, connection, {}, identity, False), stock)
+            current.assert_called_once_with(company, "13", "stock_masters")
+            with self.assertRaises(ValidationError):
+                _invoice_catalog_record(company, connection, {}, str(uuid4()), False)
+            approval.return_value = {"profile": "TALLY_XML_CUSTOMERS_V1"}
+            with self.assertRaises(ApiPermissionDenied):
+                _invoice_catalog_record(company, connection, {}, identity, False)
 
 
 @override_settings(
@@ -1021,7 +1050,8 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             self.assertEqual(options.status_code, 200, options.data)
             self.assertEqual(options.data["party_ledger"], self.ledger.name)
             self.assertIn({"id": voucher.pk, "name": voucher.name,
-                           "classes": [{"name": "5%", "sales_ledger": proof["sales_ledger"]},
+                           "classes": [{"name": "5%", "sales_ledger": proof["sales_ledger"],
+                                        "tax_ledgers": sorted(proof["tax_ledgers"])},
                                        {"name": "18%", "selectable": False}]},
                           options.data["voucher_types"])
             self.assertIn({"id": cash.pk, "name": cash.name, "classes": [{"name": "12%", "selectable": False}]},
@@ -1173,7 +1203,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
                        "voucher_type_id": choices["voucher_type_id"], "voucher_class": "5%", "intra_state": True}
         with (mock.patch("apps.tally.dispatch_readiness.verified_item_invoice_setups", return_value=[recommended]),
               mock.patch("apps.tally.dispatch_readiness._approved_voucher_classes", return_value=[
-                  {"name": "5%", "sales_ledger": self.config["sales_ledger"]},
+                  {"name": "5%", "sales_ledger": self.config["sales_ledger"], "tax_ledgers": []},
               ])):
             next_order = self.admin_api().get(path, **request_headers)
         self.assertEqual(next_order.status_code, 200, next_order.data)
@@ -1249,6 +1279,17 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         self.assertEqual(after["invoices"], before["invoices"])
         self.assertEqual(after["jobs"], before["jobs"])
 
+    def test_expired_invoice_setup_result_cannot_be_reused(self):
+        from .invoice_setup_verification import MAX_AGE, REQUEST, RESULT, read
+
+        context = operating_context(self.brand.pk)
+        work = TallyManagementAudit.objects.create(company=self.brand, connection=self.first, action=REQUEST,
+            details={"expected": {"order": self.order.pk, "revision": context.provenance}})
+        result = TallyManagementAudit.objects.create(company=self.brand, connection=self.first, action=RESULT,
+            details={"request": work.pk, "result": {"status": "VERIFIED"}})
+        TallyManagementAudit.objects.filter(pk=result.pk).update(created_at=timezone.now() - MAX_AGE - timedelta(seconds=1))
+        self.assertEqual(read(self.order, context, work.pk)["status"], "EXPIRED")
+
     def test_prepare_invoice_after_dispatch_checks_evidence_without_shipping_again(self):
         scope = {"commercial_testing_brand": self.brand.pk, "dataset": self.a.pk,
                  "workspace_revision": operating_context(self.brand.pk).provenance}
@@ -1268,7 +1309,13 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             self.assertIs(dispatched.data["can_prepare_dispatched_invoice"], True)
             self.assertIsNone(dispatched.data["dispatch_invoice_id"])
             before = self.dispatch_state()
+            stale_preview = api.get(prepare, selections)
+            self.assertEqual(stale_preview.status_code, 409, stale_preview.data)
             with self.settings(TALLY_DISPATCH_FRESHNESS_POLICY={}):
+                current = api.get(prepare, selections, **request_headers)
+                self.assertEqual(current.status_code, 200, current.data)
+                self.assertFalse(current.data["ready"])
+                self.assertNotIn("invoice", current.data)
                 blocked = api.post(prepare, selections, format="json", **request_headers)
                 self.assertEqual(blocked.status_code, 409, blocked.data)
                 self.assertEqual(blocked.data["code"], "accounting_readiness_blocked")
@@ -1279,7 +1326,15 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
                 self.assertEqual(Decimal(preview["subtotal"]), sum(Decimal(line["line_total"]) for line in preview["lines"]))
             self.assertEqual(self.dispatch_state(), before)
             with self.settings(TALLY_DISPATCH_FRESHNESS_POLICY=self.freshness):
-                created = api.post(prepare, selections, format="json", **request_headers)
+                current = api.get(prepare, selections, **request_headers)
+                self.assertEqual(current.status_code, 200, current.data)
+                self.assertTrue(current.data["ready"], current.data)
+                self.assertEqual(self.dispatch_state(), before)
+                mismatch = api.post(prepare, {**selections, "preview_digest": "obsolete"}, format="json", **request_headers)
+                self.assertEqual(mismatch.status_code, 409, mismatch.data)
+                self.assertEqual(self.dispatch_state(), before)
+                created = api.post(prepare, {**selections, "preview_digest": current.data["preview_digest"]},
+                                   format="json", **request_headers)
                 self.assertEqual(created.status_code, 201, created.data)
                 repeat = api.post(prepare, selections, format="json", **request_headers)
                 self.assertEqual(repeat.status_code, 200, repeat.data)
@@ -1287,6 +1342,12 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             invoice = DispatchInvoice.objects.get(pk=created.data["invoice_id"])
             self.assertEqual(invoice.review_status, "AWAITING_REVIEW")
             self.assertEqual(invoice.subtotal, Decimal(preview["subtotal"]))
+            self.assertEqual(invoice.total, Decimal(current.data["invoice"]["total"]))
+            pending = api.get("/api/tally/invoice-sync/?view=pending", **request_headers)
+            self.assertEqual(pending.status_code, 200, pending.data)
+            listed = next(row for row in pending.data["results"] if row["id"] == invoice.pk)
+            self.assertEqual((listed["order"], listed["review_status"], listed["total"]),
+                             (self.order.pk, "AWAITING_REVIEW", str(invoice.total)))
             self.assertEqual(invoice.dispatched_at, Order.objects.get(pk=self.order.pk).dispatched_at)
             self.assertEqual(
                 {row["order_item_id"]: row["quantity"] for row in invoice.item_snapshot},
@@ -1296,6 +1357,46 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             after = self.dispatch_state()
             for part in ("orders", "items", "stock", "logs", "jobs"):
                 self.assertEqual(after[part], before[part])
+
+    def test_prepared_invoice_business_approval_does_not_authorize_tally_send(self):
+        from .invoice_setup_verification import PREPARED
+        from .optional_execution_authority import BUSINESS_APPROVED
+        from .services import create_dispatch_invoice
+
+        self.fresh_order()
+        self.order.status, self.order.dispatched_at = "DISPATCHED", self.now
+        self.order.save(update_fields=["status", "dispatched_at"])
+        invoice = create_dispatch_invoice(self.order, self.now, self.selected)
+        draft = {"preparation_only": True, "connection_id": self.first.pk, "ledger_name": self.ledger.name,
+                 "invoice_date": self.now.date().isoformat(), "grouped_lines": [], "tax_allocations": [],
+                 "total": str(invoice.total)}
+        preparation = {"snapshot": draft, "sha256": canonical_hash(draft)}
+        DispatchInvoiceAudit.objects.create(invoice=invoice, action=PREPARED, details=preparation)
+        path = f"/api/orders/invoices/{invoice.pk}/"
+        send = "/api/tally/invoice-sync/"
+        api, request_headers = self.admin_api(), headers(self.brand)
+        before = self.dispatch_state()
+        exact_request = {"invoice": invoice.pk, "execute": True, "reviewed_draft": preparation["sha256"]}
+        different = api.post(send, {**exact_request, "reviewed_draft": "0" * 64}, format="json", **request_headers)
+        self.assertEqual(different.status_code, 400, different.data)
+        self.assertIn("This invoice changed", str(different.data))
+        held = api.post(send, exact_request, format="json", **request_headers)
+        self.assertEqual(held.status_code, 400, held.data)
+        self.assertFalse(invoice.audit_events.filter(action__in=(BUSINESS_APPROVED, "INVOICE_APPROVED")).exists())
+        with mock.patch("apps.tally.optional_execution_authority.business_review_draft", return_value=preparation):
+            for _ in range(2):
+                reviewed = api.post(path, {}, format="json", **request_headers)
+                self.assertEqual(reviewed.status_code, 200, reviewed.data)
+                self.assertEqual(reviewed.data["review_status"], "APPROVED")
+                self.assertFalse(reviewed.data["tally_mapping"]["can_send_optional"])
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.approved_tally_snapshot, {})
+        self.assertEqual(invoice.audit_events.filter(action=BUSINESS_APPROVED).count(), 1)
+        pending = api.get(f"{send}?view=pending", **request_headers)
+        self.assertEqual(next(row for row in pending.data["results"] if row["id"] == invoice.pk)["review_status"], "APPROVED")
+        self.assertEqual(api.post(send, {"invoice": invoice.pk, "execute": True}, format="json", **request_headers).status_code, 400)
+        self.assertEqual(self.dispatch_state()["jobs"], before["jobs"])
+        self.assertEqual(self.dispatch_state()["stock"], before["stock"])
 
     def test_stale_evidence_blocks_dispatch(self):
         self.fresh_order()
@@ -1715,8 +1816,11 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             self.assertGreaterEqual(device_call("recheck_optional_invoice", window, claim["scope"]).status_code, 400)
             financial_changes = SyncChange.objects.filter(company_id=self.brand.pk, entity="financial", action="invalidated")
             start_count = financial_changes.count()
-            result = device_call("report_optional_invoice", window,
-                                 self._optional_readback(claim, identity=f"{self.first.dataset_observed_guid}-00000049"))
+            proof = self._optional_readback(claim, identity=f"{self.first.dataset_observed_guid}-00000049")
+            with mock.patch("apps.tally.invoice_rehearsal._current_dispatch_approval",
+                            side_effect=ValidationError({"invoice": ["verification_stale"]})):
+                result = device_call("report_optional_invoice", window, proof)
+                self.assertEqual(device_call("report_optional_invoice", window, proof).data, result.data)
             self.assertEqual(result.data, {"status": "OPTIONAL_PENDING"})
             self.assertEqual(financial_changes.count(), start_count + 1)
             self.assertEqual(request_send(execute=True).data["status"], "OPTIONAL_PENDING")
@@ -1805,6 +1909,13 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
 
     @skipUnless(os.environ.get("STOCKFLOW_PHASE3D_ISOLATED_DIRECTORY"), "requires the disposable fleet fixture")
     def test_installed_optional_sales_requires_the_exact_job_and_single_fleet_window(self):
+        self.check_installed_optional_sales()
+
+    @skipUnless(os.environ.get("STOCKFLOW_PHASE3D_ISOLATED_DIRECTORY"), "requires the disposable fleet fixture")
+    def test_original_company_unavailable_holds_the_unsent_invoice(self):
+        self.check_installed_optional_sales(company_unavailable=True)
+
+    def check_installed_optional_sales(self, *, company_unavailable=False):
         fleet_url = "/api/tally/connector/fleet/"
         connector = self.connector_api(self.token)
         scope_headers = {**headers(self.brand), "HTTP_HOST": "127.0.0.1:8014"}
@@ -1924,8 +2035,22 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             reissued = fleet_call("claim_optional_invoice", device=device, window=window, hosted=True)
             self.assertEqual(reissued.status_code, 200, reissued.data)
             self.assertEqual(reissued.data["claim"], claim)
+            unavailable = {"scope": claim["scope"], "status": "NEEDS_REVIEW", "company_unavailable": True}
+            if company_unavailable:
+                existing_vouchers = TallyVoucher.objects.filter(connection=self.first).count()
+                for _ in range(2):
+                    held = fleet_call("report_optional_invoice", {"proof": unavailable}, device=device, window=window, hosted=True)
+                    self.assertEqual(held.data, {"status": "NEEDS_REVIEW"})
+                job.refresh_from_db()
+                self.assertEqual(job.error_code, "REHEARSAL_STOPPED")
+                self.assertIn("original Tally company", job.error_message)
+                self.assertEqual(TallyVoucher.objects.filter(connection=self.first).count(), existing_vouchers)
+                self.assertEqual(job.attempt_count, 1)
+                return
             authorized = fleet_call("recheck_optional_invoice", {"proof": claim["scope"]}, device=device, window=window, hosted=True)
             self.assertEqual(authorized.data, {"authorized": True})
+            rejected = fleet_call("report_optional_invoice", {"proof": unavailable}, device=device, window=window, hosted=True)
+            self.assertEqual(rejected.status_code, 400, rejected.data)
             self.assertNotIn("unstarted_optional_window", fleet_call("status", device=device, hosted=True).data)
             claimed_after_recheck = fleet_call("claim_optional_invoice", device=device, window=window, hosted=True)
             self.assertGreaterEqual(claimed_after_recheck.status_code, 400)
@@ -3419,6 +3544,23 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
 
 
 class DispatchGroupingTests(SimpleTestCase):
+    def test_invoice_amount_in_words_preserves_rupees_and_paise(self):
+        from .invoicing import invoice_amount_in_words
+
+        self.assertEqual(invoice_amount_in_words("630.00"), "Six Hundred and Thirty Rupees Only")
+        self.assertEqual(invoice_amount_in_words("110001.05"), "One Lakh Ten Thousand One Rupees and Five Paise Only")
+
+    def test_state_cess_evidence_is_never_merged_across_different_rates(self):
+        from apps.tally.invoicing import group_invoice_items
+        from apps.tally.services import invoice_validation_errors
+
+        base = {"item_price": "100", "quantity": 1, "gst_rate": "5", "cess_rate": "0"}
+        grouped = group_invoice_items([{**base, "state_cess_rate": value} for value in (None, "0", "1")])
+        self.assertEqual([line["state_cess_rate"] for line in grouped], [None, "0", "1"])
+        self.assertEqual([line["quantity_pieces"] for line in grouped], [1, 1, 1])
+        self.assertNotIn("state_cess_unsupported", invoice_validation_errors({"grouped_lines": grouped[:2]}))
+        self.assertIn("state_cess_unsupported", invoice_validation_errors({"grouped_lines": grouped}))
+
     def test_phase8a_field_comparison_respects_precision_and_accounting_representation(self):
         ledger_guid, sales_guid, tax_guid, stock_guid = (str(uuid4()) for _ in range(4))
         snapshot = {"approval_facts": {"ledgers": [{"name": "Sales", "guid": sales_guid}, {"name": "CGST", "guid": tax_guid}]}}

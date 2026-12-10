@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:stock_flow_admin/features/tally/tally_imported_masters_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_ledger_detail_screen.dart';
-import 'package:stock_flow_admin/features/tally/tally_voucher_detail_screen.dart';
+import 'package:stock_flow_admin/features/tally/voucher_document_screen.dart';
 
 import 'helpers.dart';
 
@@ -134,35 +134,43 @@ void main() {
         'ledger_balance': {'currency': 'INR', 'as_of': '2026-11-01'},
         'signed_closing_balance': '-420.00',
       });
-      mockGet('/api/tally/ledgers/19/', query: {
-        'part': 'vouchers',
-        'page': 1,
+      mockGet('/api/tally/ledgers/19/statement/',
+          query: {'page': 1, 'category': 'all', 'customer': 7},
+          status: linked ? 200 : 404,
+          body: linked
+              ? {
+                  'count': 1,
+                  'ledger_name': 'ABC Ledger',
+                  'customer': {'name': 'ABC Textiles'},
+                  'summary': {'currency': 'INR', 'closing': '-419.00'},
+                  'source': {
+                    'capture_id': 'fixture',
+                    'period_start': '2026-04-01',
+                    'period_end': '2026-11-01'
+                  },
+                  'period': {'from': '2026-04-01', 'to': '2026-11-01'},
+                  'results': [
+                    {
+                      'id': 23,
+                      'version': 31,
+                      'kind': 'capture',
+                      'state': 'REGULAR',
+                      'category': 'journals',
+                      'voucher_date': '2026-09-01',
+                      'voucher_type': 'Journal',
+                      'voucher_number': 'JV-214',
+                      'currency': 'INR',
+                      'debit': '420.00',
+                      'credit': '0.00',
+                      'counterparties': ['Sales ledger'],
+                    }
+                  ],
+                }
+              : {'detail': 'Not found.'});
+      mockGet('/api/tally/ledgers/19/vouchers/23/', query: {
+        'kind': 'capture',
+        'version': 31,
         'customer': 7
-      }, body: {
-        'count': 1,
-        'source': {
-          'capture_id': 'fixture',
-          'period_start': '2026-04-01',
-          'period_end': '2026-11-01'
-        },
-        'period': {'from': '2026-04-01', 'to': '2026-11-01'},
-        'results': [
-          {
-            'id': 23,
-            'version': 31,
-            'voucher_date': '2026-09-01',
-            'voucher_type': 'Journal',
-            'voucher_number': 'JV-214',
-            'currency': 'INR',
-            'debit': '420.00',
-            'credit': '0.00',
-            'counterparties': ['Sales ledger'],
-          }
-        ],
-      });
-      mockGet('/api/tally/vouchers/23/', query: {
-        'part': 'postings',
-        'version': 31
       }, body: {
         'voucher_number': 'JV-214',
         'voucher_date': '2026-09-01',
@@ -196,10 +204,13 @@ void main() {
         GoRoute(
             path: '/admin/tally/voucher/:id',
             builder: (_, state) {
-              return TallyVoucherDetailScreen(
+              final query = state.uri.queryParameters;
+              return VoucherDocumentScreen(
                 voucherId: int.parse(state.pathParameters['id']!),
-                postedVersion:
-                    int.parse(state.uri.queryParameters['postedVersion']!),
+                ledgerId: int.parse(query['ledger']!),
+                version: int.parse(query['version']!),
+                kind: query['kind']!,
+                customerId: int.parse(query['customer']!),
               );
             }),
       ]);
@@ -214,21 +225,16 @@ void main() {
       await tester.tap(find.text('ABC Textiles'));
       await tester.pumpAndSettle();
       if (linked) {
-        expect(find.text('Debit INR 420.00'), findsOneWidget);
+        expect(find.text('Tally ledger  ABC Ledger'), findsOneWidget);
+        expect(find.text('₹419.00 Dr'), findsOneWidget);
+        expect(find.text('₹420.00 Dr'), findsOneWidget);
         await tester.tap(find.text('Journal · JV-214'));
         await tester.pumpAndSettle();
-        expect(find.text('Voucher postings'), findsOneWidget);
-        expect(find.text('Credit INR 420.00'), findsOneWidget);
-        await tester.tap(find.byIcon(Icons.arrow_back));
-        await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(Tab, 'Details'));
-        await tester.pumpAndSettle();
-        expect(find.text('ABC Ledger'), findsOneWidget);
-        expect(find.text('-420.00'), findsOneWidget);
-        expect(find.text('Customer finances'), findsOneWidget);
+        expect(find.text('Ledger entries'), findsOneWidget);
+        expect(find.text('Sales ledger'), findsOneWidget);
       } else {
-        expect(find.textContaining('The ledger link changed'), findsOneWidget);
-        expect(find.text('-420.00'), findsNothing);
+        expect(find.text('Not found.'), findsOneWidget);
+        expect(find.text('Journal · JV-214'), findsNothing);
         expect(find.text('A different customer'), findsNothing);
       }
     });

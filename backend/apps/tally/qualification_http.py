@@ -10,7 +10,7 @@ from rest_framework.exceptions import APIException
 from apps.accounts.authentication import HTTPJWTAuthentication
 from apps.items.models import ItemVariant
 
-from .master_sync import ACTUAL_SETUP, PARTIAL_ACTUAL, actual_profile_allowed, require_actual_database
+from .master_sync import ACTUAL_SETUP, PARTIAL_ACTUAL, actual_profile_allowed, financial_year_switch_configured, require_actual_database
 from .models import TallySyncRun
 
 
@@ -148,6 +148,16 @@ def local_qualification_only(get_response):
                 "endpoint", "components"} <= baseline.keys() or not baseline["components"]:
             return JsonResponse({"detail": "The source identity and independent reference are pending."}, status=403)
         commercial_brand = baseline.get("commercial_testing_brand")
+        if type(commercial_brand) is int and financial_year_switch_configured(commercial_brand):
+            path, method = request.path, request.method
+            if method == "POST" and path == "/api/tally/connector/prepared-masters/":
+                return get_response(request)
+            if ((method == "GET" and path == "/api/tally/workspaces/")
+                    or (method in {"GET", "POST"} and fullmatch(r"/api/tally/workspaces/[1-9][0-9]*/", path))
+                    or (method == "POST" and path == f"/api/tally/connections/{baseline['connection']}/fleet/"
+                        and _object_body(request).get("action") in ("status", "resume"))):
+                denied = _commercial_actor(request, commercial_brand, roles=("ADMIN",))
+                return denied if denied is not None else get_response(request)
         if hosted and type(commercial_brand) is int and commercial_brand > 0:
             if request.method == "POST" and request.path == login:
                 request.tally_commercial_testing_brand = commercial_brand

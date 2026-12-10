@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal
 
+from django.db import connection
 from django.db.models import Exists, F, OuterRef, Q, Sum
 from django.db.models.functions import Lower
 from django.db.models.fields.json import KeyTextTransform
@@ -14,7 +15,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.business.datasets import commercial_operation, operating_context
 from .connection_lifecycle import guid, normalized_guid
-from .financial_capture import (FINANCIAL, _verified_customer, check_capture_scope, financial_ledger_authority,
+from .financial_capture import (FINANCIAL, SUPPLIER_PAYABLES, _verified_customer, check_capture_scope, financial_ledger_authority,
                                 financial_snapshots, verified_capture_customers)
 from .models import (
     TallyBillOutstanding, TallyInvoiceSyncJob, TallyLedger, TallyOutstandingSnapshot, TallySyncRun,
@@ -102,7 +103,7 @@ def _stage(run, index, items, payload, bills=()):
     ids = [row.external_id for row in items]
     if len(ids) != len(set(ids)) or run.voucher_versions.filter(external_id__in=ids).exists():
         _invalid("voucher_identity_unverified", "Each source voucher identity must occur once per capture.")
-    if run.voucher_versions.count() + len(items) > run.total_voucher_count:
+    if run.received_voucher_count + len(items) > run.total_voucher_count:
         raise ValidationError("Voucher count exceeds the declared capture.")
     if bills:
         snapshot = bills[0].snapshot
@@ -114,8 +115,8 @@ def _stage(run, index, items, payload, bills=()):
         TallyBillOutstanding.objects.bulk_create(bills)
     TallyVoucherVersion.objects.bulk_create(items)
     TallyVoucherBatch.objects.create(run=run, batch_index=index, record_count=len(items), payload_hash=digest)
-    run.received_voucher_batches = run.voucher_batches.count()
-    run.received_voucher_count = run.voucher_versions.count()
+    run.received_voucher_batches += 1
+    run.received_voucher_count += len(items)
     run.save(update_fields=["received_voucher_batches", "received_voucher_count", "updated_at"])
     return {"duplicate": False, "batch_index": index, "received_voucher_batches": run.received_voucher_batches,
             "received_voucher_count": run.received_voucher_count}
@@ -198,6 +199,24 @@ def _bulk_update_batches(model, rows, fields, size):
         model.objects.bulk_update(rows[start:start + size], fields)
 
 
+def _link_published_versions(run, versions):
+    if connection.vendor != "postgresql":
+        _bulk_update_batches(TallyVoucherVersion, versions, ("voucher",), 500)
+        return
+    with connection.cursor() as cursor:
+        for offset in range(0, len(versions), 2000):
+            batch = versions[offset:offset + 2000]
+            # A newly bulk-created projection now has its primary key.
+            voucher_ids = [row.voucher.pk if row.voucher is not None else None for row in batch]
+            cursor.execute("""
+                UPDATE tally_tallyvoucherversion AS version
+                SET voucher_id = linked.voucher_id
+                FROM unnest(%s::bigint[], %s::bigint[]) AS linked(version_id, voucher_id)
+                WHERE version.id = linked.version_id AND version.run_id = %s
+                  AND version.voucher_id IS DISTINCT FROM linked.voucher_id
+            """, ([row.pk for row in batch], voucher_ids, run.pk))
+
+
 def publish_generic_vouchers(run):
     versions = _staged(run)
     _guard_generic(run, [row.evidence for row in versions])
@@ -267,7 +286,8 @@ def _voucher_version(run, row, capture, ledgers, customers=None):
     if len(parties) != 1 or len({post["posting_guid"] for post in postings}) != len(postings):
         _invalid("voucher_identity_unverified", "The capture must identify one party posting and unique posting IDs.")
     party = parties[0]
-    expected_side = "DEBIT" if row["category"] in DEBIT_CATEGORIES else "CREDIT"
+    debit_categories = ({"PAYMENT", "DEBIT_NOTE"} if capture["capture_type"] == SUPPLIER_PAYABLES else DEBIT_CATEGORIES)
+    expected_side = "DEBIT" if row["category"] in debit_categories else "CREDIT"
     if party["balance_type"] != expected_side or row["amount"] * party["amount"] <= 0:
         _invalid("sign_unverified", "The transaction sign and party posting must agree with the supported synthetic category.")
     held = party["allocation_coverage"] == "UNSUPPORTED"
@@ -308,7 +328,7 @@ def _voucher_version(run, row, capture, ledgers, customers=None):
         if party["allocation_coverage"] == "COMPLETE":
             if not party["allocations"] or sum(item["amount"] for item in party["allocations"]) != party["amount"]:
                 _invalid("allocation_unverified", "Allocations and explicit residuals must conserve the party posting.")
-        elif party["allocations"] or row["category"] != "SALES":
+        elif party["allocations"] or row["category"] not in ("SALES", "PURCHASE"):
             _invalid("allocation_unverified", "This transaction requires complete allocation or residual evidence.")
     if held:
         row = {**row, "problem": "allocation_unsupported"}
@@ -337,11 +357,11 @@ def stage_financial_vouchers(run, actor, data, *, wire=None):
     from . import accounting_incremental as incremental
     from .services import SyncConflict, canonical_hash
 
-    with commercial_operation(run.company_id):
-        run = TallySyncRun.objects.select_for_update().get(pk=run.pk)
+    with commercial_operation(run.company_id, lane="accounting"):
+        run = TallySyncRun.objects.select_for_update(of=("self",)).select_related("connection").get(pk=run.pk)
         snapshot = TallyOutstandingSnapshot.objects.select_for_update().get(sync_run=run)
         capture = check_capture_scope(run, snapshot, actor)
-        if capture["capture_type"] != HISTORY or capture["completeness"] != "COMPLETE":
+        if capture["capture_type"] not in (HISTORY, SUPPLIER_PAYABLES) or capture["completeness"] != "COMPLETE":
             raise SyncConflict("This run does not accept verified voucher evidence.")
         if str(data["company_guid"]) != capture["company_guid"] or data["envelope_sha256"] != capture["envelope_sha256"]:
             _invalid("unverified_company", "The batch is outside the operation-bound source response.")
@@ -362,9 +382,19 @@ def stage_financial_vouchers(run, actor, data, *, wire=None):
         for row in data["vouchers"]:
             ledger_keys.extend([row["party_ledger_guid"], *(posting["ledger_guid"] for posting in row["postings"])])
         ledgers = _stable_ledgers(run, ledger_keys)
+        party_keys = {row["party_ledger_guid"] for row in data["vouchers"]} | {row["ledger_guid"] for row in data["bills"]}
         customers = None
-        if is_incremental:
-            party_keys = {row["party_ledger_guid"] for row in data["vouchers"]} | {row["ledger_guid"] for row in data["bills"]}
+        if capture["capture_type"] == SUPPLIER_PAYABLES:
+            from .supplier_finance import require_supplier
+
+            customers = {}
+            for key in party_keys:
+                require_supplier(ledgers[key])
+                customers[ledgers[key].pk] = None
+        elif is_incremental:
+            from django.db.models import prefetch_related_objects
+
+            prefetch_related_objects(list(ledgers.values()), "parent_group")
             customers = verified_capture_customers(run, (ledgers[key] for key in party_keys))
         versions = [_voucher_version(run, row, capture, ledgers, customers) for row in data["vouchers"]]
         if is_incremental:
@@ -378,7 +408,9 @@ def stage_financial_vouchers(run, actor, data, *, wire=None):
 def _published_versions(run):
     return TallyVoucherVersion.objects.filter(run__company_id=run.company_id, run__connection_id=run.connection_id,
         run__workspace_revision=run.workspace_revision, run__status__in=("COMPLETED", "SUPERSEDED"),
-        disposition="VERIFIED").order_by("-run__source_snapshot_at", "-pk")
+        disposition="VERIFIED").exclude(
+            run__snapshot__reconciliation__financial_capture__capture_type=SUPPLIER_PAYABLES,
+        ).order_by("-run__source_snapshot_at", "-pk")
 
 
 def _allocations(data):
@@ -451,7 +483,9 @@ def publish_financial_vouchers(run, snapshot, capture):
 
     window = capture.get(incremental.WINDOW)
     versions = _staged(run, load_relations=not window)
-    current, observed = incremental.verify_window(run, window, versions) if window else (None, {})
+    current, observed = incremental.verify_window(
+        run, window, versions, has_bills=bool(capture["bill_count"]),
+    ) if window else (None, {})
     bill_rows = snapshot.bills.select_related("ledger")
     if window:
         bill_rows = snapshot.bills.annotate(native_ledger=F("ledger__external_id")).only(
@@ -597,7 +631,7 @@ def publish_financial_vouchers(run, snapshot, capture):
                         sync_run=run, last_seen_at=seen_at, updated_at=seen_at,
                     )
         # Normal staged versions already carry their immutable evidence and verified disposition.
-        _bulk_update_batches(TallyVoucherVersion, versions, ("voucher",), 500)
+        _link_published_versions(run, versions)
         reviewed = [row for row in versions if row.disposition == "HELD" or row.evidence.get("protected_job_id")]
         _bulk_update_batches(TallyVoucherVersion, reviewed, ("disposition", "evidence"), 100)
     held_reasons = Counter(row.evidence["problem"] for row in versions if row.disposition == "HELD")

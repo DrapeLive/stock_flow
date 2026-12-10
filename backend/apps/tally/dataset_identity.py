@@ -79,6 +79,7 @@ def bind_verified_connection(*, tenant, connection_id, dataset_id, observation):
             dataset.mode != CommercialDataset.Mode.TALLY
             or dataset.status == CommercialDataset.Status.ARCHIVED
             or dataset.verified_tally_company_guid != identity.guid
+            or dataset.tally_successor_review_id != connection.successor_review_id
         ):
             raise ValidationError("The dataset is not an eligible match for the observed company.")
         identity_from_verified_connection(

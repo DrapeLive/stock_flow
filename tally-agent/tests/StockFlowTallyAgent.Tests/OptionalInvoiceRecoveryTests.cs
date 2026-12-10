@@ -19,6 +19,83 @@ namespace StockFlowTallyAgent.Tests;
 public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
 {
     [Fact]
+    public async Task RoutineOptionalImpactRequiresExactStockAndLedgerBalanceObservations()
+    {
+        var company = Guid.NewGuid();
+        var first = $"{company:D}-00000049";
+        var second = $"{company:D}-00000050";
+        var item = $"{company:D}-00000051";
+        var approved = JsonSerializer.SerializeToElement(new
+        {
+            operation_profile = 1,
+            grouped_lines = new[] { new { verified_tally_stock_identity = item, tally_stock_item_name = "Item" } },
+            approval_facts = new { ledgers = new[] { new { guid = first, name = "Party" }, new { guid = second, name = "Sales" } } }
+        });
+        var party = new XElement("LEDGER", new XAttribute("NAME", "Party"), new XElement("GUID", first),
+            new XElement("OPENINGBALANCE", "-10"), new XElement("CLOSINGBALANCE"));
+        var sales = new XElement("LEDGER", new XAttribute("NAME", "Sales"), new XElement("GUID", second),
+            new XElement("OPENINGBALANCE", "0"), new XElement("CLOSINGBALANCE", "5"));
+        var stock = new XElement("STOCKITEM", new XAttribute("NAME", "Item"), new XElement("GUID", item),
+            new XElement("CLOSINGBALANCE", "42 Nos"));
+        Task<string> Read() => XmlTallyDataSource.ReadOptionalImpactAsync(new OutboundInvoice { TallyCompanyName = "Fixture" },
+            approved, company, (request, _) =>
+            {
+                var isStock = request.Contains("StockFlowInvoiceClosing", StringComparison.Ordinal);
+                Assert.Contains("<TALLYREQUEST>Export</TALLYREQUEST>", request);
+                Assert.Contains($"$GUID = &quot;{(isStock ? item : first)}&quot;", request);
+                return Task.FromResult(new XDocument(new XElement("RESPONSE", new XElement("COLLECTION",
+                    isStock ? new[] { stock } : new[] { sales, party }))));
+            }, default);
+
+        var before = await Read();
+        Assert.Equal(before, await Read());
+        sales.SetElementValue("CLOSINGBALANCE", "6");
+        Assert.NotEqual(before, await Read());
+        party.Element("CLOSINGBALANCE")!.Remove();
+        await Assert.ThrowsAsync<InvalidOperationException>(Read);
+    }
+
+    [Fact]
+    public async Task InstalledOptionalPreflightChecksTheFrozenLocationBeforeAnyCreate()
+    {
+        var company = Guid.NewGuid();
+        var identity = $"{company:D}-00000049";
+        var invoice = new OutboundInvoice { TallyCompanyName = "Fixture", InvoiceRepresentation = "INVENTORY",
+            Godown = "Test Depot", BatchName = "Test Batch", TrackingNumber = "Not Applicable" };
+        var allocation = JsonSerializer.SerializeToElement(new { godown = invoice.Godown, batch = invoice.BatchName,
+            tracking = invoice.TrackingNumber, godown_identity = identity });
+        var location = new XElement("GODOWN", new XAttribute("NAME", invoice.Godown), new XElement("GUID", identity));
+        var reads = 0;
+        Task Check() => XmlTallyDataSource.VerifyOptionalStockLocationAsync(invoice, allocation, company, (request, _) =>
+        {
+            reads++;
+            Assert.Contains("<TALLYREQUEST>Export</TALLYREQUEST>", request);
+            Assert.Contains($"$GUID = &quot;{identity}&quot;", request);
+            return Task.FromResult(new XDocument(new XElement("RESPONSE", new XElement("COLLECTION", location))));
+        }, default);
+        await Check();
+        location.SetElementValue("GUID", $"{company:D}-00000050");
+        await Assert.ThrowsAsync<InvalidOperationException>(Check);
+        invoice.TrackingNumber = "Unapproved tracking";
+        await Assert.ThrowsAsync<InvalidOperationException>(Check);
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
+    public async Task StockAllocationMatchesTheFrozenWireFields()
+    {
+        using var fixture = await Fixture.Create();
+        var snapshot = JsonNode.Parse(fixture.Snapshot.GetRawText())!.AsObject();
+        snapshot["stock_allocation"] = JsonNode.Parse("""{"godown":"Test Depot","batch":"Test Batch","tracking":"Not Applicable"}""");
+        OutboundInvoice Parse() => TallyBackendClient.ParseOutboundInvoice(JsonSerializer.SerializeToElement(new
+            { invoice_snapshot = snapshot, sync_intent = "OPTIONAL" }))!;
+        var invoice = Parse();
+        Assert.Equal(("Test Depot", "Test Batch", "Not Applicable"), (invoice.Godown, invoice.BatchName, invoice.TrackingNumber));
+        snapshot["installed_gst_item_invoice"] = JsonNode.Parse("""{"godown":"Different Depot","batch":"Test Batch","tracking":"Not Applicable","bill_wise":true}""");
+        Assert.Throws<InvalidOperationException>(() => Parse());
+    }
+
+    [Fact]
     public void InstalledItemLedgerProjectionRequiresTheExactAggregateWithoutCountingItTwice()
     {
         var expected = XElement.Parse("""
@@ -365,6 +442,33 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
         Assert.Equal(valid, XmlTallyDataSource.IsApprovedInvoiceReference(reference, 903));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task FrozenInvoiceBillWiseChoiceControlsTheXml(bool billWise, bool expectsBillReference)
+    {
+        using var fixture = await Fixture.Create();
+        var snapshot = System.Text.Json.Nodes.JsonNode.Parse(fixture.Snapshot.GetRawText())!.AsObject();
+        snapshot["bill_wise"] = billWise;
+        snapshot.Remove("installed_gst_item_invoice");
+        var invoice = TallyBackendClient.ParseOutboundInvoice(JsonSerializer.SerializeToElement(new
+            { invoice_snapshot = snapshot, sync_intent = "OPTIONAL" }))!;
+        invoice.TallyStockDeductionAllowed = true;
+        var xml = new TallySalesVoucherXmlBuilder().BuildOptionalCreate(invoice, invoice.TallyCompanyName);
+        Assert.Equal(expectsBillReference, XDocument.Parse(xml).Descendants("BILLALLOCATIONS.LIST").Any());
+    }
+
+    [Fact]
+    public async Task ConflictingBillWiseEvidenceStopsBeforeXmlGeneration()
+    {
+        using var fixture = await Fixture.Create();
+        var snapshot = System.Text.Json.Nodes.JsonNode.Parse(fixture.Snapshot.GetRawText())!.AsObject();
+        snapshot["bill_wise"] = false;
+        snapshot["installed_gst_item_invoice"] = System.Text.Json.Nodes.JsonNode.Parse("""{"bill_wise": true}""");
+        Assert.Throws<InvalidOperationException>(() => TallyBackendClient.ParseOutboundInvoice(
+            JsonSerializer.SerializeToElement(new { invoice_snapshot = snapshot, sync_intent = "OPTIONAL" })));
+    }
+
     [Fact]
     public async Task InstalledBillReferenceReviewRequiresExactCurrentPartyGstDetails()
     {
@@ -385,7 +489,7 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
         });
         var response = XDocument.Parse($"""
             <ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION>
-            <LEDGER NAME="Test Customer"><GUID>{party}</GUID><COUNTRYNAME>India</COUNTRYNAME><ISBILLWISEON>Yes</ISBILLWISEON>
+            <LEDGER NAME="Test Customer"><GUID>{party}</GUID><COUNTRYOFRESIDENCE>India</COUNTRYOFRESIDENCE><ISBILLWISEON>Yes</ISBILLWISEON>
             <LEDGSTREGDETAILS.LIST><APPLICABLEFROM>20260401</APPLICABLEFROM><GSTIN>{gstin}</GSTIN>
             <GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE><PLACEOFSUPPLY>Tamil Nadu</PLACEOFSUPPLY>
             </LEDGSTREGDETAILS.LIST></LEDGER></COLLECTION></DATA></BODY></ENVELOPE>
@@ -397,6 +501,12 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
         Assert.True(review.Proof.BillWise);
         Assert.Equal("epoch-1", review.Proof.SourceEpoch);
         Assert.Matches("^[a-f0-9]{64}$", review.Proof.ProviderSha256);
+        var conflictingState = new XElement("STATE", "Kerala");
+        response.Descendants("LEDGSTREGDETAILS.LIST").Single().Add(conflictingState);
+        var conflict = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, Exchange, default, native: true));
+        Assert.Contains("GST registration differs", conflict.Message);
+        conflictingState.Remove();
         response.Descendants("PLACEOFSUPPLY").Single().Value = "Kerala";
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, Exchange, default, native: true));
@@ -412,6 +522,7 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
     [InlineData("duplicate", 0)]
     [InlineData("empty_candidates", 0)]
     [InlineData("timeout_before_send", 0)]
+    [InlineData("wrong_wire_digest", 0)]
     [InlineData("authority_revoked", 0)]
     [InlineData("no_stock_authorization", 0)]
     [InlineData("incompatible_allocation", 0)]
@@ -524,6 +635,26 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
                 evidence_retained = fixture.Open() is not null });
         }
         output.WriteLine("PHASE7B_RECOVERY " + JsonSerializer.Serialize(results));
+    }
+
+    [Fact]
+    public async Task InvoiceStockBaselineSurvivesRestartAndCannotBeReplaced()
+    {
+        using var fixture = await Fixture.Create();
+        var repository = fixture.Repository();
+        var settings = await repository.GetAsync();
+        var key = SqliteSettingsRepository.InvoiceScope(settings.WithCommercialWorkspace(fixture.Backend.Claim.Scope.Workspace));
+        var claimed = repository.StartAccountingAttempt(new LedgerAttempt(key, Guid.Empty,
+            fixture.Backend.Claim.Scope.Workspace, 1, 1, 1, 1, 1, "original-digest", InvoiceScopeJson: "{}"))!;
+        var preflight = repository.MoveLedgerAttempt(claimed, claimed with {
+            Stage = LedgerStage.Preflight, InvoiceStockBefore = "7052.00 Nos",
+        });
+        var reopened = fixture.Repository();
+        Assert.Equal("7052.00 Nos", reopened.OpenLedgerAttempt(key)!.InvoiceStockBefore);
+        Assert.Throws<IOException>(() => reopened.MoveLedgerAttempt(preflight, preflight with {
+            Stage = LedgerStage.PossibleSend, MayHaveSent = true, InvoiceStockBefore = "7042.00 Nos",
+        }));
+        Assert.Equal(LedgerStage.Preflight, reopened.OpenLedgerAttempt(key)!.Stage);
     }
 
     [Fact]
@@ -904,6 +1035,12 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
                 tax_allocations = new[] { new { ledger = "CGST", rate = "2.50", amount = "425.00" },
                     new { ledger = "SGST", rate = "2.50", amount = "425.00" } },
             });
+            if (mode == "wrong_wire_digest")
+            {
+                var parsed = JsonNode.Parse(payload)!.AsObject();
+                parsed["wire_sha256"] = new string('0', 64);
+                payload = parsed.ToJsonString();
+            }
             var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
             return new OptionalInvoiceClaim(new OptionalInvoiceScope(1, 2, 3, 7, 9, 8, 4, "7:dataset:9@4",
                 Guid.NewGuid().ToString(), Guid.NewGuid().ToString(), company, digest, 1,

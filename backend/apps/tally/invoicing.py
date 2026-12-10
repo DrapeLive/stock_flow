@@ -18,6 +18,7 @@ def group_invoice_items(items):
         pieces = int(item.get("quantity") or 0) * int(item.get("piece_count") or 1)
         gst_rate = item.get("gst_rate")
         cess_rate = item.get("cess_rate")
+        state_cess_rate = item.get("state_cess_rate")
         gst_rate = Decimal(str(gst_rate)) if gst_rate not in (None, "") else None
         cess_rate = Decimal(str(cess_rate)) if cess_rate not in (None, "") else None
         mapping = (
@@ -30,6 +31,7 @@ def group_invoice_items(items):
             rate,
             "" if gst_rate is None else str(gst_rate),
             "" if cess_rate is None else str(cess_rate),
+            "" if state_cess_rate in (None, "") else str(Decimal(str(state_cess_rate))),
             mapping,
             sales_ledger,
             tuple(str(item.get(k) or "") for k in ("cgst_rate", "sgst_rate", "igst_rate")),
@@ -92,3 +94,27 @@ def applicable_tax_ledgers(config, supplier_code, customer_code, treatment):
         if (intra and kind in {"CGST", "SGST", "UTGST"}) or (not intra and kind == "IGST"):
             selected.append(deepcopy(entry))
     return selected
+
+
+def invoice_amount_in_words(total):
+    """Spell the saved INR total using Indian digit grouping and exact paise."""
+    small = ("Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
+             "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen")
+    tens = ("", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety")
+
+    def words(number):
+        for size, label in ((10_000_000, "Crore"), (100_000, "Lakh"), (1000, "Thousand"), (100, "Hundred")):
+            if number >= size:
+                left, rest = divmod(number, size)
+                join = " and " if size == 100 else " "
+                return f"{words(left)} {label}" + (join + words(rest) if rest else "")
+        if number < 20:
+            return small[number]
+        left, rest = divmod(number, 10)
+        return tens[left] + (f" {small[rest]}" if rest else "")
+
+    amount = Decimal(str(total))
+    rupees, paise = divmod(int(abs(amount) * 100), 100)
+    sign = "Minus " if amount < 0 else ""
+    fraction = f" and {words(paise)} Paise" if paise else ""
+    return f"{sign}{words(rupees)} {'Rupee' if rupees == 1 else 'Rupees'}{fraction} Only"

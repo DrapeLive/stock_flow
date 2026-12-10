@@ -6,8 +6,12 @@ from .fleet_views import AdminFleetView, ConnectorFleetView
 from .device_pairing import AdminDevicePairingView, RedeemDevicePairingView
 from .prepared_sync import PreparedMasterConnectorView
 from .workspace_switch import WorkspaceSwitchView
+from .company_onboarding import CompanyOnboardingView
 from .observation_views import ConnectorIdentityChallengeView, ConnectorWorkspaceView, IssueCompanyIdentityChallengeView
 from .customer_ledger import CustomerLedgerStatementView, CustomerVoucherDocumentView
+from .supplier_finance import SupplierPayablesView
+from .accounting_preferences import CustomerSalesPreferenceView, TallyScheduleView
+from .sales_rules import SalesRulesView
 
 from .views import (
     AdminAgentListView,
@@ -96,6 +100,10 @@ from .views import (
 )
 
 urlpatterns = [
+    path("connections/<int:connection_id>/schedule/", TallyScheduleView.as_view()),
+    path("customers/<int:customer_id>/sales-preference/", CustomerSalesPreferenceView.as_view()),
+    path("supplier-payables/", SupplierPayablesView.as_view(), name="tally-supplier-payables"),
+    path("supplier-payables/<int:ledger_id>/", SupplierPayablesView.as_view(), name="tally-supplier-statement"),
     path("connector/workspace/", ConnectorWorkspaceView.as_view()),
     path("connector/fleet/", ConnectorFleetView.as_view()),
     path("device-pairing/", AdminDevicePairingView.as_view()),
@@ -103,6 +111,7 @@ urlpatterns = [
     path("connector/prepared-masters/", PreparedMasterConnectorView.as_view()),
     path("workspaces/", WorkspaceSwitchView.as_view(), name="tally-workspaces"),
     path("workspaces/<int:dataset_id>/", WorkspaceSwitchView.as_view(), name="tally-workspace-switch"),
+    path("workspaces/<int:dataset_id>/onboarding/", CompanyOnboardingView.as_view(), name="tally-company-onboarding"),
     path("diagnostics/", AdminTallyHealthView.as_view(), name="tally-admin-diagnostics"),
     path("diagnostics/<str:finding_id>/", AdminTallyHealthView.as_view(), name="tally-admin-diagnostic-detail"),
     path("incidents/", DiagnosticIncidentView.as_view(), name="tally-admin-incidents"),
@@ -153,6 +162,8 @@ urlpatterns = [
     path("overview/", AdminOverviewView.as_view(), name="tally-overview"),
     path("indian-states/", AdminIndianStatesView.as_view(), name="tally-indian-states"),
     path("connections/", AdminConnectionListView.as_view(), name="tally-connections"),
+    path("connections/<int:pk>/sales-rules/", SalesRulesView.as_view(), name="tally-sales-rules"),
+    path("connections/<int:pk>/sales-rules/<slug:rule_id>/", SalesRulesView.as_view(), name="tally-sales-rule"),
     path(
         "connections/<int:pk>/",
         AdminConnectionDetailView.as_view(),

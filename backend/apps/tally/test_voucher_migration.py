@@ -17,7 +17,8 @@ class VoucherCaptureMigrationTests(TransactionTestCase):
 
     def test_legacy_voucher_and_allocation_ids_survive_and_evidence_blocks_reverse(self):
         latest = MigrationExecutor(connection).loader.graph.leaf_nodes()
-        prior = [(app, "0046_financial_capture_provenance" if app == "tally" else name) for app, name in latest]
+        earlier = {"business": "0009_brand_commercial_pause", "tally": "0046_financial_capture_provenance"}
+        prior = [(app, earlier.get(app, name)) for app, name in latest]
         try:
             old = self.migrate(prior)
             brand = old.get_model("business", "Brand").objects.create(name="Voucher version migration fixture")

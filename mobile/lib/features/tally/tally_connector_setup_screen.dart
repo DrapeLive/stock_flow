@@ -171,6 +171,14 @@ class _TallyConnectorSetupScreenState extends State<TallyConnectorSetupScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          const TallyCard(
+            child: Text(
+              'In the Windows connector, open Setup and sign in with your '
+              'StockFlow administrator email and password. Use a pairing '
+              'code below if you need the alternate setup.',
+            ),
+          ),
+          const SizedBox(height: 12),
           TallyCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

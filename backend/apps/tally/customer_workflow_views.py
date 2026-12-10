@@ -15,7 +15,9 @@ class CustomerGroupsView(AccountingAdminWriteMixin, APIView):
 
     def get(self, request):
         company = admin_company(request)
-        connection = get_object_or_404(accounting(TallyCompanyConnection.objects.all(), company), pk=request.query_params.get("connection"), company=company)
+        context = self.read_context(request, company)
+        connection = get_object_or_404(accounting(TallyCompanyConnection.objects.all(), company, context=context),
+                                       pk=request.query_params.get("connection"), company=company)
         groups = {g.pk: g for g in accounting(TallyLedgerGroup.objects.all(), company).filter(company=company, connection=connection)}
         customers = list(company_customers(company.pk).filter(source="TALLY",
             tally_ledger__connection=connection).select_related("tally_ledger"))

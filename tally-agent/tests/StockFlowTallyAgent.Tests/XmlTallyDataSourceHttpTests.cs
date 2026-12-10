@@ -15,6 +15,19 @@ namespace StockFlowTallyAgent.Tests;
 
 public class XmlTallyDataSourceHttpTests
 {
+    [Fact]
+    public void StatisticsRequiresOneAdjacentCountForEachCustomerMaster()
+    {
+        const string groups = "<STATNAME>Groups</STATNAME><STATVALUE>58</STATVALUE>";
+        const string ledgers = "<STATNAME>Ledgers</STATNAME><STATVALUE>2123</STATVALUE>";
+        Assert.Equal((58, 2123), XmlTallyDataSource.ReadCustomerStatistics(XDocument.Parse(
+            $"<ENVELOPE>{groups}<STATNAME>Stock Groups</STATNAME><STATVALUE>2</STATVALUE>{ledgers}</ENVELOPE>")));
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.ReadCustomerStatistics(
+            XDocument.Parse($"<ENVELOPE>{groups}{ledgers}{ledgers}</ENVELOPE>")));
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.ReadCustomerStatistics(
+            XDocument.Parse($"<ENVELOPE>{groups}<STATNAME>Ledgers</STATNAME></ENVELOPE>")));
+    }
+
     private readonly Mock<HttpMessageHandler> _mockHandler;
     private readonly HttpClient _httpClient;
     private readonly XmlTallyDataSource _dataSource;
@@ -25,6 +38,40 @@ public class XmlTallyDataSourceHttpTests
         _mockHandler = new Mock<HttpMessageHandler>();
         _httpClient = new HttpClient(_mockHandler.Object);
         _dataSource = new XmlTallyDataSource(_httpClient);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InvoiceSetupRegistrationCensusRejectsAmbiguousTaxUnits(bool ambiguous)
+    {
+        var company = Guid.NewGuid();
+        var defaultDetails = ambiguous ? "<GSTREGNUMBER>32ABCDE1234F1Z5</GSTREGNUMBER>" : "";
+        var captures = new Dictionary<string, XDocument>
+        {
+            ["gst_registrations"] = XDocument.Parse($"""
+                <RESPONSE>
+                  <TAXUNIT NAME="Default Tax Unit"><GUID>{company:D}-00000001</GUID>{defaultDetails}</TAXUNIT>
+                  <TAXUNIT NAME="Fixture GST"><GUID>{company:D}-00000002</GUID><USEDFOR>GST</USEDFOR>
+                    <GSTREGNUMBER>32ABCDE1234F1Z5</GSTREGNUMBER><STATENAME>Kerala</STATENAME>
+                    <GSTREGISTRATIONDETAILS.LIST><FROMDATE>20260401</FROMDATE><REGISTRATIONTYPE>Regular</REGISTRATIONTYPE>
+                      <ISINACTIVE>No</ISINACTIVE><STATE>Kerala</STATE></GSTREGISTRATIONDETAILS.LIST>
+                  </TAXUNIT>
+                </RESPONSE>
+                """),
+        };
+        var errors = new Dictionary<string, string>();
+        var result = await _dataSource.InspectMasterDocumentsAsync(new CompanyXmlObservation(company, "Fixture", ""),
+            captures, (key, error) => errors.Add(key, error), catalog: true, invoiceRegistrations: true);
+        if (ambiguous)
+        {
+            Assert.False(result.ContainsKey("gst_registrations"));
+            Assert.Equal("unsupported_or_incomplete_detail", errors["gst_registrations"]);
+            return;
+        }
+        Assert.Equal(1, result["gst_registrations"].RecordCount);
+        Assert.EndsWith("-00000002", Assert.Single(Assert.Single(result["gst_registrations"].SourcePages).Records)
+            .GetProperty("identity").GetString());
     }
 
     [Theory]
@@ -41,6 +88,19 @@ public class XmlTallyDataSourceHttpTests
             $"<RESPONSE><COMPANY><NAME>Test Company</NAME><GUID>{Guid.NewGuid()}</GUID></COMPANY></RESPONSE>");
         await Assert.ThrowsAsync<CompanyMismatchException>(() =>
             _dataSource.RequireExactCompanyAsync("http://127.0.0.1:9000", "Test Company", Guid.NewGuid(), default));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InstalledInvoiceRequiresTheOriginalCompanyAloneEvenWithIdenticalNames(bool includeOriginal)
+    {
+        var company = Guid.NewGuid();
+        string Row(Guid id) => $"<COMPANY><NAME>Fixture</NAME><GUID>{id:D}</GUID></COMPANY>";
+        SetupMockResponse(HttpStatusCode.OK,
+            $"<RESPONSE>{Row(Guid.NewGuid())}{(includeOriginal ? Row(company) : "")}</RESPONSE>");
+        await Assert.ThrowsAsync<OptionalInvoiceCompanyUnavailableException>(() =>
+            _dataSource.RequireInstalledOptionalCompanyAsync("http://127.0.0.1:9000", "Fixture", company, default));
     }
 
     [Theory]

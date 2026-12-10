@@ -17,26 +17,36 @@ public sealed record LocalTallyCompany(string Name, Guid Id, string Endpoint)
 public sealed record LocalTallyInventory(string[] Installations, string[] Processes, string[] Endpoints,
     string[] Drivers, string[] DataSources);
 
-public sealed record LocalTallyResult(LocalTallyInventory Inventory, IReadOnlyList<LocalTallyCompany> Companies);
+public sealed record LocalTallyResult(LocalTallyInventory Inventory, IReadOnlyList<LocalTallyCompany> Companies)
+{
+    public bool HasAmbiguousCompany { get; init; }
+}
 
 public static class LocalTallyDiscovery
 {
+    public const string AmbiguousCompanyMessage = "Tally found companies sharing one identity. Close the other copies, leave only the intended company open, then choose Find companies again.";
+
     public static async Task<LocalTallyResult> ScanAsync(string? preferred, Guid? company = null, string? name = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, bool includeOtherCompanies = false)
     {
         var inventory = await Task.Run(InspectWindows, ct);
-        return await ProbeAsync(inventory, preferred, company, name, XmlTallyDataSource.LocalReadOnlyClient, ct);
+        return await ProbeAsync(inventory, preferred, company, name, XmlTallyDataSource.LocalReadOnlyClient, ct, includeOtherCompanies);
     }
 
     internal static async Task<LocalTallyResult> ProbeAsync(LocalTallyInventory inventory, string? preferred,
-        Guid? company, string? name, Func<string, HttpClient> open, CancellationToken ct)
+        Guid? company, string? name, Func<string, HttpClient> open, CancellationToken ct, bool includeOtherCompanies = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
-        var found = new Dictionary<Guid, LocalTallyCompany>();
+        var found = new Dictionary<(Guid, string), LocalTallyCompany>();
+        var ambiguousPorts = new HashSet<int>();
         foreach (var endpoint in Prioritize(inventory.Endpoints, preferred))
         {
             if (deadline.IsCancellationRequested) break;
+            var port = new Uri(endpoint).Port;
+            if (ambiguousPorts.Contains(port)) continue;
+            // Wait for the listing before exposing an exact-name match on this listener.
+            LocalTallyCompany? exact = null;
             try
             {
                 using var http = open(endpoint);
@@ -46,8 +56,12 @@ public static class LocalTallyDiscovery
                     try
                     {
                         await source.RequireExactCompanyAsync(endpoint, name, id, deadline.Token);
-                        found.TryAdd(id, new(name, id, endpoint));
-                        continue;
+                        exact = new(name, id, endpoint);
+                        if (!includeOtherCompanies)
+                        {
+                            found.TryAdd((id, name.ToUpperInvariant()), exact);
+                            continue;
+                        }
                     }
                     catch (Exception error) when (!XmlTallyDataSource.IsProviderHeld(endpoint)
                         && error is (Core.Interfaces.CompanyMismatchException or Core.Interfaces.CompanyNotFoundException
@@ -57,20 +71,34 @@ public static class LocalTallyDiscovery
                     }
                 }
                 var observations = await source.DiscoverCompaniesAsync(endpoint, deadline.Token);
+                if (exact is not null)
+                    found.TryAdd((exact.Id, exact.Name.ToUpperInvariant()), exact);
                 foreach (var observation in observations)
-                    found.TryAdd(observation.Guid, new(observation.Company, observation.Guid, endpoint));
+                    found.TryAdd((observation.Guid, observation.Company.ToUpperInvariant()),
+                        new(observation.Company, observation.Guid, endpoint));
+            }
+            catch (AmbiguousTallyCompanyException)
+            {
+                ambiguousPorts.Add(port);
+                foreach (var key in found.Where(row => new Uri(row.Value.Endpoint).Port == port).Select(row => row.Key).ToArray())
+                    found.Remove(key);
             }
             catch (Exception error) when (error is HttpRequestException or InvalidOperationException or InvalidDataException
                 or UnauthorizedAccessException or OperationCanceledException or Core.Interfaces.CompanyMismatchException
                 or Core.Interfaces.CompanyNotFoundException)
             {
                 ct.ThrowIfCancellationRequested();
+                if (exact is not null)
+                    found.TryAdd((exact.Id, exact.Name.ToUpperInvariant()), exact);
             }
         }
         var ambiguous = found.Values.GroupBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
             .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         return new(inventory, found.Values.OrderBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(row => ambiguous.Contains(row.Name) ? row with { Label = $"{row.Name} · {row.Id:D}" } : row).ToArray());
+            .Select(row => ambiguous.Contains(row.Name) ? row with { Label = $"{row.Name} · {row.Id:D}" } : row).ToArray())
+        {
+            HasAmbiguousCompany = ambiguousPorts.Count != 0
+        };
     }
 
     public static async Task<LocalTallyCompany> VerifySelectionAsync(string endpoint, string name, CancellationToken ct)

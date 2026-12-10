@@ -71,10 +71,14 @@ public class TallySyncService
         if (_client is not TallyBackendClient backend)
             return await Task.Run(() => SyncCoreAsync(null, ct, progress), ct);
         var current = await _settings.GetAsync(ct);
+        if (current.PreparationOnly && current.FleetInstallation is not null)
+            current = await backend.PinWorkspaceAsync(current, ct);
         if (current.PreparationOnly)
             return await ProcessPreparedMastersAsync(current, manual: true, ct, progress)
                 ?? "A ledger sync is running or the previous read needs recovery. Check the sync status.";
         var settings = await backend.PinWorkspaceAsync(current, ct);
+        if (!settings.OperationalCompany)
+            return "Select the active Tally company in Setup before syncing.";
         if (current.PairedCompanyIdentifier is not null && !UsesApprovedXmlMaster(settings) && settings.FleetPause is null)
             return "Manual publication requires an approved read-only provider profile.";
         if (_actualMasterQualification && !settings.ManagedFleet)
@@ -98,18 +102,37 @@ public class TallySyncService
             ?? "No refresh is queued. Request a sync in the XL Apparals app.";
     }
 
-    public async Task<bool> CanSyncPreparedAsync(ConnectionSettings settings, CancellationToken ct = default)
+    private const string ReviewPreparedCompany = "Open Tally Integration and request verification for the connected company. An independent reviewer must approve its master reference before the initial ledger sync.";
+
+    public async Task<(bool CanSync, string State, string Message)> ReadPreparedSyncReadinessAsync(
+        ConnectionSettings settings, CancellationToken ct = default)
     {
-        if (!settings.PreparationOnly || IsProviderHeld(settings) || _client is not TallyBackendClient backend)
-            return false;
+        if (!settings.PreparationOnly || _client is not TallyBackendClient backend)
+            return (false, "Setup needed", "Open Setup to check the connected company.");
+        if (IsProviderHeld(settings))
+            return (false, "Action required", XmlTallyDataSource.ProviderHeldMessage);
         try
         {
             var status = await backend.PreparedMastersAsync(settings, new { action = "status" }, ct);
-            return status.GetProperty("enabled").GetBoolean();
+            return status.GetProperty("enabled").GetBoolean()
+                ? (true, "Initial synchronization required", "The read-only ledger import is approved. Choose Sync now to start.")
+                : (false, "Verification pending", ReviewPreparedCompany);
         }
-        catch (HttpRequestException)
+        catch (PreparedMasterVerificationPendingException)
         {
-            return false;
+            return (false, "Verification pending", ReviewPreparedCompany);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
+        {
+            return (false, "Action required", "Check this device’s enrollment and workspace access in Tally Integration, then refresh status.");
+        }
+        catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.SecureConnectionError)
+        {
+            return (false, "Action required", "XL Apparals could not verify the backend’s HTTPS certificate. Check the connector build.");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException)
+        {
+            return (false, "Backend unavailable", "Check the XL Apparals connection, then refresh status.");
         }
     }
 
@@ -123,7 +146,9 @@ public class TallySyncService
             return manual ? XmlTallyDataSource.ProviderHeldMessage : null;
         using var held = journal.TryEnterFleetWorker();
         if (held is null) return null;
-        var scope = await backend.PreparedMastersAsync(settings, new { action = "claim", manual }, ct);
+        JsonElement scope;
+        try { scope = await backend.PreparedMastersAsync(settings, new { action = "claim", manual }, ct); }
+        catch (PreparedMasterVerificationPendingException) { return manual ? ReviewPreparedCompany : null; }
         if (scope.GetProperty("request").ValueKind == JsonValueKind.Null) return null;
         var request = scope.GetProperty("request").GetInt64();
         var claim = scope.GetProperty("claim").GetString();
@@ -139,15 +164,20 @@ public class TallySyncService
                 throw new InvalidOperationException("Open the approved isolated company before reading ledgers.");
             using var http = ApprovedXmlClient(endpoint);
             var source = new XmlTallyDataSource(http);
+            var epoch = scope.GetProperty("epoch").GetGuid();
+            if (settings.SuccessorRuntime is { } prepared && prepared.Epoch != epoch)
+                throw new InvalidDataException("Prepared masters belong to a different Tally source generation.");
+            await VerifySuccessorAsync(settings, source, endpoint, settings.CompanyName, company, ct);
             var invoiceSetup = scope.TryGetProperty("profile", out var profile)
                 && profile.GetString() == "TALLY_XML_INVOICE_SETUP_V1";
             var capture = await source.ReadFullMastersAsync(endpoint, settings.CompanyName, company,
-                scope.GetProperty("epoch").GetGuid(), scope.GetProperty("components"), ct,
+                epoch, scope.GetProperty("components"), ct,
                 customersOnly: !invoiceSetup, progress: progress, catalog: invoiceSetup, invoiceSetup: invoiceSetup,
                 observeVoucherClasses: scope.TryGetProperty("observe_voucher_classes", out var observeClasses)
                     && observeClasses.ValueKind == JsonValueKind.True);
             if (!CanReadApprovedRuntime(settings, runtime))
                 throw new InvalidOperationException("The Tally source changed during the read.");
+            await VerifySuccessorAsync(settings, source, endpoint, settings.CompanyName, company, ct);
             var (_, pages) = MasterCaptureSync.Prepare(capture, JsonSerializer.SerializeToElement(new { }), actualFull: true);
             var total = capture.Components.Values.Sum(component => (long)component.RecordCount);
             long uploaded = 0;
@@ -294,8 +324,12 @@ public class TallySyncService
         var version = recovery.GetProperty("provider_version").GetString()!;
         TallyRuntimeDirectory.Verify(new Uri(endpoint), directory, version);
         using var http = XmlTallyDataSource.LocalReadOnlyClient(endpoint);
-        await new XmlTallyDataSource(http).RequireExactCompanyAsync(endpoint, settings.CompanyName, company,
-            ct, healthCheck: operatorConfirmed && IsProviderHeld(settings));
+        var source = new XmlTallyDataSource(http);
+        var healthCheck = operatorConfirmed && IsProviderHeld(settings);
+        if (settings.SuccessorRuntime is { } successor)
+            await source.ObserveSuccessorAsync(endpoint, settings.CompanyName, company, successor, ct, healthCheck);
+        else
+            await source.RequireExactCompanyAsync(endpoint, settings.CompanyName, company, ct, healthCheck);
         TallyRuntimeDirectory.Verify(new Uri(endpoint), directory, version);
         var closing = settings.WithCommercialWorkspace(settings.CommercialWorkspace!);
         closing.ProviderWindow = recovery.GetProperty("window").GetString();
@@ -367,16 +401,28 @@ public class TallySyncService
         var runtime = approved.TryGetProperty("ledger_vouchers", out var voucherRuntime)
             ? new CustomerRefreshRuntime(voucherRuntime.GetProperty("data_directory").GetString()!,
                 voucherRuntime.GetProperty("provider_version").GetString()!) : null;
-        if (runtime is not null)
-            TallyRuntimeDirectory.Verify(new Uri(endpoint), runtime.DataDirectory, runtime.ProviderVersion);
+        var masterRuntime = approved.TryGetProperty("provider_runtime", out var providerRuntime)
+            ? new CustomerRefreshRuntime(providerRuntime.GetProperty("data_directory").GetString()!,
+                providerRuntime.GetProperty("provider_version").GetString()!) : runtime;
+        if (masterRuntime is not null)
+            TallyRuntimeDirectory.Verify(new Uri(endpoint), masterRuntime.DataDirectory, masterRuntime.ProviderVersion);
+        var epoch = approved.GetProperty("epoch").GetGuid();
+        if (settings.SuccessorRuntime is { } successor && successor.Epoch != epoch)
+            throw new InvalidDataException("Approved masters belong to a different Tally source generation.");
+        await VerifySuccessorAsync(settings, source, endpoint, name, company, ct);
         var refreshInvoiceCatalog = ledgerAdditions && invoiceSetup
             && approved.TryGetProperty("refresh_invoice_catalog", out var refresh) && refresh.ValueKind == JsonValueKind.True;
-        var window = await source.ReadFullMastersAsync(endpoint, name, company, approved.GetProperty("epoch").GetGuid(),
+        var window = await source.ReadFullMastersAsync(endpoint, name, company, epoch,
             approved.GetProperty("components"), ct, customersOnly, progress, catalog, invoiceSetup, ledgerAdditions,
             readBooksOpening: runtime is not null,
             observeVoucherClasses: approved.TryGetProperty("observe_voucher_classes", out var observeClasses)
                 && observeClasses.ValueKind == JsonValueKind.True,
-            refreshInvoiceCatalog: refreshInvoiceCatalog);
+            refreshInvoiceCatalog: refreshInvoiceCatalog,
+            customerStatistics: approved.TryGetProperty("customer_statistics", out var statistics)
+                && statistics.ValueKind == JsonValueKind.True);
+        if (masterRuntime is not null)
+            TallyRuntimeDirectory.Verify(new Uri(endpoint), masterRuntime.DataDirectory, masterRuntime.ProviderVersion);
+        await VerifySuccessorAsync(settings, source, endpoint, name, company, ct);
         var (manifest, pages) = MasterCaptureSync.Prepare(window, checkpoints, actualFull: true);
         await MasterCaptureSync.PublishWindowAsync(backend, settings, window, manifest, pages,
             ledgerAdditions ? "TALLY_XML_LEDGER_ADDITIONS_V1" : profile!, ct, progress);
@@ -396,6 +442,13 @@ public class TallySyncService
             : invoiceSetup ? "Customers, ledgers, stock catalog, units and voucher types verified."
             : catalog ? "Customers, ledgers, stock items and units verified. The stock catalog is for review."
             : "Verified full XML master baseline published.";
+    }
+
+    private static async Task VerifySuccessorAsync(ConnectionSettings settings, XmlTallyDataSource source,
+        string endpoint, string name, Guid company, CancellationToken ct)
+    {
+        if (settings.SuccessorRuntime is { } successor)
+            await source.ObserveSuccessorAsync(endpoint, name, company, successor, ct);
     }
 
     private static (string Endpoint, string Name, Guid Company) ActualScope(ConnectionSettings settings, JsonElement approved)
@@ -918,11 +971,15 @@ public class TallySyncService
             JsonElement claim;
             try
             {
-                claim = await backend.FleetAsync(scoped, new { action = "claim_invoice_setup_check" }, ct);
+                claim = await backend.FleetAsync(scoped, new { action = "claim_invoice_setup_check", stock_location_check = true }, ct);
             }
             catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict)
             {
                 return "Tally verification is waiting for the current provider work to finish.";
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            {
+                return "The backend declined invoice verification. Ask an administrator to check this connector's company approval.";
             }
             var check = claim.GetProperty("check");
             if (check.ValueKind == JsonValueKind.Null) return null;
@@ -955,19 +1012,41 @@ public class TallySyncService
                 var masters = await source.CaptureInvoiceSetupEvidenceAsync(endpoint!, observed, stock, voucher, ct,
                     includeVoucherClasses: true, includeGstHistory: true);
                 var ledgerRows = await source.CaptureInvoiceLedgersAsync(endpoint!, observed, ledgers, ct, setupCheckOnly: true);
-                TallyRuntimeDirectory.Verify(provider, directory, version);
                 evidence = new()
                 {
                     ["stock"] = XmlTallyDataSource.MasterObjects(masters["invoice_stock"], "STOCKITEM").Single().ToString(SaveOptions.DisableFormatting),
                     ["voucher"] = XmlTallyDataSource.MasterObjects(masters["invoice_voucher_type"], "VOUCHERTYPE").Single().ToString(SaveOptions.DisableFormatting),
                     ["ledgers"] = new XElement("LEDGERS", XmlTallyDataSource.MasterObjects(ledgerRows, "LEDGER")).ToString(SaveOptions.DisableFormatting),
                 };
+                if (check.TryGetProperty("decision", out _))
+                {
+                    string Identity(string name) => check.GetProperty(name).GetProperty("id").GetString()!;
+                    var parties = await source.CaptureInvoiceLedgersAsync(endpoint!, observed, [Identity("party")], ct);
+                    var sales = await source.CaptureExactInvoiceMasterAsync(endpoint!, observed, "Ledger", "LEDGER",
+                        Identity("sales"), ["Name", "GUID", "Parent", "GSTDetails", "HSNDetails"], ct);
+                    var group = await source.CaptureExactInvoiceMasterAsync(endpoint!, observed, "Group", "GROUP",
+                        Identity("group"), ["Name", "GUID", "Parent", "GSTDetails", "HSNDetails"], ct);
+                    var supplier = await source.CaptureExactInvoiceMasterAsync(endpoint!, observed, "TaxUnit", "TAXUNIT",
+                        Identity("supplier"), ["Name", "GUID", "UsedFor", "GSTRegNumber", "GSTRegistrationDetails"], ct);
+                    if (check.TryGetProperty("stock_allocation", out var allocation))
+                    {
+                        var location = await source.CaptureExactInvoiceMasterAsync(endpoint!, observed, "Godown", "GODOWN",
+                            allocation.GetProperty("godown_identity").GetString()!, ["Name", "GUID"], ct);
+                        evidence["stock_location"] = location.ToString(SaveOptions.DisableFormatting);
+                    }
+                    await source.RequireExactCompanyAsync(endpoint!, company, guid, ct);
+                    evidence["party"] = XmlTallyDataSource.MasterObjects(parties, "LEDGER").Single().ToString(SaveOptions.DisableFormatting);
+                    evidence["sales_tax_sources"] = new XElement("SOURCES", sales, group).ToString(SaveOptions.DisableFormatting);
+                    evidence["supplier"] = supplier.ToString(SaveOptions.DisableFormatting);
+                }
+                TallyRuntimeDirectory.Verify(provider, directory, version);
                 if (evidence.Values.Any(xml => xml.Length > 256 * 1024))
                     evidence = null;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or HttpRequestException or
                 OperationCanceledException or CompanyNotFoundException or CompanyMismatchException or System.Xml.XmlException)
             {
+                evidence = null;
                 _logger.Info($"Invoice setup read stopped ({ex.GetType().Name}).");
             }
             var busy = XmlTallyDataSource.IsProviderHeld(endpoint);
@@ -990,6 +1069,20 @@ public class TallySyncService
             || (settings.PairedCompanyIdentifier is not null &&
                 (!Guid.TryParse(settings.PairedCompanyIdentifier, out var paired) || paired != company)))
             throw new InvalidOperationException("Confirm the registered Tally company before resuming the provider.");
+        if (_client is TallyBackendClient backend && settings.FleetInstallation is not null)
+        {
+            var pinned = await backend.PinWorkspaceAsync(settings, ct);
+            if (pinned.ManagedFleet)
+            {
+                var status = await backend.FleetAsync(pinned, new { action = "status" }, ct);
+                if (status.TryGetProperty("unclosed_invoice_setup_window", out var recovery))
+                {
+                    if (!await CloseInterruptedInvoiceReadAsync(pinned, backend, recovery, ct, operatorConfirmed: true))
+                        throw new InvalidOperationException("Wait for the original invoice verification window to finish.");
+                    return;
+                }
+            }
+        }
         await source.ReestablishHealthAsync(endpoint, settings.CompanyName, settings.TallyCompanyIdentifier!, ct);
     }
 

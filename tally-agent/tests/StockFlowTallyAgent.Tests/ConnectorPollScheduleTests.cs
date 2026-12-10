@@ -9,6 +9,23 @@ namespace StockFlowTallyAgent.Tests;
 public class ConnectorPollScheduleTests
 {
     [Fact]
+    public void ACommercialSwitchDoesNotAdvanceTheCompanyMasterSchedule()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var companyA = new ConnectorPollSchedule(() => now);
+        var companyB = new ConnectorPollSchedule(() => now);
+        companyA.SelectWorkspace("8:dataset:9@1");
+        companyA.CompleteMasterCheck();
+
+        companyB.SelectWorkspace("8:dataset:10@3", preserveMasterCheck: true);
+        companyA.SelectWorkspace("8:dataset:9@5", preserveMasterCheck: true);
+        Assert.False(companyA.IsMasterCheckDue(30));
+        Assert.True(companyB.IsMasterCheckDue(30));
+        now = now.AddMinutes(30);
+        Assert.True(companyA.IsMasterCheckDue(30));
+    }
+
+    [Fact]
     public async Task WorkerCyclePrioritizesRecoveryAndDuePollsBeforeLongManualWork()
     {
         var now = DateTimeOffset.UnixEpoch;

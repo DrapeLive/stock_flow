@@ -3,7 +3,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import fleet
+from . import company_onboarding, fleet
 from .authentication import TallyAgentAuthentication
 from .models import TallyAgent, TallyCompanyConnection, TallyFleetState
 from .operating_scope import AccountingAdminWriteMixin, AccountingConnectorWriteMixin, operational_connections
@@ -18,7 +18,6 @@ class AdminFleetView(AccountingAdminWriteMixin, APIView):
         return True
 
     def post(self, request, pk):
-        fleet.require_synthetic()
         company = admin_company(request)
         actor = request.user
         if not active_request_administrator(actor.pk, company.pk):
@@ -26,8 +25,13 @@ class AdminFleetView(AccountingAdminWriteMixin, APIView):
         connection = operational_connections(company.pk).filter(pk=pk).first()
         if not connection or not connection.dataset_id or not connection.dataset_observed_guid:
             raise NotFound("The verified current Tally connection is unavailable.")
+        governed = company_onboarding.governed(connection.pk)
+        if not governed:
+            fleet.require_synthetic()
         state = fleet.state_for(connection)
         action = request.data.get("action")
+        if governed and action in ("initialize", "invite", "approve_replacement"):
+            raise PermissionDenied("Use the reviewed company enrollment to change this fleet.")
         if action == "initialize":
             if state:
                 return Response(fleet.status(state))
@@ -68,19 +72,32 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
     fleet_exempt = True
 
     def post(self, request):
-        fleet.require_synthetic()
         connection = operational_connections(request.auth.company.pk).filter(pk=request.auth.connection_id).first()
+        governed = bool(connection and company_onboarding.governed(connection.pk))
+        if not governed:
+            fleet.require_synthetic()
         state = fleet.state_for(connection) if connection else None
         if not state:
             raise NotFound("This connection has no active fleet inventory.")
+        from .invoice_setup_verification import ACTIONS, SLOT, connector_action
+        from .optional_execution_authority import ACTIONS as OPTIONAL_ACTIONS, refresh_queued
+
         action = request.data.get("action")
+        if governed and (not isinstance(action, str) or action not in ACTIONS | OPTIONAL_ACTIONS | {
+            "status", "open", "close", "ack", "recover_published", "actual_master_scope",
+            "start_master", "recover_actual_master", "queue_actual_master",
+        }):
+            raise PermissionDenied("This onboarding approval covers verified reads and fleet handoff.")
         if action == "enroll":
             if getattr(request, "tally_paired_installation", False):
                 raise PermissionDenied("This installation cannot enroll another device.")
             return Response({**fleet.enroll(state, request.auth, request.data), "company_guid": state.scope["company_guid"]},
                             status=201, headers={"Cache-Control": "private, no-store"})
         owner = fleet.authenticate(state, request.auth, request)
-        from .invoice_setup_verification import ACTIONS, SLOT, connector_action
+        if governed and action in ("open", "actual_master_scope", "start_master", "queue_actual_master"):
+            approved = company_onboarding.active_scope(connection)
+            if not approved or approved["manual_customer_refresh"]["installation"] != owner:
+                raise PermissionDenied("The current company approval does not authorize new provider work.")
         from . import installed_regularization
         from . import ledger_voucher_sync
 
@@ -101,11 +118,13 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
             from .master_sync import PARTIAL_ACTUAL, require_actual
             from .scheduling import active_provider_work, claimed_work, request_rows
 
-            if not getattr(request, "tally_hosted_desktop_sync", False):
+            if not governed and not getattr(request, "tally_hosted_desktop_sync", False):
                 raise PermissionDenied("Desktop Sync Now is unavailable on this service.")
             approved = require_actual(connection, request.auth)
             runtime = approved.get("manual_customer_refresh") or {}
             actor_id = runtime.get("desktop_requested_by")
+            if governed:
+                actor_id = company_onboarding.requesting_admin(approved)
             if (approved.get("profile") not in PARTIAL_ACTUAL or runtime.get("installation") != owner
                     or not runtime.get("data_directory") or not runtime.get("provider_version")
                     or type(actor_id) is not int or not active_request_administrator(actor_id, connection.company_id)):
@@ -124,14 +143,16 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
         if action == "status":
             from .models import TallyInvoiceSyncJob
             from .services import installed_optional_profile, installed_optional_runtime
+            from .invoice_setup_verification import verification_runtime
 
             result = {**fleet.status(state), "publication_recovery_available": bool(fleet.published_window(state, owner))}
             profile = installed_optional_profile(connection) or {}
             window = state.installations[owner].get("window")
             runtime = installed_optional_runtime(connection)
-            if runtime and runtime["installation"] == owner and window and window.get(SLOT):
+            check_runtime = verification_runtime(connection)
+            if check_runtime and check_runtime["installation"] == owner and window and window.get(SLOT):
                 result["unclosed_invoice_setup_window"] = {"window": window["id"],
-                    **{key: runtime[key] for key in ("data_directory", "provider_version")}}
+                    **{key: check_runtime[key] for key in ("data_directory", "provider_version")}}
             if runtime and runtime["installation"] == owner and window and window.get(installed_regularization.SLOT):
                 result["unclosed_optional_regularization_window"] = {"window": window["id"],
                     **{key: runtime[key] for key in ("data_directory", "provider_version")}}
@@ -166,6 +187,9 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
 
             profile = installed_optional_profile(connection)
             runtime = installed_optional_runtime(connection)
+            contract = request.headers.get("X-Tally-Optional-Contract")
+            if runtime and runtime.get("controlled_review") and contract not in {"1", "2"}:
+                raise PermissionDenied("Update the Windows connector to use the reviewed Optional invoice contract.")
             target = runtime or profile or {}
             job_id = profile.get("job_id") if profile else None
             if (not (runtime or type(job_id) is int and job_id > 0) or not target.get("data_directory")
@@ -204,9 +228,16 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
             if runtime:
                 job_id = window.get("optional_invoice")
                 if job_id is None and action == "claim_optional_invoice":
-                    job_id = installed_optional_requests(connection, state.workspace_revision).filter(
-                        status="QUEUED", attempt_count=0,
-                    ).order_by("test_import_confirmed_at", "pk").values_list("pk", flat=True).first()
+                    jobs = installed_optional_requests(connection, state.workspace_revision).filter(status="QUEUED", attempt_count=0)
+                    if contract != "2":
+                        jobs = jobs.exclude(invoice_snapshot__has_key="operation_profile")
+                    job_id = jobs.order_by("test_import_confirmed_at", "pk").values_list("pk", flat=True).first()
+                    if (job_id is None and contract == "2" and not window.get(SLOT) and not claimed_work(connection)
+                            and not any(item.get("window") for key, item in state.installations.items() if key != owner)):
+                        from .optional_execution_authority import release_send_request
+
+                        released = release_send_request(connection, self._commercial_locked)
+                        job_id = released.pk if released else None
                     if job_id is None:
                         return Response({"claim": None}, headers={"Cache-Control": "private, no-store"})
                 if job_id is None:
@@ -228,6 +259,21 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
                             pk=job_id, connection=connection, status__in=("PROCESSING", "NEEDS_REVIEW")).exists():
                         raise WorkBlocked("The original invoice attempt requires recovery.")
                     return Response({"claim": None}, headers={"Cache-Control": "private, no-store"})
+                if runtime and not original_window:
+                    from apps.business.datasets import operating_context
+
+                    TallyCompanyConnection.objects.select_for_update(of=("self",)).get(pk=connection.pk)
+                    queued = TallyInvoiceSyncJob.objects.select_for_update(of=("self",)).get(pk=job_id)
+                    if queued.invoice_snapshot.get("operation_profile"):
+                        try:
+                            verified = refresh_queued(queued, connection, operating_context(connection.company_id))
+                        except (PermissionDenied, ValidationError) as error:
+                            queued.status, queued.error_code = "NEEDS_REVIEW", "OPTIONAL_VERIFICATION_REQUIRED"
+                            queued.error_message = str(error.detail[0] if isinstance(error.detail, list) else error.detail)
+                            queued.save(update_fields=["status", "error_code", "error_message", "updated_at"])
+                            verified = False
+                        if not verified:
+                            return Response({"claim": None}, headers={"Cache-Control": "private, no-store"})
                 claim = claim_optional_invoice(job_id=job_id, connector=request.auth,
                     installation_id=entry["installation"], installed=installed)
                 entry["window"]["optional_invoice"] = job_id

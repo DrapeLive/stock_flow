@@ -30,6 +30,7 @@ void main() {
         'discount': '0.00',
         'tax': '5.00',
         'total': '105.00',
+        'amount_in_words': 'One Hundred and Five Rupees Only',
         'grouped_lines': [
           {
             'rate': '50.00',
@@ -65,12 +66,14 @@ void main() {
     await pumpScreen(
         tester, const DispatchInvoiceReviewScreen(invoiceId: 1), container);
     await tester.pumpAndSettle();
-    expect(find.text('₹50.00 · 2 pcs'), findsOneWidget);
-    expect(find.text('Tally format: Item Invoice'), findsOneWidget);
-    await tester.tap(find.text('₹50.00 · 2 pcs'));
+    expect(find.byType(Table), findsOneWidget);
+    expect(find.text('Qty'), findsOneWidget);
+    expect(find.text('One Hundred and Five Rupees Only'), findsOneWidget);
+    await tester.tap(find.text('Tally details'));
     await tester.pumpAndSettle();
-    expect(find.text('Design A'), findsOneWidget);
-    expect(find.text('Design B'), findsOneWidget);
+    expect(find.text('Item Invoice'), findsOneWidget);
+    expect(find.textContaining('Design A'), findsOneWidget);
+    expect(find.textContaining('Design B'), findsOneWidget);
   });
 
   testWidgets('standalone invoice shows the sale without accounting setup',
@@ -87,7 +90,7 @@ void main() {
     expect(find.text('Grand total'), findsOneWidget);
     expect(find.text('Accounting Readiness'), findsNothing);
     expect(find.text('Open Customer Mapping'), findsNothing);
-    expect(find.text('Approve Invoice'), findsNothing);
+    expect(find.text('Approve in StockFlow'), findsNothing);
   });
 
   testWidgets('held Optional Sales intent is shown as prepared',
@@ -106,26 +109,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Optional Sales prepared. Tally writes are held.'),
         findsOneWidget);
+    expect(find.text('Tally sync: Sending on hold'), findsOneWidget);
     expect(find.text('Tally invoice number: Pending'), findsOneWidget);
     expect(find.text('Prepare Optional Sales'), findsNothing);
     expect(find.textContaining('Synced and Verified'), findsNothing);
   });
 
-  testWidgets(
-      'approved invoice requests an Optional send only after confirmation',
+  testWidgets('reviewed draft is approved and queued by one Sync to Tally tap',
       (tester) async {
-    final approved = invoice('NOT_QUEUED')
+    final approved = invoice('NOT_QUEUED', review: 'AWAITING_REVIEW')
       ..['tally_invoice_date'] = '2026-11-01';
     (approved['tally_mapping'] as Map<String, dynamic>).addAll({
       'outbound_writes_enabled': false,
       'can_send_optional': true,
+      'reviewed_draft': 'frozen-draft',
     });
     mockGet('/api/orders/invoices/1/', body: approved);
     var requests = 0;
     dioAdapter.onPost(
       '/api/tally/invoice-sync/',
       (server) => server.reply(200, {'status': 'QUEUED'}),
-      data: const JsonBody({'invoice': 1, 'execute': true}),
+      data: const JsonBody(
+          {'invoice': 1, 'execute': true, 'reviewed_draft': 'frozen-draft'}),
     );
     ApiClient.dio.interceptors.add(InterceptorsWrapper(onResponse: (res, next) {
       if (res.requestOptions.path == '/api/tally/invoice-sync/') {
@@ -140,21 +145,56 @@ void main() {
     await pumpScreen(
         tester, const DispatchInvoiceReviewScreen(invoiceId: 1), container);
     await tester.pumpAndSettle();
-    final send = find.text('Send Optional Invoice to Tally').hitTestable();
+    final send = find.text('Sync to Tally').hitTestable();
     expect(send, findsOneWidget);
-    await tester.tap(send);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
+    expect(find.text('01/11/2026'), findsOneWidget);
+    expect(find.text('Approve in StockFlow'), findsNothing);
     expect(requests, 0);
     await tester.tap(send);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Voucher date 2026-11-01'), findsOneWidget);
-    await tester.tap(find.text('Send Optional invoice'));
     await tester.pumpAndSettle();
     expect(requests, 1);
     expect(find.text('Waiting for the Windows connector.').hitTestable(),
         findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets(
+      'one tap saves a prepared invoice while company execution is unavailable',
+      (tester) async {
+    final prepared = invoice('NOT_QUEUED', review: 'AWAITING_REVIEW');
+    (prepared['tally_mapping'] as Map<String, dynamic>).addAll({
+      'outbound_writes_enabled': false,
+      'can_request_optional': true,
+      'reviewed_draft': 'frozen-draft',
+    });
+    final waiting = invoice('WAITING_COMPANY_SETUP', review: 'AWAITING_REVIEW');
+    (waiting['tally_mapping'] as Map<String, dynamic>).addAll({
+      'outbound_writes_enabled': false,
+      'reviewed_draft': 'frozen-draft',
+    });
+    mockGet('/api/orders/invoices/1/', body: prepared);
+    dioAdapter.onPost(
+      '/api/tally/invoice-sync/',
+      (server) => server.reply(202, {'status': 'WAITING_COMPANY_SETUP'}),
+      data: const JsonBody(
+          {'invoice': 1, 'execute': true, 'reviewed_draft': 'frozen-draft'}),
+    );
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(onResponse: (res, next) {
+      if (res.requestOptions.path == '/api/tally/invoice-sync/') {
+        mockGet('/api/orders/invoices/1/', body: waiting);
+      }
+      next.next(res);
+    }));
+    await pumpScreen(
+        tester, const DispatchInvoiceReviewScreen(invoiceId: 1), container);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sync to Tally'));
+    await tester.pumpAndSettle();
+    expect(
+        find.text('Waiting for company setup.').hitTestable(), findsOneWidget);
+    expect(find.text('Sync to Tally'), findsNothing);
+    expect(find.text('Approve in StockFlow'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 4));
   });
@@ -179,7 +219,7 @@ void main() {
     await pumpScreen(
         tester, const DispatchInvoiceReviewScreen(invoiceId: 1), container);
     await tester.pumpAndSettle();
-    expect(find.text('StockFlow reference: INV-1'), findsOneWidget);
+    expect(find.text('INV-1'), findsOneWidget);
     expect(find.text('Observed Tally number: MOCK-89'), findsOneWidget);
     expect(find.textContaining('Regularized with accounting discrepancy'),
         findsOneWidget);
@@ -188,7 +228,8 @@ void main() {
     expect(find.text('Check Tally for Invoice'), findsNothing);
   });
 
-  testWidgets('Gateway error checks the existing Optional send without resending',
+  testWidgets(
+      'Gateway error checks the existing Optional send without resending',
       (tester) async {
     useTallSurface(tester);
     final approved = invoice('VALIDATION_ONLY');
@@ -211,12 +252,10 @@ void main() {
     await pumpScreen(
         tester, const DispatchInvoiceReviewScreen(invoiceId: 1), container);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Send Optional Invoice to Tally'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Send Optional invoice'));
+    await tester.tap(find.text('Sync to Tally'));
     await tester.pumpAndSettle();
     expect(find.text('Checking invoice send status…'), findsOneWidget);
-    expect(find.text('Send Optional Invoice to Tally'), findsNothing);
+    expect(find.text('Sync to Tally'), findsNothing);
 
     final verified = invoice('OPTIONAL_PENDING');
     (verified['tally_mapping'] as Map<String, dynamic>).addAll({
@@ -228,7 +267,8 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
     expect(sends, 1);
-    expect(find.text('Tally invoice number: FY2627KER124'), findsOneWidget);
+    expect(find.text('Tally Optional voucher number: FY2627KER124'),
+        findsOneWidget);
     expect(find.text('Checking invoice send status…'), findsNothing);
   });
 
@@ -272,7 +312,7 @@ void main() {
         find.text(
             'Optional voucher verified. Awaiting accountant regularization in Tally.'),
         findsOneWidget);
-    expect(find.text('Tally invoice number: MOCK-52'), findsOneWidget);
+    expect(find.text('Tally Optional voucher number: MOCK-52'), findsOneWidget);
     expect(find.text('Check Tally for Invoice'), findsNothing);
     expect(find.textContaining('Synced and Verified'), findsNothing);
   });
@@ -305,12 +345,12 @@ void main() {
     await pumpScreen(
         tester, const DispatchInvoiceReviewScreen(invoiceId: 1), container);
     await tester.pumpAndSettle();
-    expect(find.text('Approve Invoice'), findsNothing);
+    expect(find.text('Approve in StockFlow'), findsNothing);
     mockGet('/api/sync/state/',
         body: {'company_id': 42, 'workspace': 'dataset:7@2'});
     await tester.tap(find.text('Reconnect to approve or send'));
     await tester.pumpAndSettle();
-    final approve = find.text('Approve Invoice').hitTestable();
+    final approve = find.text('Approve in StockFlow').hitTestable();
     expect(approve, findsOneWidget);
     expect(find.text('Sending to Tally is unavailable for this invoice.'),
         findsNothing);
@@ -363,12 +403,12 @@ void main() {
     await pumpScreen(
         tester, const DispatchInvoiceReviewScreen(invoiceId: 1), container);
     await tester.pumpAndSettle();
-    expect(find.text('Approve Invoice'), findsNothing);
+    expect(find.text('Approve in StockFlow'), findsNothing);
     await tester.tap(find.text('Use Current Invoice Setup').hitTestable());
     await tester.pumpAndSettle();
     expect(refreshes, 1);
-    expect(find.text('Approve Invoice').hitTestable(), findsOneWidget);
-    expect(find.text('Send Optional Invoice to Tally'), findsNothing);
+    expect(find.text('Approve in StockFlow').hitTestable(), findsOneWidget);
+    expect(find.text('Sync to Tally'), findsNothing);
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
   });
@@ -403,7 +443,7 @@ void main() {
     await tester.tap(find.text('Confirm Bill Reference'));
     await tester.pumpAndSettle();
     expect(requests, [path]);
-    expect(find.text('Send Optional Invoice to Tally'), findsOneWidget);
+    expect(find.text('Sync to Tally'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
   });
@@ -535,7 +575,7 @@ void main() {
           query: {'connection': 41}, body: {'results': []});
       await pumpScreen(tester, const TallyAccountingScreen(), container);
       await tester.pumpAndSettle();
-      expect(find.text('Accounting Controls'), findsOneWidget);
+      expect(find.text('Invoice Diagnostics'), findsOneWidget);
       expect(find.text('Invoice stock item (from Tally)'), findsOneWidget);
       expect(find.text('Party ledger required'), findsNothing);
       expect(find.text('Voucher mode'), findsNothing);

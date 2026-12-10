@@ -27,7 +27,7 @@ FIELDS = {
     "orders.OrderLog": "action details",
     "orders.UserViewedOrder": "",
     "orders.DispatchInvoiceAudit": "action old_status new_status",
-    CONNECTION: "external_id name dataset_observed_guid dataset_verified_at dataset_verification_source dataset_verification_connector verified_company_identifier is_enabled retired_at",
+    CONNECTION: "external_id name dataset_observed_guid dataset_verified_at dataset_verification_source dataset_verification_connector verified_company_identifier is_enabled retired_at successor_review_id",
     "tally.TallyAgent": "identifier",
     CHALLENGE: "connector_identifier expected_guid created_at expires_at consumed_at workspace_revision",
     EVIDENCE: "observed_guid observed_at source decision payload_sha256",
@@ -123,9 +123,11 @@ def read_sources(brand_id):
     relations = {}
     for label, columns in FIELDS.items():
         model = apps.get_model(label)
+        # A successor review records lineage to the predecessor and is not an ownership edge.
         parents = {
             field.attname: field.related_model._meta.label
-            for field in model._meta.concrete_fields if field.many_to_one or field.one_to_one
+            for field in model._meta.concrete_fields
+            if (field.many_to_one or field.one_to_one) and field.attname != "successor_review_id"
         }
         relations[label] = parents
         if label in root_scopes:
@@ -147,6 +149,10 @@ def read_sources(brand_id):
             row["pk"]: row for row in model.objects.filter(scope).order_by("pk")
             .values("pk", *parents, *columns.split()).iterator(chunk_size=1000)
         }
+        if label == CONNECTION:
+            for row in rows[label].values():
+                if row["successor_review_id"] is None:
+                    del row["successor_review_id"]
     return rows, relations
 
 

@@ -7,6 +7,7 @@ from .models import TallyAgent, TallyConnectorApiKey
 
 class TallyAgentAuthentication(BaseAuthentication):
     allow_preparation = False
+    allow_archived_workspace = False
 
     def authenticate_header(self, request):
         return "Bearer"
@@ -16,7 +17,7 @@ class TallyAgentAuthentication(BaseAuthentication):
         if token is not None and token.startswith("sfit_"):
             from .device_pairing import paired_agent
 
-            agent = paired_agent(request, token)
+            agent = paired_agent(request, token, allow_archived=self.allow_archived_workspace)
             if agent is None:
                 raise AuthenticationFailed("Invalid or revoked installation token.")
             request.tally_paired_installation = True
@@ -54,6 +55,10 @@ class TallyAgentAuthentication(BaseAuthentication):
 
 class TallyObservationAuthentication(TallyAgentAuthentication):
     allow_preparation = True
+
+
+class TallyWorkspaceAuthentication(TallyObservationAuthentication):
+    allow_archived_workspace = True
 
 
 class TallyApiKeyAuthentication(BaseAuthentication):

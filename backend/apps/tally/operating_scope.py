@@ -2,7 +2,7 @@ from django.conf import settings
 from django.db.models import Exists, F, OuterRef, Q
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
-from apps.business.commercial_views import CommercialWriteMixin
+from apps.business.commercial_views import CommercialWriteMixin, check_workspace
 from apps.business.datasets import operating_context
 
 from .models import TallyAgent, TallyCompanyConnection, TallyConnectorApiKey
@@ -18,10 +18,10 @@ def operational_connections(brand_id, *, context=None):
     preparation_credentials = TallyAgent.objects.filter(connection_id=OuterRef("pk"), is_preparation_only=True)
     permitted = ~Exists(preparation_credentials)
     if context.managed and getattr(settings, "TALLY_READ_ONLY_WORKSPACE_SWITCH_ENABLED", False):
-        from .prepared_sync import approved_baseline
+        from .prepared_sync import active_test_scope
 
-        scope = approved_baseline(brand_id)
-        if scope and context.dataset_id == scope["dataset"]:
+        scope = active_test_scope(context, allow_paused=True)
+        if scope:
             # The active dataset uses its verified masters while the device stays read-only.
             permitted = Q(permitted) | Q(pk=scope["connection"], agent__pk=scope["agent"])
     candidates = eligible_technical_rows(connections).filter(permitted)
@@ -32,9 +32,9 @@ def operational_connections(brand_id, *, context=None):
     return candidates.filter(~Exists(peers))
 
 
-def accounting(queryset, company):
+def accounting(queryset, company, *, context=None):
     """Operational accounting roots and their validated technical owner."""
-    connections = operational_connections(company.pk)
+    connections = operational_connections(company.pk, context=context)
     model = queryset.model.__name__
     if model in ("TallySyncRequest", "TallySyncRun", "TallyInvoiceSyncJob", "TallyLedgerSyncJob"):
         queryset = queryset.filter(workspace_revision=operating_context(company.pk).provenance)
@@ -108,6 +108,12 @@ def require_operational_connection(connection):
 class AccountingAdminWriteMixin(CommercialWriteMixin):
     def commercial_brand(self, request):
         return admin_company(request).pk
+
+    def read_context(self, request, company):
+        context = operating_context(company.pk)
+        if "X-StockFlow-Workspace" in request.headers:
+            check_workspace(request, context)
+        return context
 
 
 class AccountingConnectorWriteMixin(CommercialWriteMixin):

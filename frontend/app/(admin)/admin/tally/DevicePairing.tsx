@@ -33,7 +33,7 @@ export default function DevicePairing({ scope }: { scope: string }) {
 
   return (
     <details className="space-y-3 rounded border p-4">
-      <summary className="cursor-pointer text-lg font-semibold">Connect Tally Device</summary>
+      <summary className="cursor-pointer text-lg font-semibold">Use a pairing code</summary>
       <label className="block text-sm font-medium">
         Device ID from the Windows connector
         <input className="mt-1 block w-full max-w-sm rounded border px-3 py-2" value={device}

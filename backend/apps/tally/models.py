@@ -35,6 +35,9 @@ class TallyCompanyConnection(models.Model):
         related_name="tally_connections",
     )
     external_id = models.CharField(max_length=200, blank=True, default="")
+    successor_review = models.OneToOneField(
+        "TallyManagementAudit", on_delete=models.PROTECT, null=True, editable=False, related_name="+",
+    )
     dataset = models.ForeignKey(
         "business.CommercialDataset", on_delete=models.PROTECT, null=True, blank=True, editable=False,
     )
@@ -48,6 +51,7 @@ class TallyCompanyConnection(models.Model):
     retired_at = models.DateTimeField(null=True, editable=False)
     auto_invoice_sync_enabled = models.BooleanField(default=False)
     accounting_config = models.JSONField(default=dict, blank=True)
+    sales_rules = models.JSONField(null=True, blank=True, editable=False)
     accounting_config_state = models.CharField(
         max_length=20, choices=ACCOUNTING_STATE_CHOICES, blank=True, default=""
     )
@@ -70,7 +74,7 @@ class TallyCompanyConnection(models.Model):
             ),
             models.UniqueConstraint(
                 fields=["company", "external_id"],
-                condition=Q(retired_at__isnull=True),
+                condition=Q(retired_at__isnull=True, successor_review__isnull=True),
                 name="uniq_tally_unretired_company_external",
             )
         ]

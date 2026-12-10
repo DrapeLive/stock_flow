@@ -27,6 +27,7 @@ import '../../features/tally/tally_diagnostics_screen.dart';
 import '../../features/tally/tally_incidents_screen.dart';
 import '../../features/tally/tally_diagnostic_navigation.dart';
 import '../../features/tally/tally_connector_setup_screen.dart';
+import '../../features/tally/tally_workspace_screen.dart';
 import '../../features/profile/item_categories_screen.dart';
 import '../../features/profile/profile_screen.dart';
 import '../../features/profile/tally_settings_screen.dart';
@@ -80,6 +81,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         return '/admin';
       }
       if ((location == tallyConnectorSetupPath ||
+              location == tallyWorkspacesPath ||
               location == '/admin/profile/tally/diagnostics' ||
               location.startsWith(tallyIncidentsPath)) &&
           session?.user.role != 'ADMIN') {
@@ -116,6 +118,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: tallyConnectorSetupPath,
         builder: (c, s) => const TallyConnectorSetupScreen(),
+      ),
+      GoRoute(
+        path: tallyWorkspacesPath,
+        builder: (c, s) => const TallyWorkspaceScreen(),
       ),
       GoRoute(
         path: '/admin/profile/tally/status',
@@ -161,6 +167,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/admin/profile/tally/accounting-controls',
         builder: (c, s) => const TallyAccountingScreen(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/stock-mappings',
+        builder: (c, s) => TallyStockMasterPage(
+          connectionId: int.tryParse(s.uri.queryParameters['connection'] ?? ''),
+        ),
       ),
       GoRoute(
         path: '/admin/profile/tally/rules',
@@ -209,9 +221,14 @@ final routerProvider = Provider<GoRouter>((ref) {
           final version = int.tryParse(query['version'] ?? '');
           return TallyFinancialDetailScope(
             child: ledger != null && version != null
-                ? VoucherDocumentScreen(ledgerId: ledger, voucherId: id, version: version,
-                    kind: query['kind'] ?? '', customerId: int.tryParse(query['customer'] ?? ''))
-                : TallyVoucherDetailScreen(voucherId: id,
+                ? VoucherDocumentScreen(
+                    ledgerId: ledger,
+                    voucherId: id,
+                    version: version,
+                    kind: query['kind'] ?? '',
+                    customerId: int.tryParse(query['customer'] ?? ''))
+                : TallyVoucherDetailScreen(
+                    voucherId: id,
                     postedVersion: int.tryParse(query['postedVersion'] ?? ''),
                     voucher: s.extra as Map<String, dynamic>?),
           );

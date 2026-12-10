@@ -1,5 +1,6 @@
 from contextlib import contextmanager, nullcontext
 from datetime import timedelta
+from decimal import Decimal
 from functools import partial
 from re import fullmatch
 
@@ -29,7 +30,7 @@ from apps.accounts.permissions import (
 from apps.tally.permissions import admin_company
 from apps.tally.operating_scope import operational_connections
 from apps.tally.customer_workflow import company_customers
-from apps.business.commercial_views import CommercialWriteMixin
+from apps.business.commercial_views import CommercialWriteMixin, check_workspace
 from apps.business.datasets import (
     CommercialMaintenance, actor_context, commercial_operation, operating_context, platform_legacy,
 )
@@ -53,8 +54,8 @@ from apps.orders.serializers import (
 )
 from apps.orders.utils import SIZE_MAPPING, get_piece_count
 from apps.tally.services import (
-    approve_dispatch_invoice, create_dispatch_invoice, dispatch_invoice_items, refresh_unapproved_dispatch_accounting,
-    review_unsent_optional_bill_wise,
+    approve_dispatch_invoice, canonical_hash, create_dispatch_invoice, dispatch_invoice_items,
+    refresh_unapproved_dispatch_accounting, resolve_supplier_registration, review_unsent_optional_bill_wise,
 )
 from apps.tally.models import TallyCompanyConnection, TallyCustomerSalesLedger, TallyInvoiceSyncJob, TallyLedger
 from apps.customers.models import Customer
@@ -252,8 +253,9 @@ def _stockflow_dispatch_record(order, context):
     return None
 
 
-def _recorded_shipment(order, record):
-    items = list(order.items.select_for_update().order_by("pk"))
+def _recorded_shipment(order, record, *, lock=True):
+    items = order.items.order_by("pk")
+    items = list(items.select_for_update() if lock else items)
     shipped = []
     for item in items:
         pieces = get_piece_count(item.size_group, item.item_type or "gents")
@@ -273,6 +275,25 @@ def _recorded_shipment(order, record):
         ):
             return snapshot, subtotal
     raise ValidationError("The dispatched quantities could not be matched to the shipment record.")
+
+
+def _invoice_preparation_totals(snapshot):
+    """Expose the accounting calculation without returning the internal provider payload."""
+    config = snapshot["accounting_config"]
+    item_fields = ("tally_stock_item_name", "stock_item_description", "hsn", "unit", "quantity_pieces",
+                   "rate", "amount", "gst_rate", "sales_ledger", "discount")
+    lines = [{field: line.get(field) for field in item_fields} for line in snapshot["grouped_lines"]]
+    for source, projected in zip(snapshot["grouped_lines"], lines, strict=True):
+        projected["shipment_items"] = [line.get("item_name") for line in source["original_items"]]
+        projected["sales_ledger"] = projected["sales_ledger"] or config.get("sales_ledger")
+    return {**{field: snapshot[field] for field in ("invoice_date", "subtotal", "discount", "tax", "total")},
+            "taxable": str(Decimal(snapshot["subtotal"]) - Decimal(snapshot["discount"])),
+            "lines": lines, "taxes": snapshot["tax_allocations"], "gst_treatment": snapshot["gst_treatment"]}
+
+
+def _preparation_digest(order, context, selection, snapshot):
+    return canonical_hash([order.pk, context.provenance, selection, _invoice_preparation_totals(snapshot),
+                           snapshot["accounting_config"], snapshot["items"]])
 
 
 def _edit_access_error(user, order):
@@ -1315,14 +1336,19 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             options["saved_ledger"] = next(row for row in options["ledgers"] if row["id"] == ledger_id)
             options["saved_voucher_type"] = next(row for row in options["voucher_types"] if row["id"] == voucher_type_id)
         if options.get("required") and options.get("voucher_classes_ready"):
-            from apps.tally.invoice_setup_verification import available
+            from apps.tally.company_onboarding import enabled
+            from apps.tally.invoice_setup_verification import _preparation_only, available
 
             options["can_verify_invoice_setup"] = available(context)
+            options["can_prepare_verified_dispatch"] = (
+                options["can_verify_invoice_setup"] and enabled() and _preparation_only()
+            )
         return Response({**options, "stockflow_only_available": stockflow_only_dispatch_available(context)})
 
     @action(detail=True, methods=["get", "post"], url_path="verify-tally-invoice-setup")
     def verify_tally_invoice_setup(self, request, pk=None):
         from apps.tally import invoice_setup_verification
+        from apps.tally.sales_rules import order_selection
 
         if request.user.role != "ADMIN":
             raise PermissionDenied("Only an administrator can verify the invoice setup.")
@@ -1339,20 +1365,31 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         else:
             if not isinstance(request.data, dict):
                 raise ValidationError("Select a Sales voucher type, GST class and Sales ledger.")
-            sales, voucher, voucher_class = _dispatch_invoice_selections(request.data)
+            sales, voucher, voucher_class = order_selection(self._commercial_locked, order,
+                                                            _dispatch_invoice_selections(request.data))
             if not sales or not voucher or not voucher_class:
                 raise ValidationError("Select a Sales voucher type, GST class and Sales ledger.")
             outcome = invoice_setup_verification.queue(order, self._commercial_locked, request.user,
                                                        sales, voucher, voucher_class)
         return Response(outcome, headers={"Cache-Control": "private, no-store"})
 
-    @action(detail=True, methods=["post"], url_path="prepare-dispatch-invoice")
+    @action(detail=True, methods=["get", "post"], url_path="prepare-dispatch-invoice")
     def prepare_dispatch_invoice(self, request, pk=None):
+        from apps.tally import invoice_setup_verification
+        from apps.tally.scheduling import WorkBlocked
+        from apps.tally.sales_rules import order_selection
+
         if request.user.role != "ADMIN":
             raise PermissionDenied("Only an administrator can prepare an invoice for a shipment.")
-        authorized = self.get_object()
-        context = self._commercial_locked
-        order = Order.objects.select_for_update().get(pk=authorized.pk)
+        preview_only = request.method in ("GET", "HEAD")
+        if preview_only:
+            context = operating_context(self.commercial_brand(request))
+            check_workspace(request, context)
+        else:
+            context = self._commercial_locked
+        order = self.get_object()
+        if not preview_only:
+            order = Order.objects.select_for_update().get(pk=order.pk)
         record = _stockflow_dispatch_record(order, context)
         if record is None:
             raise ValidationError("This order has no eligible dispatch without an invoice in the active Tally workspace.")
@@ -1361,23 +1398,65 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             return Response({"invoice_id": existing.pk, "invoice_number": existing.invoice_number})
         if TallyInvoiceSyncJob.objects.filter(order_id=order.pk).exists():
             raise ValidationError("This order already has a Tally invoice job. Review that job before preparing another invoice.")
-        if not isinstance(request.data, dict):
+        if preview_only:
+            selection = {}
+            for key in ("sales_ledger_id", "voucher_type_id", "voucher_class"):
+                if (value := request.query_params.get(key)) is not None:
+                    selection[key] = int(value) if key != "voucher_class" and fullmatch(r"[0-9]{1,19}", value) else value
+        elif not isinstance(request.data, dict):
             raise ValidationError("Select a Sales voucher type and Sales ledger.")
-        sales_ledger, voucher_type, voucher_class = _dispatch_invoice_selections(request.data)
-        if sales_ledger is None or voucher_type is None:
+        else:
+            selection = request.data
+        sales_ledger, voucher_type, voucher_class = _dispatch_invoice_selections(selection)
+        sales_issue = None
+        try:
+            sales_ledger, voucher_type, voucher_class = order_selection(context, order, (sales_ledger, voucher_type, voucher_class))
+        except ValidationError as error:
+            if not preview_only:
+                raise
+            sales_issue = str(error.detail[0])
+            sales_ledger, voucher_type, voucher_class = None, None, None
+        if not preview_only and (sales_ledger is None or voucher_type is None):
             raise ValidationError("Select a Sales voucher type and Sales ledger.")
-        shipment, subtotal = _recorded_shipment(order, record)
+        shipment, subtotal = _recorded_shipment(order, record, lock=not preview_only)
         shipped_sets = {line["order_item_id"]: line["quantity"] for line in shipment}
         publication = master_publication_id(context)
-        readiness = dispatch_accounting_readiness(
-            context, order.pk, shipped_sets, freshness=dispatch_freshness_policy(context),
-            dispatched_at=order.dispatched_at, sales_ledger_id=sales_ledger,
-            voucher_type_id=voucher_type, voucher_class=voucher_class,
-        )
+        readiness = {"ready": False, "blocking": []}
+        if sales_ledger and voucher_type:
+            readiness = dispatch_accounting_readiness(
+                context, order.pk, shipped_sets, freshness=dispatch_freshness_policy(context),
+                dispatched_at=order.dispatched_at, invoice_created_at=timezone.now(), sales_ledger_id=sales_ledger,
+                voucher_type_id=voucher_type, voucher_class=voucher_class, apply_sales_rules=True,
+            )
+        selected = (sales_ledger, voucher_type, voucher_class)
+        prepared = None
+        sealed_issue = sales_issue
+        if sales_ledger and voucher_type and not readiness["ready"]:
+            try:
+                prepared = invoice_setup_verification.shipment_preparation_snapshot(
+                    order, context, shipment, subtotal, selected, lock=not preview_only,
+                )
+            except (WorkBlocked, ValidationError) as error:
+                if not preview_only:
+                    raise
+                sealed_issue = str(error.detail[0]) if isinstance(error, ValidationError) else str(error.detail)
+        snapshot = readiness.get("invoice_snapshot") or (prepared[0] if prepared else None)
         if master_publication_id(context) != publication:
             return Response({"detail": "Accounting evidence changed. Refresh and retry."}, status=409)
+        if preview_only:
+            return self._shipment_preparation_preview(
+                order, context, shipment, subtotal, selected, readiness, snapshot, sealed_issue,
+                review_only=bool(prepared),
+            )
+        if "preview_digest" in request.data and (snapshot is None or request.data["preview_digest"] !=
+                                                 _preparation_digest(order, context, selected, snapshot)):
+            return Response({"detail": "Invoice evidence or amounts changed. Refresh the preview before preparing."}, status=409)
         if not readiness["ready"]:
-            from apps.tally.invoice_setup_verification import shipment_invoice_preview
+            if prepared:
+                invoice = invoice_setup_verification.prepared_shipment(
+                    order, context, shipment, subtotal, selected, prepared=prepared,
+                )
+                return Response({"invoice_id": invoice.pk, "invoice_number": invoice.invoice_number}, status=201)
 
             response = _readiness_blocker_response(readiness)
             response.data["shipment_preview"] = {
@@ -1386,19 +1465,101 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 "lines": [{key: line[key] for key in ("item_name", "quantity", "piece_count", "line_total")}
                           for line in shipment],
             }
-            verified = shipment_invoice_preview(
+            verified = invoice_setup_verification.shipment_invoice_preview(
                 order, context, readiness, shipment, subtotal, sales_ledger, voucher_type, voucher_class,
             )
             if verified:
                 response.data["shipment_preview"]["invoice"] = verified
             return response
-        readiness.update(remember_sales_ledger=True, remember_voucher_type=True)
+        if not readiness["invoice_snapshot"].get("sales_rule"):
+            readiness.update(remember_sales_ledger=True, remember_voucher_type=True)
         invoice = create_dispatch_invoice(order, order.dispatched_at, shipped_sets, readiness)
         return Response({"invoice_id": invoice.pk, "invoice_number": invoice.invoice_number}, status=201)
+
+    def _shipment_preparation_preview(self, order, context, shipment, subtotal, selection, readiness, snapshot,
+                                      sealed_issue, *, review_only):
+        from apps.tally import invoice_setup_verification
+
+        sales_id, voucher_id, class_name = selection
+        options = dispatch_sales_ledger_options(context, order.customer_id)
+        company = operational_connections(context.brand_id, context=context).first()
+        config = (company.accounting_config or {}) if company else {}
+        supplier = resolve_supplier_registration(company, config) if company else {}
+        online = bool(company and company.connector_last_seen_at and
+                      company.connector_last_seen_at >= timezone.now() - timedelta(seconds=90))
+        voucher = next((row for row in options["voucher_types"] if row["id"] == voucher_id), {})
+        ledger = next((row for row in options["ledgers"] if row["id"] == sales_id), {})
+        classes = voucher.get("classes", [])
+        class_option = next((row for row in classes if row["name"] == class_name), {})
+        class_required = bool(options.get("voucher_classes_ready") and classes)
+        live = None
+        if snapshot is None and class_required and class_option and sales_id and voucher_id:
+            live = invoice_setup_verification.shipment_invoice_preview(
+                order, context, readiness, shipment, subtotal, *selection,
+            )
+        class_check = None
+        if class_name:
+            if not class_required or not voucher.get("selectable", True) or not class_option:
+                class_check = {"status": "UNSUPPORTED", "message": "Select a class supported by this voucher type and invoice format."}
+            elif ledger and class_option.get("sales_ledger") and class_option["sales_ledger"] != ledger["name"]:
+                class_check = {"status": "CONFLICT", "message": f'Select {class_option["sales_ledger"]}, the Sales ledger assigned to this class.'}
+            elif snapshot is not None or live or (not options.get("company_sales_rules") and class_option.get("selectable", True) and
+                                                   class_option.get("sales_ledger") == ledger.get("name")):
+                class_check = {"status": "VERIFIED", "message": ("Verified for this shipment review." if review_only else
+                               "The voucher class and its ledger allocations are verified.")}
+            elif company and sales_id and voucher_id:
+                class_check = invoice_setup_verification.refresh_status(order, context, company, selection, online=online)
+            else:
+                class_check = {"status": "REQUIRED", "message": "Select the Sales ledger assigned to this class."}
+        elif class_required:
+            class_check = {"status": "REQUIRED", "message": "Select the GST class for this voucher type."}
+        if (class_check and class_check["status"] == "VERIFIED" and snapshot is None and live is None
+                and company and any(issue["code"] in {"verification_missing", "verification_stale"}
+                                    and issue.get("evidence") in {"master_sync", "stock_master"}
+                                    for issue in readiness["blocking"])):
+            refresh = invoice_setup_verification.refresh_status(order, context, company, selection, online=online)
+            if refresh.get("can_refresh") or refresh["status"] == "OFFLINE":
+                class_check = refresh
+        blockers = [] if snapshot else _readiness_blocker_response(readiness).data["blocking"]
+        if sealed_issue:
+            blockers.insert(0, {"message": sealed_issue})
+        registration = supplier.get("state") if supplier.get("gstin") else None
+        options["configured_voucher_class"] = config.get("voucher_class")
+        result = {
+            "order_id": order.pk, "shipment": f"#{order.pk}",
+            "dispatched_date": timezone.localdate(order.dispatched_at).isoformat(),
+            "customer": order.customer.name, "gst_registration_type": order.customer.gst_registration_type,
+            "customer_state": order.customer.state, "company": company.name if company else None,
+            "connector_online": online, "options": options, "class_check": class_check,
+            "invoice_format": config.get("invoice_representation") or config.get("voucher_mode"),
+            "gst_registration": registration,
+            "import_preference": ("AUTOMATIC" if company.auto_invoice_sync_enabled else "MANUAL")
+                                 if company and config.get("sync_intent") == "OPTIONAL" else None,
+            "ready": snapshot is not None,
+            "review_only": review_only,
+            "blockers": blockers,
+            "subtotal": str(subtotal),
+            "shipment_items": [{field: line[field] for field in ("item_name", "quantity", "piece_count", "item_price", "line_total")}
+                               for line in shipment],
+        }
+        if snapshot:
+            result.update(invoice=_invoice_preparation_totals(snapshot),
+                          preview_digest=_preparation_digest(order, context, selection, snapshot))
+        elif live:
+            result["invoice"] = {
+                "invoice_date": live["date"], "subtotal": str(subtotal), "taxable": str(subtotal),
+                "discount": "0.00", "tax": live["tax"], "total": live["total"], "taxes": live["taxes"],
+                "lines": [{**row, "tally_stock_item_name": live["item"], "unit": live["unit"], "hsn": live["hsn"],
+                           "gst_rate": live["gst_rate"], "sales_ledger": live["sales_ledger"]} for row in live["lines"]],
+            }
+        return Response(result, headers={"Cache-Control": "private, no-store"})
 
     @extend_schema(summary="Dispatch all or part of a PENDING/PACKED order")
     @action(detail=True, methods=["post"], url_path="dispatch")
     def dispatch_order(self, request, pk=None):
+        from apps.tally.invoice_setup_verification import prepared_shipment, shipment_preparation_snapshot
+        from apps.tally.sales_rules import order_selection
+
         if request.user.role != "ADMIN":
             return Response({"error": "Only Admin can dispatch orders."}, status=403)
         order = self.get_object()
@@ -1448,6 +1609,15 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             )
             invoice_fields = {"stockflow_only": True} if stockflow_only else {}
             shipment = {}
+            prepared = None
+
+            def prepare_invoice():
+                if prepared:
+                    return prepared_shipment(order, context, shipment_lines, shipment_subtotal, selection, prepared=prepared)
+                invoice = create_dispatch_invoice(order, order.dispatched_at, selected_sets, readiness)
+                _maybe_auto_approve(invoice, readiness)
+                return invoice
+
             if stockflow_only:
                 if not stockflow_only_dispatch_available(context):
                     raise PermissionDenied("StockFlow-only dispatch is unavailable for this workspace.")
@@ -1459,22 +1629,30 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 publication = master_publication_id(context) if context.mode == "TALLY" else None
                 saved_sales_ledger, saved_voucher_type = (remembered_dispatch_masters(order.customer_id)
                     if context.mode == "TALLY" and not context.legacy else (None, None))
-                readiness = dispatch_accounting_readiness(
-                    context, order.pk, selected_sets, freshness=dispatch_freshness_policy(context),
-                    sales_ledger_id=requested_sales_ledger or saved_sales_ledger,
-                    voucher_type_id=requested_voucher_type or saved_voucher_type,
-                    voucher_class=voucher_class,
-                )
+                supplied = requested_sales_ledger, requested_voucher_type, voucher_class
+                technical = operational_connections(context.brand_id, context=context).first() if context.mode == "TALLY" else None
+                uses_rules = technical is not None and technical.sales_rules is not None
+                selection = order_selection(context, order, supplied) if uses_rules else (
+                    requested_sales_ledger or saved_sales_ledger, requested_voucher_type or saved_voucher_type, voucher_class)
+                readiness = dispatch_accounting_readiness(context, order.pk, selected_sets,
+                    freshness=dispatch_freshness_policy(context), sales_ledger_id=selection[0],
+                    voucher_type_id=selection[1], voucher_class=selection[2], apply_sales_rules=uses_rules)
+                if not readiness["ready"] and all(selection):
+                    shipment_lines, shipment_subtotal = dispatch_invoice_items(
+                        (item, packed) for item, packed in sorted(item_quantities, key=lambda row: row[0].pk) if packed
+                    )
+                    prepared = shipment_preparation_snapshot(order, context, shipment_lines, shipment_subtotal,
+                                                             selection, lock=True)
                 if context.mode == "TALLY" and master_publication_id(context) != publication:
                     return Response({
                         "code": "accounting_evidence_changed",
                         "detail": "Accounting evidence was published during dispatch. Refresh and retry.",
                     }, status=409)
-                if not readiness["ready"]:
+                if not readiness["ready"] and not prepared:
                     return _readiness_blocker_response(readiness)
-                readiness["remember_sales_ledger"] = (requested_sales_ledger is not None
+                readiness["remember_sales_ledger"] = (not uses_rules and requested_sales_ledger is not None
                                                       and requested_sales_ledger != saved_sales_ledger)
-                readiness["remember_voucher_type"] = (requested_voucher_type is not None
+                readiness["remember_voucher_type"] = (not uses_rules and requested_voucher_type is not None
                                                       and requested_voucher_type != saved_voucher_type)
 
             if dispatch_type == "partial":
@@ -1606,8 +1784,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                     performed_by=request.user,
                 )
                 if not stockflow_only:
-                    dispatch_invoice = create_dispatch_invoice(order, now, selected_sets, readiness)
-                    _maybe_auto_approve(dispatch_invoice, readiness)
+                    dispatch_invoice = prepare_invoice()
                     invoice_fields = {"invoice_id": dispatch_invoice.id, "invoice_number": dispatch_invoice.invoice_number}
                 UserViewedOrder.objects.filter(order=order).delete()
                 result = {
@@ -1688,8 +1865,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             # Remove viewed entries for non-pending/packed orders
             UserViewedOrder.objects.filter(order=order).delete()
             if not stockflow_only:
-                dispatch_invoice = create_dispatch_invoice(order, order.dispatched_at, selected_sets, readiness)
-                _maybe_auto_approve(dispatch_invoice, readiness)
+                dispatch_invoice = prepare_invoice()
                 invoice_fields = {"invoice_id": dispatch_invoice.id, "invoice_number": dispatch_invoice.invoice_number}
 
         agent_user_id = order.agent.user_id if order.agent else None

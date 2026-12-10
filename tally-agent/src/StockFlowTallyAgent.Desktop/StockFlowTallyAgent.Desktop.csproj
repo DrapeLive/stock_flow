@@ -35,5 +35,8 @@
   <PropertyGroup Condition="'$(StockFlowBackendOrigin)' != '' And '$(StockFlowIsolatedBackendProfile)' == 'true'">
     <DefineConstants>$(DefineConstants);STOCKFLOW_ISOLATED_BACKEND_PROFILE</DefineConstants>
   </PropertyGroup>
+  <ItemGroup Condition="'$(StockFlowIsolatedBackendProfile)' == 'true' And '$(StockFlowIsolatedTlsSha256)' != ''">
+    <AssemblyMetadata Include="StockFlowIsolatedTlsSha256" Value="$(StockFlowIsolatedTlsSha256)" />
+  </ItemGroup>
 
 </Project>

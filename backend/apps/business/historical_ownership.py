@@ -136,7 +136,8 @@ def _manifest_in_snapshot(brand_id):
         raise RuntimeError("Historical evidence requires a stabilized transaction.")
     brand = Brand.objects.values("pk", "first_managed_at", "workspace_revision", "is_active").get(pk=brand_id)
     datasets = {row["pk"]: row for row in CommercialDataset.objects.filter(brand_id=brand_id)
-                .order_by("pk").values("pk", "mode", "status", "verified_tally_company_guid", "tally_identity_verified_at")}
+                .order_by("pk").values("pk", "mode", "status", "verified_tally_company_guid",
+                                       "tally_identity_verified_at", "tally_successor_review_id")}
     rows, relations = read_sources(brand_id)
     return _Analysis(brand, datasets, rows, relations, read_permanent(brand_id)).manifest()
 
@@ -420,6 +421,7 @@ class _Analysis:
             if values["dataset_id"] and (
                 not dataset or dataset["mode"] != "TALLY" or not bound_guid
                 or bound_guid != _guid(dataset["verified_tally_company_guid"])
+                or values.get("successor_review_id") != dataset.get("tally_successor_review_id")
                 or not values["dataset_verified_at"] or not values["dataset_verification_source"]
             ):
                 root.conflicts.add("INCONSISTENT_BOUND_CONNECTION")
@@ -603,11 +605,14 @@ class _Analysis:
                 review.add("INVOICE_WITHOUT_HISTORICAL_ACCOUNTING_EVIDENCE")
             if history["classification"] in ("DETERMINISTIC", "ALREADY_ATTRIBUTED") and not review:
                 guid = history["verified_guid"]
-                destination = next((pk for pk, row in self.datasets.items()
-                                    if _guid(row["verified_tally_company_guid"]) == guid), None)
-                if destination:
-                    return "DETERMINISTIC", {"CORROBORATED_TALLY_HISTORY"}, {"kind": "EXISTING_DATASET", "dataset_id": destination}
-                return "DETERMINISTIC", {"CORROBORATED_TALLY_HISTORY"}, {"kind": "PROPOSED_TALLY_DATASET", "company_guid": guid}
+                destinations = ([history["dataset_id"]] if history["dataset_id"] else
+                                [pk for pk, row in self.datasets.items() if _guid(row["verified_tally_company_guid"]) == guid])
+                if len(destinations) == 1:
+                    return "DETERMINISTIC", {"CORROBORATED_TALLY_HISTORY"}, {
+                        "kind": "EXISTING_DATASET", "dataset_id": destinations[0]}
+                if not destinations:
+                    return "DETERMINISTIC", {"CORROBORATED_TALLY_HISTORY"}, {"kind": "PROPOSED_TALLY_DATASET", "company_guid": guid}
+                review.add("UNRESOLVED_TALLY_SOURCE_GENERATION")
             review.update(history["reasons"])
         review.add("NO_SAFE_HISTORICAL_DESTINATION")
         return "INSUFFICIENT_EVIDENCE", review, {"kind": "MANUAL_REVIEW"}

@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "dgSpecHash": "jJHj7bFdG4c=",
+  "dgSpecHash": "1oxLtUW36iE=",
   "success": true,
   "projectFilePath": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Desktop\\StockFlowTallyAgent.Desktop.csproj",
   "expectedPackageFiles": [
@@ -41,11 +41,11 @@
     "C:\\Users\\Lenovo\\.nuget\\packages\\system.data.odbc\\10.0.13\\system.data.odbc.10.0.13.nupkg.sha512",
     "C:\\Users\\Lenovo\\.nuget\\packages\\system.diagnostics.diagnosticsource\\10.0.13\\system.diagnostics.diagnosticsource.10.0.13.nupkg.sha512",
     "C:\\Users\\Lenovo\\.nuget\\packages\\system.diagnostics.eventlog\\10.0.13\\system.diagnostics.eventlog.10.0.13.nupkg.sha512",
-    "C:\\Users\\Lenovo\\.nuget\\packages\\system.io.pipelines\\10.0.13\\system.io.pipelines.10.0.13.nupkg.sha512",
+    "C:\\Users\\Lenovo\\.nuget\\packages\\system.io.pipelines\\10.0.16\\system.io.pipelines.10.0.16.nupkg.sha512",
     "C:\\Users\\Lenovo\\.nuget\\packages\\system.memory\\4.5.3\\system.memory.4.5.3.nupkg.sha512",
     "C:\\Users\\Lenovo\\.nuget\\packages\\system.security.cryptography.protecteddata\\10.0.13\\system.security.cryptography.protecteddata.10.0.13.nupkg.sha512",
-    "C:\\Users\\Lenovo\\.nuget\\packages\\system.text.encodings.web\\10.0.13\\system.text.encodings.web.10.0.13.nupkg.sha512",
-    "C:\\Users\\Lenovo\\.nuget\\packages\\system.text.json\\10.0.13\\system.text.json.10.0.13.nupkg.sha512"
+    "C:\\Users\\Lenovo\\.nuget\\packages\\system.text.encodings.web\\10.0.16\\system.text.encodings.web.10.0.16.nupkg.sha512",
+    "C:\\Users\\Lenovo\\.nuget\\packages\\system.text.json\\10.0.16\\system.text.json.10.0.16.nupkg.sha512"
   ],
   "logs": []
 }

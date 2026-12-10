@@ -87,7 +87,9 @@ class ApiClient {
           handler.next(options);
         },
         onError: (e, handler) {
-          if (e.response?.statusCode == 401) {
+          final revision = e.requestOptions.extra['commercialReadRevision'];
+          if (e.response?.statusCode == 401 &&
+              (revision == null || revision == commercialReadRevision.value)) {
             onUnauthorized?.call();
           }
           handler.next(e);
@@ -116,6 +118,35 @@ class ApiClient {
 
   static Options pinWorkspace(String? workspace) =>
       Options(extra: {'commercialWorkspace': workspace});
+
+  static Future<Response<T>> getCommercial<T>(String path,
+      {String? workspace, Map<String, dynamic>? queryParameters}) async {
+    final revision = commercialReadRevision.value;
+    final expected = workspace ?? _workspace;
+    void requireCurrent() {
+      if (commercialRefreshPending ||
+          expected != _workspace ||
+          revision != commercialReadRevision.value) {
+        throw ApiException('Refresh the commercial workspace before retrying.',
+            statusCode: 409);
+      }
+    }
+
+    requireCurrent();
+    try {
+      final result = await dio.get<T>(path,
+          queryParameters: queryParameters,
+          options: Options(extra: {
+            'commercialWorkspace': expected,
+            'commercialReadRevision': revision,
+          }));
+      requireCurrent();
+      return result;
+    } on DioException {
+      requireCurrent();
+      rethrow;
+    }
+  }
 
   static bool get hasToken => _token != null && _token!.isNotEmpty;
 

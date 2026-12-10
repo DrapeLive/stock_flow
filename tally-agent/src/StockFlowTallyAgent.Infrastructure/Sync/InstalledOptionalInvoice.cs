@@ -7,11 +7,17 @@ namespace StockFlowTallyAgent.Infrastructure.Sync;
 
 public sealed partial class TallyInvoiceSyncService
 {
-    public async Task<string> SendApprovedOptionalAsync(CancellationToken ct = default, bool recoverHeld = false)
+    public bool HasPendingInstalledInvoiceReport(ConnectionSettings settings) =>
+        settings.InstalledOptionalSales && settings.CommercialWorkspace is not null
+        && _settings is SqliteSettingsRepository journal
+        && journal.OpenLedgerAttempt(SqliteSettingsRepository.InvoiceScope(settings)) is { Stage: not LedgerStage.Review };
+
+    public async Task<string> SendApprovedOptionalAsync(CancellationToken ct = default, bool recoverHeld = false,
+        ConnectionSettings? pinnedSettings = null)
     {
         if (_client is not TallyBackendClient backend || _settings is not SqliteSettingsRepository journal)
             throw new InvalidOperationException("An enrolled XL Apparals connector is required.");
-        var settings = await backend.PinWorkspaceAsync(await journal.GetAsync(ct), ct);
+        var settings = await backend.PinWorkspaceAsync(pinnedSettings ?? await journal.GetAsync(ct), ct);
         if (!settings.ManagedFleet || !settings.InstalledOptionalSales || !Guid.TryParse(settings.FleetInstallation, out _)
             || string.IsNullOrEmpty(settings.FleetSecret) || settings.CommercialWorkspace is null)
             return "XL Apparals has no approved Optional Sales execution for this workspace.";
@@ -99,7 +105,16 @@ public sealed partial class TallyInvoiceSyncService
                         invoice.TallyCompanyName, company, request, token);
                 readback = await XmlTallyDataSource.ReadRehearsedOptionalInvoiceAsync(invoice, approved,
                     xml, company, receipt.MasterId, Exchange, ct, native: true);
-                var proof = JsonSerializer.SerializeToElement(new { scope = original, status = "OPTIONAL_PENDING", receipt, readback }, RehearsalJson);
+                if (invoice.InvoiceRepresentation == "INVENTORY")
+                {
+                    if (pending.InvoiceStockBefore is not { Length: > 0 } originalStock)
+                        throw new InvalidOperationException("The original attempt has no stock baseline. Review the voucher and stock balance in Tally.");
+                    var currentStock = await XmlTallyDataSource.ReadOptionalImpactAsync(invoice, approved, company, Exchange, ct);
+                    if (currentStock != originalStock)
+                        throw new InvalidOperationException("The closing stock differs from the original attempt. Review the voucher and stock balance in Tally.");
+                }
+                var proof = JsonSerializer.SerializeToElement(new { scope = original, status = "OPTIONAL_PENDING", receipt, readback,
+                    impact_sha256 = ImpactDigest(approved, pending.InvoiceStockBefore) }, RehearsalJson);
                 var reported = await backend.FleetAsync(settings, new { action = "recover_optional_readback", job = pending.JobId, proof }, ct);
                 if (reported.GetProperty("status").GetString() != "OPTIONAL_PENDING")
                     throw new InvalidOperationException("XL Apparals did not acknowledge the recovered readback.");
@@ -116,6 +131,13 @@ public sealed partial class TallyInvoiceSyncService
             _logger.Info($"Optional Sales job {pending.JobId} readback held ({error.GetType().Name}).");
             return "The original Optional invoice is still held for review.";
         }
+    }
+
+    private static string? ImpactDigest(JsonElement approved, string? observation)
+    {
+        if (!approved.TryGetProperty("operation_profile", out _) || observation is null) return null;
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(observation))).ToLowerInvariant();
     }
 
     public async Task<string?> ObserveInstalledOptionalAsync(ConnectionSettings settings, CancellationToken ct = default)
@@ -186,7 +208,16 @@ public sealed partial class TallyInvoiceSyncService
 
         public async Task<OptionalInvoiceClaim?> ClaimAsync(ConnectionSettings settings, Guid installationId, CancellationToken ct)
         {
-            var result = await backend.FleetAsync(settings, new { action = "claim_optional_invoice" }, ct);
+            JsonElement result;
+            try
+            {
+                result = await backend.FleetAsync(settings, new { action = "claim_optional_invoice" }, ct);
+            }
+            catch (HttpRequestException error) when ((int?)error.StatusCode is 400 or 403 or 409)
+            {
+                StatusMessage = "StockFlow declined the invoice claim. Review the current approval and Tally verification.";
+                return null;
+            }
             var claim = result.GetProperty("claim");
             if (claim.ValueKind == JsonValueKind.Null) return null;
             PinTransport(settings, result);
@@ -219,6 +250,8 @@ public sealed partial class TallyInvoiceSyncService
             if (status != report.GetProperty("status").GetString())
                 throw new InvalidOperationException("XL Apparals did not acknowledge the exact invoice outcome.");
             StatusMessage = status == "OPTIONAL_PENDING" ? "Optional Sales invoice verified in Tally."
+                : report.TryGetProperty("company_unavailable", out var unavailable) && unavailable.ValueKind == JsonValueKind.True
+                    ? "Open only the original Tally company, then review this unsent invoice before retrying."
                 : "Invoice held for review. Check the original outcome in Tally before sending more work.";
             return true;
         }

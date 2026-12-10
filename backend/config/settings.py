@@ -163,6 +163,21 @@ DATABASES = {
     }
 }
 
+TALLY_DURABLE_ONBOARDING_ENABLED = config("TALLY_DURABLE_ONBOARDING_ENABLED", default=False, cast=bool)
+TALLY_SYNTHETIC_ONBOARDING = config("TALLY_SYNTHETIC_ONBOARDING", default="{}", cast=json.loads)
+TALLY_SYNTHETIC_SUPPLIER_REFERENCE = config("TALLY_SYNTHETIC_SUPPLIER_REFERENCE", default="{}", cast=json.loads)
+TALLY_SYNTHETIC_MASTER_REFERENCE = config("TALLY_SYNTHETIC_MASTER_REFERENCE", default="{}", cast=json.loads)
+TALLY_SPLIT_SUCCESSOR_QUALIFICATIONS = config("TALLY_SPLIT_SUCCESSOR_QUALIFICATIONS", default="{}", cast=json.loads)
+TALLY_CUSTOMER_CENSUS_QUALIFICATIONS = config("TALLY_CUSTOMER_CENSUS_QUALIFICATIONS", default="{}", cast=json.loads)
+if TALLY_DURABLE_ONBOARDING_ENABLED:
+    TALLY_DISCOVERY_PAIRING_ENABLED = True
+    if config("TALLY_AUTHORITY_DB_USER", default=""):
+        DATABASES["tally_authority"] = {
+            **DATABASES["default"],
+            "USER": config("TALLY_AUTHORITY_DB_USER"),
+            "PASSWORD": config("TALLY_AUTHORITY_DB_PASSWORD"),
+        }
+
 # CELERY
 # Note: an empty CELERY_BROKER_URL in .env would otherwise win over the
 # default and make Celery/kombu silently fall back to amqp://localhost.

@@ -1,8 +1,8 @@
 """Evidence for category and item mappings in the operational Tally connection."""
 
-from django.conf import settings
 from django.db.models import Q
 
+from .company_onboarding import governed_connections
 from .connection_lifecycle import master_record_id, normalized_guid
 from .master_sync import PARTIAL_ACTUAL, verified_masters_enabled
 from .models import TallyStockMaster, TallySyncRun
@@ -20,15 +20,17 @@ def completed_master_runs(connection_id, company_id, workspace_revision):
     )).exclude(
         snapshot__reconciliation__has_key="master_capture",
         snapshot__reconciliation__master_capture__source__version__in=PARTIAL_ACTUAL)
-    if verified_masters_enabled():
-        runs = runs.filter(~Q(snapshot__reconciliation__has_key="master_capture") |
-                           Q(snapshot__reconciliation__master_baseline=True))
+    verified_baseline = (~Q(snapshot__reconciliation__has_key="master_capture")
+                         | Q(snapshot__reconciliation__master_baseline=True))
+    if not verified_masters_enabled():
+        verified_baseline |= ~Q(connection_id__in=governed_connections().values("pk"))
+    runs = runs.filter(verified_baseline)
     return runs.order_by("-completed_at", "-pk")
 
 
 def current_master_run(connection, context):
     runs = completed_master_runs(connection.pk, connection.company_id, context.provenance)
-    if verified_masters_enabled():
+    if verified_masters_enabled(connection.pk):
         runs = runs.select_related("snapshot")
     return runs.first()
 
@@ -38,7 +40,7 @@ def seen_in_master_run(master, run):
 
 
 def verified_master_baseline(run):
-    return bool(run and verified_masters_enabled()
+    return bool(run and verified_masters_enabled(run.connection_id)
                 and hasattr(run, "snapshot") and run.snapshot.reconciliation.get("master_baseline"))
 
 
@@ -102,7 +104,9 @@ def invoice_setup_stock_master(connection):
 
 
 def _native_company(connection):
-    scope = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
+    from .master_sync import active_actual_baseline
+
+    scope = active_actual_baseline()
     if (scope.get("connection") == connection.pk and scope.get("dataset") == connection.dataset_id
             and scope.get("company_guid") == str(connection.dataset_observed_guid)):
         return connection.dataset_observed_guid

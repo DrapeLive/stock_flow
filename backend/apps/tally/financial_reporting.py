@@ -456,6 +456,9 @@ def read_reports(company, customers, query, *, include_exposure, connection_id=N
     by_snapshot = {row.pk: row for row in snapshots}
     by_run = {row.sync_run_id: row for row in history}
     balances = {pk: value for (pk, kind), value in published.items() if kind == BALANCE}
+    official = {connection: snapshot.pk for (connection, kind), snapshot in published.items()
+                if kind == OUTSTANDING and snapshot.reconciliation[FINANCIAL]["protocol"] == ACTUAL_FINANCE}
+    official_ids = set(official.values())
     current = [value.pk for (pk, kind), value in published.items() if kind in (OUTSTANDING, BALANCE)]
     prior_opening = {}
     if balances:
@@ -476,6 +479,9 @@ def read_reports(company, customers, query, *, include_exposure, connection_id=N
             if all(value is not None for value in (row.receivable_amount, row.credit_amount)) and row.currency:
                 reports[row.customer_id]["outstanding"].append({"currency": row.currency, "source": metadata,
                     "receivable": format(row.receivable_amount, ".2f"), "credit": format(row.credit_amount, ".2f")})
+                if (row.snapshot_id in official_ids and metadata["source_completeness"] == "COMPLETE"
+                        and row.receivable_amount == row.credit_amount == 0):
+                    reports[row.customer_id]["verified_zero_bills"] = metadata
         else:
             opening = prior_opening.get((row.customer_id, row.currency))
             if opening:
@@ -486,8 +492,6 @@ def read_reports(company, customers, query, *, include_exposure, connection_id=N
                 **({"closing_basis": evidence["closing_basis"]} if "closing_basis" in evidence else {})})
 
     seen_bills, seen_vouchers = set(), set()
-    official = {connection: snapshot.pk for (connection, kind), snapshot in published.items()
-                if kind == OUTSTANDING and snapshot.reconciliation[FINANCIAL]["protocol"] == ACTUAL_FINANCE}
     bills = [row.pk for row in history if row.connection_id not in official] + list(official.values())
     bill_rows = published_bill_rows(company, published=bills, authorized_ledgers=authorized).filter(customer_id__in=connections)
     if connection.vendor == "postgresql":
@@ -513,25 +517,25 @@ def read_reports(company, customers, query, *, include_exposure, connection_id=N
         reports[row.customer_id]["bills"].append(bill)
     # A newer verified revision outside the requested period still supersedes an older hold.
     held_sources = [snapshot.pk for snapshot in history if snapshot.has_held_versions]
-    current_versions = []
-    for version in report_voucher_versions(company, connections, period=None if held_sources else period,
-                                          retained=not held_sources, **history_scope).select_related(None).only(
+    current_versions = report_voucher_versions(company, connections, period=None if held_sources else period,
+                                               retained=not held_sources, **history_scope).select_related(None).only(
         "voucher_id", "customer_id", "external_id", "run_id", "evidence",
-    ).iterator(chunk_size=500):
+    )
+    cleared = None
+    verified_dates = {}
+    for version in current_versions.iterator(chunk_size=500):
         if version.voucher_id in seen_vouchers:
             continue
         seen_vouchers.add(version.voucher_id)
-        current_versions.append(version)
-    protected_ids = {version.evidence["protected_job_id"] for version in current_versions if "protected_job_id" in version.evidence}
-    cleared = set(accounting(TallyInvoiceSyncJob.objects.all(), company).filter(
-        pk__in=protected_ids, status__in=("SYNCED", "OPTIONAL_PENDING"),
-        reconciliation_details__review_observation__isnull=True,
-    ).values_list("pk", flat=True))
-    verified_dates = {}
-    for version in current_versions:
         proof = version.evidence.get("protected_job_id")
-        if proof is not None and proof not in cleared:
-            continue
+        if proof is not None:
+            if cleared is None:
+                cleared = set(accounting(TallyInvoiceSyncJob.objects.all(), company).filter(
+                    status__in=("SYNCED", "OPTIONAL_PENDING"),
+                    reconciliation_details__review_observation__isnull=True,
+                ).values_list("pk", flat=True))
+            if proof not in cleared:
+                continue
         snapshot = by_run[version.run_id]
         actual = snapshot.reconciliation[FINANCIAL]["protocol"] == ACTUAL_FINANCE
         if held_sources:
@@ -783,8 +787,15 @@ class FinancialReports:
                        and (native is None or native == voucher["voucher_guid"]) and search in voucher["voucher_number"].casefold()]
         if native and not records:
             raise NotFound()
-        scope = ("COVERED_SUBTOTAL" if rows else "UNAVAILABLE") if part == "bills" else report["activity_scope"]
-        return self._page(request, {**body, "availability": "VERIFIED" if rows else "UNAVAILABLE",
+        if part == "bills":
+            zero_source = report.get("verified_zero_bills") if not rows else None
+            scope = "COMPLETE" if zero_source else "COVERED_SUBTOTAL" if rows else "UNAVAILABLE"
+            if zero_source:
+                body = {**body, "verified_zero_bills": zero_source}
+        else:
+            zero_source = None
+            scope = report["activity_scope"]
+        return self._page(request, {**body, "availability": "VERIFIED" if rows or zero_source else "UNAVAILABLE",
                                     "held_count": report["held_count"], "coverage": scope}, records)
 
     @staticmethod

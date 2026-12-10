@@ -79,6 +79,7 @@ export interface Order {
   }[];
   has_partial_dispatch_remainder?: boolean;
   dispatch_invoice_id?: number | null;
+  can_prepare_dispatched_invoice?: boolean;
 }
 
 export interface OrderItemDisplay {

@@ -1,4 +1,4 @@
-"""Mobile workspace selection for verified, read-only Tally imports."""
+"""Switch the single active commercial workspace and its approved fleet."""
 
 import json
 from collections import Counter
@@ -8,7 +8,7 @@ from django.core import signing
 from django.db import IntegrityError, connection
 from django.db.models import F
 from django.utils import timezone
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -17,34 +17,41 @@ from apps.business.datasets import COMMERCIAL_PROTOCOL, _load_operating_context,
 from apps.business.historical_ownership import ORDER_SWITCH_REASONS
 from apps.business.models import CommercialDataset
 from apps.customers.models import Customer
-from apps.orders.models import Order
-from apps.sync.events import batch_customer_publication_changes
+from apps.orders.models import Order, OrderItem
+from apps.sync.events import batch_customer_publication_changes, record_change
 
 from . import fleet
 from .customer_workflow import _publish_customers, company_customers
-from .master_sync import _hash
-from .models import CompanyIdentityEvidence, TallyCompanyConnection, TallyLedger, TallyLedgerGroup, TallyManagementAudit, TallySyncRequest
+from .master_sync import MASTER, _hash, financial_year_baseline, financial_year_switch_configured, require_actual_database
+from .models import (
+    CompanyIdentityEvidence, TallyCompanyConnection, TallyFleetState, TallyLedger, TallyLedgerGroup,
+    TallyManagementAudit, TallyStockMaster, TallyStockMasterConfiguration, TallySyncRequest, TallySyncRun,
+    TallyUnitOfMeasure, TallyVoucherType,
+)
 from .operating_scope import operational_connections
 from .permissions import IsTallyAdmin
-from .prepared_sync import KIND, COMPONENTS, approved_baseline
+from .prepared_sync import KIND, approved_baselines, active_test_scope
+from .setup_pairing import YEAR_ENROLLED
+from .scheduling import configured_intervals
 from .switching_readiness import _readiness_in_snapshot
 
 
 SALT = "stockflow.mobile-workspace-switch"
 SWITCHED = "MOBILE_WORKSPACE_SWITCHED"
+PRIVATE = {"Cache-Control": "private, no-store"}
 
 
 def workspace_switch_enabled(brand_id):
-    return (getattr(settings, "TALLY_READ_ONLY_WORKSPACE_SWITCH_ENABLED", False)
-            and connection.vendor == "postgresql" and bool(approved_baseline(brand_id)))
+    return connection.vendor == "postgresql" and (
+        financial_year_switch_configured(brand_id) or
+        (getattr(settings, "TALLY_READ_ONLY_WORKSPACE_SWITCH_ENABLED", False) and bool(approved_baselines(brand_id)))
+    )
 
 
-def _approved(actor):
+def _admin_brand(actor):
     if not actor.is_active or not actor.brand_id:
         raise PermissionDenied("An active workspace administrator is required.")
-    if not workspace_switch_enabled(actor.brand_id):
-        raise PermissionDenied("Workspace switching is unavailable on this backend.")
-    return approved_baseline(actor.brand_id)
+    return actor.brand_id
 
 
 def _masters(destination, scope):
@@ -71,19 +78,22 @@ def _masters(destination, scope):
             or not hasattr(job.sync_run, "snapshot")
             or job.sync_run.snapshot.reconciliation.get("preparation_only") is not True):
         return None
-    rows = {key: [] for key in COMPONENTS}
+    if scope.get("preparation_decision") and job.sync_run.snapshot.reconciliation.get(MASTER, {}).get(
+            "preparation_decision") != scope["preparation_decision"]:
+        return None
+    rows = {key: [] for key in scope["components"]}
     for batch in job.sync_run.batches.order_by("batch_index"):
         page = batch.master_page
         if not isinstance(page, dict) or page.get("component") not in scope["components"]:
             return None
-        if page["component"] in rows:
-            rows[page["component"]].extend(page["records"])
+        rows[page["component"]].extend(page["records"])
+    if any(len(rows[key]) != terminal["count"] or _hash(rows[key]) != terminal["digest"]
+           for key, terminal in scope["components"].items()):
+        return None
     groups = TallyLedgerGroup.objects.filter(connection=technical, company_id=scope["brand"])
     ledgers = TallyLedger.objects.filter(connection=technical, company_id=scope["brand"])
     for key, members in (("ledger_groups", groups), ("ledgers", ledgers)):
-        expected = scope["components"][key]
-        if (len(rows[key]) != expected["count"] or _hash(rows[key]) != expected["digest"]
-                or set(members.values_list("external_id", flat=True)) != {row["identity"] for row in rows[key]}):
+        if set(members.values_list("external_id", flat=True)) != {row["identity"] for row in rows[key]}:
             return None
     return job.sync_run, ledgers
 
@@ -105,7 +115,132 @@ def _legacy_archive_preview(brand_id, actor_id, destination):
     return json.loads(payload) if payload else None
 
 
-def _preview(context, destination, scope, actor_id):
+def _year_destination(context, destination, prepared, blockers):
+    from .company_onboarding import enabled
+
+    if not enabled():
+        try:
+            require_actual_database(database_anchor_only=True)
+        except APIException:
+            blockers["FINANCIAL_YEAR_APPROVAL_REQUIRED"] += 1
+            return None, None, None
+    approval = financial_year_baseline(context.brand_id, destination.pk, 1 if context.legacy else context.revision + 2)
+    if not approval or destination.mode != CommercialDataset.Mode.TALLY:
+        blockers["FINANCIAL_YEAR_APPROVAL_REQUIRED"] += 1
+        return None, None, None
+    states = list(TallyFleetState.objects.filter(connection_id=approval.get("connection"),
+        connection__company_id=context.brand_id, connection__dataset=destination,
+        connection__is_enabled=True, connection__retired_at__isnull=True,
+        connection__dataset_observed_guid=destination.verified_tally_company_guid,
+        connection__dataset_verified_at__isnull=False, connection__dataset_verification_source="CONNECTOR_XML",
+        connection__agent__pk=approval.get("agent"), connection__agent__is_active=True,
+        connection__agent__revoked_at__isnull=True, connection__agent__registered_at__isnull=False,
+    ).exclude(connection__status="DISABLED").exclude(connection__agent__token_hash="")
+        .select_related("connection__agent")[:2])
+    if len(states) != 1:
+        blockers["DESTINATION_FLEET_ENROLLMENT_REQUIRED"] += 1
+        return None, None, None
+    state = states[0]
+    technical = state.connection
+    agent = technical.agent
+    if (str(technical.dataset_observed_guid) != approval.get("company_guid") or technical.name != approval.get("company")
+            or technical.dataset_verification_connector != agent.identifier
+            or state.scope != fleet.scope_for(technical, agent, revision=state.workspace_revision)
+            or CompanyIdentityEvidence.objects.filter(challenge__connection=technical,
+                decision=CompanyIdentityEvidence.Decision.MISMATCH, observed_at__gte=technical.dataset_verified_at).exists()):
+        blockers["DESTINATION_COMPANY_IDENTITY_REQUIRED"] += 1
+        return None, None, None
+    runtime = approval.get("manual_customer_refresh") or {}
+    key = runtime.get("installation")
+    entry = state.installations.get(key, {}) if isinstance(key, str) else {}
+    if (not entry.get("secret") or entry.get("revoked") or entry.get("protocol") != fleet.PROTOCOL
+            or not runtime.get("data_directory") or not runtime.get("provider_version")):
+        blockers["DESTINATION_FLEET_ENROLLMENT_REQUIRED"] += 1
+        return None, None, None
+
+    if destination.status == CommercialDataset.Status.PREPARING and agent.is_preparation_only:
+        if (state.pause or len(state.installations) != 1 or entry.get("window") or entry.get("last_window")
+                or not TallyManagementAudit.objects.filter(connection=technical, action=YEAR_ENROLLED,
+                    details__fleet_id=state.pk, details__enrollment=key, details__credential=state.scope["credential"]).exists()):
+            blockers["DESTINATION_FLEET_ENROLLMENT_REQUIRED"] += 1
+            return None, None, None
+        if (not prepared or any(approval.get(name) != prepared.get(name) for name in (
+                "connection", "agent", "company_guid", "epoch", "endpoint", "components", "profile",
+            )) or any(not runtime.get(name) or runtime[name] != prepared.get(name)
+                      for name in ("data_directory", "provider_version"))):
+            blockers["VERIFIED_LEDGER_SYNC_REQUIRED"] += 1
+            return None, None, None
+        masters = _masters(destination, prepared)
+        evidence = _hash({"scope": state.scope, "installation": key})
+    elif destination.status == CommercialDataset.Status.ARCHIVED and not agent.is_preparation_only:
+        try:
+            evidence = fleet.verified_drain(state, state.pause.get("id"), historical=True)
+        except APIException:
+            blockers["DESTINATION_FLEET_ENROLLMENT_REQUIRED"] += 1
+            return None, None, None
+        run = (TallySyncRun.objects.filter(connection=technical, company_id=context.brand_id, agent=agent,
+            status="COMPLETED", snapshot__status="COMPLETE", snapshot__reconciliation__has_key=MASTER,
+        ).exclude(snapshot__reconciliation__contains={"preparation_only": True}).select_related("snapshot")
+            .order_by("-completed_at", "-pk").first())
+        contract = run.snapshot.reconciliation[MASTER] if run else {}
+        source = contract.get("source", {})
+        masters = None
+        if run and (source.get("epoch"), source.get("company_guid"), contract.get("reference_digest")) == (
+                approval["epoch"], approval["company_guid"], _hash(approval["components"])):
+            masters = run, TallyLedger.objects.filter(connection=technical, company_id=context.brand_id)
+        if run is None and prepared and all(approval.get(name) == prepared.get(name) for name in
+                                             ("connection", "agent", "epoch", "components", "profile")):
+            masters = _masters(destination, prepared)
+    else:
+        blockers["DESTINATION_NOT_READY"] += 1
+        return None, None, None
+    if not masters:
+        blockers["VERIFIED_LEDGER_SYNC_REQUIRED"] += 1
+        return None, None, None
+    proof = _hash({"approval": approval, "enrollment": evidence})
+    if approval.get("onboarding_decision"):
+        proof = {"digest": proof, "decision": approval["onboarding_decision"]}
+    return masters, state, proof
+
+
+def _accounting_suggestions(context, source, destination):
+    if source.accounting_config_state != "VERIFIED":
+        return None
+    config = source.accounting_config or {}
+    suggestions = []
+
+    def suggest(label, model, reference, **constraints):
+        if not reference or type(reference) not in (int, str):
+            return
+        origin = model.objects.filter(company_id=context.brand_id, connection=source, **constraints)
+        origin = origin.filter(pk=reference) if type(reference) is int else origin.filter(name__iexact=reference)
+        names = list(origin.values_list("name", flat=True)[:2])
+        if len(names) != 1:
+            return
+        candidates = list(model.objects.filter(company_id=context.brand_id, connection=destination,
+            name__iexact=names[0], **constraints).order_by("pk").values("id", "name")[:2])
+        status = "MATCH" if len(candidates) == 1 else "REVIEW" if candidates else "MISSING"
+        suggestions.append({"field": label, "name": names[0], "status": status,
+                            "candidate": candidates[0] if status == "MATCH" else None})
+
+    suggest("Sales ledger", TallyLedger, config.get("sales_ledger_id") or config.get("sales_ledger"), is_customer=False)
+    suggest("Sales voucher type", TallyVoucherType, config.get("voucher_type_id") or config.get("voucher_type"))
+    suggest("Unit", TallyUnitOfMeasure, config.get("unit"))
+    suggest("Customer parent group", TallyLedgerGroup, config.get("customer_parent_group"))
+    taxes = config.get("tax_ledgers")
+    for tax in taxes[:20] if isinstance(taxes, list) else []:
+        if isinstance(tax, dict):
+            suggest("GST ledger", TallyLedger, tax.get("ledger_id") or tax.get("ledger"), is_customer=False)
+    mappings = TallyStockMasterConfiguration.objects.filter(company_id=context.brand_id, connection=source,
+        mapping_status="VERIFIED", is_active=True, verified_stock_master__connection=source).order_by("pk")
+    for master, unit in mappings.values_list("verified_stock_master_id", "unit").distinct()[:20]:
+        suggest("Stock mapping", TallyStockMaster, master, unit=unit)
+    return {"matches": suggestions, "sync_intervals": configured_intervals(context)}
+
+
+def _preview(context, destination, scopes, actor_id):
+    from .company_onboarding import active_scope, enabled, initial_sync_status
+
     brand_id = context.brand_id
     customers = context.scope(company_customers(brand_id))
     orders = context.scope(Order.objects.filter(customer__in=customers))
@@ -115,6 +250,14 @@ def _preview(context, destination, scope, actor_id):
     blockers = Counter()
     retained_count = 0
     source_fingerprint = None
+    source_drain = None
+    state = None
+    destination_state = None
+    destination_proof = None
+    year_switch = (context.managed and financial_year_switch_configured(brand_id)
+                   and context.mode == destination.mode == CommercialDataset.Mode.TALLY)
+    managed_destination = year_switch or (enabled() and destination.mode == CommercialDataset.Mode.TALLY
+                                          and context.mode == CommercialDataset.Mode.STANDALONE)
     archive = {"customers": customers.count(), "orders": orders.count()}
     if context.legacy:
         retained_count = orders.filter(status__in=ORDER_SWITCH_REASONS).count()
@@ -130,9 +273,31 @@ def _preview(context, destination, scope, actor_id):
         source_fingerprint = readiness["fingerprint"]
         retained_count = len(readiness["retained_open_order_ids"])
         blockers.update(row["code"] for key in ("operational", "identity", "historical") for row in readiness[key])
-        if fleet.monitor_exists(brand_id):
+        if year_switch:
+            active = operational_connections(brand_id, context=context).first()
+            state = fleet.state_for(active) if active else None
+            if not state:
+                blockers["SOURCE_FLEET_ENROLLMENT_REQUIRED"] += 1
+            else:
+                approval = active_scope(active) if enabled() else None
+                if approval and approval["onboarding_adopted"] and not TallySyncRun.objects.filter(
+                        company_id=brand_id, connection=active, workspace_revision=context.provenance, status="COMPLETED",
+                        snapshot__status="COMPLETE", snapshot__reconciliation__master_capture__source__epoch=approval["epoch"],
+                        snapshot__reconciliation__master_capture__reference_digest=_hash(approval["components"])).exists():
+                    blockers["SOURCE_VERIFIED_MASTER_REQUIRED"] += 1
+                try:
+                    source_drain = fleet.verified_drain(state, state.pause.get("id")) if state.pause.get("purpose") == "RETIREMENT" else None
+                except APIException:
+                    pass
+                if source_drain is None:
+                    blockers["FLEET_DRAIN_REQUIRED"] = 1
+                archive.update(reserved_orders=OrderItem.objects.filter(order__in=orders, stock_reserved=True)
+                               .order_by().values("order_id").distinct().count(),
+                               pending_dispatches=orders.filter(status="PACKED").count(),
+                               pending_invoices=blockers["UNRESOLVED_INVOICE_JOB"])
+        elif not managed_destination and fleet.monitor_exists(brand_id):
             blockers["MANAGED_FLEET_LIFECYCLE_REQUIRED"] += 1
-        if context.mode == CommercialDataset.Mode.TALLY and context.dataset_id != scope["dataset"]:
+        if context.mode == CommercialDataset.Mode.TALLY and not year_switch and not active_test_scope(context):
             blockers["CURRENT_TALLY_LIFECYCLE_REQUIRED"] += 1
     if context.paused:
         blockers["COMMERCIAL_MAINTENANCE"] = 1
@@ -142,8 +307,12 @@ def _preview(context, destination, scope, actor_id):
             or destination.status == CommercialDataset.Status.ACTIVE):
         blockers["DESTINATION_NOT_READY"] += 1
 
-    masters = _masters(destination, scope) if destination.mode == CommercialDataset.Mode.TALLY else None
-    if destination.mode == CommercialDataset.Mode.TALLY and masters is None:
+    scope = next((row for row in scopes if row["dataset"] == destination.pk), None)
+    if managed_destination:
+        masters, destination_state, destination_proof = _year_destination(context, destination, scope, blockers)
+    else:
+        masters = _masters(destination, scope) if scope and destination.mode == CommercialDataset.Mode.TALLY else None
+    if not managed_destination and destination.mode == CommercialDataset.Mode.TALLY and masters is None:
         blockers["VERIFIED_LEDGER_SYNC_REQUIRED"] += 1
     destination_customers = Customer.objects.filter(company_id=brand_id, dataset=destination)
     if destination_customers.filter(import_status="REVIEW").exists():
@@ -159,57 +328,86 @@ def _preview(context, destination, scope, actor_id):
             )
         ):
             blockers["DESTINATION_CUSTOMER_REVIEW_REQUIRED"] += 1
-    return {
+    preview = {
         "current": source, "destination": _describe(destination), "workspace": context.metadata(),
         "archive": {**archive, "open_orders": retained_count},
         "initial_migration": context.legacy,
         "destination_customers": masters[1].filter(is_customer=True).count() if masters else destination_customers.count(),
         "blockers": [{"code": code, "count": count} for code, count in sorted(blockers.items())],
-    }, {"source": source_fingerprint, "run": masters[0].pk if masters else None}, masters
+    }
+    proof = {"source": source_fingerprint, "run": masters[0].pk if masters else None}
+    if scope and scope.get("preparation_decision") and destination.status == CommercialDataset.Status.PREPARING:
+        preview["initial_sync"] = initial_sync_status(brand_id, scope["connection"], scope["preparation_decision"])
+    if managed_destination:
+        proof.update(source_drain=source_drain, destination_enrollment=destination_proof)
+        preview["can_pause_for_switch"] = bool(destination_state and not context.paused and state and not state.pause
+                                               and not blockers["SOURCE_VERIFIED_MASTER_REQUIRED"])
+        if state and destination_state and (suggestions := _accounting_suggestions(context, state.connection,
+                                                                                  destination_state.connection)):
+            preview["accounting_suggestions"] = suggestions
+    return preview, proof, masters, destination_state
 
 
 class WorkspaceSwitchView(APIView):
     permission_classes = [IsTallyAdmin]
 
     def get(self, request, dataset_id=None):
-        scope = _approved(request.user)
-        with commercial_operation(scope["brand"], allow_paused=True) as context:
-            datasets = CommercialDataset.objects.filter(brand_id=scope["brand"]).order_by("name", "pk")
+        from .company_onboarding import enabled as onboarding_enabled
+
+        brand = _admin_brand(request.user)
+        enabled = workspace_switch_enabled(brand)
+        with commercial_operation(brand, allow_paused=True) as context:
+            datasets = CommercialDataset.objects.filter(brand_id=brand).order_by("name", "pk")
             if dataset_id is None:
-                return Response({"workspace": context.metadata(), "datasets": [_describe(row) for row in datasets]})
+                return Response({"workspace": context.metadata(), "datasets": [_describe(row) for row in datasets],
+                                 "switch_enabled": enabled, "onboarding_enabled": onboarding_enabled()}, headers=PRIVATE)
+            if not enabled:
+                raise PermissionDenied("Workspace switching is unavailable on this backend.")
             destination = self.destination(datasets, dataset_id)
-            preview, proof, _ = _preview(context, destination, scope, request.user.pk)
+            preview, proof, _, _ = _preview(context, destination, approved_baselines(brand), request.user.pk)
             if not preview["blockers"]:
                 preview["confirmation"] = signing.dumps(
                     {"actor": request.user.pk, "preview": preview, "proof": proof}, salt=SALT,
                 )
-            return Response(preview)
+            return Response(preview, headers=PRIVATE)
 
     def post(self, request, dataset_id=None):
-        scope = _approved(request.user)
+        brand = _admin_brand(request.user)
+        if not workspace_switch_enabled(brand):
+            raise PermissionDenied("Workspace switching is unavailable on this backend.")
         if (dataset_id is None or not isinstance(request.data, dict)
-                or request.headers.get("X-StockFlow-Commercial-Protocol") != str(COMMERCIAL_PROTOCOL)
-                or request.data.get("archive_current") is not True):
+                or request.headers.get("X-StockFlow-Commercial-Protocol") != str(COMMERCIAL_PROTOCOL)):
+            raise ValidationError("Confirm the archive preview using the current app.")
+        if request.data.get("action") == "pause_for_switch":
+            with commercial_operation(brand) as context:
+                check_workspace(request, context)
+                destination = self.destination(CommercialDataset.objects.filter(brand_id=brand), dataset_id)
+                preview, _, _, _ = _preview(context, destination, approved_baselines(brand), request.user.pk)
+                if not preview.get("can_pause_for_switch"):
+                    raise ValidationError("Review the next company's switch readiness before pausing the fleet.")
+                source = operational_connections(brand, context=context).get()
+                return Response(fleet.open_pause(fleet.state_for(source), request.user, "RETIREMENT"), headers=PRIVATE)
+        if request.data.get("archive_current") is not True:
             raise ValidationError("Confirm the archive preview using the current app.")
         try:
             confirmation = request.data.get("confirmation")
             approved = signing.loads(confirmation if isinstance(confirmation, str) else "", salt=SALT, max_age=300)
         except signing.BadSignature as exc:
             raise ValidationError("The switch preview expired. Review it again.") from exc
-        with commercial_operation(scope["brand"]) as context:
+        with commercial_operation(brand) as context:
             check_workspace(request, context)
-            datasets = CommercialDataset.objects.filter(brand_id=scope["brand"])
+            datasets = CommercialDataset.objects.filter(brand_id=brand)
             destination = self.destination(datasets, dataset_id)
-            preview, proof, masters = _preview(context, destination, scope, request.user.pk)
+            preview, proof, masters, destination_state = _preview(context, destination, approved_baselines(brand), request.user.pk)
             if preview["blockers"] or approved != {"actor": request.user.pk, "preview": preview, "proof": proof}:
                 raise ValidationError("Workspace readiness changed. Review the archive preview again.")
             now = timezone.now()
             if masters and destination.status == CommercialDataset.Status.PREPARING:
                 run, ledgers = masters
-                with batch_customer_publication_changes(scope["brand"], destination.pk):
+                with batch_customer_publication_changes(brand, destination.pk):
                     _publish_customers(run, ledger_ids=ledgers.filter(is_customer=True).values_list("pk", flat=True))
                 if ledgers.filter(is_customer=True).exclude(
-                    customer__dataset=destination, customer__company_id=scope["brand"], customer__tally_ledger_id=F("pk"),
+                    customer__dataset=destination, customer__company_id=brand, customer__tally_ledger_id=F("pk"),
                 ).exists():
                     raise ValidationError("Customer publication did not match the verified ledger identities.")
             archive_id = context.dataset_id
@@ -217,25 +415,38 @@ class WorkspaceSwitchView(APIView):
                 try:
                     with connection.cursor() as cursor:
                         cursor.execute("SELECT stockflow_restore_archive.apply(%s,%s,%s,%s)",
-                            [scope["brand"], request.user.pk, destination.pk, proof["source"]])
+                            [brand, request.user.pk, destination.pk, proof["source"]])
                         archive_id = cursor.fetchone()[0]
                 except IntegrityError as exc:
                     raise ValidationError("The archive preview changed. Review the migration again.") from exc
             else:
                 datasets.filter(pk=archive_id).update(status="ARCHIVED", archived_at=now)
                 datasets.filter(pk=destination.pk).update(status="ACTIVE", activated_at=now, archived_at=None)
-            updated = _load_operating_context(scope["brand"])
+            updated = _load_operating_context(brand)
+            if destination_state:
+                agent = destination_state.connection.agent
+                fleet.audit(destination_state, "FINANCIAL_YEAR_FLEET_ACTIVATED", request.user,
+                            previous_pause=destination_state.pause, proof=proof, revision=updated.revision)
+                if agent.is_preparation_only:
+                    agent.is_preparation_only = False
+                    agent.save(update_fields=["is_preparation_only"])
+                destination_state.scope = fleet.scope_for(destination_state.connection, agent, revision=updated.revision)
+                destination_state.workspace_revision = updated.revision
+                destination_state.pause = {}
+                destination_state.save(update_fields=["scope", "workspace_revision", "pause"])
             expected = [masters[0].connection_id] if masters else []
             expected_revision = 1 if context.legacy else context.revision + 2
             if (updated.dataset_id != destination.pk or updated.revision != expected_revision
-                    or list(operational_connections(scope["brand"], context=updated).values_list("pk", flat=True)) != expected):
+                    or list(operational_connections(brand, context=updated).values_list("pk", flat=True)) != expected):
                 raise ValidationError("The workspace did not switch.")
-            TallyManagementAudit.objects.create(company_id=scope["brand"], actor=request.user,
+            TallyManagementAudit.objects.create(company_id=brand, actor=request.user,
                 connection=masters[0].connection if masters else None, action=SWITCHED, details={
                     "previous_dataset_id": archive_id, "dataset_id": destination.pk,
                     "workspace_revision": updated.revision, "archive": preview["archive"], "proof": proof,
                 })
-            return Response({"workspace": updated.metadata(), "active": {**_describe(destination), "status": "ACTIVE"}})
+            record_change(brand, "workspace", brand, "updated")
+            return Response({"workspace": updated.metadata(), "active": {**_describe(destination), "status": "ACTIVE"}},
+                            headers=PRIVATE)
 
     @staticmethod
     def destination(datasets, dataset_id):

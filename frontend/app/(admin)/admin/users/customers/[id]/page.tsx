@@ -26,6 +26,8 @@ import {
 import Pagination from "@/components/ui/Pagination";
 import DeleteWithTransferDialog from "@/components/ui/deleteWithTransferDialog";
 import { useAuth } from "@/context/AuthContext";
+import FinancialPanel from "@/components/pages/agent/FinancialPanel";
+import { CustomerSalesPreference } from "@/app/(admin)/admin/tally/CompanyOperations";
 
 function getColorFromId(id: number): string {
   if (!id) return "hsl(0, 0%, 85%)";
@@ -140,7 +142,7 @@ export default function CustomerDetailPage() {
       toastSuccess("Customer updated successfully");
       setIsEditing(false);
       router.push("/admin/users/");
-    } catch (error: any) {
+    } catch (error) {
       console.error("Error updating customer:", error);
       toastError("Failed to update customer", error);
     } finally {
@@ -416,6 +418,9 @@ export default function CustomerDetailPage() {
               </div>
             </div>
           </div>
+
+            {!isEditing && <FinancialPanel key={customer.id} administrator customerId={customer.id} />}
+            {!isEditing && workspace && <CustomerSalesPreference key={`${workspace}:${customer.id}`} workspace={workspace} customer={customer.id} />}
 
             {/* Order History Section */}
             <div className="mt-6">

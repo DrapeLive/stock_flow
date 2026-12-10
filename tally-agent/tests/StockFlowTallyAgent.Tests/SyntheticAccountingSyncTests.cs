@@ -27,8 +27,19 @@ public class SyntheticAccountingSyncTests
             vouchers = data.Vouchers,
             bills = data.Bills,
         }));
+        var document = XElement.Parse(xml);
+        var voucherPages = document.Element("VOUCHERS")!.Elements().Chunk(500).ToArray();
+        var billPages = document.Element("BILLS")!.Elements().Chunk(1000).ToArray();
+        var pageCount = Math.Max(1, Math.Max(voucherPages.Length, billPages.Length));
+        var pages = Enumerable.Range(0, pageCount).Select(index =>
+        {
+            var page = new XElement(document.Name, document.Attributes(),
+                new XElement("VOUCHERS", index < voucherPages.Length ? voucherPages[index] : []),
+                new XElement("BILLS", index < billPages.Length ? billPages[index] : []));
+            return new SyntheticAccountingPage(index, index == pageCount - 1, page.ToString(SaveOptions.DisableFormatting));
+        }).ToArray();
         return new(company, epoch, Guid.NewGuid(), strategy, lower, upper, count, data.Vouchers.Length,
-            digest, [new SyntheticAccountingPage(0, true, xml)]);
+            digest, pages);
     }
 
     [Fact]

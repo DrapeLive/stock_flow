@@ -12,6 +12,7 @@ import OrderItemsSection from "@/components/pages/order/OrderItemsSection";
 import OrderFooter from "@/components/pages/order/OrderFooter";
 import OrderDetailHeader from "@/components/pages/admin/order-item/OrderDetailHeader";
 import TallyInvoiceReview from "@/components/pages/admin/order-item/TallyInvoiceReview";
+import TallyInvoicePreparation from "@/components/pages/admin/order-item/TallyInvoicePreparation";
 import OrderLogs from "@/components/pages/order/OrderLogs";
 import { toastError, toastSuccess } from "@/lib/toast";
 import StockFlowButton from "@/components/ui/custom/stockFlowButton";
@@ -244,6 +245,9 @@ export default function Page() {
   );
   const isDeletable = data?.status === "PENDING" || data?.status === "PACKED";
   const invoiceId = lastDispatchedInvoice?.order === id ? lastDispatchedInvoice.invoice : data?.dispatch_invoice_id;
+  const openPrepared = useCallback((invoice: number) => {
+    setLastDispatchedInvoice({ order: id, invoice });
+  }, [id]);
 
   if (loading && !data) return <PageLoading />;
 
@@ -317,6 +321,8 @@ export default function Page() {
         />
 
         {invoiceId && <TallyInvoiceReview key={`${id}:${invoiceId}`} invoiceId={invoiceId} />}
+        {!invoiceId && data?.can_prepare_dispatched_invoice && <TallyInvoicePreparation
+          key={id} orderId={Number(id)} onPrepared={openPrepared} />}
         <OrderLogs orderId={Number(id)} />
       </div>
 

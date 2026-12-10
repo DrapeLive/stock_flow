@@ -475,8 +475,11 @@ class DispatchInvoiceSerializer(serializers.ModelSerializer):
         cache = getattr(self, "_tally_previews", {})
         if obj.pk not in cache:
             from apps.tally.services import _dispatch_mapped_items, _outbound_invoice_snapshot
+            from apps.tally.invoice_setup_verification import stored_shipment_preparation
 
             preview = obj.approved_tally_snapshot or {}
+            if not preview and obj.review_status == "AWAITING_REVIEW":
+                preview = stored_shipment_preparation(obj)
             ledger = self._ledger(obj)
             if not preview and ledger:
                 mapped_items = None
@@ -502,15 +505,43 @@ class DispatchInvoiceSerializer(serializers.ModelSerializer):
         return cache[obj.pk]
 
     def to_representation(self, instance):
+        from apps.tally.invoicing import invoice_amount_in_words
+
         result = super().to_representation(instance)
         preview = self._preview(instance)
+        if review := self._business_review(instance):
+            result.update(review_status="APPROVED", approved_by=review.actor_id,
+                          approved_at=serializers.DateTimeField().to_representation(review.created_at))
         for key in ("tax", "total"):
             if key in preview:
                 result[key] = preview[key]
+        result["amount_in_words"] = invoice_amount_in_words(result["total"])
+        if preview.get("gst_treatment") == "TAXABLE" and "subtotal" in preview and "discount" in preview:
+            result["taxable_amount"] = str(Decimal(preview["subtotal"]) - Decimal(preview["discount"]))
+        config = preview.get("accounting_config") or {}
+        kinds = {row.get("ledger"): row.get("kind") for row in (config.get("tax_ledgers") or [])}
+        result["tax_allocations"] = [{**{key: row.get(key) for key in ("ledger", "rate", "amount")},
+                                      "kind": kinds.get(row.get("ledger"))}
+                                     for row in (preview.get("tax_allocations") or [])]
+        for key in ("tally_company_name", "supplier_gstin", "customer_gstin"):
+            if preview.get(key):
+                result[key] = preview[key]
         if (preview.get("operation") == "OPTIONAL_SALES" or preview.get("installed_no_gst_accounting_evidence")
-                or preview.get("installed_gst_item_invoice")):
+                or preview.get("installed_gst_item_invoice") or preview.get("preparation_only")):
             result["tally_invoice_date"] = preview["invoice_date"]
         return result
+
+    def _business_review(self, invoice):
+        from apps.tally.optional_execution_authority import business_approval
+
+        if not hasattr(self, "_prepared_business_review"):
+            self._prepared_business_review = {}
+        if invoice.pk not in self._prepared_business_review:
+            self._prepared_business_review[invoice.pk] = (
+                business_approval(invoice) if invoice.review_status == "AWAITING_REVIEW"
+                and self._preview(invoice).get("preparation_only") else None
+            )
+        return self._prepared_business_review[invoice.pk]
 
     def get_grouped_lines(self, obj):
         from apps.tally.invoicing import group_invoice_items
@@ -533,16 +564,22 @@ class DispatchInvoiceSerializer(serializers.ModelSerializer):
         if self.get_operating_mode(obj) == "STANDALONE":
             return None
         from apps.tally.services import (
-            _optional_invoice_policy, installed_optional_job, installed_optional_runtime, invoice_validation_errors,
+            _optional_invoice_policy, canonical_hash, installed_optional_job, installed_optional_runtime, invoice_validation_errors,
             can_review_unsent_optional_bill_wise, SUPERSEDED_BEFORE_SEND,
         )
         from apps.tally.invoice_reconciliation import managed_invoice_intent
+        from apps.tally.invoice_setup_verification import EXECUTION_REQUIRED, checking_queued_invoice, shipment_execution_message
+        from apps.tally.optional_execution_authority import SEND_ATTENTION, latest_send_request, ready as execution_ready
+        from apps.business.datasets import operating_context
         job = obj.tally_sync_jobs.filter(
             connection__in=self._connections(obj), company_id=F("connection__company_id"),
         ).exclude(SUPERSEDED_BEFORE_SEND).select_related("connection", "ledger").order_by("-created_at").first()
         ledger = self._ledger(obj)
         preview = self._preview(obj)
-        errors = (["dispatch_evidence_config_changed"] if preview.get("dispatch_setup_changed") else
+        controlled = (preview.get("preparation_only") and ledger
+                      and execution_ready(obj, ledger.connection, operating_context(ledger.company_id)))
+        errors = ([EXECUTION_REQUIRED] if preview.get("preparation_only") and not controlled else
+                  ["dispatch_evidence_config_changed"] if preview.get("dispatch_setup_changed") else
                   invoice_validation_errors(preview) if ledger else ["customer_ledger_mapping"])
 
         if job and job.status in {"CLAIMED", "PROCESSING"} and job.claim_expires_at:
@@ -557,6 +594,10 @@ class DispatchInvoiceSerializer(serializers.ModelSerializer):
         if job:
             observation = job.reconciliation_details.get("review_observation") or job.reconciliation_details.get("last_observation")
         approval = obj.approved_tally_snapshot or {}
+        can_release_review = bool(controlled and obj.review_status == "AWAITING_REVIEW")
+        draft_digest = canonical_hash(preview) if preview.get("preparation_only") and ledger else None
+        waiting = latest_send_request(obj, draft_digest) if draft_digest and not job else None
+        attention = bool(waiting and waiting.action == SEND_ATTENTION)
         stopped_before_send = bool(job and can_review_unsent_optional_bill_wise(job))
         can_prepare = bool(not errors and ledger and approval.get("approval_sha256")
                            and approval.get("operation") == "OPTIONAL_SALES"
@@ -573,18 +614,27 @@ class DispatchInvoiceSerializer(serializers.ModelSerializer):
             "tally_voucher_number": job.tally_voucher_number if verified or optional_verified else "",
             "tally_voucher_date": str(job.tally_voucher_date) if (verified or optional_verified) and job.tally_voucher_date else "",
             "retry_safe": bool(job and job.status == "FAILED" and job.error_code == "VALIDATION_FAILED"),
-            "status": job.status if job else "NOT_QUEUED",
+            "status": ("CHECKING_INVOICE" if checking_queued_invoice(job) else job.status) if job else
+                       "NEEDS_ATTENTION" if attention else
+                       "WAITING_COMPANY_SETUP" if waiting else "NOT_QUEUED",
             "reconciliation_status": job.reconciliation_status if job else "",
-            "error_message": "The connector stopped before sending. Confirm the bill reference required by this customer ledger."
-            if stopped_before_send else job.error_message if job else (
+            "error_message": waiting.details["message"] if attention else
+            shipment_execution_message(preview) if waiting and preview.get("bill_wise") is True else
+            "Your invoice is saved. Sync will continue when this Tally setup is enabled." if waiting else
+            "The connector stopped before sending. Confirm the bill reference required by this customer ledger."
+            if stopped_before_send else job.error_message if job else
+            shipment_execution_message(preview) if preview.get("preparation_only") and not controlled else (
                 "" if preview.get("dispatch_setup_changed") else ", ".join(errors)
             ),
             "validation_errors": errors,
             "eligible": not errors and obj.review_status == "APPROVED",
             "can_prepare": not job and can_prepare,
-            "can_send_optional": bool(can_prepare and installed_optional_runtime(ledger.connection)
+            "can_send_optional": bool((can_prepare or can_release_review) and installed_optional_runtime(ledger.connection)
                                       and (not job or job.status == "VALIDATION_ONLY" and not job.attempt_count)),
-            "prepared": bool(job and job.status == "VALIDATION_ONLY" and job.invoice_snapshot.get("approval_sha256")),
+            "reviewed_draft": draft_digest,
+            "can_request_optional": bool(draft_digest and not job and (not waiting or attention)),
+            "prepared": bool(preview.get("preparation_only") and not controlled or
+                             (job and job.status == "VALIDATION_ONLY" and job.invoice_snapshot.get("approval_sha256"))),
             "optional_execution_approved": bool(job and job.status == "VALIDATION_ONLY" and not job.attempt_count
                 and installed_optional_job(job, job.connection)),
             "optional_verified": optional_verified,
@@ -592,7 +642,7 @@ class DispatchInvoiceSerializer(serializers.ModelSerializer):
             "error_code": job.error_code if job else "",
             "can_review_unsent": stopped_before_send,
             "readback_available": bool(job and not managed_invoice_intent(job)),
-            "sync_intent": approval.get("sync_intent", ""),
+            "sync_intent": approval.get("sync_intent", preview.get("sync_intent", "") if preview.get("preparation_only") else ""),
             "approval_policy": approval.get("approval_policy", ""),
             "import_policy": approval.get("import_policy", ""),
             "outbound_writes_enabled": False,

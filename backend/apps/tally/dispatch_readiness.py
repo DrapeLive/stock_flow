@@ -1,7 +1,7 @@
 """Read-only accounting check for a caller-authorized commercial order."""
 
 from copy import deepcopy
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from re import fullmatch
 
@@ -9,6 +9,7 @@ from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from rest_framework.exceptions import ValidationError
 
 from apps.business.datasets import operating_context
 from apps.customers.models import Customer
@@ -45,7 +46,9 @@ _DISPATCH_EVIDENCE = {"company_identity", "master_sync", "customer_ledger", "sto
 
 
 def _qualification_dispatch_scope(context):
-    approved = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
+    from .master_sync import active_actual_baseline
+
+    approved = active_actual_baseline()
     if (context is not None and context.mode == "TALLY" and context.available
             and getattr(settings, "TALLY_ACTUAL_DOCKER_QUALIFICATION", False)
             and (approved.get("commercial_testing_brand"), approved.get("dataset"), approved.get("workspace_revision"))
@@ -219,6 +222,9 @@ def _catalog_stock_proof(context, connection, checkpoints, *, config=None):
 
 
 def dispatch_sales_ledger_options(context, customer_id):
+    from .invoice_class_qualification import dispatch_choices
+    from .sales_rules import resolve as resolve_sales_rule, scoped_config
+
     required = context.mode == "TALLY" and not context.legacy
     result = {"required": required, "saved_ledger": None, "default_ledger_id": None, "ledgers": [],
               "saved_voucher_type": None, "default_voucher_type_id": None, "voucher_types": [],
@@ -260,13 +266,14 @@ def dispatch_sales_ledger_options(context, customer_id):
         choice = {"id": voucher.pk, "name": voucher.name}
         if voucher.pk not in eligible:
             choice["selectable"] = False
-        approved_classes = {entry["name"]: entry["sales_ledger"]
+        approved_classes = {entry["name"]: entry
                             for entry in _approved_voucher_classes(context, voucher, catalog=catalog)}
+        approved_classes.update(dispatch_choices(connection, context, voucher))
         observed = catalog.get(voucher.external_id, {})
         observed_classes = observed["classes"] if observed.get("name") == voucher.name else []
         if class_names := dict.fromkeys([*observed_classes, *approved_classes]):
             choice["classes"] = [
-                {"name": name, "sales_ledger": approved_classes[name]}
+                {key: approved_classes[name][key] for key in ("name", "sales_ledger", "tax_ledgers")}
                 if name in approved_classes else {
                     "name": name, "selectable": False, **((observed or {}).get("allocations", {}).get(name) or {}),
                 }
@@ -307,20 +314,48 @@ def dispatch_sales_ledger_options(context, customer_id):
         record = checkpoint.evidence["records"].get(catalog_id)
         if record and catalog_id.replace("-", "") in checkpoint.evidence["usable"]:
             result["stock_item"] = {"name": record["name"], "catalog_draft": True}
+    if party and connection.sales_rules is not None:
+        result["company_sales_rules"] = True
+        try:
+            rule = resolve_sales_rule(connection, party, timezone.localdate(), context=context)
+            selected = scoped_config(connection, rule)
+        except ValidationError as error:
+            result.update(invoice_hold_reason=str(error.detail[0]), saved_ledger=None, saved_voucher_type=None,
+                          default_ledger_id=None, default_voucher_type_id=None, default_voucher_class=None,
+                          ledgers=[], voucher_types=[])
+        else:
+            result.update(sales_rule={"id": rule["id"], "name": rule["name"], "supply": rule["supply"], "rate": rule["rate"]},
+                          saved_ledger=None, saved_voucher_type=None, default_ledger_id=rule["sales_ledger_id"],
+                          default_voucher_type_id=rule["voucher_type_id"], default_voucher_class=rule["voucher_class"] or None)
+            result["ledgers"] = [{"id": rule["sales_ledger_id"], "name": selected["sales_ledger"]}]
+            cls = [{"name": rule["voucher_class"], "sales_ledger": selected["sales_ledger"],
+                    "tax_ledgers": [row["ledger"] for row in selected["tax_ledgers"]]}] if rule["voucher_class"] else []
+            result["voucher_types"] = [{"id": rule["voucher_type_id"], "name": selected["voucher_type"], "classes": cls}]
     return result
 
 
 def stockflow_only_dispatch_available(context):
+    from .company_onboarding import active_scope, enabled
     from .prepared_sync import active_test_scope
+    from .operating_scope import operational_connections
 
-    return bool((_qualification_dispatch_scope(context) or active_test_scope(context))
-                and not context.paused and not context.legacy)
+    if context.paused or context.legacy:
+        return False
+    if _qualification_dispatch_scope(context) or active_test_scope(context):
+        return True
+    if enabled() and context.mode == "TALLY":
+        technical = operational_connections(context.brand_id, context=context).first()
+        return bool(technical and active_scope(technical))
+    return False
 
 
 def _observed_dispatch_vouchers(connection, context, *, checkpoints=None):
+    from . import company_onboarding
     from .prepared_sync import active_test_scope
 
     scope = _qualification_dispatch_scope(context)
+    if not scope and company_onboarding.enabled():
+        scope = company_onboarding.active_scope(connection) or {}
     prepared = active_test_scope(context) if not scope else None
     if prepared:
         scope = {**prepared, "workspace_revision": context.provenance}
@@ -438,9 +473,9 @@ def verified_gst_class_tax_ledgers(connection, config, pilot):
 
 
 def verified_item_invoice_setups(context, connection):
-    if not installed_optional_runtime(connection):
-        return []
     profile = installed_optional_profile(connection)
+    if not profile or not installed_optional_runtime(connection):
+        return []
     checkpoints = _partial_dispatch_checkpoints(connection, context, components=("stock_masters",))
     freshness = (dispatch_freshness_policy(context) or {}).get("stock_master")
     ledgers = TallyLedger.objects.filter(connection=connection, company_id=context.brand_id).select_related("parent_group")
@@ -510,7 +545,12 @@ def _voucher_observed_at(voucher, connection, run, checkpoints):
 def _partial_dispatch_checkpoints(connection, context, *,
                                   components=("ledger_groups", "ledgers", "voucher_types", "stock_masters"), scope=None):
     if scope is None:
-        scope = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
+        from . import company_onboarding
+        from .master_sync import active_actual_baseline
+
+        scope = active_actual_baseline()
+        if not scope and company_onboarding.enabled():
+            scope = company_onboarding.active_scope(connection) or {}
     if (scope.get("connection"), scope.get("dataset"), scope.get("workspace_revision"), scope.get("company_guid")) != (
         connection.pk, context.dataset_id, context.provenance, str(connection.dataset_observed_guid),
     ) or not scope.get("epoch") or not scope.get("agent"):
@@ -562,7 +602,8 @@ def _eligible_dispatch_sales_ledger(row, run, connection, sales_checkpoints):
 
 
 def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness=None, dispatched_at=None,
-                                  invoice_created_at=None, sales_ledger_id=None, voucher_type_id=None, voucher_class=None):
+                                  invoice_created_at=None, sales_ledger_id=None, voucher_type_id=None, voucher_class=None,
+                                  apply_sales_rules=False):
     """Evaluate exact {order_item_id: dispatched sets} against current local evidence.
 
     The caller authorizes the order before invoking this check. Phase 6B must
@@ -589,7 +630,7 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         if status != "fresh":
             label = kind.replace('_', ' ').capitalize()
             if status == "policy_unavailable":
-                message = f"An administrator must set the verification age limit for {label.lower()} before dispatch."
+                message = f"Invoice preparation needs an approved verification policy for {label.lower()}. Contact your StockFlow administrator."
             elif kind == "master_sync" and status == "missing":
                 message = (_catalog_invoice_hold(connection, run)
                            or "Verify Tally invoice masters, including stock items and GST, before creating an invoice.")
@@ -646,6 +687,20 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
     base_config = connection.accounting_config or {}
     customer = order.customer
     ledger = customer.tally_ledger
+    sales_rule = None
+    if apply_sales_rules and connection.sales_rules is not None:
+        from .sales_rules import resolve, scoped_config, selection
+
+        try:
+            sales_rule = resolve(connection, customer, timezone.localdate(dispatched_at or now), context=context)
+            if any(selected is not None and selected != expected for selected, expected in
+                   zip((sales_ledger_id, voucher_type_id, voucher_class), selection(sales_rule))):
+                raise ValidationError("Use the Sales rule selected for this shipment.")
+            sales_ledger_id, voucher_type_id, voucher_class = selection(sales_rule)
+            base_config = scoped_config(connection, sales_rule)
+        except ValidationError as error:
+            block("sales_rule_required", str(error.detail[0]))
+            return result
     pilot = installed_gst_item_pilot(connection, base_config)
     if not pilot or pilot.get("recurring_opt_in"):
         selection = {
@@ -800,14 +855,23 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         selected_class = next((entry for entry in _approved_voucher_classes(current, voucher)
                                if entry["name"] == voucher_class), None) if selected_voucher_type else None
         if not selected_class:
-            block("voucher_class_unverified", "Select a verified class for this Sales voucher type.")
+            observed = _observed_dispatch_vouchers(connection, current, checkpoints=sales_checkpoints)
+            if selected_voucher_type and voucher_class in observed.get(voucher.external_id, {}).get("classes", []):
+                block("voucher_class_unverified", "This GST class needs an approved ledger allocation for the active workspace. Contact your StockFlow administrator.")
+            else:
+                block("voucher_class_unverified", "Select a verified class for this Sales voucher type.")
             return result
         if selected_class["sales_ledger"] != config.get("sales_ledger"):
             block("voucher_class_sales_ledger_mismatch", "Select the Sales ledger verified for this voucher class.")
             return result
         result["selected_voucher_class"] = voucher_class
     setup_stock_master = invoice_setup_stock_master(connection)
-    mapped = resolve_invoice_stock_mappings(invoice, connection, require_explicit=True, setup_stock_master=setup_stock_master)
+    rate_day = None
+    if pilot:
+        rate_day = (timezone.localdate(invoice.created_at or invoice.dispatched_at, timezone.get_default_timezone())
+                    if recurring else date.fromisoformat(pilot["voucher_date"]))
+    mapped = resolve_invoice_stock_mappings(invoice, connection, require_explicit=True,
+                                            setup_stock_master=setup_stock_master, invoice_date=rate_day)
     result["lines"] = mapped
     shared_id = setup_stock_master.pk if setup_stock_master else config.get("invoice_stock_master_id")
     masters = TallyStockMaster.objects.filter(
@@ -848,10 +912,16 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
 
     readiness = invoice_readiness(invoice, connection, ledger, mapped_items=mapped, include_snapshot=True,
                                   selected_sales_ledger=selected_sales_ledger, selected_voucher_type=selected_voucher_type,
-                                  voucher_class=voucher_class)
+                                  voucher_class=voucher_class, config_override=base_config if sales_rule else None)
+    if sales_rule:
+        snapshot = readiness["snapshot"]
+        snapshot["sales_rule"] = sales_rule
+        rates = {Decimal(str(line["gst_rate"])) for line in snapshot["grouped_lines"] if line.get("gst_rate") is not None}
+        if rates != {Decimal(sales_rule["rate"])} or any(line.get("gst_rate") is None for line in snapshot["grouped_lines"]):
+            block("sales_rule_rate_unverified", "Verify the effective GST rate for every shipped item against the selected Sales rule.")
     accounting_config = ({**config, "tax_ledgers": readiness["snapshot"]["accounting_config"]["tax_ledgers"]}
                          if recurring else config)
-    _check_accounting(connection, accounting_config, run, result, block, evidence, audited_config=base_config,
+    _check_accounting(connection, accounting_config, run, result, block, evidence, audited_config=connection.accounting_config or {},
                       sales_checkpoints=sales_checkpoints, pilot=pilot)
     for field in ("grouped_lines", "tax_allocations", "total"):
         result[field] = readiness[field]
@@ -907,7 +977,7 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
     return result
 
 
-def _approval_facts(connection, ledger, snapshot, config):
+def _approval_facts(connection, ledger, snapshot, config, *, stock_effect=None):
     ledger_ids = {ledger.pk, config["sales_ledger_id"]}
     ledger_ids.update(tax["ledger_id"] for tax in snapshot["accounting_config"]["tax_ledgers"])
     ledger_ids.update(item["sales_ledger_id"] for item in snapshot["items"] if item.get("sales_ledger_id"))
@@ -918,8 +988,7 @@ def _approval_facts(connection, ledger, snapshot, config):
         .select_related("parent_group").order_by("pk")
     ]
     voucher = TallyVoucherType.objects.get(pk=config["voucher_type_id"], connection=connection)
-    stock_effect = None
-    if snapshot["invoice_representation"] == "INVENTORY":
+    if snapshot["invoice_representation"] == "INVENTORY" and stock_effect is None:
         auth = TallyStockDeductionAuthorization.objects.get(company=connection.company, connection=connection)
         stock_effect = {"id": auth.pk, "authorized_by": auth.authorized_by_id,
                         "authorized_at": auth.authorized_at.isoformat(), "risk_acknowledged": auth.risk_acknowledged}
@@ -1034,7 +1103,7 @@ def _check_resolved_ledger_rules(connection, readiness, run, block, sales_checkp
     ledgers = TallyLedger.objects.filter(
         company_id=connection.company_id, connection=connection,
     ).select_related("parent_group")
-    tax_ids = {row["ledger_id"] for row in readiness["tax_allocations"]}
+    tax_ids = {row["ledger_id"] for row in readiness["tax_allocations"] if "ledger_id" in row}
     sales_ids = {
         item["sales_ledger_id"] for line in readiness["grouped_lines"] for item in line["original_items"]
         if item.get("sales_ledger_id")

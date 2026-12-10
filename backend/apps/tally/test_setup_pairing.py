@@ -7,13 +7,15 @@ from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.agents.models import Agent, AgentItem
 from apps.business.datasets import operating_context
 from apps.business.models import Brand, CommercialDataset
 from apps.business.test_historical_ownership import user
 from apps.customers.models import Customer
+from apps.items.models import Item, ItemVariant, ItemVariantSize
 from apps.orders.models import Order
 
-from .models import CompanyIdentityEvidence, TallyAgent, TallyCompanyConnection, TallyFleetState
+from .models import CompanyIdentityEvidence, TallyAgent, TallyCompanyConnection, TallyFleetState, TallyLedgerGroup
 from .master_sync import _hash
 from .operating_scope import operational_connections
 
@@ -175,3 +177,125 @@ class CompanyDiscoveryPairingTests(TransactionTestCase):
             self.assertEqual((order.dataset_id, order.status), (standalone.pk, "PENDING"))
             self.assertEqual(switch(url), technical.dataset_id)
             self.assertEqual(Customer.objects.get(dataset=technical.dataset, source="TALLY").pk, imported.pk)
+            item = Item.objects.create(brand=self.brand, name="Shared item", price=100, type="gents")
+            variant = ItemVariant.objects.create(item=item)
+            stock = ItemVariantSize.objects.create(item_variant=variant, size="M,L,XL", stock=24)
+            agent = Agent.objects.create(user=user(self.brand, "multi-company-agent", "AGENT"))
+            AgentItem.objects.create(agent=agent, variant=variant)
+            agent_api = APIClient()
+            agent_api.force_authenticate(agent.user)
+
+            def assign(group, technical):
+                assignment = self.admin.post("/api/tally/assignments/", {
+                    "agent": agent.pk, "group": TallyLedgerGroup.objects.get(connection=technical, external_id=group).pk,
+                }, format="json", **switch_headers())
+                self.assertEqual(assignment.status_code, 201, assignment.data)
+                return assignment.data["id"]
+
+            def agent_customers(expected):
+                found = agent_api.get("/api/customers/")
+                self.assertEqual(found.status_code, 200, found.data)
+                self.assertEqual([row["id"] for row in found.data["results"]], expected)
+
+            first_assignment = assign(group, technical)
+            agent_customers([imported.pk])
+            previous_headers = switch_headers()
+            other_guid = str(uuid4())
+            admin_login = APIClient()
+            self.actor.set_password("fixture-company-sign-in")
+            self.actor.save(update_fields=["password"])
+            signed_in = admin_login.post("/api/auth/login/", {
+                "email": self.actor.email, "password": "fixture-company-sign-in",
+            }, format="json")
+            self.assertEqual(signed_in.status_code, 200)
+            admin_login.credentials(HTTP_AUTHORIZATION=f"Bearer {signed_in.data['access']}")
+            configured = admin_login.post(self.issue_url, {
+                "action": "prepare_company", "company_guid": other_guid, "device": self.device,
+            }, format="json", **switch_headers())
+            self.assertEqual(configured.status_code, 201, configured.data)
+            redeem = {"code": configured.data["code"], "device": self.device, "observed_guid": other_guid,
+                      "observed_company": "Second Tally Company", "payload_sha256": "b" * 64}
+            other_connector = APIClient()
+            self.assertEqual(other_connector.post(self.redeem_url, {
+                **redeem, "observed_guid": company,
+            }, format="json").status_code, 403)
+            enrollment = other_connector.post(self.redeem_url, redeem, format="json")
+            self.assertEqual(enrollment.status_code, 201, enrollment.data)
+            self.assertTrue(enrollment.data["preparation_only"])
+            other_connector.credentials(HTTP_AUTHORIZATION=f"Bearer {enrollment.data['token']}")
+            other = TallyCompanyConnection.objects.get(company=self.brand, external_id=other_guid)
+            self.assertEqual(operating_context(self.brand.pk).dataset_id, technical.dataset_id)
+            self.assertEqual(other_connector.post("/api/tally/connector/fleet/", {"action": "status"}, format="json").status_code, 401)
+            group_b, ledger_b = str(uuid4()), str(uuid4())
+            other_rows = {"ledger_groups": [master(group_b, "Sundry Debtors")],
+                          "ledgers": [master(ledger_b, "Second company buyer", group_external_id=group_b)]}
+            other_scope = {
+                **scope, "dataset": other.dataset_id, "connection": other.pk, "agent": other.agent.pk,
+                "company_guid": other_guid, "workspace": operating_context(self.brand.pk).event_scope,
+                "epoch": str(uuid4()),
+                "components": {key: {"count": 1, "digest": _hash(value)} for key, value in other_rows.items()},
+            }
+            with override_settings(TALLY_PREPARED_LEDGER_BASELINES=[other_scope]):
+                job = other_connector.post(run_url, {"action": "claim", "manual": True}, format="json")
+                self.assertEqual(job.status_code, 200, job.data)
+                claim = {key: job.data[key] for key in ("request", "claim")}
+                window = str(uuid4())
+                for component, records in other_rows.items():
+                    page = {"window": window, "component": component, "page": 0, "lower": 0, "upper": 0,
+                            "terminal": True, "records": records}
+                    staged = other_connector.post(run_url, {"action": "page", "page": page, **claim}, format="json")
+                    self.assertEqual(staged.status_code, 200, staged.data)
+                finished = other_connector.post(run_url, {"action": "finish", **claim}, format="json")
+                self.assertEqual(finished.status_code, 200, finished.data)
+                listing = self.admin.get("/api/tally/workspaces/").data
+                self.assertEqual({row["id"] for row in listing["datasets"]}, {technical.dataset_id, standalone.pk, other.dataset_id})
+                self.assertEqual(switch(f"/api/tally/workspaces/{other.dataset_id}/"), other.dataset_id)
+                self.assertEqual(operational_connections(self.brand.pk).get().pk, other.pk)
+                other_buyer = Customer.objects.get(dataset=other.dataset, name="Second company buyer")
+                agent_customers([])
+                second_assignment = assign(group_b, other)
+                self.assertNotEqual(first_assignment, second_assignment)
+                agent_customers([other_buyer.pk])
+                draft = {"customer": other_buyer.pk, "dataset": technical.dataset_id}
+                self.assertEqual(agent_api.post("/api/orders/", draft, format="json", **previous_headers).status_code, 409)
+                created = agent_api.post("/api/orders/", draft, format="json", **switch_headers())
+                self.assertEqual(created.status_code, 201, created.data)
+                new_order = Order.objects.get(pk=created.data["id"])
+                self.assertEqual((new_order.dataset_id, new_order.agent_id), (other.dataset_id, agent.pk))
+                reserved = agent_api.post(f"/api/orders/{new_order.pk}/add-item/", {
+                    "qr_code": str(variant.qr_code), "size_group": "M,L,XL", "quantity": 1,
+                }, format="json", **switch_headers())
+                self.assertEqual(reserved.status_code, 201, reserved.data)
+                placed = agent_api.post(f"/api/orders/{new_order.pk}/place-order/", {},
+                                       format="json", **switch_headers())
+                self.assertEqual(placed.status_code, 200, placed.data)
+                self.assertEqual(self.admin.get(f"/api/orders/{new_order.pk}/").status_code, 200)
+                stock.refresh_from_db()
+                self.assertEqual(stock.stock, 23)
+                self.assertEqual(switch(url), technical.dataset_id)
+                self.assertEqual(Customer.objects.get(dataset=technical.dataset, source="TALLY").pk, imported.pk)
+                self.assertEqual(self.admin.get(f"/api/orders/{new_order.pk}/").status_code, 404)
+                agent_customers([imported.pk])
+                stock.refresh_from_db()
+                self.assertEqual(stock.stock, 23)
+                self.assertTrue(new_order.items.get().stock_reserved)
+                created = agent_api.post("/api/orders/", {"customer": imported.pk}, format="json", **switch_headers())
+                self.assertEqual(created.status_code, 201, created.data)
+                first_order = Order.objects.get(pk=created.data["id"])
+                line = {"qr_code": str(variant.qr_code), "size_group": "M,L,XL", "quantity": 24}
+                add_item = f"/api/orders/{first_order.pk}/add-item/"
+                rejected = agent_api.post(add_item, line, format="json", **switch_headers())
+                self.assertEqual(rejected.status_code, 400, rejected.data)
+                self.assertFalse(first_order.items.exists())
+                successful = agent_api.post(add_item, {**line, "quantity": 23}, format="json", **switch_headers())
+                self.assertEqual(successful.status_code, 201, successful.data)
+                stock.refresh_from_db()
+                self.assertEqual(stock.stock, 0)
+                self.assertEqual(first_order.dataset_id, technical.dataset_id)
+                self.assertEqual(new_order.dataset_id, other.dataset_id)
+                self.assertTrue(first_order.items.get().stock_reserved)
+                self.assertTrue(new_order.items.get().stock_reserved)
+                self.assertEqual(Item.objects.get(pk=item.pk).brand_id, self.brand.pk)
+                self.assertTrue(Agent.objects.filter(pk=agent.pk, is_active=True).exists())
+                order.refresh_from_db()
+                self.assertEqual(order.dataset_id, standalone.pk)

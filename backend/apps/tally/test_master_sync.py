@@ -256,6 +256,51 @@ class MasterSyncFixture(ActivationFixture):
 
 
 class MasterSyncTests(MasterSyncFixture):
+    def test_independently_signed_native_census_holds_omitted_changes(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from django.core import signing
+        from .company_observations import credential_fingerprint
+        from .master_sync import PROFILE, SYNTHETIC_REFERENCE
+
+        baseline = self.baseline()
+        self.publish(*self.envelope(self.open_request(), baseline, "FULL", 6))
+        old = baseline["ledgers"][0]
+        replacement = self.upsert(old["identity"], "Renamed buyer", marker=7, group_external_id=self.group_id,
+                                  email="buyer@example.invalid", gstin="27ABCDE1234F1Z5")
+        with TemporaryDirectory() as folder:
+            secret = "trusted-synthetic-master-reference-fixture"
+
+            def sign(body, expected):
+                raw = body["master_capture"]
+                manifest = {"window": raw["window"], "source": {**PROFILE, "company_guid": self.first.external_id,
+                             "epoch": self.epoch}, "components": raw["components"]}
+                reference = {"scope": {"brand": self.brand.pk, "dataset": self.a.pk, "connection": self.first.pk,
+                             "revision": operating_context(self.brand.pk).provenance,
+                             "credential": credential_fingerprint(self.first.agent), "manifest": canonical_hash(manifest)},
+                             "census": {"ledgers": {"count": 1, "digest": canonical_hash({
+                                 old["identity"]: canonical_hash(expected["data"]),
+                             })}}}
+                Path(folder, f"{raw['window']}.signed").write_text(
+                    signing.dumps(reference, key=secret, salt=SYNTHETIC_REFERENCE), encoding="ascii")
+
+            with self.settings(TALLY_SYNTHETIC_MASTER_REFERENCE={"reference_directory": folder, "reference_key": secret}):
+                capture = self.envelope(self.open_request(), {"ledgers": [replacement]}, "NATIVE", 7)
+                self.assertEqual(self.send("/api/tally/sync/start/", capture[0]).status_code, 403)
+                sign(capture[0], replacement)
+                self.publish(*capture, check_replay=True)
+                self.ledger.refresh_from_db()
+                self.assertEqual((self.ledger.name, self.ledger.parent_group_id, self.ledger.email),
+                                 ("Renamed buyer", self.group.pk, "buyer@example.invalid"))
+                committed = self.committed()
+                body, url, pages = self.envelope(self.open_request(), {"ledgers": []}, "NATIVE", 8)
+                next_change = self.upsert(old["identity"], "Another rename", marker=8, group_external_id=self.group_id)
+                sign(body, next_change)
+                opened = self.send("/api/tally/sync/start/", body)
+                self.assertEqual(opened.status_code, 201, opened.data)
+                self.assertEqual(self.send(url + "/master-pages/", pages[0]).status_code, 200)
+                self.assertEqual(self.send(url + "/finalize/").status_code, 400)
+                self.assertEqual(self.committed(), committed)
     @override_settings(TALLY_SYNTHETIC_MASTER_ENABLED=False, TALLY_OUTBOUND_WRITES_ENABLED=False,
                        TALLY_INVOICE_WRITES_ENABLED=False, TALLY_LEDGER_WRITES_ENABLED=False,
                        TALLY_TEST_IMPORT_ENABLED=False, TALLY_OPTIONAL_VOUCHER_ENABLED=False)
@@ -1211,7 +1256,7 @@ class CustomerOnlyMasterSyncTests(MasterSyncFixture):
             "database": connection.settings_dict["NAME"], "connection": self.first.pk, "dataset": self.first.dataset_id,
             "agent": self.first.agent.pk, "company_guid": str(self.first.dataset_observed_guid),
             "workspace_revision": context.provenance, "company": "Fixture", "endpoint": "http://127.0.0.1:9099",
-            "epoch": self.epoch, "profile": ACTUAL_CUSTOMERS, "routine_ledger_additions": True,
+            "epoch": self.epoch, "profile": ACTUAL_CUSTOMERS, "routine_ledger_additions": True, "customer_statistics": True,
             "components": {key: {"count": len(items), "digest": canonical_hash(sorted(items, key=lambda row: row["identity"]))}
                            for key, items in rows.items()},
         }
@@ -1221,8 +1266,10 @@ class CustomerOnlyMasterSyncTests(MasterSyncFixture):
         def capture():
             body, url, pages = self.envelope(self.open_request(actual=True), rows, "FULL", 0)
             body["master_capture"]["profile"] = ACTUAL_LEDGER_ADDITIONS
-            body["master_capture"]["components"]["ledgers"]["census_digest"] = canonical_hash(
-                sorted(row["identity"] for row in rows["ledgers"]))
+            for component, items in rows.items():
+                coverage = body["master_capture"]["components"][component]
+                coverage["census_digest"] = canonical_hash(sorted(row["identity"] for row in items))
+                coverage["statistics_count"] = len(items)
             return body, url, pages
 
         with self.settings(TALLY_ACTUAL_MASTER_BASELINE=scope):
@@ -1232,7 +1279,12 @@ class CustomerOnlyMasterSyncTests(MasterSyncFixture):
             original = self.committed()
             rows["ledgers"].append(self.upsert(native_id, "New ledger buyer", group_external_id=self.child))
             rows["ledgers"].append(self.upsert(sales_id, "Test Sales ledger", group_external_id=sales_group))
-            self.publish(*capture(), check_replay=True)
+            body, url, pages = capture()
+            ledger_coverage = body["master_capture"]["components"]["ledgers"]
+            ledger_coverage["statistics_count"] -= 1
+            self.assertEqual(self.send("/api/tally/sync/start/", body).status_code, 400)
+            ledger_coverage["statistics_count"] += 1
+            self.publish(body, url, pages, check_replay=True)
             customer = Customer.objects.get(tally_ledger__external_id=native_id)
             self.assertEqual(customer.tally_ledger.customer_id, customer.pk)
             self.assertEqual(customer.dataset_id, self.first.dataset_id)

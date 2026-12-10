@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using StockFlowTallyAgent.Core.Interfaces;
 using StockFlowTallyAgent.Core.Models;
+using StockFlowTallyAgent.Infrastructure.Sync;
 
 namespace StockFlowTallyAgent.Infrastructure.Data;
 
@@ -92,16 +93,21 @@ public partial class SqliteSettingsRepository : ISettingsRepository
     }
 
     private static async Task<(ConnectionSettings Settings, bool RequiresMigration)> ReadAsync(
-        SqliteConnection conn, SqliteTransaction? transaction, CancellationToken ct)
+        SqliteConnection conn, SqliteTransaction? transaction, CancellationToken ct, string prefix = "")
     {
         using var cmd = conn.CreateCommand();
         cmd.Transaction = transaction;
-        cmd.CommandText = "SELECT key, value FROM settings;";
+        cmd.CommandText = """
+            SELECT key, value FROM settings WHERE substr(key, 1, $size) = $prefix
+                AND ($size > 0 OR substr(key, 1, 8) <> 'company:');
+            """;
+        cmd.Parameters.AddWithValue("$size", prefix.Length);
+        cmd.Parameters.AddWithValue("$prefix", prefix);
         var entries = new Dictionary<string, string>();
         using (var reader = await cmd.ExecuteReaderAsync(ct))
         {
             while (await reader.ReadAsync(ct))
-                entries[reader.GetString(0)] = reader.GetString(1);
+                entries[reader.GetString(0)[prefix.Length..]] = reader.GetString(1);
         }
 
         var node = entries.TryGetValue("connection", out var json) && !string.IsNullOrWhiteSpace(json)
@@ -141,8 +147,70 @@ public partial class SqliteSettingsRepository : ISettingsRepository
         using var conn = Open();
         using var transaction = conn.BeginTransaction(deferred: false);
         await SaveAsync(conn, transaction, settings, ct);
+        if (Guid.TryParse(settings.PairedCompanyIdentifier, out var company))
+            await SaveAsync(conn, transaction, settings, ct, ProfilePrefix(company, settings.SuccessorRuntime));
         transaction.Commit();
         _logger.Info("Tally connection settings saved");
+    }
+
+    internal async Task<ConnectionSettings> ReadCompanyAsync(Guid company, CancellationToken ct)
+    {
+        using var conn = Open();
+        var (saved, _) = await ReadAsync(conn, null, ct, CompanyPrefix(company));
+        return saved;
+    }
+
+    public async Task<IReadOnlyList<ConnectionSettings>> ReadOtherFleetCompaniesAsync(ConnectionSettings current,
+        CancellationToken ct = default)
+    {
+        if (!Guid.TryParse(current.PairedCompanyIdentifier, out var selected) || selected == Guid.Empty
+            || string.IsNullOrWhiteSpace(current.AuthToken))
+            return [];
+
+        var profiles = new List<ConnectionSettings>();
+        foreach (var profile in await ReadCompanyProfilesAsync(ct))
+        {
+            if (Guid.TryParse(profile.TallyCompanyIdentifier, out var bound)
+                && ProfilePrefix(bound, profile.SuccessorRuntime) != ProfilePrefix(selected, current.SuccessorRuntime)
+                && ConnectorSetup.IsApprovedCompany(profile, bound)
+                && profile.BackendUrl.TrimEnd('/') == current.BackendUrl.TrimEnd('/')
+                && Guid.TryParse(profile.FleetInstallation, out var installation) && installation != Guid.Empty
+                && !string.IsNullOrWhiteSpace(profile.FleetSecret) && !string.IsNullOrWhiteSpace(profile.AuthToken))
+            {
+                profile.AutoSyncEnabled = current.AutoSyncEnabled;
+                profile.AutoSyncIntervalMinutes = current.AutoSyncIntervalMinutes;
+                profiles.Add(profile);
+            }
+        }
+        return profiles;
+    }
+
+    private static string CompanyPrefix(Guid company) => $"company:{company:D}:";
+
+    private static string ProfilePrefix(Guid company, TallySuccessorRuntime? successor) =>
+        successor is null ? CompanyPrefix(company) : $"company:{company:D}:{successor.Epoch:D}:";
+
+    internal async Task<IReadOnlyList<ConnectionSettings>> ReadCompanyProfilesAsync(CancellationToken ct)
+    {
+        using var conn = Open();
+        using var transaction = conn.BeginTransaction(deferred: true);
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = "SELECT key FROM settings WHERE key GLOB 'company:*:connection' ORDER BY key;";
+        var prefixes = new List<string>();
+        using (var reader = await cmd.ExecuteReaderAsync(ct))
+            while (await reader.ReadAsync(ct))
+                prefixes.Add(reader.GetString(0)[..^"connection".Length]);
+        var profiles = new List<ConnectionSettings>();
+        foreach (var prefix in prefixes)
+        {
+            var (profile, _) = await ReadAsync(conn, transaction, ct, prefix);
+            if (Guid.TryParse(profile.PairedCompanyIdentifier, out var company)
+                && ProfilePrefix(company, profile.SuccessorRuntime) == prefix)
+                profiles.Add(profile);
+        }
+        transaction.Commit();
+        return profiles;
     }
 
     public async Task SaveAutoSyncPreferencesAsync(bool enabled, int intervalMinutes, CancellationToken ct = default)
@@ -162,7 +230,7 @@ public partial class SqliteSettingsRepository : ISettingsRepository
     }
 
     private static async Task SaveAsync(SqliteConnection conn, SqliteTransaction transaction,
-        ConnectionSettings settings, CancellationToken ct)
+        ConnectionSettings settings, CancellationToken ct, string prefix = "")
     {
         var node = JsonSerializer.SerializeToNode(settings)?.AsObject() ?? new JsonObject();
         node.Remove(nameof(ConnectionSettings.BusinessName));
@@ -188,7 +256,7 @@ public partial class SqliteSettingsRepository : ISettingsRepository
         protectedSettings["connection"] = node.ToJsonString();
         foreach (var (key, value) in protectedSettings)
         {
-            keyParameter.Value = key;
+            keyParameter.Value = prefix + key;
             valueParameter.Value = value;
             await cmd.ExecuteNonQueryAsync(ct);
         }

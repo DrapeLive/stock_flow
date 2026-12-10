@@ -36,6 +36,10 @@ public sealed class TallySalesVoucherXmlBuilder
             throw new InvalidOperationException("Inventory voucher mode is required for rate-wise quantity import.");
         if (!representation && invoice.Lines.Count == 0)
             throw new InvalidOperationException("The invoice has no rate-wise lines.");
+        var stockAllocation = new[] { invoice.Godown, invoice.BatchName, invoice.TrackingNumber };
+        var hasStockAllocation = stockAllocation.Any(value => value.Length > 0);
+        if (hasStockAllocation && (representation || stockAllocation.Any(string.IsNullOrWhiteSpace)))
+            throw new InvalidOperationException("The invoice requires a complete item allocation with location, batch and tracking.");
 
         var lineTotal = invoice.Lines.Sum(line => line.Amount);
         var invoiceTaxMode = string.Equals(invoice.InvoiceTaxMode, "NO_GST_TEST", StringComparison.OrdinalIgnoreCase);
@@ -147,7 +151,7 @@ public sealed class TallySalesVoucherXmlBuilder
                     if (!string.IsNullOrWhiteSpace(line.Hsn) && !invoiceTaxMode)
                         writer.WriteElementString("GSTHSNNAME", line.Hsn);
                     writer.WriteElementString("AMOUNT", line.Amount.ToString("0.00", CultureInfo.InvariantCulture));
-                    if (invoice.Godown.Length != 0 && invoice.BatchName.Length != 0 && invoice.TrackingNumber.Length != 0)
+                    if (hasStockAllocation)
                     {
                         writer.WriteStartElement("BATCHALLOCATIONS.LIST");
                         writer.WriteElementString("GODOWNNAME", invoice.Godown);

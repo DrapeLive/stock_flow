@@ -284,6 +284,8 @@ def _attach_dispatch_evidence(items, readiness):
         )},
         **{key: readiness[key] for key in ("selected_sales_ledger", "selected_voucher_type", "selected_voucher_class")
            if readiness.get(key)},
+        **({"sales_rule": readiness["invoice_snapshot"]["sales_rule"]}
+           if (readiness.get("invoice_snapshot") or {}).get("sales_rule") else {}),
     }
     return [{**item, "dispatch_evidence": {**evidence, "line": mapped_lines.get(item["order_item_id"])}} for item in items]
 
@@ -619,6 +621,12 @@ def dispatch_voucher_config(connection, config, voucher_type):
 
 def _optional_invoice_policy(connection, config=None, *, invoice=None):
     config = config if config is not None else (connection.accounting_config or {})
+    if invoice and (snapshot := invoice.approved_tally_snapshot or {}).get("controlled_execution_review"):
+        return TallyVoucherType.objects.filter(pk=snapshot["approval_facts"]["voucher"]["id"], connection=connection,
+            company_id=connection.company_id, numbering_method__iexact="Automatic").first()
+    if invoice and (rule := _dispatch_master_selection(invoice, "sales_rule")) and config.get("optional_voucher_enabled") is True:
+        return TallyVoucherType.objects.filter(pk=rule["voucher_type_id"], connection=connection,
+            company_id=connection.company_id, numbering_method__iexact="Automatic").first()
     if installed_optional_profile(connection) and config.get("optional_voucher_enabled") is True:
         if selected := _dispatch_master_selection(invoice, "selected_voucher_type"):
             config = dispatch_voucher_config(connection, config, selected)
@@ -640,7 +648,9 @@ def _optional_invoice_policy(connection, config=None, *, invoice=None):
 
 
 def installed_optional_profile(connection):
-    baseline = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
+    from .master_sync import active_actual_baseline
+
+    baseline = active_actual_baseline()
     profile = baseline.get("optional_sales")
     if (getattr(settings, "TALLY_ACTUAL_DOCKER_QUALIFICATION", False)
             and isinstance(profile, dict) and profile.get("prepare") is True
@@ -665,7 +675,9 @@ def no_gst_invoice_test_allowed(connection):
     if not profile or profile.get("no_gst_test") is not True or not verified_company_guid(connection):
         return False
     context = operating_context(connection.company_id)
-    baseline = settings.TALLY_ACTUAL_MASTER_BASELINE
+    from .master_sync import active_actual_baseline
+
+    baseline = active_actual_baseline()
     return context.available and context.dataset_id == connection.dataset_id and context.provenance == baseline.get("workspace_revision")
 
 
@@ -678,7 +690,9 @@ def installed_no_gst_accounting_evidence(connection, config, *, voucher=None):
             or config.get("invoice_approval_policy", "MANUAL") != "MANUAL" or connection.auto_invoice_sync_enabled
             or config.get("tally_stock_deduction_allowed") is True or not no_gst_invoice_test_allowed(connection)):
         return None
-    baseline = settings.TALLY_ACTUAL_MASTER_BASELINE
+    from .master_sync import active_actual_baseline
+
+    baseline = active_actual_baseline()
     if (not baseline.get("epoch") or proof.get("source_epoch") != baseline["epoch"]
             or not re.fullmatch(r"[a-f0-9]{64}", str(proof.get("readback_sha256", "")))):
         return None
@@ -702,6 +716,12 @@ def installed_no_gst_accounting_evidence(connection, config, *, voucher=None):
 
 
 def installed_optional_job(job, connection):
+    from .optional_execution_authority import approved_job
+
+    if job and job.invoice_snapshot.get("controlled_execution_review"):
+        return (job.sync_intent == "OPTIONAL" and approved_job(job, connection)
+                and job.test_import_confirmed_at and job.actions.filter(action="OPTIONAL_SEND_REQUESTED",
+                    details__approval_sha256=job.invoice_snapshot.get("approval_sha256")).exists())
     profile = installed_optional_profile(connection)
     if not profile or not job or job.sync_intent != "OPTIONAL":
         return False
@@ -716,10 +736,14 @@ def installed_optional_job(job, connection):
 
 
 def installed_optional_runtime(connection):
+    from .optional_execution_authority import runtime
+
     profile = installed_optional_profile(connection) or {}
     if profile.get("manual_execution") is not True or profile.get("job_id"):
-        return None
-    baseline = settings.TALLY_ACTUAL_MASTER_BASELINE
+        return runtime(connection)
+    from .master_sync import active_actual_baseline
+
+    baseline = active_actual_baseline()
     runtime = baseline.get("manual_customer_refresh") or {}
     context = operating_context(connection.company_id)
     if (not context.available or context.paused or context.mode != "TALLY"
@@ -741,11 +765,11 @@ def installed_optional_requests(connection, revision):
     return TallyInvoiceSyncJob.objects.filter(
         company_id=connection.company_id, connection=connection, workspace_revision=revision,
         invoice__dataset_id=connection.dataset_id, sync_intent="OPTIONAL", job_type="TEST_IMPORT",
-        request_source="MANUAL", reconciliation_only=False, test_import_confirmed_at__isnull=False,
-    )
+        reconciliation_only=False, test_import_confirmed_at__isnull=False,
+    ).filter(Q(request_source="MANUAL") | Q(request_source="AUTO", invoice_snapshot__has_key="operation_profile"))
 
 
-def queue_installed_optional_invoice(job, actor):
+def queue_installed_optional_invoice(job, actor, *, automatic=False):
     from . import fleet
     from .master_sync import require_actual_database
     from .scheduling import active_request_administrator
@@ -753,21 +777,24 @@ def queue_installed_optional_invoice(job, actor):
     runtime = installed_optional_runtime(job.connection)
     if not runtime or not active_request_administrator(actor.pk, job.company_id):
         raise ValidationError({"invoice": ["optional_send_unavailable"]})
-    require_actual_database()
+    if not runtime.get("controlled_review"):
+        require_actual_database()
     state = fleet.state_for(job.connection)
     entry = state.installations.get(runtime["installation"], {}) if state else {}
     if not entry.get("secret") or entry.get("revoked") or not fleet.current_credential(state):
         raise ValidationError({"invoice": ["optional_connector_not_enrolled"]})
     if installed_optional_job(job, job.connection):
         return job
+    expected_source = "AUTO" if automatic else "MANUAL"
     if (job.status != "VALIDATION_ONLY" or job.attempt_count or job.reconciliation_details
-            or job.request_source != "MANUAL" or job.test_import_confirmed_at):
+            or job.request_source != expected_source or job.test_import_confirmed_at
+            or automatic and (not job.invoice_snapshot.get("operation_profile")
+                or job.invoice_snapshot.get("import_policy") != "AUTO" or not job.connection.auto_invoice_sync_enabled)):
         raise ValidationError({"invoice": ["original_invoice_attempt_requires_review"]})
     fleet.prevent_new(job.connection)
     context = operating_context(job.company_id)
-    readiness = _current_dispatch_approval(
-        job.invoice, job.connection, context, review_bill_wise=uses_reviewed_bill_reference(job),
-    )
+    readiness = _current_dispatch_approval(job.invoice, job.connection, context,
+        review_bill_wise=uses_reviewed_bill_reference(job), fresh=not job.invoice_snapshot.get("operation_profile"))
     if readiness["approval_facts"] != job.invoice_snapshot.get("approval_facts"):
         raise ValidationError({"invoice": ["approved_snapshot_accounting_changed"]})
     TallyInvoiceSyncAction.objects.create(
@@ -785,7 +812,9 @@ def installed_gst_item_pilot(connection, config, *, party_ledger=None):
     proof = profile.get("gst_item_pilot")
     recurring = not isinstance(proof, dict) and bool(installed_optional_runtime(connection))
     proofs = profile.get("verified_gst_item_profiles", []) if recurring else [proof]
-    baseline = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
+    from .master_sync import active_actual_baseline
+
+    baseline = active_actual_baseline()
     context = operating_context(connection.company_id)
     if (not proofs or context.provenance != baseline.get("workspace_revision")
             or context.dataset_id != connection.dataset_id or context.paused or context.mode != "TALLY"
@@ -860,6 +889,28 @@ def _approve_dispatch_invoice(invoice, actor, company, source, context):
     if not context.available or context.mode == "STANDALONE" or context.dataset_id != locked.dataset_id:
         raise ValidationError({"invoice": ["invoice_outside_tally_workspace"]})
     if locked.review_status == "APPROVED":
+        return locked
+    from .invoice_setup_verification import PREPARED
+
+    if locked.audit_events.filter(action=PREPARED).exists():
+        from .optional_execution_authority import (
+            BUSINESS_APPROVED, business_approval, business_review_draft, ready,
+        )
+        from .scheduling import active_request_administrator
+
+        connection = operational_connections(company.pk, context=context).select_for_update(of=("self",)).first()
+        if (source != "MANUAL" or not connection or not active_request_administrator(actor.pk, context.brand_id)
+                or TallyInvoiceSyncJob.objects.filter(order_id=locked.dispatch_order_id).exists()):
+            raise ValidationError("Only a current administrator can approve this prepared invoice before sending.")
+        row = business_review_draft(locked, connection, context)
+        if not ready(locked, connection, context):
+            if not business_approval(locked):
+                DispatchInvoiceAudit.objects.create(invoice=locked, actor=actor, action=BUSINESS_APPROVED,
+                    old_status="AWAITING_REVIEW", new_status="APPROVED", details={"candidate_sha256": row["sha256"]})
+            return locked
+        snapshot = _seal_prepared_invoice(locked, context, actor)
+        if snapshot["import_policy"] == "AUTO":
+            prepare_invoice_sync_job(locked, actor, source="AUTO")
         return locked
     connections = operational_connections(company.pk, context=context)
     # Automatic approval must leave physical dispatch free to commit if its accounting evidence is locked.
@@ -963,13 +1014,31 @@ def _approve_dispatch_invoice(invoice, actor, company, source, context):
     return locked
 
 
+def _seal_prepared_invoice(invoice, context, actor):
+    from apps.orders.models import DispatchInvoiceAudit
+    from .optional_execution_authority import authorize_business_approval
+
+    snapshot = authorize_business_approval(invoice, context, actor, "MANUAL")
+    invoice.review_status = "APPROVED"
+    invoice.approved_by = actor
+    invoice.approved_at = timezone.now()
+    invoice.approved_tally_snapshot = snapshot
+    invoice.save(update_fields=["review_status", "approved_by", "approved_at", "approved_tally_snapshot"])
+    DispatchInvoiceAudit.objects.create(invoice=invoice, actor=actor, action="INVOICE_APPROVED",
+        old_status="AWAITING_REVIEW", new_status="APPROVED",
+        details={"approval_sha256": snapshot["approval_sha256"], "controlled_execution": snapshot["controlled_execution_review"]})
+    return snapshot
+
+
 @transaction.atomic
-def prepare_invoice_sync_job(invoice, requested_by=None, *, source="MANUAL", connection=None):
+def prepare_invoice_sync_job(invoice, requested_by=None, *, source="MANUAL", connection=None, execute=False,
+                             reviewed_draft=None):
     if source not in {"MANUAL", "AUTO"}:
         raise ValidationError({"source": "Select MANUAL or AUTO."})
     brand_id = invoice.customer.company_id or (invoice.customer.agent.user.brand_id if invoice.customer.agent_id else None)
     with commercial_operation(brand_id) as context:
-        return _prepare_invoice_sync_job(invoice, requested_by, source, connection, context)
+        return _prepare_invoice_sync_job(invoice, requested_by, source, connection, context, execute=execute,
+                                         reviewed_draft=reviewed_draft)
 
 
 SUPERSEDED_BEFORE_SEND = Q(status="FAILED", error_code="SUPERSEDED_BEFORE_SEND")
@@ -1055,12 +1124,25 @@ def uses_reviewed_bill_reference(job):
             != job.invoice.approved_tally_snapshot.get("installed_gst_item_invoice"))
 
 
-def _prepare_invoice_sync_job(invoice, requested_by, source, connection, context):
+def _prepare_invoice_sync_job(invoice, requested_by, source, connection, context, *, execute=False, reviewed_draft=None):
     from apps.orders.models import DispatchInvoice, DispatchInvoiceAudit
 
     locked = DispatchInvoice.objects.select_for_update(of=("self",)).get(pk=invoice.pk)
+    if reviewed_draft is not None:
+        from .invoice_setup_verification import stored_shipment_preparation
+
+        draft = stored_shipment_preparation(locked)
+        if (not execute or source != "MANUAL" or not draft.get("preparation_only")
+                or canonical_hash(draft) != reviewed_draft):
+            raise ValidationError("This invoice changed. Refresh it and review the amounts before syncing to Tally.")
     if locked.review_status != "APPROVED":
-        return None
+        from .optional_execution_authority import business_approval
+
+        if not execute or source != "MANUAL" or locked.review_status != "AWAITING_REVIEW":
+            return None
+        if not requested_by or (reviewed_draft is None and not business_approval(locked)):
+            return None
+        _seal_prepared_invoice(locked, context, requested_by)
     snapshot = locked.approved_tally_snapshot or {}
     if (snapshot.get("sync_intent") != "OPTIONAL" or snapshot.get("operation") != "OPTIONAL_SALES"
         or not snapshot.get("optional_voucher")):
@@ -1105,10 +1187,13 @@ def _prepare_invoice_sync_job(invoice, requested_by, source, connection, context
             and (job.invoice_snapshot == snapshot or source == "MANUAL" and reviewed_optional_job(job))):
             return job
         raise ValidationError({"invoice": ["earlier_invoice_job_requires_review"]})
-    readiness = _current_dispatch_approval(locked, connection, context)
+    readiness = _current_dispatch_approval(locked, connection, context, fresh=not snapshot.get("operation_profile"))
     if readiness["approval_facts"] != snapshot.get("approval_facts"):
         raise ValidationError({"invoice": ["approved_snapshot_accounting_changed"]})
-    return _create_optional_sync_job(locked, context, connection, snapshot, requested_by, source)
+    job = _create_optional_sync_job(locked, context, connection, snapshot, requested_by, source)
+    if source == "AUTO" and snapshot.get("operation_profile"):
+        return queue_installed_optional_invoice(job, requested_by, automatic=True)
+    return job
 
 
 def _create_optional_sync_job(invoice, context, connection, snapshot, requested_by, source, *, replacement=False):
@@ -1130,8 +1215,18 @@ def _create_optional_sync_job(invoice, context, connection, snapshot, requested_
     return job
 
 
-def _current_dispatch_approval(invoice, connection, context, *, review_bill_wise=False):
+def _current_dispatch_approval(invoice, connection, context, *, review_bill_wise=False, fresh=True):
     from .dispatch_readiness import dispatch_accounting_readiness, dispatch_freshness_policy
+
+    approved = invoice.approved_tally_snapshot or {}
+    if reviewed := approved.get("controlled_execution_review"):
+        from .optional_execution_authority import decision
+
+        current = decision(invoice, connection, context, fresh=fresh, lock=True, reviewed_id=reviewed)
+        if (not current or current.pk != reviewed
+                or approved.get("wire_sha256") != current.details.get("xml_sha256")):
+            raise ValidationError("This Optional invoice no longer matches the exact execution approval.")
+        return {"invoice_snapshot": approved, "approval_facts": approved["approval_facts"]}
 
     mapped = _dispatch_mapped_items(invoice, connection)
     if not mapped or any(not row["dispatch_evidence"].get("approval_facts") for row in mapped):
@@ -1155,6 +1250,7 @@ def _current_dispatch_approval(invoice, connection, context, *, review_bill_wise
         sales_ledger_id=(basis.get("selected_sales_ledger") or {}).get("id"),
         voucher_type_id=(basis.get("selected_voucher_type") or {}).get("id"),
         voucher_class=basis.get("selected_voucher_class"),
+        apply_sales_rules=bool(basis.get("sales_rule")),
     )
     if not readiness["ready"]:
         raise ValidationError({"invoice": [issue["code"] for issue in readiness["blocking"]],
@@ -1167,6 +1263,7 @@ def _current_dispatch_approval(invoice, connection, context, *, review_bill_wise
             raise ValidationError({"invoice": ["The verified bill-wise evidence changed."]})
         basis = {**basis, "approval_facts": correction["approval_facts"]}
     if (readiness["connection_id"] != connection.pk or any(readiness.get(key) != basis.get(key) for key in fields)
+        or readiness["invoice_snapshot"].get("sales_rule") != basis.get("sales_rule")
         or Decimal(readiness["subtotal"]) != invoice.subtotal or Decimal(readiness["total"]) != invoice.total):
         raise ValidationError({"invoice": ["dispatch_evidence_accounting_changed"]})
     readiness["frozen_items"] = mapped
@@ -1311,7 +1408,7 @@ def review_unsent_optional_bill_wise(invoice, actor, context):
 
 
 def _outbound_invoice_snapshot(invoice, connection, ledger, *, mapped_items=None, selected_sales_ledger=None,
-                               selected_voucher_type=None, voucher_class=None):
+                               selected_voucher_type=None, voucher_class=None, config_override=None):
     """Build the immutable, server-authoritative outbound invoice payload."""
     from .invoicing import group_invoice_items, applicable_tax_ledgers, money
     if invoice.approved_tally_snapshot:
@@ -1376,7 +1473,7 @@ def _outbound_invoice_snapshot(invoice, connection, ledger, *, mapped_items=None
                 items[index]["inventory_group_id"] = values["inventory_group_id"]
                 items[index]["inventory_group_name"] = values["inventory_group_name"]
     grouped_lines = group_invoice_items(items)
-    config = deepcopy(connection.accounting_config or {})
+    config = deepcopy(config_override if config_override is not None else connection.accounting_config or {})
     if selected_sales_ledger:
         config.update(sales_ledger_id=selected_sales_ledger["id"], sales_ledger=selected_sales_ledger["name"])
     if selected_voucher_type:
@@ -1415,7 +1512,7 @@ def _outbound_invoice_snapshot(invoice, connection, ledger, *, mapped_items=None
     if config.get("invoice_tax_mode") == "NO_GST_TEST":
         config["tax_ledgers"] = []
         tax_allocations = []
-    elif settings.TALLY_RULE_ENGINE_ENABLED:
+    elif settings.TALLY_RULE_ENGINE_ENABLED and config_override is None:
         tax_allocations, resolved_tax_ledgers, tax_rule_snapshots, tax_diagnostics = _resolve_invoice_tax_rules(
             connection, grouped_lines, supplier_code, customer_code, treatment
         )
@@ -1433,7 +1530,8 @@ def _outbound_invoice_snapshot(invoice, connection, ledger, *, mapped_items=None
         tax = invoice.tax
     total = invoice.subtotal - invoice.discount + tax
     rule_snapshot = {
-        "source": "rule_engine" if settings.TALLY_RULE_ENGINE_ENABLED else "legacy_config",
+        "source": "sales_rule" if config_override is not None else
+                  "rule_engine" if settings.TALLY_RULE_ENGINE_ENABLED else "legacy_config",
         "mapping": rule_result.get("snapshot", {}),
         "mapping_lines": [r.get("snapshot", {}) for r in rule_result.get("lines", [])],
         "tax": tax_rule_snapshots,
@@ -1561,6 +1659,8 @@ def invoice_validation_errors(snapshot):
             errors.append("gst_rate_missing")
         if settings.TALLY_RULE_ENGINE_ENABLED and invoice_tax_mode == "NORMAL_GST" and line.get("cess_rate") in (None, ""):
             errors.append("cess_rate_missing")
+        if line.get("state_cess_rate") not in (None, "") and Decimal(str(line["state_cess_rate"])) != 0:
+            errors.append("state_cess_unsupported")
         if Decimal(str(line.get("quantity_pieces") or 0)) <= 0 or Decimal(str(line.get("rate") or 0)) <= 0:
             errors.append("positive_quantity_rate")
     subtotal = sum((Decimal(str(line.get("amount") or 0)) for line in lines), Decimal(0))
@@ -1649,7 +1749,7 @@ def resolve_supplier_registration(connection, config):
     run = None
     from .master_sync import verified_masters_enabled
 
-    if verified_masters_enabled():
+    if verified_masters_enabled(connection.pk):
         from .stock_mapping import current_master_run, seen_in_master_run, verified_master_baseline
 
         run = current_master_run(connection, operating_context(connection.company_id))
@@ -1953,8 +2053,9 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
     masters = TallyStockMaster.objects.filter(connection=connection)
     master_total = masters.count()
     if master_total == 0 and not setup_reference:
-        scope = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
-        from .master_sync import CATALOG_PROFILES, _rows
+        from .master_sync import CATALOG_PROFILES, _rows, active_actual_baseline
+
+        scope = active_actual_baseline()
         from .prepared_sync import active_test_scope
 
         context = operating_context(connection.company_id)
@@ -2294,7 +2395,7 @@ def refresh_accounting_config_state(connection):
 
 
 def invoice_readiness(invoice, connection, ledger=None, *, mapped_items=None, include_snapshot=False,
-                      selected_sales_ledger=None, selected_voucher_type=None, voucher_class=None):
+                      selected_sales_ledger=None, selected_voucher_type=None, voucher_class=None, config_override=None):
     """Return structured readiness checklist for a specific invoice.
 
     Uses existing invoice validation plus accounting configuration readiness.
@@ -2306,7 +2407,7 @@ def invoice_readiness(invoice, connection, ledger=None, *, mapped_items=None, in
     from . import gst
     snapshot = _outbound_invoice_snapshot(invoice, connection, ledger, mapped_items=mapped_items,
                                          selected_sales_ledger=selected_sales_ledger, selected_voucher_type=selected_voucher_type,
-                                         voucher_class=voucher_class)
+                                         voucher_class=voucher_class, config_override=config_override)
     errors = set(invoice_validation_errors(snapshot))
     config_issues = accounting_config_readiness(connection, snapshot["accounting_config"])["issues"]
 
@@ -2318,6 +2419,7 @@ def invoice_readiness(invoice, connection, ledger=None, *, mapped_items=None, in
         "invoice_lines": ("invoice_lines_missing", "Invoice has no lines.", "error", "Add items to the invoice."),
         "verified_stock_master_hsn_unit": ("stock_mapping_incomplete", "One or more lines lack verified stock master, HSN, or unit.", "error", "Verify stock master mappings for all lines."),
         "positive_quantity_rate": ("invalid_quantity_rate", "Quantity and rate must be positive.", "error", "Correct invoice line quantities and rates."),
+        "state_cess_unsupported": ("state_cess_unsupported", "This invoice requires a State Cess allocation.", "error", "Use a qualified State Cess configuration before preparing or sending this invoice."),
         "discount_allocation_required": ("discount_not_allocated", "Discount requires explicit tax allocation.", "error", "Allocate discount across tax lines."),
         "explicit_tax_allocations": ("tax_allocations_mismatch", "Tax allocations do not match invoice tax total.", "error", "Review tax allocations."),
         "no_gst_test_tax_allocations": ("no_gst_test_tax_allocations", "A no-GST test invoice must have no tax allocations.", "error", "Review invoice tax mode."),
@@ -2546,9 +2648,15 @@ def ledger_create_snapshot(customer, connection, revision):
     name = customer.name.strip()
     gstin = (customer.gst or "").strip().upper()
     registration = tally_gst_registration_type(customer.gst_registration_type)
-    group_name = str((connection.accounting_config or {}).get("ledger_group") or "").strip()
-    groups = list(TallyLedgerGroup.objects.filter(company_id=connection.company_id, connection=connection,
-                                                name__iexact=group_name).order_by("pk")[:2])
+    config = connection.accounting_config or {}
+    group_name = str(config.get("ledger_group") or "").strip()
+    selected_group = config.get("ledger_group_id")
+    match = {"pk": selected_group} if selected_group else {"name__iexact": group_name}
+    groups = list(TallyLedgerGroup.objects.filter(
+        company_id=connection.company_id, connection=connection, **match,
+    ).order_by("pk")[:2])
+    if selected_group and groups:
+        group_name = groups[0].name
     group_guid = master_record_id(groups[0].external_id, connection.dataset_observed_guid) if len(groups) == 1 else None
     ledgers = TallyLedger.objects.filter(company_id=connection.company_id, connection=connection)
     competing = TallyLedgerSyncJob.objects.filter(Q(status="QUEUED") | UNRESOLVED_LEDGER_ATTEMPT,
@@ -2791,7 +2899,7 @@ def resolve_gst_rate_for_invoice(
     return rates[0].rate, []
 
 
-def _resolved_gst_rate_for_invoice_item(invoice, connection, master, config):
+def _resolved_gst_rate_for_invoice_item(invoice, connection, master, config, *, invoice_date=None):
     """Resolve CGST and SGST rates independently for an invoice line item.
 
     Prefers structured Tally GSTDETAILS.LIST data (TallyGstRate), resolved by
@@ -2803,9 +2911,8 @@ def _resolved_gst_rate_for_invoice_item(invoice, connection, master, config):
     Callers must treat None values as "rate not determined".
     For NO_GST_TEST mode, all rates are None.
     """
-    invoice_date = getattr(invoice, "dispatched_at", None)
-    if invoice_date is not None:
-        invoice_date = invoice_date.date()
+    if invoice_date is None and (dispatched_at := getattr(invoice, "dispatched_at", None)) is not None:
+        invoice_date = timezone.localdate(dispatched_at) if timezone.is_aware(dispatched_at) else dispatched_at.date()
 
     invoice_tax_mode = str(
         (connection.accounting_config or {}).get("invoice_tax_mode", "NORMAL_GST")
@@ -2852,7 +2959,7 @@ def _resolved_gst_rate_for_invoice_item(invoice, connection, master, config):
     return result
 
 
-def resolve_invoice_stock_mappings(invoice, connection, *, require_explicit=False, setup_stock_master=None):
+def resolve_invoice_stock_mappings(invoice, connection, *, require_explicit=False, setup_stock_master=None, invoice_date=None):
     """Resolve and freeze explicit item/category/default stock mappings."""
     from apps.orders.models import OrderItem
     from .stock_mapping import explicit_mapping_issue, invoice_setup_stock_master, piece_unit, stock_master_identity_issue, valid_hsn
@@ -2909,7 +3016,7 @@ def resolve_invoice_stock_mappings(invoice, connection, *, require_explicit=Fals
             and master.unit
         )
         frozen = dict(item)
-        gst_result = _resolved_gst_rate_for_invoice_item(invoice, connection, master, config)
+        gst_result = _resolved_gst_rate_for_invoice_item(invoice, connection, master, config, invoice_date=invoice_date)
         if require_explicit:
             if use_setup_item:
                 issue = stock_master_identity_issue(master)
@@ -3015,7 +3122,12 @@ def _dispatch_mapped_items(invoice, connection):
         policy_keys.update(("sales_ledger_id", "sales_ledger"))
     if evidence.get("selected_voucher_type"):
         policy_keys.update(("voucher_type_id", "voucher_type"))
-    current_config = {k: v for k, v in (connection.accounting_config or {}).items() if k not in policy_keys}
+    current = connection.accounting_config or {}
+    if rule := evidence.get("sales_rule"):
+        from .sales_rules import scoped_config
+
+        current = scoped_config(connection, rule)
+    current_config = {k: v for k, v in current.items() if k not in policy_keys}
     evidence_config = {k: v for k, v in (evidence.get("accounting_config") or {}).items() if k not in policy_keys}
     if json.dumps(current_config, sort_keys=True, default=str) != json.dumps(
         evidence_config, sort_keys=True, default=str

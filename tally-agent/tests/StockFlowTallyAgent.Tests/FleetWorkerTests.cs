@@ -188,6 +188,158 @@ public class FleetWorkerTests
     }
 
     [Fact]
+    public async Task EnrollmentRefusalAfterSignInIdentifiesTheFailingStep()
+    {
+        const string origin = "https://fixture.invalid:8014";
+        var handler = new PairingTransport { DeclineCode = true };
+        using var fixture = new JournalFixture(handler);
+        var setup = new ConnectorSetup(fixture.Journal, fixture.Backend);
+
+        var failure = await Assert.ThrowsAsync<ConnectorEnrollmentException>(() =>
+            setup.SignInAsync(origin, "admin@example.invalid", "fixture-password", default));
+
+        Assert.Equal("Device enrollment after administrator sign-in", failure.Stage);
+        Assert.Equal(HttpStatusCode.Forbidden, Assert.IsType<HttpRequestException>(failure.InnerException).StatusCode);
+        Assert.Null((await fixture.Reopen().GetAsync()).AuthToken);
+    }
+
+    [Fact]
+    public async Task PreparedSyncReportsVerificationPendingThenRecognizesApprovalWithTheSameEnrollment()
+    {
+        var handler = new PreparedReadinessTransport();
+        using var fixture = new JournalFixture(handler);
+        fixture.Settings.PreparationOnly = true;
+        var sync = new TallySyncService(Mock.Of<ITallyDataSource>(), fixture.Backend, fixture.Journal, Mock.Of<IFileLogger>());
+
+        var pending = await sync.ReadPreparedSyncReadinessAsync(fixture.Settings);
+        Assert.False(pending.CanSync);
+        Assert.Equal("Verification pending", pending.State);
+        Assert.Contains("Tally Integration", pending.Message);
+
+        handler.Approved = true;
+        var approved = await sync.ReadPreparedSyncReadinessAsync(fixture.Settings);
+        Assert.True(approved.CanSync);
+        Assert.Equal("Initial synchronization required", approved.State);
+    }
+
+    private sealed class PreparedReadinessTransport : HttpMessageHandler
+    {
+        public bool Approved { get; set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("/api/tally/connector/prepared-masters/", request.RequestUri!.AbsolutePath);
+            Assert.Equal("enrolled fixture", request.Headers.Authorization?.Parameter);
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            Assert.Equal("status", body.RootElement.GetProperty("action").GetString());
+            return new HttpResponseMessage(Approved ? HttpStatusCode.OK : HttpStatusCode.Forbidden)
+            {
+                Content = new StringContent(Approved ? """{"enabled":true}"""
+                    : """{"detail":"A verified read-only import is unavailable for this installation."}""", Encoding.UTF8, "application/json")
+            };
+        }
+    }
+
+    [Fact]
+    public async Task SavingAnotherCompanyRetainsThePreviousProtectedSetup()
+    {
+        using var fixture = new JournalFixture(new PairingTransport());
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var setup = new ConnectorSetup(fixture.Journal, fixture.Backend);
+        const string origin = "https://fixture.invalid:8014";
+        await fixture.Journal.SaveAsync(new ConnectionSettings { BackendUrl = origin,
+            PairedCompanyIdentifier = first.ToString("D"), TallyCompanyIdentifier = first.ToString("D"),
+            AuthToken = "first-device-token", TallyXmlUrl = "http://127.0.0.1:9000" });
+        await fixture.Journal.SaveAsync(new ConnectionSettings { BackendUrl = origin,
+            PairedCompanyIdentifier = second.ToString("D"), TallyCompanyIdentifier = second.ToString("D"),
+            AuthToken = "second-preparation-token", PreparationOnly = true });
+
+        Assert.True(await setup.HasSavedCompanyAsync(origin, first, default));
+        Assert.False(await setup.HasSavedCompanyAsync("https://other.invalid", first, default));
+        var previous = await fixture.Reopen().ReadCompanyAsync(first, default);
+        Assert.Equal("first-device-token", previous.AuthToken);
+        Assert.Equal("http://127.0.0.1:9000", previous.TallyXmlUrl);
+        Assert.Equal("second-preparation-token", (await fixture.Reopen().GetAsync()).AuthToken);
+    }
+
+    [Fact]
+    public async Task BackgroundProfilesAfterRestartIncludeOnlyOtherFleetEnrollmentsAtTheSameOrigin()
+    {
+        using var fixture = new JournalFixture(new PairingTransport());
+        ConnectionSettings Profile(string origin, bool preparationOnly = false)
+        {
+            var id = Guid.NewGuid().ToString("D");
+            return new ConnectionSettings { BackendUrl = origin, PairedCompanyIdentifier = id, TallyCompanyIdentifier = id,
+                PreparationOnly = preparationOnly, AuthToken = Guid.NewGuid().ToString(),
+                FleetInstallation = Guid.NewGuid().ToString(), FleetSecret = Guid.NewGuid().ToString() };
+        }
+        const string origin = "https://fixture.invalid";
+        var first = Profile(origin);
+        var second = Profile(origin);
+        await fixture.Journal.SaveAsync(first);
+        await fixture.Journal.SaveAsync(Profile("https://other.invalid"));
+        var readOnly = Profile(origin, preparationOnly: true);
+        readOnly.FleetSecret = null;
+        await fixture.Journal.SaveAsync(readOnly);
+        await fixture.Journal.SaveAsync(second);
+        await fixture.Journal.SaveAutoSyncPreferencesAsync(true, 17);
+        const string workspaceA = "8:dataset:9@2";
+        const string workspaceB = "8:dataset:10@4";
+        var originalScope = SqliteSettingsRepository.InvoiceScope(first.WithCommercialWorkspace(workspaceA));
+        var original = fixture.Journal.StartAccountingAttempt(new LedgerAttempt(originalScope, Guid.Empty,
+            workspaceA, 8, 31, 2, 101, 1, "fixture-digest", Stage: LedgerStage.ReportPending));
+        Assert.NotNull(original);
+        var secondScope = SqliteSettingsRepository.InvoiceScope(second.WithCommercialWorkspace(workspaceB));
+        Assert.NotNull(fixture.Journal.StartAccountingAttempt(new LedgerAttempt(secondScope, Guid.Empty,
+            workspaceB, 8, 32, 4, 102, 1, "second-fixture-digest", Stage: LedgerStage.ReportPending)));
+
+        var restarted = fixture.Reopen();
+        var selected = await restarted.GetAsync();
+        var background = Assert.Single(await restarted.ReadOtherFleetCompaniesAsync(selected));
+        Assert.Equal(first.TallyCompanyIdentifier, background.TallyCompanyIdentifier);
+        Assert.Equal(first.FleetInstallation, background.FleetInstallation);
+        Assert.Equal(first.AuthToken, background.AuthToken);
+        Assert.True(background.AutoSyncEnabled);
+        Assert.Equal(17, background.AutoSyncIntervalMinutes);
+        Assert.Equal(second.TallyCompanyIdentifier, (await restarted.GetAsync()).TallyCompanyIdentifier);
+        var invoiceWorker = new TallyInvoiceSyncService(fixture.Backend, restarted, Mock.Of<IFileLogger>());
+        background.InstalledOptionalSales = selected.InstalledOptionalSales = true;
+        Assert.True(invoiceWorker.HasPendingInstalledInvoiceReport(background.WithCommercialWorkspace(workspaceA)));
+        Assert.True(invoiceWorker.HasPendingInstalledInvoiceReport(selected.WithCommercialWorkspace(workspaceB)));
+        Assert.False(invoiceWorker.HasPendingInstalledInvoiceReport(background.WithCommercialWorkspace("8:dataset:9@3")));
+        Assert.False(invoiceWorker.HasPendingInstalledInvoiceReport(selected.WithCommercialWorkspace(workspaceA)));
+    }
+
+    [Fact]
+    public async Task SameNativeGuidKeepsSeparateProtectedProfilesAndJournalsAfterRestart()
+    {
+        using var fixture = new JournalFixture(new PairingTransport());
+        const string origin = "https://fixture.invalid";
+        var native = Guid.NewGuid().ToString("D");
+        const string endpoint = "http://127.0.0.1:9000";
+        var original = new ConnectionSettings { BackendUrl = origin, PairedCompanyIdentifier = native,
+            TallyCompanyIdentifier = native, CompanyName = "Original", TallyXmlUrl = endpoint, AuthToken = "original-token",
+            FleetInstallation = Guid.NewGuid().ToString(), FleetSecret = "original-secret" };
+        var successor = new ConnectionSettings { BackendUrl = origin, PairedCompanyIdentifier = native,
+            TallyCompanyIdentifier = native, CompanyName = "Successor", TallyXmlUrl = endpoint, AuthToken = "successor-token",
+            FleetInstallation = Guid.NewGuid().ToString(), FleetSecret = "successor-secret",
+            SuccessorRuntime = new(Guid.NewGuid(), endpoint, @"C:\Test\Successor", "7.1",
+                new DateOnly(2027, 4, 1), new DateOnly(2027, 4, 1)) };
+        await fixture.Journal.SaveAsync(original);
+        await fixture.Journal.SaveAsync(successor);
+        var restarted = fixture.Reopen();
+        var selected = await restarted.GetAsync();
+        Assert.Equal(successor.SuccessorRuntime, selected.SuccessorRuntime);
+        Assert.Equal("successor-token", selected.AuthToken);
+        var retained = Assert.Single(await restarted.ReadOtherFleetCompaniesAsync(selected));
+        Assert.Equal("original-secret", retained.FleetSecret);
+        Assert.Null(retained.SuccessorRuntime);
+        Assert.NotEqual(SqliteSettingsRepository.InvoiceScope(retained.WithCommercialWorkspace("8:dataset:9@2")),
+            SqliteSettingsRepository.InvoiceScope(selected.WithCommercialWorkspace("8:dataset:10@4")));
+    }
+
+    [Fact]
     public async Task SetupPairingRequiresASelectedCompanyBeforeRedeemingTheCode()
     {
         var handler = new PairingTransport();

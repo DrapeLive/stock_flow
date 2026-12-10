@@ -14,6 +14,7 @@ type Row = {
   name?: string;
   currencies?: Amounts[];
   bill_guid?: string;
+  snapshot_row_id?: string;
   bill_reference?: string;
   bill_date?: string;
   pending_amount?: string;
@@ -35,7 +36,8 @@ type FinancialReport = {
   workspace: string;
   mode: string | null;
   availability?: string;
-  coverage?: { customers: number; verified_outstanding: number; outstanding_scope: string; activity_scope: string; bill_scope?: string };
+  coverage?: string | { customers: number; verified_outstanding: number; outstanding_scope: string; activity_scope: string; bill_scope?: string };
+  verified_zero_bills?: Source;
   diagnostics?: { code: string; action: string }[];
   period?: { from: string; to: string };
   currencies?: Amounts[];
@@ -85,9 +87,10 @@ function subscribeConnectivity(listener: () => void) {
   };
 }
 
-export default function FinancialPanel({ customerId }: { customerId?: number }) {
+export default function FinancialPanel({ customerId, administrator = false }: { customerId?: number; administrator?: boolean }) {
   const { user, accessToken } = useAuth();
   const userId = user?.id;
+  const authorized = Boolean(userId && (!administrator || user?.role === "ADMIN"));
   const workspace = useSyncExternalStore(syncClient.subscribeWorkspace, captureCommercialWorkspace, () => null);
   const [open, setOpen] = useState(false);
   const [part, setPart] = useState("overview");
@@ -98,7 +101,7 @@ export default function FinancialPanel({ customerId }: { customerId?: number }) 
   const [revision, setRevision] = useState(0);
   const online = useSyncExternalStore(subscribeConnectivity, () => navigator.onLine, () => false);
   const request = useRef<object | null>(null);
-  const scope = JSON.stringify([userId, workspace, customerId, part, page, nativeId, range, revision]);
+  const scope = JSON.stringify([userId, workspace, administrator, customerId, part, page, nativeId, range, revision]);
 
   useEffect(() => {
     if (!open) return;
@@ -121,12 +124,13 @@ export default function FinancialPanel({ customerId }: { customerId?: number }) 
   }, [open]);
 
   useEffect(() => {
-    if (!open || !userId || !accessToken || !workspace || !online || !navigator.onLine) return;
+    if (!open || !authorized || !accessToken || !workspace || !online || !navigator.onLine) return;
     const identity = {};
     const controller = new AbortController();
     request.current = identity;
     const valid = () => request.current === identity && !controller.signal.aborted && captureCommercialWorkspace() === workspace;
-    const path = customerId ? `/api/tally/customers/${customerId}/outstanding/` : "/api/tally/outstanding/agent/";
+    const path = customerId ? `/api/tally/customers/${customerId}/outstanding/`
+      : `/api/tally/outstanding/${administrator ? "summary" : "agent"}/`;
     void api.get<FinancialReport>(path, {
       ...commercialRequest(workspace), signal: controller.signal,
       params: { report: "financial", part, page, id: nativeId, ...range },
@@ -140,21 +144,22 @@ export default function FinancialPanel({ customerId }: { customerId?: number }) 
       }
     });
     return () => controller.abort();
-  }, [open, userId, accessToken, workspace, online, customerId, part, page, nativeId, range, scope]);
+  }, [open, authorized, accessToken, workspace, online, administrator, customerId, part, page, nativeId, range, scope]);
 
   const navigate = (tab: string, id?: string) => {
     setPart(tab);
     setNativeId(id);
     setPage(1);
   };
-  const current = user && online && workspace && result?.scope === scope &&
+  const current = authorized && online && workspace && result?.scope === scope &&
     result?.token === accessToken ? result : undefined;
   const data = current?.data;
+  const coverage = typeof data?.coverage === "object" ? data.coverage : undefined;
   return (
     <section className="my-4 rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-900">
       <button type="button" className="w-full text-left font-semibold" aria-expanded={open}
         onClick={() => { request.current = null; setRevision(revision + 1); setOpen(!open); }}>
-        {customerId ? "Customer finances" : "Customer financial overview"}
+        {customerId ? "Customer finances" : administrator ? "Company financial overview" : "Customer financial overview"}
       </button>
       {open && <div className="mt-3 space-y-3">
         <nav aria-label="Financial report" className="flex flex-wrap gap-2">
@@ -174,17 +179,19 @@ export default function FinancialPanel({ customerId }: { customerId?: number }) 
           <label>To <input name="to" type="date" required className="rounded border p-1" /></label>
           <button type="submit" className="rounded border px-2 py-1">Apply dates</button>
         </form>
-        {!data && <p role="status">{!workspace || !online || current
+        {!data && <p role="status">{!authorized || !workspace || !online || current
           ? "Financial data unavailable. Reconnect and refresh to verify access." : "Loading financial data…"}</p>}
         {data && data.mode !== "TALLY" && <p>Financial data unavailable in this workspace.</p>}
         {data?.mode === "TALLY" && <>
           {data.period && <p>Activity period {data.period.from} to {data.period.to}</p>}
-          {data.coverage && <p>{data.coverage.verified_outstanding} of {data.coverage.customers} customers have verified outstanding.
-            {data.coverage.outstanding_scope === "COVERED_SUBTOTAL" && " Showing a covered subtotal."}
-            {data.coverage.activity_scope !== "COMPLETE" && " Activity coverage is incomplete."}</p>}
-          {data.coverage?.bill_scope === "COVERED_SUBTOTAL" && <p>Pending bills reflect the captured observations.</p>}
+          {coverage && <p>{coverage.verified_outstanding} of {coverage.customers} customers have verified outstanding.
+            {coverage.outstanding_scope === "COVERED_SUBTOTAL" && " Showing a covered subtotal."}
+            {coverage.activity_scope !== "COMPLETE" && " Activity coverage is incomplete."}</p>}
+          {coverage?.bill_scope === "COVERED_SUBTOTAL" && <p>Pending bills reflect the captured observations.</p>}
           {data.diagnostics?.map((item) => <p key={item.code} className="text-gray-700">{item.action}</p>)}
           {!data.currencies?.length && !data.results?.length && data.availability === "UNAVAILABLE" && <p>No verified amounts are available.</p>}
+          {data.verified_zero_bills && <><p>No outstanding bills or bill credits in this Tally snapshot.</p>
+            <SourceLine source={data.verified_zero_bills} /></>}
           <AmountList rows={data.currencies ?? []} />
           {data.ledger_balance?.map((line) => <div key={line.source.capture_id}>
             <p>Closing balance {line.closing_amount == null ? "unavailable" : `${line.currency} ${line.closing_amount}`}</p>
@@ -197,11 +204,12 @@ export default function FinancialPanel({ customerId }: { customerId?: number }) 
             <div key={metric}><span>{metrics[metric]}</span>{sources.map((source) => <SourceLine key={source.capture_id} source={source} />)}</div>
           ))}
           {!!data.held_count && <p>Some voucher evidence is held for verification.</p>}
-          {data.results?.map((row) => <article className="border-t pt-2" key={row.id ?? row.bill_guid ?? row.voucher_guid}>
-            {row.id && <Link className="font-semibold underline" href={`/agent/customers/${row.id}`}>{row.name}</Link>}
+          {data.results?.map((row) => <article className="border-t pt-2" key={row.id ?? row.snapshot_row_id ?? row.bill_guid ?? row.voucher_guid}>
+            {row.id && <Link className="font-semibold underline"
+              href={`${administrator ? "/admin/users" : "/agent"}/customers/${row.id}`}>{row.name}</Link>}
             {row.currencies && <AmountList rows={row.currencies} />}
             {row.id && !row.currencies?.length && <p>Financial evidence unavailable.</p>}
-            {row.bill_guid && <><p>{row.bill_reference} · {row.status} · {row.currency} {row.pending_amount}</p>
+            {(row.bill_guid || row.snapshot_row_id) && <><p>{row.bill_reference} · {row.status} · {row.currency} {row.pending_amount}</p>
               <p>Bill date {row.bill_date ?? "unavailable"} · Due {row.due_date ?? "unavailable"}</p>
               {row.aging_bucket && <p>Aging {row.aging_bucket.toLowerCase().replaceAll("_", " ")}</p>}</>}
             {row.voucher_guid && <><p>{row.voucher_number} · {row.category?.replaceAll("_", " ")} · {row.state} · {row.voucher_date}</p>

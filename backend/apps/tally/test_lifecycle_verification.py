@@ -322,7 +322,8 @@ class LifecycleVerificationTests(phase3c.ActivationFixture):
         agent_id = self.first.agent.pk
         credential_hash = self.first.agent.token_hash
         latest = MigrationExecutor(connection).loader.graph.leaf_nodes()
-        previous = [(app, "0041_workspace_provenance" if app == "tally" else name) for app, name in latest]
+        earlier = {"business": "0009_brand_commercial_pause", "tally": "0041_workspace_provenance"}
+        previous = [(app, earlier.get(app, name)) for app, name in latest]
         try:
             executor = MigrationExecutor(connection)
             executor.migrate(previous)
@@ -344,7 +345,8 @@ class LifecycleVerificationTests(phase3c.ActivationFixture):
         self.seed_pre_financial_schema_amounts()
         self.assertEqual(technical.external_id, self.first.external_id)
         latest = MigrationExecutor(connection).loader.graph.leaf_nodes()
-        previous = [(app, "0042_technical_lifecycle" if app == "tally" else name) for app, name in latest]
+        earlier = {"business": "0009_brand_commercial_pause", "tally": "0042_technical_lifecycle"}
+        previous = [(app, earlier.get(app, name)) for app, name in latest]
         with self.assertRaisesMessage(IntegrityError, "uniq_tally_connection_company_external"), transaction.atomic():
             MigrationExecutor(connection).migrate(previous)
         self.assertEqual(TallyCompanyConnection.objects.filter(company=self.brand, external_id=technical.external_id).count(), 2)

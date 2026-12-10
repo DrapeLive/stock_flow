@@ -4,6 +4,7 @@ using StockFlowTallyAgent.Core.Interfaces;
 using StockFlowTallyAgent.Core.Models;
 using StockFlowTallyAgent.Infrastructure.Sync;
 using StockFlowTallyAgent.Infrastructure.Http;
+using StockFlowTallyAgent.Infrastructure.Data;
 using System.Windows.Threading;
 using System.Windows;
 using System.Windows.Controls;
@@ -12,6 +13,9 @@ namespace StockFlowTallyAgent.Desktop;
 
 public partial class MainWindow : Window
 {
+    private const string OptionalObservation = "optional_observation";
+    private static readonly IReadOnlyDictionary<string, int?> OptionalObservationInterval =
+        new Dictionary<string, int?> { [OptionalObservation] = 60 };
     private readonly NavigationService _nav;
     private readonly DashboardView _dash;
     private readonly SettingsView _settingsView;
@@ -25,14 +29,13 @@ public partial class MainWindow : Window
     private readonly CompanyIdentityObservationService _observations;
     private readonly IFileLogger _logger;
     private readonly DispatcherTimer _requestTimer;
-    private readonly ConnectorPollSchedule _pollSchedule = new();
+    private readonly Dictionary<(string Origin, string? Company, Guid? Epoch), ConnectorPollSchedule> _pollSchedules = new();
     private bool _requestRunning;
-    private DateTimeOffset _nextRegularizationCheck;
     internal bool IsSyncInProgress => _requestRunning || _dash.IsSyncInProgress;
 #if STOCKFLOW_ACTUAL_MASTER_BUILD
     private static bool PollManualCustomerRequests => App.BackendOrigin == "https://backendtest.xlapparals.in";
 #else
-    private const bool PollManualCustomerRequests = false;
+    private static bool PollManualCustomerRequests => false;
 #endif
 
     public MainWindow(
@@ -110,17 +113,44 @@ public partial class MainWindow : Window
         try
         {
             var settings = await _settings.GetAsync();
-            var paired = settings.PairedCompanyIdentifier is not null;
-            _pollSchedule.SelectConfiguration($"{settings.BackendUrl}\n{settings.AgentIdentifier}\n{settings.TallyCompanyIdentifier}\n{settings.AuthToken}\n{settings.ApiKey}");
-            if (!_pollSchedule.CanConnect) return;
-            if (settings.PreparationOnly)
+            await PollCompanyAsync(settings);
+            if (_settings is SqliteSettingsRepository journal && _client is TallyBackendClient backend)
             {
-                await _sync.ProcessPreparedMastersAsync(settings, manual: false);
+                var others = await journal.ReadOtherFleetCompaniesAsync(settings);
+                if (others.Count == 0) return;
+                var current = await backend.PinWorkspaceAsync(settings);
+                if (current.CommercialWorkspace is not { } workspace) return;
+                var brand = workspace.Split(':', 2)[0];
+                foreach (var other in others)
+                    await PollCompanyAsync(other, brand);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Queued sync request polling failed", ex);
+        }
+        finally
+        {
+            _requestRunning = false;
+        }
+    }
+
+    private async Task PollCompanyAsync(ConnectionSettings settings, string? requiredBrand = null)
+    {
+        try
+        {
+            var key = (settings.BackendUrl.TrimEnd('/'), settings.PairedCompanyIdentifier, settings.SuccessorRuntime?.Epoch);
+            if (!_pollSchedules.TryGetValue(key, out var schedule))
+                _pollSchedules[key] = schedule = new ConnectorPollSchedule();
+            var paired = settings.PairedCompanyIdentifier is not null;
+            schedule.SelectConfiguration($"{settings.BackendUrl}\n{settings.AgentIdentifier}\n{settings.TallyCompanyIdentifier}\n{settings.AuthToken}\n{settings.ApiKey}\n{settings.FleetInstallation}\n{settings.FleetSecret}");
+            if (!schedule.CanConnect) return;
+            if (settings.PreparationOnly && settings.FleetInstallation is null)
+            {
+                await PollPreparedCompanyAsync(settings, requiredBrand is null);
                 return;
             }
-            if (PollManualCustomerRequests && !ConnectorSetup.HasConfirmedPairedCompany(settings)) return;
-            if (!PollManualCustomerRequests && paired && (!settings.AutoSyncEnabled || !ConnectorSetup.HasConfirmedPairedCompany(settings)
-                || !_pollSchedule.IsMasterCheckDue(settings.AutoSyncIntervalMinutes)))
+            if ((PollManualCustomerRequests || paired) && !settings.PreparationOnly && !ConnectorSetup.HasConfirmedPairedCompany(settings))
                 return;
             if (!paired && string.IsNullOrWhiteSpace(settings.FleetInstallation))
             {
@@ -134,25 +164,34 @@ public partial class MainWindow : Window
                 try
                 {
                     settings = await backend.PinWorkspaceAsync(settings);
-                    _pollSchedule.BackendReached();
+                    schedule.BackendReached();
                 }
                 catch (System.Net.Http.HttpRequestException ex)
                     when (ex.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
                 {
-                    _pollSchedule.ConfigurationRejected();
+                    schedule.ConfigurationRejected();
                     _logger.Info("XL Apparals rejected this connector. Check its enrollment in Setup.");
                     return;
                 }
                 catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException)
                 {
-                    var delay = _pollSchedule.BackendUnavailable();
+                    var delay = schedule.BackendUnavailable();
                     _logger.Info($"XL Apparals workspace unavailable. Check enrollment and connectivity. Next check in {delay} seconds.");
                     return;
                 }
             }
+            if (requiredBrand is not null && (settings.CommercialWorkspace?.StartsWith($"{requiredBrand}:", StringComparison.Ordinal) != true
+                || !settings.ManagedFleet || (!settings.ApprovedXmlMaster && !settings.InstalledOptionalSales)))
+                return;
+            if (settings.PreparationOnly)
+            {
+                await PollPreparedCompanyAsync(settings, requiredBrand is null);
+                return;
+            }
+            if (!settings.OperationalCompany) return;
             if (paired)
             {
-                _pollSchedule.SelectWorkspace(settings.CommercialWorkspace);
+                schedule.SelectWorkspace(settings.CommercialWorkspace, preserveMasterCheck: true);
                 if (!await _sync.RecoverInterruptedRegularizationAsync(settings))
                 {
                     if (TallySyncService.IsProviderHeld(settings))
@@ -164,64 +203,77 @@ public partial class MainWindow : Window
                     await _dash.RunSyncAsync((ct, _) => _sync.ProcessInvoiceSetupCheckAsync(settings, ct), manual: true);
                     return;
                 }
-                if (settings.InstalledOptionalRequested && !settings.InvoiceClaimsPaused)
+                if (_invoiceSync.HasPendingInstalledInvoiceReport(settings)
+                    || (settings.InstalledOptionalRequested && !settings.InvoiceClaimsPaused))
                 {
                     await _dash.RunSyncAsync(async (ct, _) =>
-                        await _invoiceSync.SendApprovedOptionalAsync(ct), manual: true);
+                        await _invoiceSync.SendApprovedOptionalAsync(ct, pinnedSettings: settings), manual: true);
                     return;
                 }
-                if (settings.InstalledOptionalObservationRequested && DateTimeOffset.UtcNow >= _nextRegularizationCheck)
+                if (settings.InstalledOptionalObservationRequested && schedule.IsDue(OptionalObservation, OptionalObservationInterval))
                 {
-                    _nextRegularizationCheck = DateTimeOffset.UtcNow.AddMinutes(1);
+                    schedule.CompletePoll(OptionalObservation);
                     await _dash.RunSyncAsync((ct, _) => _invoiceSync.ObserveInstalledOptionalAsync(settings, ct));
                     return;
                 }
-                if (PollManualCustomerRequests && (settings.FleetPause is not null
-                    || !TallySyncService.CanReadQueuedCustomers(settings)))
-                    return;
+                var userRequested = settings.QueuedCustomerRefresh is not null;
+                if (settings.FleetPause is null)
+                {
+                    if (userRequested && !TallySyncService.CanReadQueuedCustomers(settings)) return;
+                    if (!userRequested && (PollManualCustomerRequests || !settings.AutoSyncEnabled
+                        || !schedule.IsMasterCheckDue(settings.AutoSyncIntervalMinutes))) return;
+                }
+                else if (PollManualCustomerRequests) return;
                 if (_client is not TallyBackendClient pairedBackend || !settings.ManagedFleet || !_sync.UsesApprovedXmlMaster(settings))
                 {
-                    _pollSchedule.CompleteMasterCheck();
+                    schedule.CompleteMasterCheck();
                     _dash.DisplayFleetStatus("Automatic sync is waiting for an approved XML master profile.");
                     return;
                 }
                 var checkedWork = await _dash.RunSyncAsync((ct, progress) =>
                     new FleetWorker(pairedBackend, _settings).RunAsync(settings,
                         scoped => _sync.ProcessRefreshAsync(scoped, ct, progress), ct: ct, recoverActualMaster: true),
-                    manual: PollManualCustomerRequests);
-                if (checkedWork) _pollSchedule.CompleteMasterCheck();
+                    manual: userRequested);
+                if (checkedWork) schedule.CompleteMasterCheck();
                 return;
             }
             if (_client is TallyBackendClient fleetBackend && (settings.ManagedFleet || settings.FleetInstallation is not null))
             {
                 var state = await new FleetWorker(fleetBackend, _settings).RunAsync(settings,
-                    async scoped => { await ProcessWorkersAsync(scoped); return null; },
+                    async scoped => { await ProcessWorkersAsync(scoped, schedule); return null; },
                     async scoped => { await _ledgerSync.ProcessNextAsync(allowNewClaim: false, pinnedSettings: scoped); },
                     recoverSyntheticMaster: _sync.UsesSyntheticMasterSource, recoverSyntheticAccounting: _sync.UsesSyntheticAccountingSource,
                     recoverActualMaster: _sync.UsesApprovedXmlMaster(settings));
                 _dash.DisplayFleetStatus(state);
             }
-            else await ProcessWorkersAsync(settings);
+            else await ProcessWorkersAsync(settings, schedule);
         }
         catch (Exception ex)
         {
             _logger.Error("Queued sync request polling failed", ex);
         }
-        finally
-        {
-            _requestRunning = false;
-        }
     }
 
-    private async Task ProcessWorkersAsync(ConnectionSettings settings)
+    private async Task PollPreparedCompanyAsync(ConnectionSettings settings, bool selected)
+    {
+        if (!selected)
+        {
+            await _sync.ProcessPreparedMastersAsync(settings, manual: false);
+            return;
+        }
+        if (await _dash.RefreshPreparedReadinessAsync(settings))
+            await _dash.RunSyncAsync((ct, progress) => _sync.ProcessPreparedMastersAsync(settings, manual: false, ct, progress));
+    }
+
+    private async Task ProcessWorkersAsync(ConnectionSettings settings, ConnectorPollSchedule schedule)
     {
         if (TallySyncService.IsProviderHeld(settings))
         {
             _dash.DisplayFleetStatus(XmlTallyDataSource.ProviderHeldMessage);
             return;
         }
-        _pollSchedule.SelectWorkspace(settings.CommercialWorkspace);
-        await _pollSchedule.RunCycleAsync(settings.PollIntervals,
+        schedule.SelectWorkspace(settings.CommercialWorkspace);
+        await schedule.RunCycleAsync(settings.PollIntervals,
             () => _ledgerSync.ProcessNextAsync(allowNewClaim: false, pinnedSettings: settings),
             () => settings.ManagedFleet ? _observations.ProcessNextAsync(settings) : Task.CompletedTask,
             async operation =>

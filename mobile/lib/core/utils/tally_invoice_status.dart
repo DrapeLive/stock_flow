@@ -1,3 +1,9 @@
+bool tallyInvoiceSendingHeld(Map? mapping) =>
+    mapping?['prepared'] == true &&
+    mapping?['can_send_optional'] != true &&
+    mapping?['optional_execution_approved'] != true &&
+    const ['NOT_QUEUED', 'VALIDATION_ONLY'].contains(mapping?['status']);
+
 String tallyInvoiceStatus(String? status,
     {String? reconciliation, String? review}) {
   if (status == 'SYNCED')
@@ -7,6 +13,9 @@ String tallyInvoiceStatus(String? status,
   return const {
         'MAPPING_REQUIRED': 'Mapping Required',
         'READY': 'Ready for Tally',
+        'WAITING_COMPANY_SETUP': 'Waiting for company setup',
+        'NEEDS_ATTENTION': 'Action required',
+        'CHECKING_INVOICE': 'Checking invoice details',
         'QUEUED': 'Sync Queued',
         'CLAIMED': 'Sync Processing',
         'PROCESSING': 'Sync Processing',

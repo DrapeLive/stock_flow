@@ -369,7 +369,10 @@ def finish_preparation(*, authorization, actor_id):
     if str(proof.observed_guid) != grant["expected_guid"] or resolution["resolution"] == "ACTIVE":
         raise ValidationError("The observation is outside the authorized destination scope.")
     identity = VerifiedTallyCompanyIdentity(brand.pk, proof.observed_guid, proof.observed_at)
-    dataset, _ = prepare_tally_dataset(tenant=brand, identity=identity, name=grant["destination_name"])
+    if destination_id := resolution.get("dataset_id"):
+        dataset = CommercialDataset.objects.get(pk=destination_id, brand=brand, mode="TALLY")
+    else:
+        dataset, _ = prepare_tally_dataset(tenant=brand, identity=identity, name=grant["destination_name"])
     if dataset.status == CommercialDataset.Status.PREPARING:
         bind_verified_connection(
             tenant=brand, connection_id=technical.pk, dataset_id=dataset.pk,

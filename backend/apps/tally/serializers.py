@@ -7,6 +7,7 @@ from rest_framework import serializers
 
 from apps.agents.models import Agent
 from apps.customers.models import Customer
+from apps.orders.models import DispatchInvoice
 
 from .models import (
     TallyAgent,
@@ -64,7 +65,7 @@ class AgentRegistrationSerializer(serializers.Serializer):
 class FinancialCaptureSerializer(serializers.Serializer):
     protocol = serializers.ChoiceField(choices=("SYNTHETIC_FINANCE_V1", "TALLY_XML_FINANCE_V1"))
     company_guid = serializers.UUIDField()
-    capture_type = serializers.ChoiceField(choices=("LEDGER_BALANCE", "OUTSTANDING", "VOUCHER_HISTORY"))
+    capture_type = serializers.ChoiceField(choices=("LEDGER_BALANCE", "OUTSTANDING", "VOUCHER_HISTORY", "SUPPLIER_PAYABLES"))
     transport = serializers.ChoiceField(choices=("XML", "ODBC"))
     completeness = serializers.ChoiceField(choices=("COMPLETE", "INCOMPLETE", "FAILED", "AMBIGUOUS", "UNSUPPORTED"))
     envelope_sha256 = serializers.RegexField(r"\A[0-9a-f]{64}\Z")
@@ -76,7 +77,7 @@ class FinancialCaptureSerializer(serializers.Serializer):
     base_currency = serializers.RegexField(r"\A[A-Z]{3}\Z", required=False)
     bill_count = serializers.IntegerField(min_value=0, max_value=100000, required=False)
     voucher_categories = serializers.ListField(child=serializers.ChoiceField(choices=(
-        "SALES", "RECEIPT", "PAYMENT", "CREDIT_NOTE", "DEBIT_NOTE",
+        "SALES", "PURCHASE", "RECEIPT", "PAYMENT", "CREDIT_NOTE", "DEBIT_NOTE",
     )), min_length=1, max_length=5, required=False)
 
 
@@ -216,6 +217,18 @@ class FinancialBatchSerializer(serializers.Serializer):
     rows = FinancialRowSerializer(many=True)
 
 
+class SupplierBalanceSerializer(FinancialRowSerializer):
+    opening_balance = ExactFinancialAmount(max_digits=18, decimal_places=2)
+    gross_payable = ExactFinancialAmount(max_digits=18, decimal_places=2, min_value=Decimal("0"))
+    gross_debit = ExactFinancialAmount(max_digits=18, decimal_places=2, min_value=Decimal("0"))
+    on_account_payable = ExactFinancialAmount(max_digits=18, decimal_places=2, min_value=Decimal("0"))
+    on_account_debit = ExactFinancialAmount(max_digits=18, decimal_places=2, min_value=Decimal("0"))
+
+
+class SupplierBalanceBatchSerializer(FinancialBatchSerializer):
+    rows = SupplierBalanceSerializer(many=True, max_length=1000)
+
+
 class TallyVoucherAllocationInputSerializer(serializers.Serializer):
     bill_name = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
     bill_type = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
@@ -290,7 +303,7 @@ class FinancialVoucherEvidenceSerializer(serializers.Serializer):
     company_guid = serializers.UUIDField()
     master_id = serializers.IntegerField(min_value=1, max_value=9223372036854775807)
     alter_id = serializers.IntegerField(min_value=1, max_value=9223372036854775807)
-    category = serializers.ChoiceField(choices=("SALES", "RECEIPT", "PAYMENT", "CREDIT_NOTE", "DEBIT_NOTE"))
+    category = serializers.ChoiceField(choices=("SALES", "PURCHASE", "RECEIPT", "PAYMENT", "CREDIT_NOTE", "DEBIT_NOTE"))
     voucher_type = serializers.CharField(max_length=100)
     voucher_date = serializers.DateField()
     voucher_number = serializers.CharField(max_length=100, allow_blank=True)
@@ -618,6 +631,21 @@ def _owned_job_actions(job, serializer):
     return serializer(actions, many=True).data
 
 
+class PendingTallyInvoiceSerializer(serializers.ModelSerializer):
+    customer_name = serializers.CharField(source="customer.name", read_only=True)
+    order = serializers.IntegerField(source="dispatch_order_id", read_only=True)
+    review_status = serializers.SerializerMethodField()
+
+    def get_review_status(self, obj):
+        from .optional_execution_authority import business_approval
+
+        return "APPROVED" if obj.review_status == "AWAITING_REVIEW" and business_approval(obj) else obj.review_status
+
+    class Meta:
+        model = DispatchInvoice
+        fields = ("id", "invoice_number", "customer_name", "order", "dispatched_at", "total", "review_status")
+
+
 class TallyInvoiceSyncJobSerializer(serializers.ModelSerializer):
     connection_name = serializers.CharField(source="connection.name", read_only=True)
     customer_name = serializers.CharField(source="customer.name", read_only=True)
@@ -629,9 +657,13 @@ class TallyInvoiceSyncJobSerializer(serializers.ModelSerializer):
         from .invoice_reconciliation import managed_invoice_intent
 
         if managed_invoice_intent(obj):
-            return {"managed_observation": True, **{key: obj.reconciliation_details[key]
-                    for key in ("verified", "last_observation", "review_observation", "review_decision_id")
-                    if key in obj.reconciliation_details}}
+            details = obj.reconciliation_details
+            summary = {"managed_observation": True, **{key: details[key]
+                       for key in ("verified", "last_observation", "review_observation", "review_decision_id")
+                       if key in details}}
+            if details.get("verified") is True and (details.get("creation_readback") or {}).get("optional") is True:
+                summary["is_optional"] = True
+            return summary
         return obj.reconciliation_details
 
     def get_actions(self, obj):

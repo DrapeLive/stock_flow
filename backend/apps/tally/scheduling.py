@@ -15,7 +15,7 @@ from apps.business.datasets import operating_context
 
 from .connection_lifecycle import guid
 from .company_observations import credential_fingerprint
-from .models import TallyAgent, TallyInvoiceSyncJob, TallyLedgerSyncJob, TallySyncRequest, TallySyncRun
+from .models import TallyAgent, TallyInvoiceSyncJob, TallyLedgerSyncJob, TallyManagementAudit, TallySyncRequest, TallySyncRun
 
 
 MINIMUM_SECONDS = {
@@ -45,7 +45,10 @@ def validate_intervals(values, supported):
     return values
 
 
-def configured_intervals(context):
+SCHEDULE_ACTION = "ADMIN_TALLY_SCHEDULE"
+
+
+def approved_intervals(context):
     policies = getattr(settings, "TALLY_SCHEDULE_INTERVALS", {})
     key = f"{context.brand_id}:{context.event_scope}"
     if context.legacy or context.mode != "TALLY" or not context.available:
@@ -54,6 +57,18 @@ def configured_intervals(context):
         raise ValidationError("The server scheduling policy is invalid.")
     return validate_intervals(policies.get(key, {}), {"master", "invoice_poll", "ledger_poll"})
 
+
+def configured_intervals(context):
+    base = approved_intervals(context)
+    supported = {key for key, value in base.items() if value is not None}
+    if not supported:
+        return base
+    latest = TallyManagementAudit.objects.filter(company_id=context.brand_id, action=SCHEDULE_ACTION,
+        connection__dataset_id=context.dataset_id, details__revision=context.provenance,
+    ).order_by("-pk").values_list("details__intervals", flat=True).first()
+    if not latest:
+        return base
+    return {**base, **validate_intervals({key: value for key, value in latest.items() if key in supported}, supported)}
 
 def next_due(interval, now, *, completed=None, failure=None, attempt=0):
     if interval is None:
@@ -95,10 +110,12 @@ def lease_digest(token):
     return sha256(token.encode()).hexdigest()
 
 
-def active_request_administrator(actor_id, brand_id):
+def active_request_administrator(actor_id, brand_id, *, lock=True):
     # Fence role and membership changes while allowing unrelated order foreign-key checks.
-    return get_user_model().objects.select_for_update(no_key=connection.vendor == "postgresql").filter(
-        pk=actor_id, is_active=True, role="ADMIN").filter(
+    users = get_user_model().objects.filter(pk=actor_id, is_active=True, role="ADMIN")
+    if lock:
+        users = users.select_for_update(no_key=connection.vendor == "postgresql")
+    return users.filter(
         Q(brand_id=brand_id) | Q(is_superuser=True)
     ).exists()
 
@@ -156,7 +173,7 @@ def master_diagnostics(connection, interval, now, *, lease=None):
     }
     from .master_sync import checkpoint_diagnostics, verified_masters_enabled
 
-    if verified_masters_enabled():
+    if verified_masters_enabled(connection.pk):
         result["verified_master_checkpoints"] = checkpoint_diagnostics(
             connection, operating_context(connection.company_id).provenance,
         )
@@ -178,7 +195,7 @@ def master_diagnostics(connection, interval, now, *, lease=None):
 def synchronization_status(connection, master):
     """Human-readable current workspace evidence for the three existing status screens."""
     from .financial_capture import financial_snapshots
-    from .master_sync import ACTUAL_CUSTOMERS, CATALOG_FIELDS, CATALOG_PROFILES, PARTIAL_ACTUAL
+    from .master_sync import ACTUAL_CUSTOMERS, CATALOG_FIELDS, CATALOG_PROFILES, PARTIAL_ACTUAL, active_actual_baseline
 
     def strategy(checkpoint):
         if checkpoint["strategy"] == "FULL":
@@ -190,7 +207,9 @@ def synchronization_status(connection, master):
 
     lines = ["Installed provider incremental capability is unverified. ODBC voucher capture is unsupported."]
     checkpoints = master.get("verified_master_checkpoints", {})
-    scope = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
+    from .company_onboarding import active_scope
+
+    scope = active_scope(connection) or active_actual_baseline()
     profile = scope.get("profile") if scope.get("connection") == connection.pk else None
     if profile in PARTIAL_ACTUAL:
         verified = all(checkpoints.get(component, {}).get("profile") in PARTIAL_ACTUAL

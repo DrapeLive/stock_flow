@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_flow_admin/features/tally/tally_accounting_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_invoice_setup_screen.dart';
+import 'package:stock_flow_admin/features/tally/tally_stock_master_page.dart';
 
 import 'helpers.dart';
 
@@ -111,6 +112,12 @@ void main() {
     mockGet('/api/tally/indian-states/', body: [
       {'code': '32', 'name': 'Kerala'}
     ]);
+    mockGet('/api/tally/connections/41/sales-rules/', body: {
+      'rules': <dynamic>[],
+      'default_registration_id': null,
+      'automatic': false,
+      'catalog': <String, dynamic>{},
+    });
     mockGet('/api/tally/stock-masters/', query: {
       'connection': 41,
       'page_size': 500,
@@ -140,8 +147,29 @@ void main() {
     });
   });
 
+  testWidgets('Company stock mapping renders as a standalone page',
+      (tester) async {
+    mockGet('/api/tally/stock-master-configurations/', query: {
+      'connection': 41,
+      'page_size': 100,
+    }, body: {
+      'results': <dynamic>[]
+    });
+
+    await tester.pumpWidget(
+      const MaterialApp(home: TallyStockMasterPage(connectionId: 41)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Stock mapping'), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('No stock master configurations'), findsOneWidget);
+  });
+
   testWidgets('Invoice Setup sends only format and stock selections',
       (tester) async {
+    useTallSurface(tester);
     mockGet('/api/tally/stock-masters/', query: {
       'connection': 41,
       'page_size': 500,
@@ -172,19 +200,61 @@ void main() {
     expect(find.text('Sales ledger'), findsNothing);
     expect(find.text('Allow Optional GST stock-effect testing'), findsNothing);
     final menu = find.byType(DropdownMenu<(int?, String?)>);
+    await tester.ensureVisible(menu);
+    await tester.pumpAndSettle();
     await tester.tap(
-      find.descendant(of: menu, matching: find.byType(TextField)).hitTestable().first,
+      find.descendant(of: menu, matching: find.byType(IconButton)).first,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Invoice Shirt').last);
+    await tester.tap(find.text('Invoice Shirt · pcs').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.text('Invoice setup saved.'), findsOneWidget);
   });
 
+  testWidgets('Durably onboarded company shows its saved catalog item',
+      (tester) async {
+    mockGet('/api/tally/overview/', body: {
+      'connections': [
+        {
+          'id': 41,
+          'name': 'Isolated Tally company',
+          'hosted_invoice_draft_enabled': false,
+          'accounting_config': {
+            'invoice_representation': 'INVENTORY',
+            'invoice_stock_catalog_id': 'verified-shirt',
+          },
+        },
+      ],
+    });
+    mockGet('/api/tally/stock-masters/', query: {
+      'connection': 41, 'page_size': 500,
+    }, body: {'results': []});
+    mockGet('/api/tally/stock-masters/', query: {
+      'connection': 41, 'page_size': 500, 'catalog': 'true',
+    }, body: {
+      'results': [
+        {'catalog_only': true, 'external_id': 'verified-shirt', 'name': 'Invoice Shirt'},
+      ],
+    });
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallyInvoiceSetupScreen(), container);
+    await tester.pumpAndSettle();
+
+    final menu = tester.widget<DropdownMenu<(int?, String?)>>(
+      find.byType(DropdownMenu<(int?, String?)>),
+    );
+    expect(menu.enabled, isTrue);
+    expect(menu.initialSelection, (null, 'verified-shirt'));
+    expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Save')).onPressed,
+        isNotNull);
+  });
+
   testWidgets('Verified Item Invoice setup can save explicit stock-effect approval',
       (tester) async {
+    useTallSurface(tester);
     mockGet('/api/tally/overview/', body: {
       'connections': [
         {

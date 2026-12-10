@@ -121,7 +121,7 @@ class MixedDatasetTests(TestCase):
         self.assertEqual(self.client.get(order_url + "invoice/").status_code, 404)
         invoice_url = f"/api/orders/invoices/{self.archived_invoice.pk}/"
         self.assertIn(self.client.get(invoice_url).status_code, (403, 404))
-        self.assertIn(self.client.post(invoice_url, {"action": "APPROVE"}).status_code, (403, 404))
+        self.assertIn(self.client.post(invoice_url, {}, format="json").status_code, (403, 404))
         self.assertIsNone(enqueue_dispatch_invoice(self.archived_invoice))
         active_line = self.active_order.items.get()
         archived_line = self.archived_order.items.get()
@@ -154,6 +154,7 @@ class MixedDatasetTests(TestCase):
             self.assertNotIn(self.archived_customer.pk if entity == "customers" else self.archived_order.pk, ids)
         before = tail_cursor(self.tenant.pk)
         record_change(self.tenant.pk, "order", self.archived_order.pk, "updated", dataset_id=self.archived.pk)
+        record_change(self.tenant.pk, "financial", 0, "invalidated", dataset_id=self.archived.pk)
         inventory = record_change(self.tenant.pk, "inventory", self.stock.pk, "updated")
         last = record_change(self.tenant.pk, "customer", self.legacy_customer.pk, "updated")
         changes = self.client.get("/api/sync/changes/", {"cursor": before, "limit": 1}).data
@@ -294,6 +295,8 @@ class WorkspaceRaceTests(TransactionTestCase):
         self.assertFalse(Customer.objects.filter(company=tenant).exists())
 
     def test_websocket_delivers_only_current_commercial_audience_and_permanent_events(self):
+        from channels.db import database_sync_to_async
+        from apps.sync.consumers import CLOSE_STALE
         from config.asgi import application
 
         tenant = Brand.objects.create(name="Socket tenant")
@@ -309,20 +312,32 @@ class WorkspaceRaceTests(TransactionTestCase):
             SyncChange.objects.get(entity="customer", entity_id=str(customer.pk))
             for customer in (old, theirs, mine)
         ]
+        archived_finance = record_change(tenant.pk, "financial", 0, "invalidated", dataset_id=archived.pk)
+        active_finance = record_change(tenant.pk, "financial", 0, "invalidated", dataset_id=active.pk)
         inventory = record_change(tenant.pk, "inventory", 1, "updated")
         ticket = issue_ticket(actor)
+
+        @database_sync_to_async
+        def switch():
+            with transaction.atomic():
+                CommercialDataset.objects.filter(pk=active.pk).update(status="ARCHIVED")
+                CommercialDataset.objects.filter(pk=archived.pk).update(status="ACTIVE")
+                record_change(tenant.pk, "workspace", tenant.pk, "updated")
 
         async def receive():
             socket = WebsocketCommunicator(application, f"/ws/v1/sync/?ticket={ticket}")
             self.assertTrue((await socket.connect())[0])
             self.assertEqual((await socket.receive_json_from())["workspace"], f"dataset:{active.pk}")
-            for change in (*changes, inventory):
+            for change in (*changes, archived_finance, active_finance, inventory):
                 await get_channel_layer().group_send(f"sync.company.{tenant.pk}", {
                     "type": "sync.event", "commercial_scope": change.commercial_scope, "payload": event_payload(change),
                 })
             self.assertEqual((await socket.receive_json_from())["entity_id"], str(mine.pk))
+            self.assertEqual((await socket.receive_json_from())["sequence"], active_finance.seq)
             self.assertEqual((await socket.receive_json_from())["entity"], "inventory")
             self.assertTrue(await socket.receive_nothing(timeout=0.15))
+            await switch()
+            self.assertEqual(await socket.receive_output(), {"type": "websocket.close", "code": CLOSE_STALE})
             await socket.disconnect()
 
         async_to_sync(receive)()

@@ -157,7 +157,7 @@ def _readiness_in_snapshot(brand_id, *, own_pause_id=None, archive_open_orders=F
 
 
 def resolve_switch_destination(*, actor_id, brand_id, challenge_id):
-    """Resolve a retained observation against the reserved Brand/GUID dataset."""
+    """Resolve retained evidence against the bound dataset or an unambiguous Brand/GUID."""
     with _authorized_historical_snapshot(actor_id=actor_id, brand_id=brand_id):
         tenant = Brand.objects.get(pk=brand_id)
         result, _ = _resolve_destination_in_snapshot(tenant, challenge_id)
@@ -170,9 +170,18 @@ def _resolve_destination_in_snapshot(tenant, challenge_id):
         return {"resolution": proof_status}, None
     identity = VerifiedTallyCompanyIdentity(tenant.pk, proof.observed_guid, proof.observed_at)
     try:
-        dataset = get_dataset_by_verified_identity(tenant=tenant, identity=identity)
+        technical = proof.challenge.connection
+        if technical.dataset_id:
+            dataset = CommercialDataset.objects.get(pk=technical.dataset_id, brand=tenant, mode="TALLY",
+                verified_tally_company_guid=identity.guid, tally_successor_review_id=technical.successor_review_id)
+        else:
+            dataset = get_dataset_by_verified_identity(tenant=tenant, identity=identity)
     except CommercialDataset.DoesNotExist:
+        if proof.challenge.connection.dataset_id:
+            return {"resolution": "CONFLICTING_IDENTITY_EVIDENCE"}, None
         return {"resolution": "NO_DATASET", "verified_guid": str(identity.guid)}, proof
+    except CommercialDataset.MultipleObjectsReturned:
+        return {"resolution": "AMBIGUOUS_SOURCE_GENERATION"}, None
     return {"resolution": dataset.status, "dataset_id": dataset.pk, "verified_guid": str(identity.guid),
             "requires_activation_revalidation": True}, proof
 

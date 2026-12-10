@@ -2,15 +2,17 @@
 
 import json
 from collections import defaultdict
+from re import fullmatch
 
 from django.conf import settings
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from apps.business.datasets import commercial_operation
+from apps.business.datasets import commercial_operation, operating_context
 from apps.customers.models import Customer
 
 from . import serializers
+from .company_observations import credential_fingerprint
 from .connection_lifecycle import guid, master_record_id, normalized_guid
 from .models import (
     TallyAgent, TallyGstRegistration, TallyLedger, TallyLedgerGroup, TallyMasterCheckpoint,
@@ -28,6 +30,7 @@ CATALOG_PROFILES = (ACTUAL_CATALOG, ACTUAL_SETUP)
 SEALED_PARTIAL_ACTUAL = (ACTUAL_CUSTOMERS, *CATALOG_PROFILES)
 PARTIAL_ACTUAL = (*SEALED_PARTIAL_ACTUAL, ACTUAL_LEDGER_ADDITIONS)
 ADMISSION = "actual_master"
+SYNTHETIC_REFERENCE = "SYNTHETIC_MASTER_CENSUS_V1"
 PROFILE = {
     "edition": "StockFlow isolated fixture", "version": "1", "transport": "synthetic",
     "normalization": 1, "verification": "SYNTHETIC", "identity": "GUID",
@@ -58,9 +61,70 @@ MAX_ROWS = 500
 MAX_BYTES = 8 * 1024 * 1024
 
 
-def verified_masters_enabled():
+def complete_actual_components(profile, components):
+    required = ACTUAL_COMPONENTS[profile]
+    return components == required or (
+        profile == ACTUAL_SETUP and components == required | {"gst_registrations"}
+    )
+
+
+def financial_year_baseline(brand_id, dataset_id, revision):
+    """Find an explicit approval for this commercial revision in the isolated database."""
+    from . import company_onboarding
+
+    if company_onboarding.enabled():
+        return company_onboarding.activation_scope(brand_id, dataset_id, revision)
+    root = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
+    profiles = getattr(settings, "TALLY_FINANCIAL_YEAR_MASTER_BASELINES", ())
+    if not root or root.get("commercial_testing_brand") != brand_id or not dataset_id or not revision:
+        return None
+    candidates = [profile for profile in profiles if isinstance(profile, dict)
+                  and profile.get("commercial_testing_brand") == brand_id
+                  and profile.get("workspace_revision") == revision]
+    if root.get("workspace_revision") == revision:
+        candidates.append(root)
+    if len(candidates) != 1:
+        return None
+    approval = candidates[0]
+    if (approval.get("dataset") != dataset_id or approval.get("database") != root.get("database")
+            or approval.get("database_host") != root.get("database_host")
+            or not guid(approval.get("epoch")) or not guid(approval.get("company_guid"))
+            or not isinstance(approval.get("components"), dict)
+            or approval.get("profile", ACTUAL) not in ACTUAL_COMPONENTS
+            or not complete_actual_components(approval.get("profile", ACTUAL), approval["components"].keys())):
+        return None
+    if any(isinstance(other, dict) and other.get("epoch") == approval["epoch"]
+           and other.get("company_guid") != approval["company_guid"] for other in (*profiles, root)):
+        return None
+    return approval
+
+
+def financial_year_switch_configured(brand_id):
+    from . import company_onboarding
+
+    if company_onboarding.enabled():
+        return type(brand_id) is int and brand_id > 0
+    root = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
+    return (getattr(settings, "TALLY_FINANCIAL_YEAR_SWITCH_ENABLED", False)
+            and type(brand_id) is int and root.get("commercial_testing_brand") == brand_id)
+
+
+def active_actual_baseline():
+    root = getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None) or {}
+    if not root or not financial_year_switch_configured(root.get("commercial_testing_brand")):
+        return root
+    context = operating_context(root.get("commercial_testing_brand"))
+    if context.mode != "TALLY":
+        return {}
+    return financial_year_baseline(context.brand_id, context.dataset_id, context.provenance) or {}
+
+
+def verified_masters_enabled(connection_id=None):
+    from . import company_onboarding
+
     return (getattr(settings, "TALLY_SYNTHETIC_MASTER_ENABLED", False)
-            or bool(getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None)))
+            or bool(getattr(settings, "TALLY_ACTUAL_MASTER_BASELINE", None))
+            or bool(connection_id and company_onboarding.governed(connection_id)))
 
 
 def require_synthetic(connection, actor):
@@ -80,7 +144,7 @@ def _require_registered(connection, actor):
         raise PermissionDenied("Verified company and registered connector required.")
 
 
-def require_actual_database():
+def require_actual_database(*, database_anchor_only=False):
     from django.db import connection as database
 
     from .invoice_rehearsal import _require_disposable_database
@@ -115,7 +179,12 @@ def require_actual_database():
                 if cursor.fetchone() != (approved["database"], approved["database_role"],
                                          f"StockFlow restored connector {approved['epoch']}"):
                     raise PermissionDenied("The restored test connector database identity does not match.")
-            return approved
+            if database_anchor_only:
+                return approved
+            active = active_actual_baseline()
+            if not active:
+                raise PermissionDenied("This financial year has no approved active source baseline.")
+            return active
         if not approved["database"].startswith("stockflow_13b1_"):
             raise PermissionDenied("This is outside the approved isolated Docker database.")
         with database.cursor() as cursor:
@@ -126,18 +195,33 @@ def require_actual_database():
                 raise PermissionDenied("The isolated Docker database identity does not match.")
     else:
         _require_disposable_database(financial=True)
-    return approved
+    if database_anchor_only:
+        return approved
+    active = active_actual_baseline()
+    if not active:
+        raise PermissionDenied("This financial year has no approved active source baseline.")
+    return active
 
 
 def require_actual(connection, actor):
-    from .operating_scope import operating_context
+    from . import company_onboarding
 
-    approved = require_actual_database()
+    approved = company_onboarding.active_scope(connection) if company_onboarding.enabled() else require_actual_database()
     _require_registered(connection, actor)
-    if (connection.pk != approved["connection"] or connection.dataset_id != approved["dataset"]
+    if (not approved or connection.pk != approved["connection"] or connection.dataset_id != approved["dataset"]
             or actor.pk != approved["agent"] or str(connection.dataset_observed_guid) != approved["company_guid"]
             or operating_context(connection.company_id).provenance != approved["workspace_revision"]):
         raise PermissionDenied("Actual master baseline is outside its approved company and generation.")
+    qualified = settings.TALLY_CUSTOMER_CENSUS_QUALIFICATIONS.get(approved.get("provider_version")) or {}
+    if (isinstance(qualified, dict) and approved.get("onboarding_decision") and approved.get("profile") == ACTUAL_CUSTOMERS
+            and qualified.get("edition") == approved.get("provider_edition")
+            and fullmatch(r"[0-9a-f]{64}", str(qualified.get("evidence_digest", "")))):
+        checkpoints = _rows(connection.pk, approved["workspace_revision"]).filter(
+            component__in=("ledger_groups", "ledgers"), recovery_reason="", source__epoch=approved["epoch"],
+            source__company_guid=approved["company_guid"], source__version__in=(ACTUAL_CUSTOMERS, ACTUAL_LEDGER_ADDITIONS),
+        )
+        if checkpoints.count() == 2:
+            return {**approved, "routine_ledger_additions": True, "customer_statistics": True}
     return approved
 
 
@@ -149,8 +233,11 @@ def actual_scope(approved):
     return {**{key: approved[key] for key in ("endpoint", "company", "company_guid", "epoch", "components")},
             "profile": approved.get("profile", ACTUAL),
             "routine_ledger_additions": actual_profile_allowed(approved, ACTUAL_LEDGER_ADDITIONS),
+            "customer_statistics": approved.get("customer_statistics", False),
             "observe_voucher_classes": approved.get("profile") == ACTUAL_SETUP,
-            "refresh_invoice_catalog": approved.get("profile") == ACTUAL_SETUP}
+            "refresh_invoice_catalog": approved.get("profile") == ACTUAL_SETUP,
+            **({"provider_runtime": {key: approved[key] for key in ("data_directory", "provider_version")}}
+               if approved.get("onboarding_decision") else {})}
 
 
 def actual_profile_allowed(approved, profile):
@@ -277,6 +364,7 @@ def capture_contract(connection, actor, data):
     actual = isinstance(requested, str) and requested in ACTUAL_COMPONENTS
     routine = requested == ACTUAL_LEDGER_ADDITIONS
     approved = require_profile(connection, actor, ADMISSION if actual else "synthetic_master")
+    statistics = routine and approved.get("customer_statistics") is True
     if actual and not actual_profile_allowed(approved, requested):
         raise PermissionDenied("The requested XML publication profile was not approved.")
     profile = {"version": requested, "transport": "XML", "normalization": 1,
@@ -300,9 +388,13 @@ def capture_contract(connection, actor, data):
         if actual and (strategy != "FULL" or spec.get("upper") != 0):
             raise ValidationError("The installed XML profile only accepts independently verified full extracts.")
         fields = {"strategy", "previous", "lower", "upper", "pages", "records", "digest"}
-        if routine and component == "ledgers":
+        if (routine and component == "ledgers") or (statistics and component == "ledger_groups"):
             fields.add("census_digest")
             _digest(spec.get("census_digest"))
+        if statistics:
+            fields.add("statistics_count")
+            if _int(spec.get("statistics_count"), 500_000) != spec.get("records"):
+                raise ValidationError("Tally Statistics and master terminal coverage disagree.")
         if strategy == "FINGERPRINT":
             fields |= {"coverage_digest", "coverage_count"}
         if set(spec) != fields:
@@ -317,7 +409,7 @@ def capture_contract(connection, actor, data):
             _digest(spec["coverage_digest"])
             _int(spec["coverage_count"], 500_000)
     required = ACTUAL_COMPONENTS[requested] if actual else COMPONENTS.keys()
-    complete = windows.keys() == required
+    complete = complete_actual_components(requested, windows.keys()) if actual else windows.keys() == required
     if routine and approved.get("profile") == ACTUAL_SETUP:
         complete = (complete or windows.keys() == (required | {"voucher_types"})
                     or windows.keys() == ACTUAL_COMPONENTS[ACTUAL_SETUP])
@@ -337,6 +429,25 @@ def capture_contract(connection, actor, data):
     }, "components": windows}
     if actual:
         contract["reference_digest"] = _hash(approved["components"])
+    elif (registry := getattr(settings, "TALLY_SYNTHETIC_MASTER_REFERENCE", {})):
+        from .automatic_onboarding import signed_reference
+
+        # The signed window name must be a canonical UUID, never a path supplied by the connector.
+        window = guid(contract["window"])
+        evidence = signed_reference(registry, f"{window}.signed", SYNTHETIC_REFERENCE) if isinstance(registry, dict) and window else None
+        context = operating_context(connection.company_id)
+        scope = {"brand": connection.company_id, "dataset": context.dataset_id, "connection": connection.pk,
+                 "revision": context.provenance, "credential": credential_fingerprint(actor),
+                 "manifest": _hash(contract)}
+        census = evidence.get("census") if evidence else None
+        if not evidence or evidence.get("scope") != scope or not isinstance(census, dict) or census.keys() != windows.keys():
+            raise PermissionDenied("An independent master reference is required for this exact source window.")
+        for proof in census.values():
+            if not isinstance(proof, dict) or set(proof) != {"count", "digest"}:
+                raise ValidationError("Invalid independent master census.")
+            _int(proof["count"], 500_000)
+            _digest(proof["digest"])
+        contract.update(reference_digest=evidence["evidence_digest"], independent_census=census)
     return contract
 
 
@@ -680,15 +791,20 @@ def finalize_master(run, snapshot, actor):
             entries = [entry for packet in packets[component] for entry in packet["records"]]
             if any(not isinstance(entry, dict) or entry.get("operation") != "UPSERT" for entry in entries):
                 raise ValidationError("Actual master publication accepts explicit upserts only.")
-            if routine and component == "ledgers":
+            if routine and (component == "ledgers" or approved.get("customer_statistics") and component == "ledger_groups"):
                 identities = sorted(_master_identity(entry.get("identity"), company_guid) for entry in entries)
                 if _hash(identities) != spec["census_digest"]:
-                    raise ValidationError("Ledger details do not match the separately observed identity census.")
-            elif len(entries) != reference.get("count") or _hash(entries) != reference.get("digest"):
+                    raise ValidationError("Master details do not match the separately observed identity census.")
+            if (not routine or component != "ledgers") and (
+                    len(entries) != reference.get("count") or _hash(entries) != reference.get("digest")):
                 raise ValidationError("Master detail differs from the independently approved census.")
         records[component], changes[component] = _component_result(
             component, spec, packets[component], old_records, company_guid,
             CATALOG_FIELDS.get(component) if catalog or routine else None)
+        if (proof := contract.get("independent_census", {}).get(component)) is not None:
+            fingerprints = {key: row["transport"] for key, row in records[component].items()}
+            if proof != {"count": len(fingerprints), "digest": _hash(fingerprints)}:
+                raise ValidationError("Published master census differs from the independent reference.")
         if routine:
             if any(row != records[component].get(identity) for identity, row in old_records.items()):
                 raise ValidationError("Existing ledger or group details changed and require separate review.")

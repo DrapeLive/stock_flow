@@ -2,10 +2,64 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { api } from "@/lib/api/axios";
+import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commercialWorkspace";
+import FinancialPanel from "@/components/pages/agent/FinancialPanel";
 import { opaqueIncidentId, useTallyRead } from "./health";
 import DevicePairing from "./DevicePairing";
+import InvoiceSetup from "./InvoiceSetup";
+import SupplierPayables from "./SupplierPayables";
+import SourceReviews, { type SourceReview } from "./SourceReviews";
 
 type Workspace = { workspace: { company_id: number; workspace: string } };
+type Dataset = { id: number; name: string; mode: string; status: string };
+type Workspaces = Workspace & { datasets: Dataset[]; switch_enabled: boolean; onboarding_enabled?: boolean };
+type Onboarding = Workspace & {
+  requested: boolean;
+  automatic?: boolean;
+  automatic_pending?: boolean;
+  initial_sync?: {status: string; error: string; received_batches: number; expected_batches: number} | null;
+  prepared: boolean;
+  activation_approved: boolean;
+  can_request: boolean;
+  reviewer: boolean;
+  revocable: boolean;
+  device_enrolled?: boolean;
+  last_successful_sync?: string | null;
+  masters?: { groups: number; ledgers: number; customer_ledgers: number; customers: number } | null;
+  company_guid: string;
+  connection: number;
+  source_reviews: SourceReview[];
+  successor?: {epoch: string; data_directory: string; books_from: string} | null;
+};
+const pollOnboarding = (data: Onboarding) => data.initial_sync?.status === "QUEUED"
+  || data.initial_sync?.status === "CLAIMED" || (data.requested && !data.prepared)
+  || (Boolean(data.automatic_pending || data.automatic)
+    && !data.activation_approved && data.initial_sync?.status !== "FAILED");
+type SwitchPreview = Workspace & {
+  destination: Dataset;
+  archive: { customers: number; orders: number; reserved_orders?: number; pending_dispatches?: number; pending_invoices?: number };
+  destination_customers: number;
+  blockers: { code: string; count: number }[];
+  confirmation?: string;
+  can_pause_for_switch?: boolean;
+  accounting_suggestions?: { matches: { field: string; name: string; status: string }[] };
+};
+const switchBlockers: Record<string, string> = {
+  VERIFIED_LEDGER_SYNC_REQUIRED: "Run an approved ledger sync for this company before switching.",
+  DESTINATION_CUSTOMER_REVIEW_REQUIRED: "Resolve customer matches before switching.",
+  MANAGED_FLEET_LIFECYCLE_REQUIRED: "Complete the approved fleet handover before switching.",
+  CURRENT_TALLY_LIFECYCLE_REQUIRED: "Complete the current Tally company’s handover before switching.",
+  FLEET_DRAIN_REQUIRED: "Pause the current fleet and acknowledge the pause in the Windows connector after its work finishes.",
+  SOURCE_FLEET_ENROLLMENT_REQUIRED: "Verify the current company’s connector enrollment before switching.",
+  SOURCE_VERIFIED_MASTER_REQUIRED: "Complete the approved master sync for the current company before switching.",
+  DESTINATION_FLEET_ENROLLMENT_REQUIRED: "Verify the next company’s saved connector enrollment and resolve its previous work.",
+  DESTINATION_COMPANY_IDENTITY_REQUIRED: "Verify the next company’s exact Tally identity and restore its approved setup.",
+  FINANCIAL_YEAR_APPROVAL_REQUIRED: "The next company needs an approved synchronization profile for this activation.",
+  UNRESOLVED_INVOICE_JOB: "Review pending or uncertain Tally invoices in the current company.",
+  SYNC_IN_PROGRESS: "Wait for the current sync to finish.",
+  LEGACY_ARCHIVE_REQUIRED: "The existing StockFlow data needs an approved archive.",
+};
 type Overview = Workspace & {
   summary: Record<string, number>;
   coverage: { limit_per_source: number; truncated_entity_types: string[] };
@@ -34,6 +88,10 @@ export default function TallyHealthPage() {
   const [state, setState] = useState("");
   const [page, setPage] = useState(1);
   const [refresh, setRefresh] = useState(0);
+  const [selection, setSelection] = useState<{ id: number; scope: string }>();
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState("");
+  const [manifest, setManifest] = useState<File>();
   const filters = new URLSearchParams({ page: String(page) });
   if (history) filters.set("history", "true");
   if (severity) filters.set("severity", severity);
@@ -41,10 +99,65 @@ export default function TallyHealthPage() {
   if (state) filters.set("state", state);
   const overview = useTallyRead<Overview>("/api/tally/diagnostics/", "overview=true", refresh);
   const incidents = useTallyRead<Incidents>("/api/tally/incidents/", filters.toString(), refresh);
+  const workspaces = useTallyRead<Workspaces>("/api/tally/workspaces/", "", refresh);
+  const selectedId = selection?.scope === workspaces.scope ? selection?.id : undefined;
+  const selectedCompany = workspaces.data?.datasets?.find((dataset) => dataset.id === selectedId);
+  const onboardingUrl = selectedId && workspaces.data?.onboarding_enabled
+    && selectedCompany?.mode === "TALLY"
+    ? `/api/tally/workspaces/${selectedId}/onboarding/` : null;
+  const onboarding = useTallyRead<Onboarding>(onboardingUrl, "", refresh, pollOnboarding);
+  const companyReview = onboarding.data;
+  const preview = useTallyRead<SwitchPreview>(
+    selectedId && workspaces.data?.switch_enabled ? `/api/tally/workspaces/${selectedId}/` : null,
+    "", 2 * refresh + Number(Boolean(companyReview?.activation_approved)),
+  );
   const data = overview.data;
   const health = data?.integration_health;
   const schedule = data?.scheduling;
   const discovery = health?.discovery;
+
+  async function switchCompany(pause = false) {
+    const scope = workspaces.scope;
+    const confirmation = preview.data?.confirmation;
+    if (!selectedId || !scope || captureCommercialWorkspace() !== scope ||
+        (pause ? !preview.data?.can_pause_for_switch : !confirmation)) return;
+    setSwitching(true);
+    setSwitchError("");
+    try {
+      await api.post(`/api/tally/workspaces/${selectedId}/`, pause ? {action: "pause_for_switch"} : {
+        confirmation, archive_current: true,
+      }, commercialRequest(scope));
+      if (pause) setRefresh((value) => value + 1);
+      else window.location.reload();
+    } catch {
+      setSwitchError(pause ? "The connector fleet could not be paused. Check the latest workspace status."
+        : "The company could not be switched. Review the latest workspace status and try again.");
+      setRefresh((value) => value + 1);
+    } finally {
+      setSwitching(false);
+    }
+  }
+
+  async function reviewCompany(action: "request" | "prepare" | "activate" | "revoke" | "sync") {
+    const scope = workspaces.scope;
+    if (!onboardingUrl || !scope || !companyReview || captureCommercialWorkspace() !== scope) return;
+    setSwitching(true);
+    setSwitchError("");
+    try {
+      const config = commercialRequest(scope);
+      if (action === "sync") {
+        await api.post("/api/tally/sync-requests/", { connection: companyReview.connection }, config);
+      } else {
+        const evidence = action === "prepare" && manifest ? JSON.parse(await manifest.text()) : {};
+        await api.post(onboardingUrl, { ...evidence, action }, config);
+      }
+    } catch {
+      setSwitchError("The company review could not be saved. Check the workspace, approval and evidence.");
+    } finally {
+      setSwitching(false);
+      setRefresh((value) => value + 1);
+    }
+  }
 
   return (
     <main className="mx-auto max-w-5xl space-y-6 p-6">
@@ -52,7 +165,123 @@ export default function TallyHealthPage() {
         <h1 className="text-2xl font-semibold">Tally integration health</h1>
         <button type="button" className="rounded border px-3 py-2" onClick={() => setRefresh(refresh + 1)}>Refresh</button>
       </header>
-      {overview.scope && <DevicePairing key={overview.scope} scope={overview.scope}/>}
+      <FinancialPanel administrator />
+      {workspaces.scope && <SupplierPayables key={workspaces.scope} />}
+      {workspaces.data && workspaces.scope && <InvoiceSetup key={workspaces.scope} workspace={workspaces.scope} />}
+      {!!workspaces.data?.datasets?.length && (
+        <section className="space-y-3 rounded border p-4">
+          <h2 className="text-lg font-semibold">Company workspaces</h2>
+          <ul className="divide-y">
+            {workspaces.data.datasets.map((dataset) => (
+              <li key={dataset.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                <span>{dataset.name} · {dataset.status === "ACTIVE" ? "Active" : dataset.status === "PREPARING" ? "Preparing" : "Archived"}</span>
+                {((workspaces.data?.switch_enabled && dataset.status !== "ACTIVE")
+                  || (dataset.mode === "TALLY" && workspaces.data?.onboarding_enabled)) && workspaces.scope && (
+                  <button type="button" className="rounded border px-3 py-2" disabled={switching} onClick={() => {
+                    setSelection({ id: dataset.id, scope: workspaces.scope! });
+                    setSwitchError("");
+                    setManifest(undefined);
+                  }}>{dataset.mode === "TALLY" && workspaces.data?.onboarding_enabled
+                    ? "Review company" : "Review switch"}</button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {!workspaces.data.switch_enabled && <p>Switching is unavailable for this workspace.</p>}
+          {onboardingUrl && onboarding.pending && <p role="status">Checking company verification…</p>}
+          {onboardingUrl && !onboarding.pending && !companyReview && <p role="status">
+            Company verification status is unavailable. Check the Windows connector and refresh.
+          </p>}
+          {companyReview && (
+            <div className="space-y-2 rounded border p-3" key={selectedId}>
+              <h3 className="font-semibold">{selectedCompany?.name} · Company status</h3>
+              {companyReview.reviewer && <p>Tally company GUID {companyReview.company_guid}</p>}
+              {companyReview.successor && <p>Verified split · Books From {companyReview.successor.books_from}</p>}
+              <p>Windows device · {companyReview.device_enrolled ? "Enrolled" : "Check connector setup"}</p>
+              <p>{companyReview.activation_approved ? (selectedCompany?.status === "ACTIVE" ? "Ready to use" : "Ready to activate")
+                : companyReview.initial_sync?.status === "COMPLETED" ? "Initial synchronization complete"
+                : companyReview.automatic ? "Automatic verification approved"
+                : companyReview.prepared ? "Approved for customer and ledger synchronization"
+                : companyReview.automatic_pending ? "Verifying company"
+                : companyReview.requested ? "Waiting for independent review" : "Company verification required"}</p>
+              {companyReview.last_successful_sync && <p>Last successful sync · {new Date(companyReview.last_successful_sync).toLocaleString()}</p>}
+              {companyReview.masters && <p>
+                {companyReview.masters.groups} groups · {companyReview.masters.ledgers} ledgers · {selectedCompany?.status === "ACTIVE"
+                  ? `${companyReview.masters.customers} linked customers`
+                  : `${companyReview.masters.customer_ledgers} customer ledgers`}
+              </p>}
+              {companyReview.initial_sync?.status === "CLAIMED" && <p>
+                Importing masters · {companyReview.initial_sync.received_batches} of {companyReview.initial_sync.expected_batches} batches
+              </p>}
+              {companyReview.initial_sync?.status === "FAILED" && <p role="status">{companyReview.initial_sync.error}</p>}
+              {companyReview.can_request && !companyReview.requested && !companyReview.automatic_pending &&
+                <button type="button" className="rounded border px-3 py-2" disabled={switching}
+                  onClick={() => void reviewCompany("request")}>Request verification</button>}
+              {companyReview.reviewer && companyReview.requested && !companyReview.prepared && (
+                <div className="space-y-2">
+                  <label className="block">Independent master manifest
+                    <input type="file" className="block" accept=".json,application/json"
+                      onChange={(event) => setManifest(event.target.files?.[0])} />
+                  </label>
+                  <button type="button" className="rounded border px-3 py-2" disabled={switching || !manifest}
+                    onClick={() => void reviewCompany("prepare")}>Approve master preparation</button>
+                </div>
+              )}
+              {companyReview.prepared && (
+                <div className="flex flex-wrap gap-2">
+                  {preview.data?.destination.status !== "ARCHIVED" &&
+                    <button type="button" className="rounded border px-3 py-2" disabled={switching}
+                      onClick={() => void reviewCompany("sync")}>Request master sync</button>}
+                  {companyReview.reviewer && companyReview.requested && !companyReview.activation_approved
+                    && (selectedCompany?.status === "ACTIVE" || companyReview.initial_sync?.status === "COMPLETED") &&
+                    <button type="button" className="rounded border px-3 py-2" disabled={switching}
+                      onClick={() => void reviewCompany("activate")}>Approve activation</button>}
+                </div>
+              )}
+              {companyReview.reviewer && companyReview.revocable &&
+                <button type="button" className="rounded border px-3 py-2" disabled={switching}
+                  onClick={() => void reviewCompany("revoke")}>Revoke company approval</button>}
+              {onboardingUrl && workspaces.scope &&
+                <SourceReviews url={onboardingUrl} workspace={workspaces.scope} companyGuid={companyReview.company_guid}
+                  reviews={companyReview.source_reviews} refresh={() => setRefresh((value) => value + 1)} />}
+            </div>
+          )}
+          {preview.pending && <p role="status">Checking company readiness…</p>}
+          {preview.data && preview.data.destination.status !== "ACTIVE" && (
+            <div className="space-y-2 rounded border p-3">
+              <h3 className="font-semibold">Switch to {preview.data.destination.name}</h3>
+              <p>{preview.data.archive.customers} customers and {preview.data.archive.orders} orders remain in the current workspace.</p>
+              {preview.data.archive.reserved_orders !== undefined && <p>
+                {preview.data.archive.reserved_orders} orders with stock reserved · {preview.data.archive.pending_dispatches} awaiting dispatch · {preview.data.archive.pending_invoices} pending Tally invoices
+              </p>}
+              <p>{preview.data.destination_customers} customers in the selected workspace.</p>
+              {!!preview.data.accounting_suggestions?.matches.length && (
+                <div>
+                  <h4 className="font-semibold">Accounting setup suggestions</h4>
+                  <p>Review these in Invoice Setup after switching.</p>
+                  <ul>{preview.data.accounting_suggestions.matches.map(({ field, name, status }, index) =>
+                    <li key={`${field}-${name}-${index}`}>{field} · {name} · {status === "MATCH" ? "Matching name" :
+                      status === "REVIEW" ? "Multiple matches" : "Missing in this company"}</li>)}</ul>
+                </div>
+              )}
+              {preview.data.blockers.map(({ code }) => <p key={code}>{switchBlockers[code] ?? code.replaceAll("_", " ").toLowerCase()}</p>)}
+              {preview.data.can_pause_for_switch && <button type="button" className="rounded border px-3 py-2"
+                disabled={switching} onClick={() => void switchCompany(true)}>Pause connector fleet</button>}
+              {preview.data.confirmation && (
+                <button type="button" className="rounded border px-3 py-2"
+                  disabled={switching} onClick={() => void switchCompany()}>{switching ? "Switching…" : "Confirm switch"}</button>
+              )}
+            </div>
+          )}
+          {switchError && <p role="alert">{switchError}</p>}
+        </section>
+      )}
+      {overview.scope && (
+        <section className="space-y-2">
+          <p>To connect a device, open XL Apparals Tally Connector on Windows and sign in as an administrator.</p>
+          <DevicePairing key={overview.scope} scope={overview.scope}/>
+        </section>
+      )}
       {data && health && discovery ? (
         <>
           <section className="grid gap-5 rounded border p-4 md:grid-cols-2">

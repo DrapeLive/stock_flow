@@ -318,6 +318,10 @@ class _FinancialResultState extends State<_FinancialResult> {
                   Text(message['action'].toString()),
                 if (data['availability'] == 'UNAVAILABLE')
                   const Text('No verified amounts are available.'),
+                if (data['verified_zero_bills'] case final Map source) ...[
+                  const Text('No outstanding bills or bill credits in this Tally snapshot.'),
+                  _source(source),
+                ],
                 ..._amounts(data['currencies']),
                 for (final source in sources.entries)
                   if (_labels.containsKey(source.key)) ...[
@@ -360,7 +364,7 @@ class _FinancialResultState extends State<_FinancialResult> {
                   if (row['coverage'] is Map)
                     Text("${row['coverage']['verified_outstanding']} of "
                         "${row['coverage']['customers']} customers have verified outstanding"),
-                  if (row['bill_guid'] != null) ...[
+                  if (row['bill_guid'] != null || row['snapshot_row_id'] != null) ...[
                     Text(
                         "${row['bill_reference']} · ${row['status']} · ${row['currency']} ${row['pending_amount']}"),
                     Text(

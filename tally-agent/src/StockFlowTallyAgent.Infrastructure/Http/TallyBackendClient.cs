@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using StockFlowTallyAgent.Core.Interfaces;
 using StockFlowTallyAgent.Core.Models;
+using StockFlowTallyAgent.Infrastructure.Sync;
 
 namespace StockFlowTallyAgent.Infrastructure.Http;
 
@@ -26,6 +27,9 @@ public class ConnectorMapResult
 }
 
 public sealed record CompanyIdentityChallenge(Guid Id, string CompanySelector);
+
+internal sealed class PreparedMasterVerificationPendingException()
+    : HttpRequestException("The company is waiting for read-only import approval.", null, HttpStatusCode.Forbidden);
 
 public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITallyLedgerSyncClient
 {
@@ -156,7 +160,15 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
             && (!body.TryGetProperty("company_guid", out var actual) || !Guid.TryParse(actual.GetString(), out var observed)
                 || observed != expected))
             throw new InvalidDataException("The paired company changed. Ask an administrator to check the XL Apparals workspace.");
+        if (body.TryGetProperty("company_name", out var companyName))
+            pinned.RegisteredCompanyName = companyName.GetString();
+        if (ReadSuccessorRuntime(body) != settings.SuccessorRuntime)
+            throw new InvalidDataException("The verified Tally source generation changed or its approval is unavailable.");
         pinned.ManagedFleet = body.TryGetProperty("managed_fleet", out var managed) && managed.ValueKind == JsonValueKind.True;
+        if (body.TryGetProperty("preparation_only", out var preparation))
+            pinned.PreparationOnly = preparation.GetBoolean();
+        if (body.TryGetProperty("operational_company", out var operational))
+            pinned.OperationalCompany = operational.GetBoolean();
         pinned.ApprovedXmlMaster = pinned.ManagedFleet && body.TryGetProperty("approved_xml_master", out var approved)
             && approved.ValueKind == JsonValueKind.True;
         pinned.MasterProfile = body.TryGetProperty("master_profile", out var profile) ? profile.GetString() : null;
@@ -178,36 +190,57 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         pinned.InterruptedOptionalObservation = pinned.InstalledOptionalSales
             && body.TryGetProperty("interrupted_optional_observation", out var interruptedObservation)
             && interruptedObservation.ValueKind == JsonValueKind.True;
-        pinned.InvoiceSetupCheckRequested = pinned.InstalledOptionalSales
+        pinned.InvoiceSetupCheckRequested = pinned.ManagedFleet
             && body.TryGetProperty("invoice_setup_check_requested", out var setup) && setup.ValueKind == JsonValueKind.True;
         pinned.FleetPause = body.TryGetProperty("fleet_pause", out var pause) ? pause.GetString() : null;
         return pinned;
     }
 
+    internal static TallySuccessorRuntime? ReadSuccessorRuntime(JsonElement body) =>
+        body.TryGetProperty("successor", out var source) && source.ValueKind == JsonValueKind.Object
+            ? source.Deserialize<TallySuccessorRuntime>(Json) : null;
+
+    internal async Task<TallySuccessorRuntime?> ReadSuccessorInvitationAsync(string origin, string code,
+        Guid device, CancellationToken ct)
+    {
+        using var response = await PostJsonAsync(null,
+            Url(new ConnectionSettings { BackendUrl = origin }, "/api/tally/connector/device-pairing/"),
+            new { code, device, inspect_successor = true }, ct);
+        response.EnsureSuccessStatusCode();
+        return ReadSuccessorRuntime(await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct));
+    }
+
     internal async Task<JsonElement> RedeemDeviceAsync(string origin, string code, Guid device,
-        CompanyXmlObservation? observation, CancellationToken ct)
+        CompanyXmlObservation? observation, CancellationToken ct, TallySuccessorRuntime? successor = null)
     {
         using var response = await SendAsync(null, HttpMethod.Post,
             Url(new ConnectionSettings { BackendUrl = origin }, "/api/tally/connector/device-pairing/"),
             observation is null ? JsonContent.Create(new { code, device }) : JsonContent.Create(new
             {
                 code, device, observed_guid = observation.Guid, observed_company = observation.Company,
-                payload_sha256 = observation.PayloadSha256
+                payload_sha256 = observation.PayloadSha256, successor_observation = successor
             }), ct);
+        if (observation is not null && response.StatusCode == HttpStatusCode.Forbidden)
+        {
+            var error = await BackendErrorReader.ReadAsync(response, "device enrollment", ct);
+            if (error.Detail.StartsWith("This Tally company ID is already registered.", StringComparison.Ordinal))
+                throw new ConnectorEnrollmentException("Device enrollment",
+                    "This Tally company already has a registration. Use its saved connector setup or request source review in Tally Integration.");
+        }
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
     }
 
     internal async Task<string> IssueDeviceCodeWithAdminAsync(string origin, string email, string password, Guid device,
-        CancellationToken ct)
+        CancellationToken ct, LocalTallyCompany? prepareCompany = null, ConnectionSettings? existing = null)
     {
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
             throw new InvalidOperationException("Use the HTTPS XL Apparals connector to sign in.");
         var admin = new ConnectionSettings { BackendUrl = origin };
-        using var signIn = await PostJsonAsync(null, Url(admin, "/api/auth/login/"), new { email, password }, ct);
+        using var signIn = await EnrollmentRequestAsync("Administrator sign-in",
+            () => PostJsonAsync(null, Url(admin, "/api/auth/login/"), new { email, password }, ct), ct, signIn: true);
         if (signIn.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
             throw new InvalidOperationException("The admin email or password was not accepted.");
-        signIn.EnsureSuccessStatusCode();
         var session = await signIn.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
         if (!session.TryGetProperty("role", out var role) || role.GetString() != "ADMIN"
             || !session.TryGetProperty("access", out var token) || string.IsNullOrWhiteSpace(token.GetString())
@@ -216,19 +249,42 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
             throw new InvalidOperationException("Sign in as an administrator linked to this XL Apparals workspace.");
         // Use the admin session for enrollment only. Settings storage receives the resulting device credential.
         admin.AuthToken = token.GetString();
-        using var state = await GetAsync(admin, Url(admin, "/api/sync/state/"), ct, preferAgent: true);
-        state.EnsureSuccessStatusCode();
+        using var state = await EnrollmentRequestAsync("Enrollment workspace lookup",
+            () => GetAsync(admin, Url(admin, "/api/sync/state/"), ct, preferAgent: true), ct);
         var context = await state.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
         if (context.GetProperty("company_id").GetInt64() != company
             || context.GetProperty("workspace").GetString() is not { Length: > 0 } workspace)
             throw new InvalidOperationException("The backend did not identify the administrator's workspace.");
-        admin = admin.WithCommercialWorkspace($"{company}:{workspace}");
-        using var issued = await PostJsonAsync(admin, Url(admin, "/api/tally/device-pairing/"), new { device }, ct,
-            preferAgent: true);
-        issued.EnsureSuccessStatusCode();
+        var workspaceKey = $"{company}:{workspace}";
+        if (existing is not null && (await PinWorkspaceAsync(existing, ct)).CommercialWorkspace != workspaceKey)
+            throw new InvalidOperationException("Use an administrator account from this device's existing business.");
+        admin = admin.WithCommercialWorkspace(workspaceKey);
+        object request = prepareCompany is { } selected
+            ? new { device, action = "prepare_company", company_guid = selected.Id, company_name = selected.Name }
+            : new { device };
+        using var issued = await EnrollmentRequestAsync("Device enrollment invitation",
+            () => PostJsonAsync(admin, Url(admin, "/api/tally/device-pairing/"), request, ct, preferAgent: true), ct);
         var result = await issued.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
         return result.GetProperty("code").GetString()
             ?? throw new InvalidDataException("The backend did not authorize this device.");
+    }
+
+    private static async Task<HttpResponseMessage> EnrollmentRequestAsync(string stage,
+        Func<Task<HttpResponseMessage>> send, CancellationToken ct, bool signIn = false)
+    {
+        try
+        {
+            var response = await send();
+            if (response.IsSuccessStatusCode || signIn && response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
+                return response;
+            using (response)
+                throw ConnectorEnrollmentException.Backend(stage,
+                    new HttpRequestException("XL Apparals declined the request.", null, response.StatusCode));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException)
+        {
+            throw ConnectorEnrollmentException.Backend(stage, ex);
+        }
     }
 
     internal async Task<string[]> ReadSyncStatusAsync(ConnectionSettings settings, CancellationToken ct)
@@ -406,6 +462,8 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
             PlaceOfSupply = snapshot.TryGetProperty("place_of_supply", out var pos) ? pos.GetString() ?? "" : "",
             Total = decimal.Parse(snapshot.GetProperty("total").GetString() ?? "0", CultureInfo.InvariantCulture),
         };
+        if (snapshot.TryGetProperty("bill_wise", out var explicitBillWise))
+            invoice.PartyBillWise = explicitBillWise.GetBoolean();
         if (snapshot.TryGetProperty("accounting_config", out var config))
         {
             invoice.VoucherClass = config.TryGetProperty("voucher_class", out var voucherClass) ? voucherClass.GetString() ?? "" : "";
@@ -424,10 +482,23 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         }
         if (snapshot.TryGetProperty("installed_gst_item_invoice", out var contract))
         {
-            invoice.PartyBillWise = contract.GetProperty("bill_wise").GetBoolean();
+            var contractBillWise = contract.GetProperty("bill_wise").GetBoolean();
+            if (snapshot.TryGetProperty("bill_wise", out _) && invoice.PartyBillWise != contractBillWise)
+                throw new InvalidOperationException("The approved invoice has conflicting bill-wise evidence.");
+            invoice.PartyBillWise = contractBillWise;
             invoice.Godown = contract.GetProperty("godown").GetString() ?? "";
             invoice.BatchName = contract.GetProperty("batch").GetString() ?? "";
             invoice.TrackingNumber = contract.GetProperty("tracking").GetString() ?? "";
+        }
+        if (snapshot.TryGetProperty("stock_allocation", out var allocation))
+        {
+            var godown = allocation.GetProperty("godown").GetString() ?? "";
+            var batch = allocation.GetProperty("batch").GetString() ?? "";
+            var tracking = allocation.GetProperty("tracking").GetString() ?? "";
+            if (new[] { godown, batch, tracking }.Any(string.IsNullOrWhiteSpace) ||
+                contract.ValueKind != JsonValueKind.Undefined && (invoice.Godown, invoice.BatchName, invoice.TrackingNumber) != (godown, batch, tracking))
+                throw new InvalidOperationException("The invoice has incomplete or conflicting stock allocation evidence.");
+            (invoice.Godown, invoice.BatchName, invoice.TrackingNumber) = (godown, batch, tracking);
         }
         if (snapshot.TryGetProperty("grouped_lines", out var lines))
         {
@@ -1186,6 +1257,12 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
     {
         using var response = await PostJsonAsync(settings, Url(settings, "/api/tally/connector/prepared-masters/"),
             body, ct, preferAgent: true);
+        if (response.StatusCode == HttpStatusCode.Forbidden)
+        {
+            var error = await BackendErrorReader.ReadAsync(response, "prepared master sync", ct);
+            if (error.Detail == "A verified read-only import is unavailable for this installation.")
+                throw new PreparedMasterVerificationPendingException();
+        }
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
     }
@@ -1278,6 +1355,7 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         {
             request.Headers.Add("X-Tally-Installation", installation);
             request.Headers.Add("X-Tally-Installation-Key", fleetSecret);
+            request.Headers.Add("X-Tally-Optional-Contract", "2");
         }
         if (settings?.ProviderWindow is { } window)
             request.Headers.Add("X-Tally-Provider-Window", window);

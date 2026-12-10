@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/sync/sync_client.dart';
@@ -9,6 +10,7 @@ import '../../core/utils/tally_invoice_status.dart';
 import '../../data/repositories.dart';
 import '../../shared/widgets.dart';
 import '../tally/tally_ui.dart';
+import 'tally_invoice_display.dart';
 
 class DispatchInvoiceReviewScreen extends ConsumerStatefulWidget {
   const DispatchInvoiceReviewScreen({super.key, required this.invoiceId});
@@ -62,7 +64,13 @@ class _DispatchInvoiceReviewScreenState
         final mapping = invoice['tally_mapping'] as Map<String, dynamic>?;
         final syncStatus = mapping?['status'];
         if (mapping?['optional_execution_approved'] == true ||
-            const ['QUEUED', 'CLAIMED', 'PROCESSING'].contains(syncStatus)) {
+            const [
+              'WAITING_COMPANY_SETUP',
+              'CHECKING_INVOICE',
+              'QUEUED',
+              'CLAIMED',
+              'PROCESSING',
+            ].contains(syncStatus)) {
           _pollInvoiceStatus();
         } else {
           _poll?.cancel();
@@ -72,6 +80,10 @@ class _DispatchInvoiceReviewScreenState
         final reviewStatus =
             invoice['review_status']?.toString() ?? 'AWAITING_REVIEW';
         if (invoice['operating_mode'] == 'STANDALONE' ||
+            syncStatus == 'WAITING_COMPANY_SETUP' ||
+            ((mapping?['can_send_optional'] == true ||
+                    mapping?['can_request_optional'] == true) &&
+                mapping?['reviewed_draft'] is String) ||
             reviewStatus != 'AWAITING_REVIEW' ||
             connectionId == null) {
           _readiness = null;
@@ -202,41 +214,16 @@ class _DispatchInvoiceReviewScreenState
       return;
     }
     final mapping = invoice['tally_mapping'] as Map?;
-    final execute = mapping?['can_send_optional'] == true;
+    final execute = mapping?['can_send_optional'] == true ||
+        mapping?['can_request_optional'] == true;
+    final reviewedDraft = mapping?['reviewed_draft'] as String?;
     final preparing = mapping?['can_prepare'] == true;
     setState(() => _busy = true);
     try {
-      if (execute) {
-        final date = invoice['tally_invoice_date'];
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Send Optional invoice to Tally?'),
-            content: Text(
-              '${invoice['invoice_number']} · ${invoice['customer_name']}\n'
-              'Total ₹${invoice['total']}${date == null ? '' : '\nVoucher date $date'}',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Send Optional invoice'),
-              ),
-            ],
-          ),
-        );
-        if (confirmed != true || !mounted) return;
-      }
-      if (workspace != ApiClient.workspace) {
-        await _load();
-        return;
-      }
-      await repos.tally.requestInvoiceSync(
+      final job = await repos.tally.requestInvoiceSync(
         invoiceId: invoice['id'] as int,
         execute: execute,
+        reviewedDraft: execute ? reviewedDraft : null,
         workspace: workspace,
       );
       if (!mounted) return;
@@ -246,7 +233,11 @@ class _DispatchInvoiceReviewScreenState
         AppToast.success(
             context,
             execute
-                ? 'Invoice queued for the Windows connector.'
+                ? job['status'] == 'QUEUED'
+                    ? 'Invoice queued for the Windows connector.'
+                    : job['status'] == 'WAITING_COMPANY_SETUP'
+                        ? 'Sync request saved. Waiting for company setup.'
+                        : 'Tally sync request recorded.'
                 : preparing
                     ? 'Optional Sales prepared. Tally writes are held.'
                     : 'Invoice validation requested.');
@@ -257,10 +248,13 @@ class _DispatchInvoiceReviewScreenState
       if (execute && (error.isNetwork || (error.statusCode ?? 0) >= 500)) {
         _checkSendStatus();
         final checked = await _load();
-        if (mounted && checked && _invoiceWorkspace == workspace &&
-            (_invoice?['tally_mapping'] as Map?)?['can_send_optional'] == true) {
+        if (mounted &&
+            checked &&
+            _invoiceWorkspace == workspace &&
+            (_invoice?['tally_mapping'] as Map?)?['can_send_optional'] ==
+                true) {
           AppToast.error(context,
-              'The test backend was temporarily unavailable. The invoice is still ready to send.');
+              'The connection was interrupted. The invoice is still ready to send.');
         }
       } else {
         AppToast.error(context, error.message);
@@ -348,17 +342,21 @@ class _DispatchInvoiceReviewScreenState
     final status = invoice['review_status']?.toString() ?? 'AWAITING_REVIEW';
     final mapping = invoice['tally_mapping'] as Map<String, dynamic>?;
     final syncStatus = mapping?['status']?.toString() ?? 'NOT_QUEUED';
-    final lines = invoice['grouped_lines'] as List<dynamic>? ?? const [];
+    final lines = (invoice['grouped_lines'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .toList();
+    final taxes = (invoice['tax_allocations'] as List<dynamic>? ?? const [])
+        .whereType<Map>();
     final blocking = (_readiness?['blocking'] as List<dynamic>?) ?? [];
     final setupChanged = blocking.length == 1 &&
         blocking.single['code'] == 'dispatch_evidence_config_changed';
     final reviewUnsent = mapping?['can_review_unsent'] == true;
-    final warnings = (_readiness?['warnings'] as List<dynamic>?) ?? [];
     final readinessReady = _readiness?['ready'] as bool? ?? false;
     final readinessError = _readiness?['error']?.toString();
     final connectionId = mapping?['connection_id'] as int?;
     final awaitingReview = tallyIntegrated && status == 'AWAITING_REVIEW';
-    final canSendOptional = mapping?['can_send_optional'] == true;
+    final canSendOptional = mapping?['can_send_optional'] == true ||
+        mapping?['can_request_optional'] == true;
     final canPrepare = mapping?['can_prepare'] == true;
     final canValidate = mapping?['can_prepare'] == null &&
         mapping?['outbound_writes_enabled'] != false &&
@@ -366,13 +364,40 @@ class _DispatchInvoiceReviewScreenState
         (syncStatus == 'NOT_QUEUED' ||
             (syncStatus == 'VALIDATION_ONLY' &&
                 mapping?['outbound_writes_enabled'] == true));
-    final canSync =
-        status == 'APPROVED' && (canSendOptional || canPrepare || canValidate);
+    final canSync = (canSendOptional &&
+            (status == 'APPROVED' || mapping?['reviewed_draft'] is String)) ||
+        (status == 'APPROVED' && (canPrepare || canValidate));
+    final titleStyle = Theme.of(context)
+        .textTheme
+        .titleLarge
+        ?.copyWith(fontWeight: FontWeight.w800);
+    final invoiceDate = DateTime.tryParse(
+        '${invoice['tally_invoice_date'] ?? invoice['dispatched_at']}');
+    final place = invoice['place_of_supply'] as String?;
+    final code = invoice['place_of_supply_code'] as String?;
+    final placeLabel = [
+      if (place?.isNotEmpty == true) place,
+      if (code?.isNotEmpty == true) '($code)'
+    ].join(' ');
+    final quantities = <String, int>{};
+    for (final line in lines) {
+      if (line['quantity_pieces'] case final int pieces) {
+        final unit = line['unit']?.toString();
+        final label = unit == null || unit.isEmpty ? 'pcs' : unit;
+        quantities.update(label, (value) => value + pieces,
+            ifAbsent: () => pieces);
+      }
+    }
     return TallyPage(
-      title: invoice['invoice_number']?.toString() ?? 'Invoice',
+      title: 'Invoice',
+      backgroundColor: invoiceCanvas,
       footer: switch ((awaitingReview, canSync, syncStatus)) {
         (_, _, _) when _checkingSendStatus =>
           const Text('Checking invoice send status…'),
+        (_, _, 'WAITING_COMPANY_SETUP') =>
+          const Text('Waiting for company setup.'),
+        (_, _, 'CHECKING_INVOICE') =>
+          const Text('Checking invoice details in Tally…'),
         (_, _, _) when reviewUnsent && _invoiceWorkspace != null =>
           FilledButton(
             onPressed: _busy
@@ -388,6 +413,12 @@ class _DispatchInvoiceReviewScreenState
             icon: const Icon(Icons.refresh),
             label: const Text('Reconnect to approve or send'),
           ),
+        (_, true, _) when canSendOptional => FilledButton(
+            style: invoiceActionStyle(),
+            onPressed: _busy ? null : _sync,
+            child: const Text('Sync to Tally',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          ),
         (true, _, _) when setupChanged => FilledButton(
             onPressed: _busy || _readinessLoading
                 ? null
@@ -397,18 +428,16 @@ class _DispatchInvoiceReviewScreenState
         (true, _, _) => FilledButton(
             onPressed:
                 _busy || _readinessLoading || !readinessReady ? null : _approve,
-            child: const Text('Approve Invoice'),
+            child: const Text('Approve in StockFlow'),
           ),
         (_, true, _) => FilledButton.icon(
             onPressed: _busy ? null : _sync,
             icon: const Icon(Icons.sync),
-            label: Text(canSendOptional
-                ? 'Send Optional Invoice to Tally'
-                : canPrepare
-                    ? 'Prepare Optional Sales'
-                    : mapping?['outbound_writes_enabled'] == true
-                        ? 'Sync Invoice to Tally'
-                        : 'Validate for Tally'),
+            label: Text(canPrepare
+                ? 'Prepare Optional Sales'
+                : mapping?['outbound_writes_enabled'] == true
+                    ? 'Sync Invoice to Tally'
+                    : 'Validate for Tally'),
           ),
         (_, _, 'QUEUED') => const Text('Waiting for the Windows connector.'),
         _ => null,
@@ -423,53 +452,104 @@ class _DispatchInvoiceReviewScreenState
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
-              'Items at the same selling price are combined into one line, sorted by price.'),
-          const SizedBox(height: 8),
-          Text('Customer: ${invoice['customer_name'] ?? invoice['customer']}'),
-          Text('Dispatch: #${invoice['dispatch_order']}'),
-          if (invoice['place_of_supply']?.toString().isNotEmpty == true)
-            Text('Place of supply: ${invoice['place_of_supply']}'),
-          if (invoice['supply_classification']?.toString().isNotEmpty == true)
-            Text('Supply classification: ${invoice['supply_classification']}'),
-          if (invoice['gst_treatment']?.toString().isNotEmpty == true)
-            Text('GST treatment: ${invoice['gst_treatment']}'),
-          if (invoice['intra_state'] != null)
-            Text(invoice['intra_state'] == true
-                ? 'Tax split: Intra-state (CGST + SGST)'
-                : 'Tax split: Inter-state (IGST)'),
-          Text(
-              'GST registration: ${gstRegistrationLabel(invoice['gst_registration_type'])}'),
-          Text('StockFlow reference: ${invoice['invoice_number'] ?? ''}'),
+          TallyCard(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                if (invoice['tally_company_name'] case final String company)
+                  Text(company, textAlign: TextAlign.center, style: titleStyle),
+                Text(
+                    (num.tryParse('${invoice['tax']}') ?? 0) > 0
+                        ? 'GST Sales Invoice Preview'
+                        : 'Sales Invoice Preview',
+                    textAlign: TextAlign.center),
+                const Divider(height: 22),
+                InvoiceDetailRow('Invoice reference',
+                    _invoiceText(invoice['invoice_number'])),
+                if (invoiceDate != null)
+                  InvoiceDetailRow(
+                      invoice['tally_invoice_date'] != null
+                          ? 'Invoice date'
+                          : 'Dispatch date',
+                      DateFormat('dd/MM/yyyy').format(invoiceDate)),
+                InvoiceDetailRow(
+                    'Order number', '#${invoice['dispatch_order']}'),
+                if (placeLabel.isNotEmpty)
+                  InvoiceDetailRow('Place of supply', placeLabel),
+                const Divider(height: 22),
+                Text('Bill to',
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700)),
+                Text(_invoiceText(
+                    invoice['customer_name'] ?? invoice['customer'])),
+                if (place?.isNotEmpty == true) Text(place!),
+                const Divider(height: 22),
+                InvoiceItemsTable(lines: [
+                  for (final line in lines)
+                    {
+                      ...line,
+                      'description':
+                          mapping?['invoice_representation'] == 'ACCOUNTING'
+                              ? line['sales_ledger']
+                              : line['stock_item_description']
+                    },
+                ]),
+                const SizedBox(height: 8),
+                if (quantities.isNotEmpty)
+                  InvoiceDetailRow(
+                      'Total quantity',
+                      quantities.entries
+                          .map((row) => '${row.value} ${row.key}')
+                          .join(' · ')),
+                if ((num.tryParse('${invoice['discount']}') ?? 0) != 0) ...[
+                  _total('Subtotal', invoice['subtotal']),
+                  _total('Discount', invoice['discount']),
+                ],
+                if (invoice['taxable_amount'] != null)
+                  _total('Taxable amount', invoice['taxable_amount'])
+                else if ((num.tryParse('${invoice['discount']}') ?? 0) == 0)
+                  _total('Subtotal', invoice['subtotal']),
+                if (taxes.isEmpty)
+                  _total('GST', invoice['tax'])
+                else
+                  for (final tax in taxes)
+                    _total(
+                        '${tax['kind'] ?? tax['ledger']} @ ${_displayRate(tax['rate'])}%',
+                        tax['amount']),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                      color: const Color(0xffedeae7),
+                      borderRadius: BorderRadius.circular(5)),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 12),
+                    child: Row(children: [
+                      Expanded(child: Text('Grand total', style: titleStyle)),
+                      Flexible(
+                          child: Text(invoiceMoney(invoice['total']),
+                              textAlign: TextAlign.end, style: titleStyle)),
+                    ]),
+                  ),
+                ),
+                if (invoice['amount_in_words'] case final String words) ...[
+                  const SizedBox(height: 10),
+                  const Text('Amount in words',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  Text(words),
+                ],
+                if (tallyIntegrated) ...[
+                  const Divider(height: 22),
+                  Text(
+                      '${mapping?['optional_verified'] == true ? 'Tally Optional voucher number' : 'Tally invoice number'}: ${tallyInvoiceNumberLabel(mapping?['tally_voucher_number'])}',
+                      textAlign: TextAlign.center),
+                ],
+              ])),
+          const SizedBox(height: 12),
           if (tallyIntegrated) ...[
             Text(
-                'Tally invoice number: ${tallyInvoiceNumberLabel(mapping?['tally_voucher_number'])}'),
-            Text(
-                'Tally ledger: ${mapping?['ledger_name'] ?? 'Mapping Required'}'),
-            if (mapping?['sales_ledger_name'] case final String ledger)
-              Text('Sales ledger: $ledger'),
-            if (mapping?['voucher_type_name'] case final String voucherType)
-              Text('Sales voucher type: $voucherType'),
-            if (mapping?['voucher_class'] case final String voucherClass)
-              Text('GST voucher class: $voucherClass'),
-            if (mapping?['invoice_representation'] == 'INVENTORY')
-              const Text('Tally format: Item Invoice'),
-            if (mapping?['invoice_representation'] == 'ACCOUNTING')
-              const Text(
-                  'Tally format: Accounting Invoice, ledger entries only'),
-            if (invoice['tally_invoice_date'] case final String voucherDate)
-              Text('Tally voucher date: $voucherDate'),
-            Text('Review: $status'),
-            if (mapping?['optional_execution_approved'] == true)
-              const Text('Ready to send from the Windows connector.'),
-            if (mapping?['prepared'] == true &&
-                !canSendOptional &&
-                mapping?['optional_execution_approved'] != true)
-              const Text('Optional Sales prepared. Tally writes are held.'),
-            if (mapping?['optional_verified'] == true &&
-                mapping?['observation'] == null)
-              const Text(
-                  'Optional voucher verified. Awaiting accountant regularization in Tally.'),
+                'Tally sync: ${reviewUnsent ? 'Stopped before sending' : tallyInvoiceSendingHeld(mapping) ? 'Sending on hold' : tallyInvoiceStatus(syncStatus, reconciliation: mapping?['reconciliation_status']?.toString(), review: status)}'),
             if (tallyVoucherObservationLabel(mapping?['observation'])
                 case final label?)
               Text(label),
@@ -485,137 +565,96 @@ class _DispatchInvoiceReviewScreenState
             if (mapping?['error_code'] == 'OUTCOME_UNKNOWN')
               const Text(
                   'External outcome unknown. Review the original attempt.'),
-            Text(
-                'Tally sync: ${reviewUnsent ? 'Stopped before sending' : tallyInvoiceStatus(syncStatus, reconciliation: mapping?['reconciliation_status']?.toString(), review: status)}'),
+            if (mapping?['optional_verified'] == true &&
+                mapping?['observation'] == null)
+              const Text(
+                  'Optional voucher verified. Awaiting accountant regularization in Tally.'),
+            if (mapping?['prepared'] == true &&
+                !canSendOptional &&
+                mapping?['error_message']?.toString().isNotEmpty != true)
+              const Text('Optional Sales prepared. Tally writes are held.'),
+            ExpansionTile(
+              title: const Text('Tally details'),
+              children: [
+                if (invoice['supplier_gstin'] case final String gstin)
+                  InvoiceDetailRow('Supplier GSTIN', gstin),
+                if (invoice['customer_gstin'] case final String gstin)
+                  InvoiceDetailRow('Customer GSTIN', gstin),
+                InvoiceDetailRow(
+                    'Tally ledger', _invoiceText(mapping?['ledger_name'])),
+                if (mapping?['sales_ledger_name'] case final String ledger)
+                  InvoiceDetailRow('Sales ledger', ledger),
+                if (mapping?['voucher_type_name'] case final String voucher)
+                  InvoiceDetailRow('Voucher type', voucher),
+                if (mapping?['voucher_class'] case final String voucherClass)
+                  InvoiceDetailRow('GST voucher class', voucherClass),
+                if (mapping?['invoice_representation'] case final String format)
+                  InvoiceDetailRow(
+                      'Tally format',
+                      format == 'INVENTORY'
+                          ? 'Item Invoice'
+                          : 'Accounting Invoice'),
+                if (invoice['supply_classification'] case final String supply
+                    when supply.isNotEmpty)
+                  InvoiceDetailRow('Supply classification', supply),
+                if (invoice['gst_treatment'] case final String treatment
+                    when treatment.isNotEmpty)
+                  InvoiceDetailRow('GST treatment', treatment),
+                InvoiceDetailRow('GST registration',
+                    gstRegistrationLabel(invoice['gst_registration_type'])),
+                for (final line in lines)
+                  for (final item
+                      in (line['original_items'] as List? ?? const [])
+                          .whereType<Map>())
+                    if (item['item_name'] case final String name
+                        when name.isNotEmpty)
+                      InvoiceDetailRow(name, '${item['quantity_pieces']} pcs'),
+              ],
+            ),
           ],
-          const SizedBox(height: 12),
-          if (_error != null)
-            Text(_error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          if (mapping?['error_message']?.toString().isNotEmpty == true)
-            Text(mapping!['error_message'].toString(),
-                style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          if (awaitingReview) ...[
-            const Divider(),
-            Text('Accounting Readiness',
-                style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            if (_readinessLoading)
-              const Center(child: CircularProgressIndicator())
-            else if (blocking.isNotEmpty) ...[
-              for (final issue in blocking)
-                Card(
-                  color: Theme.of(context).colorScheme.errorContainer,
+          if (_error != null) TallyErrorBox(_error!),
+          if (mapping?['error_message'] case final String message
+              when message.isNotEmpty)
+            TallyErrorBox(message),
+          if (awaitingReview && !canSendOptional) ...[
+            if (_readinessLoading) const LinearProgressIndicator(),
+            if (blocking.isNotEmpty) ...[
+              TallyCard(
                   child: ListTile(
-                    leading: const Icon(Icons.error_outline, color: Colors.red),
-                    title:
-                        Text(issue['message']?.toString() ?? issue.toString()),
-                    subtitle: issue['action'] == null
-                        ? null
-                        : Text(issue['action'].toString()),
-                  ),
-                ),
-              const SizedBox(height: 8),
-              if (connectionId != null)
-                TextButton.icon(
-                  onPressed: _busy ? null : () => _loadReadiness(connectionId),
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Refresh Validation'),
-                ),
-            ] else if (readinessError != null) ...[
-              Text(
-                'Readiness could not be loaded: $readinessError',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-              if (connectionId != null)
-                TextButton.icon(
-                  onPressed: _busy ? null : () => _loadReadiness(connectionId),
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Refresh Validation'),
-                ),
-            ] else if (readinessReady) ...[
-              const Row(
-                children: [
-                  Icon(Icons.check_circle, color: Colors.green),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text('All accounting checks passed',
-                        style: TextStyle(color: Colors.green)),
-                  ),
-                ],
-              ),
-            ],
-            if (blocking.isNotEmpty)
-              TextButton.icon(
+                title: const Text('Action needed'),
+                subtitle: Text(blocking
+                    .expand((issue) => [issue['message'], issue['action']])
+                    .whereType<String>()
+                    .toSet()
+                    .join('\n')),
+              )),
+              TextButton(
                 onPressed: () async {
                   await context.push('/admin/profile/tally/accounting');
                   if (mounted) await _load();
                 },
-                icon: const Icon(Icons.settings_outlined),
-                label: const Text('Open Invoice Setup'),
+                child: const Text('Open Invoice Setup'),
               ),
-            if (warnings.isNotEmpty)
-              ExpansionTile(
-                title: const Text('Accounting advisories'),
-                children: [
-                  for (final issue in warnings)
-                    ListTile(
-                      title: Text(
-                          issue['message']?.toString() ?? issue.toString()),
-                      subtitle: issue['action'] != null
-                          ? Text(issue['action'].toString())
-                          : null,
-                    ),
-                ],
-              ),
+            ],
+            if (readinessError != null) ...[
+              TallyErrorBox(readinessError),
+              if (connectionId != null)
+                TextButton(
+                  onPressed: _busy ? null : () => _loadReadiness(connectionId),
+                  child: const Text('Retry invoice checks'),
+                ),
+            ],
           ],
-          const Divider(),
-          for (final raw in lines)
-            ExpansionTile(
-              title: Text('₹${raw['rate']} · ${raw['quantity_pieces']} pcs'),
-              subtitle: tallyIntegrated
-                  ? Text(
-                      '${raw['stock_item_description'] ?? 'Stock master required'}'
-                      ' · HSN ${raw['hsn'] ?? ''}\nAmount ₹${raw['amount']}',
-                    )
-                  : Text('Amount ₹${raw['amount']}'),
-              children: [
-                if (tallyIntegrated && raw['mapping_conflict'] == true)
-                  const ListTile(
-                      title: Text(
-                          'Choose a shared invoice stock item in Invoice Setup.')),
-                for (final item
-                    in (raw['original_items'] as List<dynamic>? ?? const []))
-                  ListTile(
-                    dense: true,
-                    title: Text(item['item_name']?.toString() ?? ''),
-                    subtitle: Text('${item['quantity_pieces']} pcs'),
-                  ),
-              ],
-            ),
-          if (tallyIntegrated &&
-              lines.any((line) =>
-                  (line as Map<String, dynamic>)['stock_mapping_status'] !=
-                  'VERIFIED'))
-            TextButton.icon(
-              onPressed: () async {
-                await context.push('/admin/profile/tally/accounting');
-                if (mounted) await _load();
-              },
-              icon: const Icon(Icons.settings),
-              label: const Text('Open Invoice Setup'),
-            ),
-          const Divider(),
-          _total('Subtotal', invoice['subtotal']),
-          _total('Discount', invoice['discount']),
-          _total('Tax', invoice['tax']),
-          _total('Grand total', invoice['total']),
-          const SizedBox(height: 16),
           if (status == 'APPROVED' &&
               mapping?['outbound_writes_enabled'] == false &&
               !reviewUnsent &&
               !canSync &&
-              !const ['QUEUED', 'CLAIMED', 'PROCESSING'].contains(syncStatus) &&
+              !const [
+                'WAITING_COMPANY_SETUP',
+                'QUEUED',
+                'CLAIMED',
+                'PROCESSING'
+              ].contains(syncStatus) &&
               mapping?['optional_execution_approved'] != true &&
               mapping?['prepared'] != true &&
               mapping?['optional_verified'] != true)
@@ -656,6 +695,13 @@ class _DispatchInvoiceReviewScreenState
     );
   }
 
+  String _displayRate(Object? value) => switch (num.tryParse('$value')) {
+        final num rate => NumberFormat('0.##').format(rate),
+        _ => '',
+      };
+
+  String _invoiceText(Object? value) => value?.toString() ?? '—';
+
   Widget _total(String label, dynamic value) =>
-      TallyDetailRow(label, '₹${value ?? '0.00'}');
+      InvoiceDetailRow(label, invoiceMoney(value));
 }

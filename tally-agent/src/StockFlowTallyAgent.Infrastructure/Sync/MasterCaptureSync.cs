@@ -18,8 +18,10 @@ internal interface ISyntheticMasterSource : ITallyDataSource
 internal sealed record MasterSourceWindow(Guid Company, Guid Epoch, Guid Window, DateTimeOffset ObservedAt,
     IReadOnlyDictionary<string, MasterSourceComponent> Components, string? LedgerCensusDigest = null,
     LedgerBooksOpening? BooksOpening = null,
-    Dictionary<string, Dictionary<string, JsonElement?>>? VoucherClasses = null);
+    Dictionary<string, Dictionary<string, JsonElement?>>? VoucherClasses = null,
+    CustomerCensusEvidence? CustomerCensus = null);
 internal sealed record LedgerBooksOpening(DateOnly AsOf, IReadOnlyDictionary<string, string> Amounts);
+internal sealed record CustomerCensusEvidence(string GroupCensusDigest, int Groups, int Ledgers);
 internal sealed record MasterSourceComponent(string Strategy, long Lower, long Upper, int RecordCount,
     string DetailDigest, IReadOnlyList<MasterSourcePage> SourcePages);
 internal sealed record MasterSourcePage(int Number, bool Terminal, IReadOnlyList<JsonElement> Records);
@@ -228,6 +230,12 @@ internal static class MasterCaptureSync
             }
             if (component == "ledgers" && window.LedgerCensusDigest is not null)
                 declaration["census_digest"] = window.LedgerCensusDigest;
+            if (window.CustomerCensus is { } census && component is "ledgers" or "ledger_groups")
+            {
+                declaration["statistics_count"] = component == "ledgers" ? census.Ledgers : census.Groups;
+                if (component == "ledger_groups")
+                    declaration["census_digest"] = census.GroupCensusDigest;
+            }
             manifest[component] = declaration;
             pages.AddRange(packets);
         }

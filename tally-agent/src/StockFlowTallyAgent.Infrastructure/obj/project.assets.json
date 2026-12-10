@@ -523,7 +523,7 @@
           "buildTransitive/net8.0/_._": {}
         }
       },
-      "System.IO.Pipelines/10.0.13": {
+      "System.IO.Pipelines/10.0.16": {
         "type": "package",
         "compile": {
           "lib/net8.0/System.IO.Pipelines.dll": {
@@ -564,7 +564,7 @@
           "buildTransitive/net8.0/_._": {}
         }
       },
-      "System.Text.Encodings.Web/10.0.13": {
+      "System.Text.Encodings.Web/10.0.16": {
         "type": "package",
         "compile": {
           "lib/net8.0/System.Text.Encodings.Web.dll": {
@@ -586,11 +586,11 @@
           }
         }
       },
-      "System.Text.Json/10.0.13": {
+      "System.Text.Json/10.0.16": {
         "type": "package",
         "dependencies": {
-          "System.IO.Pipelines": "10.0.13",
-          "System.Text.Encodings.Web": "10.0.13"
+          "System.IO.Pipelines": "10.0.16",
+          "System.Text.Encodings.Web": "10.0.16"
         },
         "compile": {
           "lib/net8.0/System.Text.Json.dll": {
@@ -1042,7 +1042,7 @@
           "buildTransitive/net8.0/_._": {}
         }
       },
-      "System.IO.Pipelines/10.0.13": {
+      "System.IO.Pipelines/10.0.16": {
         "type": "package",
         "compile": {
           "lib/net8.0/System.IO.Pipelines.dll": {
@@ -1083,7 +1083,7 @@
           "buildTransitive/net8.0/_._": {}
         }
       },
-      "System.Text.Encodings.Web/10.0.13": {
+      "System.Text.Encodings.Web/10.0.16": {
         "type": "package",
         "compile": {
           "lib/net8.0/System.Text.Encodings.Web.dll": {
@@ -1099,11 +1099,11 @@
           "buildTransitive/net8.0/_._": {}
         }
       },
-      "System.Text.Json/10.0.13": {
+      "System.Text.Json/10.0.16": {
         "type": "package",
         "dependencies": {
-          "System.IO.Pipelines": "10.0.13",
-          "System.Text.Encodings.Web": "10.0.13"
+          "System.IO.Pipelines": "10.0.16",
+          "System.Text.Encodings.Web": "10.0.16"
         },
         "compile": {
           "lib/net8.0/System.Text.Json.dll": {
@@ -1828,10 +1828,10 @@
         "useSharedDesignerContext.txt"
       ]
     },
-    "System.IO.Pipelines/10.0.13": {
-      "sha512": "KyPO1f2rgg2GK211d0khYeqWtVsV8Veu/3dvl9V+vml9uLVc9AkxfQg7ay3fi0Nfznf6LNltPSe06VefT+hLVA==",
+    "System.IO.Pipelines/10.0.16": {
+      "sha512": "BLzjlRMGs7R3lNV763TRdjLn1kCJwfhXx8fguyb9h+qF5xBAH8AEDE+6q2I88szqpOK4KTyNOhwjE8yUCoS+Iw==",
       "type": "package",
-      "path": "system.io.pipelines/10.0.13",
+      "path": "system.io.pipelines/10.0.16",
       "files": [
         ".nupkg.metadata",
         ".signature.p7s",
@@ -1852,7 +1852,7 @@
         "lib/net9.0/System.IO.Pipelines.xml",
         "lib/netstandard2.0/System.IO.Pipelines.dll",
         "lib/netstandard2.0/System.IO.Pipelines.xml",
-        "system.io.pipelines.10.0.13.nupkg.sha512",
+        "system.io.pipelines.10.0.16.nupkg.sha512",
         "system.io.pipelines.nuspec",
         "useSharedDesignerContext.txt"
       ]
@@ -1913,10 +1913,10 @@
         "useSharedDesignerContext.txt"
       ]
     },
-    "System.Text.Encodings.Web/10.0.13": {
-      "sha512": "rNYrJlPi22TM3PhkWdgB0jPYw/umbURQWlu1kg1nbsu3wP6LHsCBdG7NOG3Jf/8/CaC7WjE7tSH+TiQepPbOVQ==",
+    "System.Text.Encodings.Web/10.0.16": {
+      "sha512": "PgJZu3Gxl8eZu89G3dNHMWe5oxMxyj4k+K+tv4pTLj4CWVaKQS0xbv4aBgm0Z5TdHf1u6Ma/IGCWkdXrWWfbEQ==",
       "type": "package",
-      "path": "system.text.encodings.web/10.0.13",
+      "path": "system.text.encodings.web/10.0.16",
       "files": [
         ".nupkg.metadata",
         ".signature.p7s",
@@ -1945,15 +1945,15 @@
         "runtimes/wasi/lib/net10.0/System.Text.Encodings.Web.xml",
         "runtimes/win/lib/net9.0/System.Text.Encodings.Web.dll",
         "runtimes/win/lib/net9.0/System.Text.Encodings.Web.xml",
-        "system.text.encodings.web.10.0.13.nupkg.sha512",
+        "system.text.encodings.web.10.0.16.nupkg.sha512",
         "system.text.encodings.web.nuspec",
         "useSharedDesignerContext.txt"
       ]
     },
-    "System.Text.Json/10.0.13": {
-      "sha512": "IjBLCOgNyv48I7G69EWDUalJ0mVHyZdiH1drbPrNsQRJssvjmGVn0Q/CoZSG1RGUCCCgpdiQbZI4i9Z6Q5jnWQ==",
+    "System.Text.Json/10.0.16": {
+      "sha512": "z6dXhGH77lAOQXKUUmYMlAWXsLAnORVqAMRzrQ8ZluLGw9wVar2UY54GIlvf+Bw8U0ZsjH0pAq1B+SPoguDHJg==",
       "type": "package",
-      "path": "system.text.json/10.0.13",
+      "path": "system.text.json/10.0.16",
       "files": [
         ".nupkg.metadata",
         ".signature.p7s",
@@ -2017,7 +2017,7 @@
         "lib/net9.0/System.Text.Json.xml",
         "lib/netstandard2.0/System.Text.Json.dll",
         "lib/netstandard2.0/System.Text.Json.xml",
-        "system.text.json.10.0.13.nupkg.sha512",
+        "system.text.json.10.0.16.nupkg.sha512",
         "system.text.json.nuspec",
         "useSharedDesignerContext.txt"
       ]
@@ -2037,7 +2037,8 @@
       "Microsoft.Extensions.Logging.Console >= 10.0.13",
       "StockFlowTallyAgent.Core >= 1.0.0",
       "System.Data.Odbc >= 10.0.13",
-      "System.Security.Cryptography.ProtectedData >= 10.0.13"
+      "System.Security.Cryptography.ProtectedData >= 10.0.13",
+      "System.Text.Json >= 10.0.16"
     ]
   },
   "packageFolders": {
@@ -2113,6 +2114,10 @@
           "System.Security.Cryptography.ProtectedData": {
             "target": "Package",
             "version": "[10.0.13, )"
+          },
+          "System.Text.Json": {
+            "target": "Package",
+            "version": "[10.0.16, )"
           }
         },
         "imports": [
