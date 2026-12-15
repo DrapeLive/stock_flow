@@ -97,3 +97,32 @@ The disposable API stopped responding after local extraction and before the firs
 Financial run 485 committed at 00:41:39 IST with checkpoint 6 for 1 April–16 December 2026. It retained 2,108 vouchers, comprising 2,101 Regular, 6 Cancelled and 1 Optional, with 7,386 postings and 2,122 reconciled opening and closing rows. The outstanding pass reported 691 verified inactive zeroes. The point-in-time database check found 259 ledgers and 1,011 bill rows in scoped reports. Several individual Ledger Outstandings reports returned invalid XML and remain unverified. The client's stale standalone cursor requested a resync and returned no changes. The authenticated current customer list returned 1,423. Evidence files are under the existing fiscal acceptance directory, including `restored-100005-published-finance.log` and `restored-100005-client-check.log`.
 
 This completes the alternate company's installed first import. A second independently enrolled company is still required for installed A → B → A, and annual carry-forward still needs a genuine reviewed successor. Neither Tally accounting data nor the original product company's enrollment was changed.
+
+## Installed switch readiness · 16 December 2026
+
+The continuation started at `07f7bf5d11174a32d544da90e18c8b0d2c984160` on `tally-integration`. The isolated fiscal tenant (Brand 11) still has XL APPARAL - 26-27, connection 8, active at `dataset:15@3`. A repeatable-read audit confirmed run 485 and checkpoint 6, with 2,108 vouchers, 7,386 postings, 2,122 reconciled ledger balances and 1,423 linked customers. The shared stock control has 37 units and the agent assignment and administrator and agent accounts are present. The audit found zero orders, invoice jobs, ledger jobs and open synchronization requests.
+
+The administrator requested a retirement pause through the existing fleet endpoint. The installed Windows connector acknowledged the drain and closed normally. The server reported `DRAINED` with pause `fb11e4c4-4d36-4ace-8c0d-42562bb15a56`, one positive acknowledgement and zero open provider windows. The fleet remains paused while Tally is open on the independent test restore. Resume Company A's connector only after verifying the exact restored 100005 directory again.
+
+### Candidate company and GST checks
+
+The fiscal predecessor's TaxUnit export and operator check confirmed an active Regular Kerala GST registration without a GSTIN. The same export has a separate `Default Tax Unit` placeholder with no GST type or registration details. The connector permits a company with no qualifying registrations. It rejects a declared active Regular registration with missing registration evidence. Both conditions were visible in the installed provider data.
+
+| Independent candidate | Installed identity and result | TaxUnit export SHA-256 |
+| --- | --- | --- |
+| StockFlow Native Incremental 13B2 | `861ff1f1-a186-464d-8b3f-a5ebe78ee410`, `%LOCALAPPDATA%\StockFlow\phase13b2\synthetic\restore-rehearsal\verify-target\100000`. Windows verified the numbered restore before XML. Five XML responses confirmed INR books beginning 1 April 2026 and an active Regular Kerala GST registration with both number fields blank. | `fde8d66ce601e21e27a3f1445ea8b284a0ab027373573e0f255d9bbf8c9342c4` |
+| StockFlow Synthetic Finance 13B1 | `29e1a613-6ce0-4095-9927-66644e2e61b3`, `%LOCALAPPDATA%\StockFlow\phase13b2\synthetic\restore-target\100000`. Windows verified the separate numbered restore. Tally returned five successful XML responses in the read-only preflight. The active Regular GST unit had a blank GSTIN and state. | `daf27578d5d6b0b43c12898dac36d1c750f2a446a292265e06c1281d1694fff8` |
+
+Both preflights stopped at GST validation and neither candidate was enrolled. An eligible destination needs an independent, verified directory and GUID with complete registration evidence or a genuinely unregistered company. An existing company with valid configuration is suitable. A fresh disposable company with GST disabled can be considered after operator authorization and exact-path verification.
+
+### Installed administrator controls
+
+The authenticated switch preview for fiscal dataset 14 returned HTTP 200 and reported `FINANCIAL_YEAR_APPROVAL_REQUIRED` and `OPTIONAL_VOUCHER_REVIEW`. It issued no switch confirmation. The Optional finding matches the outgoing company's imported, non-cancelled Tally voucher `FY2627INT283`, dated 26 October 2026, AlterID `81638`. It is a separate blocker from the lack of an eligible destination and requires an authorized accounting decision for that exact isolated voucher. No invoice send, voucher state change, company switch or production operation occurred.
+
+Authenticated Chrome 159 using web build `74VjK6MIqMU7LBDhrHJzM` displayed Company A and the drained, blocked preview. Reloading before confirmation kept Company A active. The service worker was registered. The connected Samsung SM-S901E signed in as the fixture administrator on `com.xlapparals.stock_flow_admin.fixture` `0.2.75+86`, showed Company A active and Sync paused, and displayed the same blocked preview without a confirmation control. No application reinstall or data clearing was used.
+
+The authenticated customer endpoint returned 1,423 customers. A synchronization request using the archived standalone cursor `dataset:13@1` returned the current scope `dataset:15@3`, requested a resync and returned zero changes. The snapshot endpoint tagged its result with the active scope even when the old scope was requested. These checks used the existing standalone-to-A change.
+
+Private evidence in `D:\dev-cache\stockflow-development-builds\phase13-fiscal-installed-20261215` includes `roundtrip-after.log`, `roundtrip-blocked-preview.log`, the two candidate preflight directories, `roundtrip-blocked-web.png` and `roundtrip-android-blocked-controls.png`. The screenshot hashes are `634eff488717529c2aac8d0c7553507fcc718a32a4ca201e3a1903ca80f1d300` and `8fe2e42650937758b69c742e9d249c3efc0dd6d24d628de4f92bc8a93ad448ae`, respectively.
+
+Installed A → B → A remains open. The first publication and scheduled cycle under a new active revision, historical Tally access after archiving, post-confirmation recovery, and Android, browser and installed PWA cache, stale-response and offline-draft checks across the handoff still require the permitted switch. Annual carry-forward is a separate gate. The missing ₹1,000 receivable and ₹1,000 advance and the unverified ₹350 credit classification remain unresolved. Production remains **NO-GO**.
