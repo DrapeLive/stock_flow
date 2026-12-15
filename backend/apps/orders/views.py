@@ -2,12 +2,13 @@ from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from decimal import Decimal
 from functools import partial
+from json import JSONDecodeError, loads
 from re import fullmatch
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import OperationalError, connection, transaction
-from django.db.models import Exists, F, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -29,24 +30,26 @@ from apps.accounts.permissions import (
 )
 from apps.tally.permissions import admin_company
 from apps.tally.operating_scope import operational_connections
-from apps.tally.customer_workflow import company_customers
+from apps.tally.customer_workflow import authorized_customers, company_customers, validate_customer_access
 from apps.business.commercial_views import CommercialWriteMixin, check_workspace
 from apps.business.datasets import (
     CommercialMaintenance, actor_context, commercial_operation, operating_context, platform_legacy,
 )
 from apps.agents.models import Agent, AgentItem
-from apps.items.models import ItemVariantSize
+from apps.items.models import ItemVariant, ItemVariantSize
+from apps.items.services import adjust_variant_stock
 from apps.notification.utils import notify_user_safely
-from apps.sync.events import defer_publication_changes
+from apps.sync.events import defer_publication_changes, record_change
 from apps.tally.dispatch_readiness import (
     dispatch_accounting_readiness, dispatch_freshness_policy, dispatch_sales_ledger_options,
     master_publication_id, remembered_dispatch_masters, stockflow_only_dispatch_available,
 )
-from apps.orders.models import DispatchInvoice, DispatchInvoiceAudit, Order, OrderItem, OrderLog, UserViewedOrder
+from apps.orders.models import DispatchInvoice, DispatchInvoiceAudit, LocalOrderSubmission, Order, OrderItem, OrderLog, UserViewedOrder
 from apps.orders.serializers import (
     AddOrderItemSerializer,
     AdminDraftOrderSerializer,
     InvoiceSerializer,
+    LocalOrderSubmissionSerializer,
     DispatchInvoiceSerializer,
     OrderItemSerializer,
     OrderSerializer,
@@ -66,7 +69,7 @@ User = get_user_model()
 def _maybe_auto_approve(invoice, readiness):
     accounting = TallyCompanyConnection.objects.filter(
         pk=readiness.get("connection_id"), is_enabled=True
-    ).first()
+    ).select_related("company").first()
     if accounting is None or str(
         (accounting.accounting_config or {}).get("invoice_approval_policy") or "MANUAL"
     ).upper() != "AUTO":
@@ -129,6 +132,21 @@ def tenant_orders(user, queryset=None):
     return queryset
 
 
+def readable_orders(user, queryset):
+    if user.role == "ADMIN":
+        drafts = Q(status="DRAFT", created_by=user)
+        if business := admin_business(user):
+            return queryset.filter(drafts | (~Q(status="DRAFT") & Q(items__item_type=business))).distinct()
+        return queryset.filter(drafts | ~Q(status="DRAFT"))
+    return queryset.filter(agent__user=user)
+
+
+def recent_orders(queryset):
+    return _exclude_partial_dispatch_bundles(queryset.exclude(
+        status="DISPATCHED", dispatched_at__lte=timezone.now() - timedelta(days=30),
+    ))
+
+
 class OrderCommercialWriteMixin(CommercialWriteMixin):
     concurrent_order_actions = ()
 
@@ -159,7 +177,7 @@ class OrderCommercialWriteMixin(CommercialWriteMixin):
                     with connection.cursor() as cursor:
                         cursor.execute(f'{sql} FOR SHARE OF "customers_customer"', params)
             # Allocate feed cursors after the order and stock locks are released.
-            with defer_publication_changes(brand_id) if concurrent else nullcontext():
+            with defer_publication_changes(brand_id) if brand_id else nullcontext():
                 yield context
 
     def commercial_brand(self, request):
@@ -277,6 +295,42 @@ def _recorded_shipment(order, record, *, lock=True):
     raise ValidationError("The dispatched quantities could not be matched to the shipment record.")
 
 
+def _shipment_invoice_quantities(data, *, query=False):
+    if "quantities" not in data:
+        return None
+    value = data["quantities"]
+    if query:
+        try:
+            value = loads(value) if len(value) <= 65536 else None
+        except (JSONDecodeError, RecursionError, ValueError):
+            value = None
+    if not isinstance(value, dict) or any(
+        not isinstance(key, str) or not fullmatch(r"[1-9][0-9]{0,18}", key)
+        or type(quantity) is not int or not 0 <= quantity < 2**31
+        for key, quantity in value.items()
+    ):
+        raise ValidationError({"quantities": "Enter whole, non-negative piece quantities for dispatched items."})
+    return {int(key): quantity for key, quantity in value.items()}
+
+
+def _invoiced_pieces(lines):
+    pieces = {}
+    for line in lines:
+        key = line["order_item_id"]
+        pieces[key] = pieces.get(key, 0) + line["quantity"] * line["piece_count"]
+    return pieces
+
+
+def _remaining_invoice_pieces(shipment, invoices):
+    remaining = _invoiced_pieces(shipment)
+    for invoice in invoices:
+        for item_id, quantity in _invoiced_pieces(invoice.item_snapshot).items():
+            if item_id not in remaining or not 0 < quantity <= remaining[item_id]:
+                raise ValidationError("Saved invoice quantities do not match the original shipment.")
+            remaining[item_id] -= quantity
+    return remaining
+
+
 def _invoice_preparation_totals(snapshot):
     """Expose the accounting calculation without returning the internal provider payload."""
     config = snapshot["accounting_config"]
@@ -291,9 +345,9 @@ def _invoice_preparation_totals(snapshot):
             "lines": lines, "taxes": snapshot["tax_allocations"], "gst_treatment": snapshot["gst_treatment"]}
 
 
-def _preparation_digest(order, context, selection, snapshot):
+def _preparation_digest(order, context, selection, snapshot, remaining):
     return canonical_hash([order.pk, context.provenance, selection, _invoice_preparation_totals(snapshot),
-                           snapshot["accounting_config"], snapshot["items"]])
+                           snapshot["accounting_config"], snapshot["items"], sorted(remaining.items())])
 
 
 def _edit_access_error(user, order):
@@ -362,7 +416,7 @@ def _delete_stale_drafts(orders):
 
 def _maintain_order_list(user):
     try:
-        with commercial_operation(user.brand_id, lane="orders"):
+        with commercial_operation(user.brand_id, lane="orders"), defer_publication_changes(user.brand_id):
             _reap_stale_drafts(user)
             stale_editing = tenant_orders(user).filter(
                 status="EDITING", editing_started_at__lt=timezone.now() - timedelta(minutes=15),
@@ -525,15 +579,8 @@ def place_draft_order(order, data):
             item_type = order_item.item.type
             required_sizes = SIZE_MAPPING[item_type][order_item.size_group]
 
-            for size in required_sizes:
-                ItemVariantSize.objects.filter(
-                    item_variant=order_item.variant,
-                    size=size,
-                ).update(
-                    stock=F("stock") - order_item.quantity,
-                    stock_updated_at=timezone.now(),
-                )
-                drained.add((order_item.variant_id, size))
+            adjust_variant_stock(order_item.variant_id, required_sizes, -order_item.quantity)
+            drained.update((order_item.variant_id, size) for size in required_sizes)
             order_item.stock_reserved = True
             order_item.save(update_fields=["stock_reserved"])
 
@@ -833,13 +880,7 @@ def return_stock_for_item(order_item):
     item_type = order_item.item.type
     required_sizes = SIZE_MAPPING[item_type][order_item.size_group]
 
-    for size in required_sizes:
-        ItemVariantSize.objects.filter(
-            item_variant=order_item.variant, size=size
-        ).update(
-            stock=F("stock") + order_item.quantity,
-            stock_updated_at=timezone.now(),
-        )
+    adjust_variant_stock(order_item.variant_id, required_sizes, order_item.quantity)
 
 
 def _return_reserved_stock_for_item(order_item):
@@ -880,13 +921,7 @@ def _deduct_stock_for_item(order_item):
     if order_item.item is None or order_item.item.is_deleted:
         return
     required_sizes = SIZE_MAPPING[order_item.item.type][order_item.size_group]
-    for size in required_sizes:
-        ItemVariantSize.objects.filter(
-            item_variant=order_item.variant, size=size
-        ).update(
-            stock=F("stock") - order_item.quantity,
-            stock_updated_at=timezone.now(),
-        )
+    adjust_variant_stock(order_item.variant_id, required_sizes, -order_item.quantity)
 
 
 class StartEditView(OrderCommercialWriteMixin, APIView):
@@ -972,13 +1007,7 @@ class SaveEditView(OrderCommercialWriteMixin, APIView):
             for snap in order.reservation_snapshot:
                 item_type = snap["item_type"]
                 required_sizes = SIZE_MAPPING[item_type][snap["size_group"]]
-                for size in required_sizes:
-                    ItemVariantSize.objects.filter(
-                        item_variant_id=snap["variant_id"], size=size
-                    ).update(
-                        stock=F("stock") + snap["quantity"],
-                        stock_updated_at=timezone.now(),
-                    )
+                adjust_variant_stock(snap["variant_id"], required_sizes, snap["quantity"])
 
             out_of_stock_items = []
             for order_item in order.items.select_related("item", "variant"):
@@ -1065,13 +1094,7 @@ class SaveEditView(OrderCommercialWriteMixin, APIView):
                 item_type = order_item.item.type
                 required_sizes = SIZE_MAPPING[item_type][order_item.size_group]
 
-                for size in required_sizes:
-                    ItemVariantSize.objects.filter(
-                        item_variant=order_item.variant, size=size
-                    ).update(
-                        stock=F("stock") - order_item.quantity,
-                        stock_updated_at=timezone.now(),
-                    )
+                adjust_variant_stock(order_item.variant_id, required_sizes, -order_item.quantity)
                 order_item.stock_reserved = True
                 order_item.save(update_fields=["stock_reserved"])
 
@@ -1135,20 +1158,14 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         if self.action == "list" and user.brand_id and not getattr(self.request, "tally_hosted_customer_history", False):
             _maintain_order_list(user)
 
-        qs = Order.objects.prefetch_related("items__variant", "items__item").order_by(
-            "-created_at"
-        )
+        qs = Order.objects.order_by("-created_at")
+        if self.action != "dispatch_order":
+            qs = qs.prefetch_related("items__variant", "items__item")
 
         qs = tenant_orders(user, qs)
 
         if self.action == "list":
-            archive_cutoff = timezone.now() - timedelta(days=30)
-            qs = qs.exclude(
-                status="DISPATCHED",
-                dispatched_at__isnull=False,
-                dispatched_at__lte=archive_cutoff,
-            )
-            qs = _exclude_partial_dispatch_bundles(qs)
+            qs = recent_orders(qs)
 
         customer_id = self.request.query_params.get("customer")
         if customer_id:
@@ -1170,33 +1187,6 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
 
         if statuses:
             qs = qs.filter(status__in=[s.upper() for s in statuses])
-        if user.role == "ADMIN":
-            biz = admin_business(user)
-
-            # D2: an admin only sees their own drafts; all non-draft orders
-            # remain visible as before.
-            own_draft = Q(status="DRAFT") & Q(created_by=user)
-
-            if biz:
-                # A draft may have no items yet, so the business-type filter
-                # must not hide an admin's own draft. Apply the type filter
-                # only to non-draft orders.
-                qs = qs.filter(
-                    own_draft | (~Q(status="DRAFT") & Q(items__item_type=biz))
-                ).distinct()
-            else:
-                qs = qs.filter(own_draft | ~Q(status="DRAFT"))
-
-            search = self.request.query_params.get("search")
-            if search:
-                qs = qs.filter(
-                    Q(customer__name__icontains=search)
-                    | Q(agent__user__username__icontains=search)
-                    | Q(id__icontains=search)
-                ).distinct()
-
-            return qs
-
         search = self.request.query_params.get("search")
         if search:
             qs = qs.filter(
@@ -1205,7 +1195,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 | Q(id__icontains=search)
             ).distinct()
 
-        return qs.filter(agent__user=user)
+        return readable_orders(user, qs)
 
     @extend_schema(
         summary="Create an order (DRAFT)",
@@ -1214,12 +1204,125 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
     def create(self, request, *args, **kwargs):
         return super().create(request, *args, **kwargs)
 
+    @action(detail=False, methods=["post"], url_path="submit-local-draft", permission_classes=[IsAgentOrAdmin])
+    def submit_local_draft(self, request):
+        user = request.user
+        if not user.brand_id:
+            raise PermissionDenied("An authorized company is required.")
+        context = actor_context(user).require()
+        workspace = f"{user.brand_id}:{context.event_scope}"
+        if request.headers.get("X-StockFlow-Workspace") != workspace:
+            raise ValidationError({"workspace": "Refresh the order workspace before submitting."})
+
+        serializer = LocalOrderSubmissionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        draft = serializer.validated_data
+        customer = get_object_or_404(authorized_customers(user), pk=draft["customer"])
+        validate_customer_access(user, customer)
+        digest = canonical_hash(draft)
+        receipt, created = LocalOrderSubmission.objects.get_or_create(
+            actor=user, operation=draft["operation"],
+            defaults={"workspace": workspace, "payload_digest": digest},
+        )
+        if not created:
+            if (receipt.workspace, receipt.payload_digest) != (workspace, digest):
+                return Response({"error": "This submission reference has already been used."}, status=409)
+            order = get_object_or_404(readable_orders(user, tenant_orders(user)), pk=receipt.order_id)
+            return Response({"order_id": order.pk})
+
+        agent = customer.agent if user.role == "ADMIN" else getattr(user, "agent", None)
+        if not agent or not agent.is_active or not agent.user.is_active or agent.user.brand_id != user.brand_id:
+            raise ValidationError({"customer": "Assign an active agent before submitting this order."})
+        variants = ItemVariant.objects.filter(
+            qr_code__in=[line["qr_code"] for line in draft["items"]],
+            item__is_deleted=False, item__brand_id=user.brand_id,
+        ).select_related("item").select_for_update(of=("self", "item")).order_by("pk")
+        if business := admin_business(user):
+            variants = variants.filter(item__type=business)
+        if user.role == "AGENT":
+            variants = variants.filter(pk__in=AgentItem.objects.filter(agent=agent).values("variant_id"))
+        available = {variant.qr_code: variant for variant in variants}
+        order = Order.objects.create(
+            customer=customer, agent=agent, created_by=user, dataset_id=customer.dataset_id,
+            draft_workspace_revision=context.provenance,
+        )
+        order_type = None
+        for index, line in enumerate(draft["items"], start=1):
+            variant = available.get(line["qr_code"])
+            if not variant:
+                raise ValidationError({"items": {index: "This item is no longer available to you."}})
+            item = variant.item
+            if line["expected_price"] != item.price:
+                return Response({"error": "The item price changed.", "line": index,
+                                 "current_price": str(item.price)}, status=409)
+            size_group = line["size_group"]
+            if size_group not in SIZE_MAPPING.get(item.type, {}) or order_type not in (None, item.type):
+                raise ValidationError({"items": {index: "This size or item type cannot be ordered together."}})
+            order_type = item.type
+            order_item = OrderItem(
+                order=order, item=item, variant=variant, item_type=item.type, item_name=item.name,
+                item_price=item.price, size_group=size_group, quantity=line["quantity"], stock_reserved=True,
+            )
+            if shortages := _stock_shortages(order_item):
+                return Response({"error": "There is insufficient stock.", "line": index,
+                                 "out_of_stock_items": shortages}, status=409)
+            _deduct_stock_for_item(order_item)
+            order_item.save()
+
+        result = place_draft_order(order, draft)
+        if result.status_code < 400:
+            receipt.order_id = order.pk
+            receipt.save(update_fields=["order_id"])
+        return result
+
     def retrieve(self, request, *args, **kwargs):
+        retain = request.query_params.get("retain") == "1" and request.user.brand_id
+        if retain:
+            context = actor_context(request.user).require()
+            check_workspace(request, context)
         order = self.get_object()
         payload = self.get_serializer(order).data
-        if request.user.role == "ADMIN" and order.status == "DISPATCHED" and not payload["dispatch_invoice_id"]:
-            context = operating_context(self.commercial_brand(request))
-            payload["can_prepare_dispatched_invoice"] = _stockflow_dispatch_record(order, context) is not None
+        if request.user.role == "ADMIN" and order.status == "DISPATCHED":
+            accounting_context = operating_context(self.commercial_brand(request))
+            invoices = list(order.shipment_invoices.filter(dataset_id=order.dataset_id))
+            payload["dispatch_invoices"] = [{"id": invoice.pk, "invoice_number": invoice.invoice_number} for invoice in invoices]
+            if record := _stockflow_dispatch_record(order, accounting_context):
+                try:
+                    shipment, _ = _recorded_shipment(order, record, lock=False)
+                    payload["can_prepare_dispatched_invoice"] = any(_remaining_invoice_pieces(shipment, invoices).values())
+                except (KeyError, TypeError, ValidationError):
+                    payload["can_prepare_dispatched_invoice"] = False
+        if retain and order.status != "DRAFT" and (
+            order.status != "DISPATCHED"
+            or not order.dispatched_at
+            or order.dispatched_at > timezone.now() - timedelta(days=30)
+        ):
+            detail = {key: payload[key] for key in (
+                "id", "status", "created_at", "dispatched_at", "expected_delivery_date",
+                "total_sets", "total_pieces", "preferred_transport", "transport_company",
+                "lr_number", "split_from", "dispatch_history", "has_partial_dispatch_remainder",
+                "dispatch_invoice_id", "dispatch_invoice_number", "dispatch_invoices",
+            ) if key in payload}
+            detail["customer_details"] = {key: payload["customer_details"][key] for key in ("id", "name")}
+            if agent := payload.get("agent_details"):
+                detail["agent_details"] = {key: agent[key] for key in ("id", "username")}
+            detail["items"] = [{key: line[key] for key in (
+                "id", "item", "variant", "item_name", "item_price", "variant_image",
+                "variant_display_order", "size_group", "size", "quantity", "stock_reserved",
+                "packed_quantity", "piece_count",
+            ) if key in line} for line in payload["items"]]
+            for field in ("preferred_transport", "transport_company"):
+                transport = getattr(order, field)
+                detail[f"{field}_name"] = transport.name if transport else None
+            detail["history"] = list(order.logs.order_by("-created_at", "-pk").values("action", "created_at")[:25])
+            check_workspace(request, actor_context(request.user).require())
+            now = timezone.now()
+            payload["retained_detail"] = {
+                "workspace": f"{context.brand_id}:{context.event_scope}",
+                "server_time": now,
+                "authorized_until": now + timedelta(minutes=30 if request.user.role == "ADMIN" else 15),
+                "order": detail,
+            }
         return Response(payload)
 
     def perform_create(self, serializer):
@@ -1375,7 +1478,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
 
     @action(detail=True, methods=["get", "post"], url_path="prepare-dispatch-invoice")
     def prepare_dispatch_invoice(self, request, pk=None):
-        from apps.tally import invoice_setup_verification
+        from apps.tally import fleet, invoice_setup_verification
         from apps.tally.scheduling import WorkBlocked
         from apps.tally.sales_rules import order_selection
 
@@ -1389,15 +1492,19 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             context = self._commercial_locked
         order = self.get_object()
         if not preview_only:
-            order = Order.objects.select_for_update().get(pk=order.pk)
+            root = order
+            while root.split_from_id:
+                root = root.split_from
+            # Use the same order lock for every invoice and for sequence allocation on split shipments.
+            locked_root = Order.objects.select_for_update().get(pk=root.pk)
+            order = locked_root if order.pk == root.pk else Order.objects.select_for_update().get(pk=order.pk)
         record = _stockflow_dispatch_record(order, context)
         if record is None:
-            raise ValidationError("This order has no eligible dispatch without an invoice in the active Tally workspace.")
-        existing = DispatchInvoice.objects.filter(dispatch_order=order, dataset_id=context.dataset_id).first()
-        if existing:
-            return Response({"invoice_id": existing.pk, "invoice_number": existing.invoice_number})
-        if TallyInvoiceSyncJob.objects.filter(order_id=order.pk).exists():
-            raise ValidationError("This order already has a Tally invoice job. Review that job before preparing another invoice.")
+            raise ValidationError("This order has no eligible dispatch in the active Tally workspace.")
+        company = operational_connections(context.brand_id, context=context).first()
+        state = fleet.state_for(company) if company else None
+        if TallyInvoiceSyncJob.objects.filter(order_id=order.pk, invoice__isnull=True).exists():
+            raise ValidationError("Review the original Tally invoice job before preparing another invoice.")
         if preview_only:
             selection = {}
             for key in ("sales_ledger_id", "voucher_type_id", "voucher_class"):
@@ -1407,6 +1514,45 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             raise ValidationError("Select a Sales voucher type and Sales ledger.")
         else:
             selection = request.data
+        quantities = _shipment_invoice_quantities(request.query_params if preview_only else selection, query=preview_only)
+        digest = None if preview_only else request.data.get("preview_digest")
+        if not preview_only and quantities is not None and (
+            not isinstance(digest, str) or not fullmatch(r"[0-9a-f]{64}", digest)
+        ):
+            raise ValidationError("Refresh the invoice preview before preparing these quantities.")
+        invoices = list(order.shipment_invoices.filter(dataset_id=context.dataset_id))
+        if digest and (previous := order.shipment_invoices.filter(dataset_id=context.dataset_id,
+            audit_events__action="INVOICE_GENERATED", audit_events__details__preview_digest=digest).first()):
+            if quantities is None or _invoiced_pieces(previous.item_snapshot) == {k: v for k, v in quantities.items() if v}:
+                return Response({"invoice_id": previous.pk, "invoice_number": previous.invoice_number})
+
+        shipment, subtotal = _recorded_shipment(order, record, lock=not preview_only)
+        remaining = _remaining_invoice_pieces(shipment, invoices)
+        if quantities is None and invoices and not any(remaining.values()):
+            return Response({"invoice_id": invoices[-1].pk, "invoice_number": invoices[-1].invoice_number})
+        if state and state.pause.get("purpose") == "RETIREMENT":
+            raise WorkBlocked("Company switching is in progress. Reopen the order after the workspace is active.")
+        selected_pieces = remaining if quantities is None else quantities
+        if any(key not in remaining or count > remaining[key] for key, count in selected_pieces.items()):
+            if not preview_only:
+                return Response({"detail": "Invoice quantities exceed the remaining shipped pieces. Refresh and retry."}, status=409)
+            raise ValidationError({"quantities": "Invoice quantities exceed the remaining shipped pieces."})
+        if not preview_only and not any(selected_pieces.values()):
+            raise ValidationError({"quantities": "Select at least one piece to prepare an invoice."})
+
+        quantity_rows = [
+            {"order_item_id": key, "item_name": line["item_name"], "item_price": line["item_price"],
+             "remaining_quantity": remaining[key], "quantity_pieces": selected_pieces.get(key, 0)}
+            for line in shipment if remaining[key := line["order_item_id"]]
+        ]
+        pieces_mode = quantities is not None or bool(invoices)
+        if pieces_mode:
+            shipment = [
+                {**line, "quantity": pieces, "piece_count": 1, "quantity_is_pieces": True,
+                 "line_total": str(Decimal(line["item_price"]) * pieces)}
+                for line in shipment if (pieces := selected_pieces.get(line["order_item_id"], 0))
+            ]
+            subtotal = sum((Decimal(line["line_total"]) for line in shipment), Decimal("0.00"))
         sales_ledger, voucher_type, voucher_class = _dispatch_invoice_selections(selection)
         sales_issue = None
         try:
@@ -1418,23 +1564,23 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             sales_ledger, voucher_type, voucher_class = None, None, None
         if not preview_only and (sales_ledger is None or voucher_type is None):
             raise ValidationError("Select a Sales voucher type and Sales ledger.")
-        shipment, subtotal = _recorded_shipment(order, record, lock=not preview_only)
         shipped_sets = {line["order_item_id"]: line["quantity"] for line in shipment}
         publication = master_publication_id(context)
         readiness = {"ready": False, "blocking": []}
-        if sales_ledger and voucher_type:
+        if shipment and sales_ledger and voucher_type:
             readiness = dispatch_accounting_readiness(
                 context, order.pk, shipped_sets, freshness=dispatch_freshness_policy(context),
                 dispatched_at=order.dispatched_at, invoice_created_at=timezone.now(), sales_ledger_id=sales_ledger,
                 voucher_type_id=voucher_type, voucher_class=voucher_class, apply_sales_rules=True,
+                quantities_in_pieces=pieces_mode,
             )
         selected = (sales_ledger, voucher_type, voucher_class)
         prepared = None
         sealed_issue = sales_issue
-        if sales_ledger and voucher_type and not readiness["ready"]:
+        if shipment and sales_ledger and voucher_type and not readiness["ready"]:
             try:
                 prepared = invoice_setup_verification.shipment_preparation_snapshot(
-                    order, context, shipment, subtotal, selected, lock=not preview_only,
+                    order, context, shipment, subtotal, selected, lock=not preview_only, allow_saved_setup=True,
                 )
             except (WorkBlocked, ValidationError) as error:
                 if not preview_only:
@@ -1446,15 +1592,15 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         if preview_only:
             return self._shipment_preparation_preview(
                 order, context, shipment, subtotal, selected, readiness, snapshot, sealed_issue,
-                review_only=bool(prepared),
+                company=company, review_only=bool(prepared), quantity_rows=quantity_rows, remaining=remaining,
             )
         if "preview_digest" in request.data and (snapshot is None or request.data["preview_digest"] !=
-                                                 _preparation_digest(order, context, selected, snapshot)):
+                                                 _preparation_digest(order, context, selected, snapshot, remaining)):
             return Response({"detail": "Invoice evidence or amounts changed. Refresh the preview before preparing."}, status=409)
         if not readiness["ready"]:
             if prepared:
                 invoice = invoice_setup_verification.prepared_shipment(
-                    order, context, shipment, subtotal, selected, prepared=prepared,
+                    order, context, shipment, subtotal, selected, prepared=prepared, preparation_digest=digest,
                 )
                 return Response({"invoice_id": invoice.pk, "invoice_number": invoice.invoice_number}, status=201)
 
@@ -1473,27 +1619,27 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             return response
         if not readiness["invoice_snapshot"].get("sales_rule"):
             readiness.update(remember_sales_ledger=True, remember_voucher_type=True)
-        invoice = create_dispatch_invoice(order, order.dispatched_at, shipped_sets, readiness)
+        invoice = create_dispatch_invoice(order, order.dispatched_at, shipped_sets, readiness,
+                                          quantities_in_pieces=pieces_mode, preparation_digest=digest)
         return Response({"invoice_id": invoice.pk, "invoice_number": invoice.invoice_number}, status=201)
 
     def _shipment_preparation_preview(self, order, context, shipment, subtotal, selection, readiness, snapshot,
-                                      sealed_issue, *, review_only):
-        from apps.tally import invoice_setup_verification
+                                      sealed_issue, *, company, review_only, quantity_rows, remaining):
+        from apps.tally import fleet, invoice_setup_verification
 
         sales_id, voucher_id, class_name = selection
         options = dispatch_sales_ledger_options(context, order.customer_id)
-        company = operational_connections(context.brand_id, context=context).first()
         config = (company.accounting_config or {}) if company else {}
         supplier = resolve_supplier_registration(company, config) if company else {}
-        online = bool(company and company.connector_last_seen_at and
-                      company.connector_last_seen_at >= timezone.now() - timedelta(seconds=90))
+        connection_hold, _ = fleet.invoice_connection_hold(company) if company else (None, None)
+        online = bool(company and not connection_hold)
         voucher = next((row for row in options["voucher_types"] if row["id"] == voucher_id), {})
         ledger = next((row for row in options["ledgers"] if row["id"] == sales_id), {})
         classes = voucher.get("classes", [])
         class_option = next((row for row in classes if row["name"] == class_name), {})
         class_required = bool(options.get("voucher_classes_ready") and classes)
         live = None
-        if snapshot is None and class_required and class_option and sales_id and voucher_id:
+        if shipment and snapshot is None and class_required and class_option and sales_id and voucher_id:
             live = invoice_setup_verification.shipment_invoice_preview(
                 order, context, readiness, shipment, subtotal, *selection,
             )
@@ -1530,7 +1676,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             "dispatched_date": timezone.localdate(order.dispatched_at).isoformat(),
             "customer": order.customer.name, "gst_registration_type": order.customer.gst_registration_type,
             "customer_state": order.customer.state, "company": company.name if company else None,
-            "connector_online": online, "options": options, "class_check": class_check,
+            "connector_online": online, "connection_hold": connection_hold, "options": options, "class_check": class_check,
             "invoice_format": config.get("invoice_representation") or config.get("voucher_mode"),
             "gst_registration": registration,
             "import_preference": ("AUTOMATIC" if company.auto_invoice_sync_enabled else "MANUAL")
@@ -1539,12 +1685,13 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             "review_only": review_only,
             "blockers": blockers,
             "subtotal": str(subtotal),
+            "invoiceable_items": quantity_rows,
             "shipment_items": [{field: line[field] for field in ("item_name", "quantity", "piece_count", "item_price", "line_total")}
                                for line in shipment],
         }
         if snapshot:
             result.update(invoice=_invoice_preparation_totals(snapshot),
-                          preview_digest=_preparation_digest(order, context, selection, snapshot))
+                          preview_digest=_preparation_digest(order, context, selection, snapshot, remaining))
         elif live:
             result["invoice"] = {
                 "invoice_date": live["date"], "subtotal": str(subtotal), "taxable": str(subtotal),
@@ -1578,7 +1725,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         )):
             raise ValidationError({"stockflow_only": "Confirm StockFlow-only dispatch with no invoice selections."})
         with transaction.atomic():
-            order = Order.objects.select_for_update().get(pk=order.pk)
+            order = Order.objects.select_related("customer", "agent").select_for_update(of=("self",)).get(pk=order.pk)
             if order.status not in ["PENDING", "PACKED"]:
                 return Response(
                     {"error": "Only PENDING or PACKED orders can be dispatched"},
@@ -1614,7 +1761,10 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             def prepare_invoice():
                 if prepared:
                     return prepared_shipment(order, context, shipment_lines, shipment_subtotal, selection, prepared=prepared)
-                invoice = create_dispatch_invoice(order, order.dispatched_at, selected_sets, readiness)
+                invoice = create_dispatch_invoice(
+                    order, order.dispatched_at, selected_sets, readiness,
+                    order_items=(item for item, packed_sets in item_quantities if packed_sets),
+                )
                 _maybe_auto_approve(invoice, readiness)
                 return invoice
 
@@ -1627,12 +1777,12 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 )[0]
             else:
                 publication = master_publication_id(context) if context.mode == "TALLY" else None
-                saved_sales_ledger, saved_voucher_type = (remembered_dispatch_masters(order.customer_id)
-                    if context.mode == "TALLY" and not context.legacy else (None, None))
                 supplied = requested_sales_ledger, requested_voucher_type, voucher_class
                 technical = operational_connections(context.brand_id, context=context).first() if context.mode == "TALLY" else None
                 uses_rules = technical is not None and technical.sales_rules is not None
-                selection = order_selection(context, order, supplied) if uses_rules else (
+                saved_sales_ledger, saved_voucher_type = (remembered_dispatch_masters(order.customer_id)
+                    if context.mode == "TALLY" and not context.legacy and not uses_rules else (None, None))
+                selection = order_selection(context, order, supplied, connection=technical) if uses_rules else (
                     requested_sales_ledger or saved_sales_ledger, requested_voucher_type or saved_voucher_type, voucher_class)
                 readiness = dispatch_accounting_readiness(context, order.pk, selected_sets,
                     freshness=dispatch_freshness_policy(context), sales_ledger_id=selection[0],
@@ -1680,11 +1830,11 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                     customer=order.customer,
                     dataset_id=order.dataset_id,
                     agent=order.agent,
-                    created_by=order.created_by,
+                    created_by_id=order.created_by_id,
                     split_from=order,
                     status="PENDING",
                     expected_delivery_date=order.expected_delivery_date,
-                    preferred_transport=order.preferred_transport,
+                    preferred_transport_id=order.preferred_transport_id,
                     notes=order.notes,
                 )
                 # The remainder is still the same customer order, so keep its
@@ -1822,13 +1972,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 if unpacked_sets > 0:
                     item_type = order_item.item.type
                     required_sizes = SIZE_MAPPING[item_type][order_item.size_group]
-                    for size in required_sizes:
-                        ItemVariantSize.objects.filter(
-                            item_variant=order_item.variant, size=size
-                        ).update(
-                            stock=F("stock") + unpacked_sets,
-                            stock_updated_at=timezone.now(),
-                        )
+                    adjust_variant_stock(order_item.variant_id, required_sizes, unpacked_sets)
 
             OrderLog.objects.create(
                 order=order,
@@ -1923,7 +2067,8 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
     @action(detail=False, methods=["get"], url_path="my-viewed-ids")
     def my_viewed_ids(self, request):
         """Return list of order IDs the current user has viewed."""
-        viewed = UserViewedOrder.objects.filter(user=request.user, order__in=tenant_orders(request.user)).values_list(
+        orders = self.get_queryset().filter(status__in=("PENDING", "PACKED"))
+        viewed = UserViewedOrder.objects.filter(user=request.user, order__in=orders).values_list(
             "order_id", flat=True
         )
         return Response(list(viewed))
@@ -1933,11 +2078,14 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
     def mark_viewed(self, request, pk=None):
         """Mark order as viewed by current user (only for PENDING/PACKED orders)."""
         order = self.get_object()
-        if order.status in ["PENDING", "PACKED"]:
-            UserViewedOrder.objects.get_or_create(user=request.user, order=order)
-        else:
-            # Clean up any existing entries for non-pending/packed orders
-            UserViewedOrder.objects.filter(user=request.user, order=order).delete()
+        brand = request.user.brand_id or order.customer.company_id or 0
+        with transaction.atomic(), defer_publication_changes(brand):
+            if order.status in ["PENDING", "PACKED"]:
+                _, changed = UserViewedOrder.objects.get_or_create(user=request.user, order=order)
+            else:
+                changed, _ = UserViewedOrder.objects.filter(user=request.user, order=order).delete()
+            if changed:
+                record_change(brand, "order_read", 0, "updated", f"user:{request.user.pk}", dataset_id=order.dataset_id)
         return Response({"message": "Viewed status updated"})
 
     @extend_schema(summary="List lightweight {id, status} pairs for the current user")
@@ -2198,14 +2346,7 @@ class DeleteOrderItemView(OrderCommercialWriteMixin, APIView):
                 item_type = order_item.item.type
                 required_sizes = SIZE_MAPPING[item_type][order_item.size_group]
 
-                with transaction.atomic():
-                    for size in required_sizes:
-                        ItemVariantSize.objects.filter(
-                            item_variant=order_item.variant, size=size
-                        ).update(
-                            stock=F("stock") + order_item.quantity,
-                            stock_updated_at=timezone.now(),
-                        )
+                adjust_variant_stock(order_item.variant_id, required_sizes, order_item.quantity)
 
                 OrderLog.objects.create(
                     order=order,
@@ -2527,13 +2668,7 @@ class OrderItemViewSet(OrderCommercialWriteMixin, ModelViewSet):
                                     status=status.HTTP_400_BAD_REQUEST,
                                 )
 
-                        for size in required_sizes:
-                            ItemVariantSize.objects.filter(
-                                item_variant=order_item.variant, size=size
-                            ).update(
-                                stock=F("stock") - new_quantity,
-                                stock_updated_at=timezone.now(),
-                            )
+                        adjust_variant_stock(order_item.variant_id, required_sizes, -new_quantity)
 
                     order_item.quantity = new_quantity
                     order_item.size_group = new_size_group

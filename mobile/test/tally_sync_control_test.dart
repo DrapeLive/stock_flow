@@ -87,7 +87,7 @@ void main() {
     );
   }
 
-  Future<void> pumpControl(WidgetTester tester) async {
+  Future<void> pumpControl(WidgetTester tester, {bool compact = false}) async {
     useTallSurface(tester);
     await pumpScreen(
       tester,
@@ -95,6 +95,7 @@ void main() {
         body: SingleChildScrollView(
           child: TallySyncControl(
             connection: connection(),
+            compact: compact,
             onCompleted: () async {
               completions++;
             },
@@ -116,6 +117,20 @@ void main() {
     await tester.tap(find.text('Sync Now'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('bounded verification is displayed without claiming publication',
+      (tester) async {
+    mockStatus(() => {
+          'results': [
+            {...status(17, 'FAILED'), 'verification_pending': true}
+          ],
+        });
+    await pumpControl(tester, compact: true);
+    expect(find.text('Ledger verification in progress'), findsOneWidget);
+    expect(find.text('Sync failed'), findsNothing);
+    expect(find.text('Sync Now'), findsOneWidget);
+    expect(completions, 0);
+  });
 
   testWidgets('server fleet pause blocks Sync Now before a request exists',
       (tester) async {
@@ -174,6 +189,19 @@ void main() {
     await advance(tester, const Duration(seconds: 9));
     expect(getCalls, calls);
 
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('compact sync status shows acknowledged ledger upload progress',
+      (tester) async {
+    rows = [status(7, 'CLAIMED', received: 3)];
+    mockStatus(() => {'count': rows.length, 'results': rows});
+    await pumpControl(tester, compact: true);
+    expect(find.text('Sync in progress'), findsOneWidget);
+    expect(find.text('Ledgers: 3 / 10'), findsOneWidget);
+    final progress = tester
+        .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
+    expect(progress.value, 0.3);
     await tester.pumpWidget(const SizedBox());
   });
 

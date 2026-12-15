@@ -45,8 +45,7 @@ internal static class LedgerVoucherSync
                 voucher_type = voucher.VoucherType, voucher_number = voucher.VoucherNumber,
                 reference_number = voucher.ReferenceNumber,
                 party_ledger_guid = string.IsNullOrWhiteSpace(voucher.PartyLedgerName) ? null : ResolveLedger(voucher.PartyLedgerName),
-                entry_mode = SourceField(xml, "VCHENTRYMODE"), persisted_view = SourceField(xml, "PERSISTEDVIEW"),
-                narration = voucher.Narration, item_lines = ReadItemLines(xml),
+                invoice = ReadInvoice(xml),
                 state, accounting_effect = effect, postings
             };
         }).OrderBy(row => row.voucher_guid, StringComparer.Ordinal).ToArray();
@@ -128,7 +127,7 @@ internal static class LedgerVoucherSync
         return (payload, fullCount);
     }
 
-    internal static ItemLine[] ReadItemLines(XElement voucher)
+    private static XElement[] InventoryRows(XElement voucher)
     {
         var rows = voucher.Elements("ALLINVENTORYENTRIES.LIST").Where(HasItemEvidence).ToArray();
         if (rows.Length == 0)
@@ -136,20 +135,76 @@ internal static class LedgerVoucherSync
         if (rows.Length == 0)
             rows = voucher.Elements().Where(row => (row.Name.LocalName is "INVENTORYENTRIESIN.LIST"
                 or "INVENTORYENTRIESOUT.LIST") && HasItemEvidence(row)).ToArray();
-        return rows.Select(row => new ItemLine(SourceField(row, "STOCKITEMNAME"), SourceField(row, "BILLEDQTY"),
+        return rows;
+    }
+
+    internal static ItemLine[] ReadItemLines(XElement voucher) => InventoryRows(voucher)
+        .Select(row => new ItemLine(SourceField(row, "STOCKITEMNAME"), SourceField(row, "BILLEDQTY"),
             SourceField(row, "ACTUALQTY"), SourceField(row, "RATE"), SourceField(row, "AMOUNT"),
-            SourceField(row, "DISCOUNT"), SourceField(row, "GSTHSNNAME"), row.Name.LocalName switch
+            SourceField(row, "DISCOUNT"), SourceField(row, "GSTHSNNAME", "HSNCODE"), row.Name.LocalName switch
             {
                 "INVENTORYENTRIESIN.LIST" => "IN",
                 "INVENTORYENTRIESOUT.LIST" => "OUT",
                 _ => ""
             })).ToArray();
+
+    internal static bool HasOriginalDetails(XElement voucher) => InventoryRows(voucher).Length != 0
+        || (LedgerRows(voucher).Length != 0 && !SourceField(voucher, "VCHENTRYMODE", "PERSISTEDVIEW")
+            .Contains("Item Invoice", StringComparison.OrdinalIgnoreCase));
+
+    private static XElement[] LedgerRows(XElement voucher)
+    {
+        var rows = voucher.Elements("ALLLEDGERENTRIES.LIST").Where(row => SourceField(row, "LEDGERNAME").Length > 0).ToArray();
+        return rows.Length != 0 ? rows : voucher.Elements("LEDGERENTRIES.LIST")
+            .Where(row => SourceField(row, "LEDGERNAME").Length > 0).ToArray();
+    }
+
+    internal static object ReadInvoice(XElement voucher)
+    {
+        var items = ReadItemLines(voucher);
+        var mode = SourceField(voucher, "VCHENTRYMODE");
+        var view = SourceField(voucher, "PERSISTEDVIEW");
+
+        var ledgers = LedgerRows(voucher);
+        var itemAccounts = InventoryRows(voucher).SelectMany(row => row.Elements("ACCOUNTINGALLOCATIONS.LIST"))
+            .ToLookup(row => SourceField(row, "LEDGERNAME"), StringComparer.Ordinal);
+        var ledgerCounts = ledgers.ToLookup(row => SourceField(row, "LEDGERNAME"), StringComparer.Ordinal);
+        bool AlreadyInItems(XElement ledger)
+        {
+            var name = SourceField(ledger, "LEDGERNAME");
+            var amounts = itemAccounts[name].Select(row => FinancialAmount.Parse(SourceField(row, "AMOUNT")).Value).ToArray();
+            return amounts.Length != 0 && amounts.All(amount => amount is not null) && ledgerCounts[name].Count() == 1
+                && amounts.Sum() == FinancialAmount.Parse(SourceField(ledger, "AMOUNT")).Value;
+        }
+        var address = voucher.Elements("BASICBUYERADDRESS.LIST").Elements("BASICBUYERADDRESS")
+            .Select(row => row.Value.Trim()).Where(row => row.Length != 0).ToArray();
+        if (address.Length == 0)
+            address = voucher.Elements("ADDRESS.LIST").Elements("ADDRESS").Select(row => row.Value.Trim()).Where(row => row.Length != 0).ToArray();
+        return new
+        {
+            source_observed = true,
+            item_lines = items, entry_mode = mode.Length > 0 ? mode : view,
+            voucher_class = SourceField(voucher, "CLASSNAME", "VOUCHERCLASSNAME"), narration = SourceField(voucher, "NARRATION"),
+            party_name = SourceField(voucher, "PARTYMAILINGNAME", "PARTYLEDGERNAME"), party_address = string.Join("\n", address),
+            party_gstin = SourceField(voucher, "PARTYGSTIN"),
+            ledger_lines = ledgers.Select(row => new
+            {
+                ledger = SourceField(row, "LEDGERNAME"), amount = SourceField(row, "AMOUNT"),
+                tax_rate = SourceField(row, "GSTTAXRATE"),
+                is_party = string.Equals(SourceField(row, "ISPARTYLEDGER"), "Yes", StringComparison.OrdinalIgnoreCase),
+                represented_by_items = AlreadyInItems(row),
+            }).ToArray(),
+        };
     }
 
     private static bool HasItemEvidence(XElement row) => new[] { "STOCKITEMNAME", "BILLEDQTY", "ACTUALQTY", "AMOUNT" }
         .Any(field => SourceField(row, field).Length != 0);
 
-    private static string SourceField(XElement row, string field) => row.Element(field)?.Value.Trim() ?? "";
+    private static string SourceField(XElement row, string field, string? fallback = null)
+    {
+        var value = row.Element(field)?.Value.Trim();
+        return string.IsNullOrEmpty(value) && fallback is not null ? row.Element(fallback)?.Value.Trim() ?? "" : value ?? "";
+    }
 
     internal sealed record ItemLine(string tally_stock_item_name, string billed_quantity, string actual_quantity,
         string source_rate, string source_amount, string discount, string hsn, string direction);

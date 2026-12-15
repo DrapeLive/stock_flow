@@ -14,12 +14,14 @@ type Preview = {
   customer: string;
   invoice_format?: string;
   ready: boolean;
+  connection_hold?: "PAUSED" | "OFFLINE";
   preview_digest?: string;
   class_check?: { status: string; message: string; can_refresh?: boolean };
-  options: DispatchSalesLedgers & { configured_voucher_class?: string };
+  options: DispatchSalesLedgers & { configured_voucher_class?: string; default_voucher_class?: string; company_sales_rules?: boolean };
   blockers: { message?: string }[];
   subtotal: string;
   shipment_items: { item_name: string; quantity: number; piece_count: number; line_total: string }[];
+  invoiceable_items?: { order_item_id: number; item_name: string; remaining_quantity: number; quantity_pieces: number }[];
   invoice?: { invoice_date: string; total: string; taxes: { ledger: string; amount: string }[];
     lines: { tally_stock_item_name?: string; sales_ledger?: string; quantity_pieces: number; amount: string }[] };
 };
@@ -30,6 +32,7 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
 }) {
   const [workspace] = useState(captureCommercialWorkspace);
   const [selection, setSelection] = useState<Selection>();
+  const [quantities, setQuantities] = useState<Record<number, number>>();
   const [preview, setPreview] = useState<Preview>();
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
@@ -42,7 +45,9 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
     const controller = new AbortController();
     const options = { ...commercialRequest(workspace), signal: controller.signal };
     const active = () => !controller.signal.aborted && workspace === captureCommercialWorkspace();
-    const lookup = async () => (await api.get<Preview>(url, { ...options, params: selection })).data;
+    const lookup = async () => (await api.get<Preview>(url, { ...options, params: {
+      ...selection, ...(quantities && { quantities: JSON.stringify(quantities) }),
+    } })).data;
     async function load() {
       setLoading(true);
       setMessage("");
@@ -55,7 +60,7 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
           const defaults = result.options;
           const voucherId = defaults.saved_voucher_type?.id ?? defaults.default_voucher_type_id;
           const classes = defaults.voucher_types?.find((voucher) => voucher.id === voucherId)?.classes ?? [];
-          const savedClass = defaults.configured_voucher_class;
+          const savedClass = defaults.default_voucher_class ?? defaults.configured_voucher_class;
           setSelection({
             sales_ledger_id: defaults.saved_ledger?.id ?? defaults.default_ledger_id ?? undefined,
             voucher_type_id: voucherId ?? undefined,
@@ -63,7 +68,7 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
           });
           return;
         }
-        if (result.class_check?.can_refresh) {
+        if (!result.ready && !result.connection_hold && result.class_check?.can_refresh) {
           setMessage("Verifying the selected accounting masters in Tally.");
           let { data: check } = await api.post<Check>(verify, selection, options);
           for (let attempt = 0; active() && ["QUEUED", "READING"].includes(check.status) && attempt < 30; attempt++) {
@@ -84,7 +89,7 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
     }
     void load();
     return () => controller.abort();
-  }, [url, verify, workspace, selection, revision, onPrepared]);
+  }, [url, verify, workspace, selection, quantities, revision, onPrepared]);
 
   function select(values: Selection) {
     setLoading(true);
@@ -97,7 +102,7 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
     setSubmitting(true);
     try {
       const { data } = await api.post<{ invoice_id: number }>(url, {
-        ...selection, preview_digest: preview.preview_digest,
+        ...selection, ...(quantities && { quantities }), preview_digest: preview.preview_digest,
       }, commercialRequest(workspace));
       if (workspace === captureCommercialWorkspace()) onPrepared(data.invoice_id);
     } catch (error) {
@@ -112,20 +117,28 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
   const types = preview?.options.voucher_types?.filter((voucher) => voucher.selectable !== false) ?? [];
   const classes = preview?.options.voucher_classes_ready
     ? types.find((voucher) => voucher.id === selection?.voucher_type_id)?.classes ?? [] : [];
+  const invoiceableItems = preview?.invoiceable_items ?? [];
   return <section aria-label="Prepare Tally Invoice" className="my-4 space-y-3 rounded-lg border p-4">
     <h2 className="font-semibold">Prepare Tally Invoice</h2>
     {preview && <>
       <p>{preview.customer} · {preview.company} · {preview.invoice_format === "INVENTORY" ? "Item Invoice" : "Accounting Invoice"}</p>
-      <Link className="underline" href="/admin/tally">Invoice company settings</Link>
+      {preview.connection_hold ? <div role="status">
+        <p>{preview.connection_hold === "PAUSED"
+          ? preview.ready
+            ? "Tally synchronization is paused. You can prepare and save this invoice. Resume the connection before syncing it to Tally."
+            : "Tally synchronization is paused. Resume the connection before syncing an invoice to Tally."
+          : "The Windows connector is offline. Reconnect it before syncing to Tally."}</p>
+        <Link className="underline" href="/admin/tally#connection-status">View Connection Status</Link>
+      </div> : <Link className="underline" href="/admin/tally">Invoice company settings</Link>}
       <div className="grid gap-3 sm:grid-cols-3">
-        <label>Voucher type <select className="block w-full rounded border p-2" disabled={submitting}
+        <label>Voucher type <select className="block w-full rounded border p-2" disabled={submitting || preview.options.company_sales_rules}
           value={selection?.voucher_type_id ?? ""} onChange={(event) => select({
             voucher_type_id: Number(event.target.value) || undefined, voucher_class: undefined,
           })}>
           <option value="">Select a type</option>
           {types.map((voucher) => <option key={voucher.id} value={voucher.id}>{voucher.name}</option>)}
         </select></label>
-        {classes.length > 0 && <label>GST class <select className="block w-full rounded border p-2" disabled={submitting}
+        {classes.length > 0 && <label>GST class <select className="block w-full rounded border p-2" disabled={submitting || preview.options.company_sales_rules}
           value={selection?.voucher_class ?? ""} onChange={(event) => {
             const option = classes.find((row) => row.name === event.target.value);
             const ledger = preview.options.ledgers.find((row) => row.name === option?.sales_ledger);
@@ -134,13 +147,25 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
           <option value="">Select a class</option>
           {classes.map((option) => <option key={option.name}>{option.name}</option>)}
         </select></label>}
-        <label>Sales ledger <select className="block w-full rounded border p-2" disabled={submitting}
+        <label>Sales ledger <select className="block w-full rounded border p-2" disabled={submitting || preview.options.company_sales_rules}
           value={selection?.sales_ledger_id ?? ""} onChange={(event) => select({ sales_ledger_id: Number(event.target.value) || undefined })}>
           <option value="">Select a ledger</option>
           {preview.options.ledgers.map((ledger) => <option key={ledger.id} value={ledger.id}>{ledger.name}</option>)}
         </select></label>
       </div>
-      {!loading && preview.class_check && <p>{preview.class_check.message}</p>}
+      {!loading && preview.class_check && (!preview.connection_hold || preview.class_check.status === "CONFLICT") && <p>{preview.class_check.message}</p>}
+      {invoiceableItems.map((row) => <label key={row.order_item_id} className="flex items-center gap-2">
+        {row.item_name} quantity
+        <input type="number" inputMode="numeric" min={0} max={row.remaining_quantity} step={1} disabled={submitting}
+          className="w-24 rounded border p-2" value={quantities?.[row.order_item_id] ?? row.quantity_pieces}
+          onChange={(event) => {
+            const value = Math.min(row.remaining_quantity, Math.max(0, Math.trunc(Number(event.target.value)) || 0));
+            setLoading(true);
+            setQuantities((previous) => ({ ...Object.fromEntries(invoiceableItems.map((item) => [item.order_item_id, item.quantity_pieces])),
+              ...previous, [row.order_item_id]: value }));
+          }} />
+        <span className="text-sm">{row.remaining_quantity} available</span>
+      </label>)}
       {!loading && (preview.invoice ? <>
         {preview.invoice.lines.map((row, index) => <p key={index}>{row.tally_stock_item_name || row.sales_ledger} · {row.quantity_pieces} · ₹{row.amount}</p>)}
         {preview.invoice.taxes.map((row, index) => <p key={index}>{row.ledger} · ₹{row.amount}</p>)}

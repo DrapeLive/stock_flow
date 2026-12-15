@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'sync_event.dart';
 
 /// Data-change bus for mounted screens. Bumped on local repository writes and
 /// (when realtime is enabled) on incoming sync events, so screens reload only
@@ -9,7 +10,15 @@ class SyncSignals {
   static final SyncSignals instance = SyncSignals._();
 
   final ValueNotifier<int> orders = ValueNotifier<int>(0);
+  final ValueNotifier<int> viewedOrders = ValueNotifier<int>(0);
+  final ValueNotifier<Set<int>> orderDetails = ValueNotifier<Set<int>>({});
+  final ValueNotifier<List<SyncEvent>> catalogue =
+      ValueNotifier<List<SyncEvent>>([]);
   final ValueNotifier<int> customers = ValueNotifier<int>(0);
   final ValueNotifier<int> agents = ValueNotifier<int>(0);
   final ValueNotifier<int> financial = ValueNotifier<int>(0);
+  final ValueNotifier<int> tallyStatus = ValueNotifier<int>(0);
+  final ValueNotifier<int> transports = ValueNotifier<int>(0);
+  final ValueNotifier<int> categories = ValueNotifier<int>(0);
+  final ValueNotifier<int> tallyConfiguration = ValueNotifier<int>(0);
 }

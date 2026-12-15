@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:hive_ce_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../utils/perf.dart';
+import '../config/app_config.dart';
 
 /// Hive-backed cache replicating the web app's client-side "don't refetch every
 /// time" behaviour (module-level size-range cache, sessionStorage filters,
@@ -32,13 +34,30 @@ class AppCache {
   static late Box<dynamic> itemSyncBox;
   static late Box<dynamic> syncBox;
   static int _commercialGeneration = 0;
+  static const _secureSessionKey = 'stockflow.active-session';
+  static const _signedOutKey = 'secure-session-signed-out';
+  static const _secureStorage = FlutterSecureStorage(
+      aOptions: AndroidOptions(encryptedSharedPreferences: true));
+  static Map<String, dynamic> _secureSession = {};
+  static Future<void> _sessionWrite = Future.value();
   static bool commercialWorkspaceConfirmed = true;
   static const commercialNamespaces = {
-    'customers', 'customer', 'orders', 'order', 'logs', 'unpacked',
-    'dashboard', 'dash', 'dash-v4', 'outstanding', 'invoice', 'invoices',
+    'customers',
+    'customer',
+    'orders',
+    'order',
+    'logs',
+    'unpacked',
+    'dashboard',
+    'dash',
+    'dash-v4',
+    'outstanding',
+    'invoice',
+    'invoices',
   };
 
-  static bool isNetworkFailure(Object error) => error is DioException &&
+  static bool isNetworkFailure(Object error) =>
+      error is DioException &&
       error.response == null &&
       error.type != DioExceptionType.cancel;
 
@@ -72,15 +91,92 @@ class AppCache {
     cacheBox = await Hive.openBox(cacheBoxName);
     itemSyncBox = await Hive.openBox(itemSyncBoxName);
     syncBox = await Hive.openBox(syncBoxName);
+    if (AppConfig.localCatalogue) {
+      Perf.start('startup:secure-session');
+      await _restoreSecureSession();
+      Perf.end('startup:secure-session', 'secure session read');
+    }
+    if (AppConfig.localDirectory &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android) {
+      await invalidate('customers');
+      await invalidate('customer');
+      await syncBox.deleteAll(syncBox.keys
+          .where((key) => key.toString().startsWith('customer:'))
+          .toList());
+    }
+    if (AppConfig.localOrders &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android) {
+      await invalidate('order');
+      await invalidate('orders');
+      await syncBox.deleteAll(syncBox.keys
+          .where((key) => key.toString().startsWith('order:'))
+          .toList());
+    }
   }
 
   // -- session ------------------------------------------------------------
 
-  static void sessionPut(String key, dynamic value) => sessionBox.put(key, value);
+  static void sessionPut(String key, dynamic value) =>
+      sessionBox.put(key, value);
 
-  static dynamic sessionGet(String key) => sessionBox.get(key);
+  static dynamic sessionGet(String key) =>
+      AppConfig.localCatalogue ? _secureSession[key] : sessionBox.get(key);
 
-  static Future<void> clearSession() async => sessionBox.clear();
+  static Future<void> _restoreSecureSession() async {
+    _secureSession = {};
+    if (sessionBox.get(_signedOutKey) == true) return;
+    try {
+      final saved = await _secureStorage.read(key: _secureSessionKey);
+      if (saved != null) {
+        _secureSession = jsonDecode(saved) as Map<String, dynamic>;
+      } else if (sessionBox.get('access') is String &&
+          sessionBox.get('user') is Map) {
+        await saveSession({
+          for (final key in ['access', 'refresh', 'user'])
+            key: sessionBox.get(key)
+        });
+      }
+      if (_secureSession.isNotEmpty) {
+        await sessionBox.deleteAll(['access', 'refresh', 'user']);
+      }
+    } catch (_) {
+      // A keychain failure leaves the previous migration source intact.
+    }
+  }
+
+  static Future<void> saveSession(Map<String, dynamic> data) {
+    if (!AppConfig.localCatalogue) return sessionBox.putAll(data);
+    final write = _sessionWrite.then((_) async {
+      await _secureStorage.write(
+          key: _secureSessionKey, value: jsonEncode(data));
+      await sessionBox.put(_signedOutKey, false);
+      _secureSession = data;
+    });
+    _sessionWrite = write.catchError((Object _) {});
+    return write;
+  }
+
+  static Future<void> clearSession() async {
+    if (!AppConfig.localCatalogue) {
+      await sessionBox.clear();
+      return;
+    }
+    _secureSession = {};
+    final clear = _sessionWrite.then((_) async {
+      _secureSession = {};
+      await sessionBox.put(_signedOutKey, true);
+      await sessionBox.deleteAll(['access', 'refresh', 'user']);
+      try {
+        await _secureStorage.delete(key: _secureSessionKey);
+      } catch (_) {
+        // The signed-out marker prevents restoring a key awaiting removal.
+      }
+    });
+    _sessionWrite = clear.catchError((Object _) {});
+    await clear;
+  }
 
   // -- item sync store ------------------------------------------------------
   //
@@ -88,11 +184,16 @@ class AppCache {
   // `i:<id>` raw JSON keys; sync bookkeeping under `meta`. Cleared on logout
   // so one user's business never leaks into the next session.
 
-  static clearItemSync() {
-    itemSyncBox.clear();
-    itemSyncBox.put(
+  static Future<void> clearItemSync() async {
+    await itemSyncBox.clear();
+    await itemSyncBox.put(
       'meta',
-      {'schema': 0, 'cursor': null, 'lastFullSync': null, 'archiveAfterDays': 30},
+      {
+        'schema': 0,
+        'cursor': null,
+        'lastFullSync': null,
+        'archiveAfterDays': 30
+      },
     );
   }
 
@@ -114,7 +215,8 @@ class AppCache {
 
   static dynamic prefJson(String key) => prefsBox.get(key);
 
-  static void setPrefJson(String key, dynamic value) => prefsBox.put(key, value);
+  static void setPrefJson(String key, dynamic value) =>
+      prefsBox.put(key, value);
 
   static void removePref(String key) => prefsBox.delete(key);
 
@@ -133,7 +235,8 @@ class AppCache {
   }
 
   static Future<void> write(String namespace, String key, dynamic data) async {
-    await cacheBox.put(_key(namespace, key), {'data': data, 'savedAt': DateTime.now().millisecondsSinceEpoch});
+    await cacheBox.put(_key(namespace, key),
+        {'data': data, 'savedAt': DateTime.now().millisecondsSinceEpoch});
     await _evictOldest(namespace);
   }
 
@@ -143,9 +246,8 @@ class AppCache {
 
   static Future<void> _evictOldest(String namespace) async {
     final prefix = '$namespace::';
-    final keys = cacheBox.keys
-        .where((k) => k.toString().startsWith(prefix))
-        .toList();
+    final keys =
+        cacheBox.keys.where((k) => k.toString().startsWith(prefix)).toList();
     if (keys.length <= maxKeysPerNamespace) return;
     final savedAtByKey = <String, int>{};
     for (final k in keys) {
@@ -153,8 +255,8 @@ class AppCache {
       savedAtByKey[k.toString()] =
           entry is Map ? (entry['savedAt'] as num?)?.toInt() ?? 0 : 0;
     }
-    final sorted =
-        savedAtByKey.keys.toList()..sort((a, b) => savedAtByKey[a]!.compareTo(savedAtByKey[b]!));
+    final sorted = savedAtByKey.keys.toList()
+      ..sort((a, b) => savedAtByKey[a]!.compareTo(savedAtByKey[b]!));
     while (sorted.length > maxKeysPerNamespace) {
       final oldest = sorted.removeAt(0);
       await cacheBox.delete(oldest);
@@ -181,7 +283,8 @@ class AppCache {
     }
     final ts = savedAt(namespace, key);
     final fresh = ts != null &&
-        DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ts)) < ttl;
+        DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ts)) <
+            ttl;
     final cached = await read(namespace, key);
     if (fresh && cached != null) {
       _cacheLog('HIT', namespace, key);
@@ -223,9 +326,10 @@ class AppCache {
       return data;
     } catch (error) {
       if (commercial &&
-          (generation != _commercialGeneration || !isNetworkFailure(error) ||
-           !commercialWorkspaceConfirmed ||
-           (syncBox.get('meta') as Map?)?['refreshing'] == true)) {
+          (generation != _commercialGeneration ||
+              !isNetworkFailure(error) ||
+              !commercialWorkspaceConfirmed ||
+              (syncBox.get('meta') as Map?)?['refreshing'] == true)) {
         rethrow;
       }
       final cached = await read(namespace, key);
@@ -244,9 +348,8 @@ class AppCache {
 
   static Future<void> invalidate(String namespace) async {
     final prefix = '$namespace::';
-    final keys = cacheBox.keys
-        .where((k) => k.toString().startsWith(prefix))
-        .toList();
+    final keys =
+        cacheBox.keys.where((k) => k.toString().startsWith(prefix)).toList();
     for (final k in keys) {
       await cacheBox.delete(k);
     }

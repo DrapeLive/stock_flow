@@ -1,9 +1,11 @@
 import uuid
 from datetime import timedelta
+from functools import partial
 from io import BytesIO
 
 from django.conf import settings
 from django.core.files.base import ContentFile
+from django.db import transaction
 from django.utils import timezone
 from PIL import Image
 from rest_framework import serializers
@@ -234,7 +236,7 @@ class CreateItemSerializer(serializers.Serializer):
         file_name = f"{uuid.uuid4().hex}.{ext}"
 
         if variant.image:
-            variant.image.delete(save=False)
+            transaction.on_commit(partial(variant.image.storage.delete, variant.image.name), robust=True)
 
         variant.image.save(file_name, ContentFile(buffer.getvalue()), save=True)
 
@@ -280,7 +282,7 @@ class CreateItemSerializer(serializers.Serializer):
 
                 # Handle image removal
                 if remove_image and variant.image:
-                    variant.image.delete(save=False)
+                    transaction.on_commit(partial(variant.image.storage.delete, variant.image.name), robust=True)
                     variant.image = None
                     variant.save()
 

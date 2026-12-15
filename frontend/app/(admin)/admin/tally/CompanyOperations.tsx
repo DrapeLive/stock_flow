@@ -7,6 +7,7 @@ import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commerc
 import { toastError } from "@/lib/toast";
 import { MasterChoice } from "./AccountingPreferences";
 import { useTallyRead } from "./health";
+import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
 
 type Scope = { workspace: string; connection: number };
 type Group = { id: number; name: string; customer_count: number; assignment_id: number | null; assigned_agent: number | null };
@@ -14,6 +15,7 @@ type Rule = { id: number; rule_name: string; category_filter: string; is_active:
 type TaxRule = { id: number; rule_name: string; tax_kind: string; ledger_name: string; is_active: boolean };
 type Job = { id: number; invoice_number: string; customer_name: string; status: string; order: number; error_message: string };
 type PendingInvoice = { id: number; invoice_number: string; customer_name: string; review_status: string; order: number; total: string };
+const affectsInvoicePreferences = (entity: string) => entity === "tally_configuration";
 
 export function CompanyOperations({ workspace, connection }: Scope) {
   const [section, setSection] = useState("");
@@ -33,6 +35,14 @@ export function CompanyOperations({ workspace, connection }: Scope) {
   const [busy, setBusy] = useState(false);
   const rulePath = `/api/tally/connections/${connection}/mapping-rules/`;
   const taxPath = `/api/tally/connections/${connection}/tax-ledger-rules/`;
+  useEffect(() => {
+    if (!section) return;
+    return subscribeSyncRefresh((event) => {
+      if (section === "groups") return event.entity === "ledger_group";
+      if (section === "rules" || section === "taxes") return event.entity === "tally_configuration";
+      return event.entity === "invoice" || event.entity === "tally_status";
+    }, async () => setTick((value) => value + 1));
+  }, [section]);
   useEffect(() => {
     if (!section) return;
     const controller = new AbortController();
@@ -180,7 +190,7 @@ export function CustomerSalesPreference({ workspace, customer }: { workspace: st
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const url = `/api/tally/customers/${customer}/sales-preference/`;
-  const { data } = useTallyRead<Preference>(open ? url : null, "", revision);
+  const { data } = useTallyRead<Preference>(open ? url : null, "", revision, undefined, affectsInvoicePreferences);
   async function save() {
     if (!chosen || busy || workspace !== captureCommercialWorkspace()) return;
     setBusy(true);

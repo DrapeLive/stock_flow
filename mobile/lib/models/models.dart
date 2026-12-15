@@ -4,14 +4,18 @@ library;
 
 import 'package:flutter/foundation.dart';
 
-int? asInt(dynamic v) => v is num ? v.toInt() : v is String ? int.tryParse(v) : null;
+int? asInt(dynamic v) => v is num
+    ? v.toInt()
+    : v is String
+        ? int.tryParse(v)
+        : null;
 
-String s(dynamic v, [String fallback = '']) => v == null ? fallback : v.toString();
+String s(dynamic v, [String fallback = '']) =>
+    v == null ? fallback : v.toString();
 
-List<T> asList<T>(dynamic v, T Function(Map<String, dynamic>) map) =>
-    v is List
-        ? v.map((e) => map((e as Map).cast<String, dynamic>())).toList()
-        : <T>[];
+List<T> asList<T>(dynamic v, T Function(Map<String, dynamic>) map) => v is List
+    ? v.map((e) => map((e as Map).cast<String, dynamic>())).toList()
+    : <T>[];
 
 // ---------------------------------------------------------------------------
 // Global
@@ -19,13 +23,15 @@ List<T> asList<T>(dynamic v, T Function(Map<String, dynamic>) map) =>
 
 @immutable
 class Paginated<T> {
-  const Paginated({required this.count, this.next, this.previous, required this.results});
+  const Paginated(
+      {required this.count, this.next, this.previous, required this.results});
   final int count;
   final String? next;
   final String? previous;
   final List<T> results;
 
-  factory Paginated.fromJson(Map<String, dynamic> json, T Function(Map<String, dynamic>) map) =>
+  factory Paginated.fromJson(
+          Map<String, dynamic> json, T Function(Map<String, dynamic>) map) =>
       Paginated(
         count: asInt(json['count']) ?? 0,
         next: json['next'] as String?,
@@ -121,13 +127,15 @@ class Session {
 
 @immutable
 class ItemVariantSize {
-  const ItemVariantSize({this.id, this.sizeRange, this.size, required this.stock});
+  const ItemVariantSize(
+      {this.id, this.sizeRange, this.size, required this.stock});
   final int? id;
   final String? sizeRange;
   final String? size;
   final int stock;
 
-  factory ItemVariantSize.fromJson(Map<String, dynamic> json) => ItemVariantSize(
+  factory ItemVariantSize.fromJson(Map<String, dynamic> json) =>
+      ItemVariantSize(
         id: asInt(json['id']),
         sizeRange: json['size_range'] as String?,
         size: json['size'] as String?,
@@ -217,11 +225,13 @@ class ItemCategory {
 
 @immutable
 class VariantSize {
-  const VariantSize({required this.sizeRange, required this.stock});
+  const VariantSize({this.id, required this.sizeRange, required this.stock});
+  final int? id;
   final String sizeRange;
   final int stock;
 
   factory VariantSize.fromJson(Map<String, dynamic> json) => VariantSize(
+        id: asInt(json['id']),
         sizeRange: s(json['size_range'] ?? json['size']),
         stock: asInt(json['stock']) ?? 0,
       );
@@ -322,11 +332,11 @@ class ItemStockEntry {
   final String? image;
   final List<ItemVariantQR> variants;
 
-  int get totalStock =>
-      variants.fold(0, (sum, v) => sum + v.sizes.fold(0, (a, b) => a + b.stock));
+  int get totalStock => variants.fold(
+      0, (sum, v) => sum + v.sizes.fold(0, (a, b) => a + b.stock));
 
-  int get totalSets =>
-      variants.fold(0, (sum, v) => sum + (v.sizes.isNotEmpty ? v.sizes.length : 0));
+  int get totalSets => variants.fold(
+      0, (sum, v) => sum + (v.sizes.isNotEmpty ? v.sizes.length : 0));
 
   factory ItemStockEntry.fromJson(Map<String, dynamic> json) => ItemStockEntry(
         id: asInt(json['id']) ?? 0,
@@ -435,12 +445,11 @@ class SimpleAgent {
   final String? contact;
 
   /// Prefers the display name, falling back to the username.
-  String get name =>
-      (displayName?.isNotEmpty ?? false)
-          ? displayName!
-          : (username?.isNotEmpty ?? false)
-              ? username!
-              : 'Agent $id';
+  String get name => (displayName?.isNotEmpty ?? false)
+      ? displayName!
+      : (username?.isNotEmpty ?? false)
+          ? username!
+          : 'Agent $id';
 
   factory SimpleAgent.fromJson(Map<String, dynamic> json) => SimpleAgent(
         id: asInt(json['id']) ?? 0,
@@ -516,6 +525,7 @@ class OrderItem {
     this.variantImage,
     this.variantQrCode,
     this.quantity = 0,
+    this.stockReserved = false,
     this.originalQuantity,
     this.packedQuantity,
     this.pieceCount,
@@ -533,6 +543,7 @@ class OrderItem {
   final String? variantImage;
   final String? variantQrCode;
   final int quantity;
+  final bool stockReserved;
   final int? originalQuantity;
   final int? packedQuantity;
   final int? pieceCount;
@@ -547,8 +558,10 @@ class OrderItem {
     final order = variantDisplayOrder.trim();
     return order.isEmpty ? displayName : '$displayName ( Color #$order )';
   }
+
   String get displayPrice => item?.price ?? itemPrice ?? '';
-  String? get imageUrl => item?.variants.isEmpty == true ? null : (toVariantImage());
+  String? get imageUrl =>
+      item?.variants.isEmpty == true ? null : (toVariantImage());
   String? toVariantImage() {
     if (variantImage != null) return variantImage;
     if (item != null && variant != null) {
@@ -558,7 +571,9 @@ class OrderItem {
     }
     return null;
   }
-  String? get displaySizeGroup => sizeGroup ??
+
+  String? get displaySizeGroup =>
+      sizeGroup ??
       (item != null && variant != null
           ? _sizeGroupForItem(item!, variant!)
           : size);
@@ -576,6 +591,7 @@ class OrderItem {
         variantImage: json['variant_image'] as String?,
         variantQrCode: json['variant_qr_code'] as String?,
         quantity: asInt(json['quantity']) ?? 0,
+        stockReserved: json['stock_reserved'] == true,
         originalQuantity: asInt(json['original_quantity']),
         packedQuantity: asInt(json['packed_quantity']),
         pieceCount: asInt(json['piece_count']),
@@ -595,6 +611,7 @@ class OrderItem {
         variantImage: variantImage,
         variantQrCode: variantQrCode,
         quantity: quantity ?? this.quantity,
+        stockReserved: stockReserved,
         originalQuantity: originalQuantity,
         packedQuantity: packedQuantity ?? this.packedQuantity,
         pieceCount: pieceCount,
@@ -648,7 +665,10 @@ class Order {
     this.hasPartialDispatchRemainder = false,
     this.dispatchInvoiceId,
     this.dispatchInvoiceNumber,
+    this.dispatchInvoices = const [],
     this.canPrepareDispatchedInvoice = false,
+    this.cardValue,
+    this.cardUnpackedLines,
   });
 
   final int id;
@@ -676,17 +696,22 @@ class Order {
   final bool hasPartialDispatchRemainder;
   final int? dispatchInvoiceId;
   final String? dispatchInvoiceNumber;
+  final List<({int id, String number})> dispatchInvoices;
   final bool canPrepareDispatchedInvoice;
+  final num? cardValue;
+  final int? cardUnpackedLines;
 
   factory Order.fromJson(Map<String, dynamic> json) => Order(
         id: asInt(json['id']) ?? 0,
         items: asList(json['items'], OrderItem.fromJson),
         agent: json['agent_details'] == null
             ? const SimpleAgent(id: 0)
-            : SimpleAgent.fromJson(json['agent_details'] as Map<String, dynamic>),
+            : SimpleAgent.fromJson(
+                json['agent_details'] as Map<String, dynamic>),
         customer: json['customer_details'] == null
             ? const SimpleCustomer(id: 0, name: '')
-            : SimpleCustomer.fromJson(json['customer_details'] as Map<String, dynamic>),
+            : SimpleCustomer.fromJson(
+                json['customer_details'] as Map<String, dynamic>),
         totalQuantity: json['total_quantity'] as String?,
         totalSets: asInt(json['total_sets']) ?? 0,
         totalPieces: asInt(json['total_pieces']) ?? 0,
@@ -709,7 +734,16 @@ class Order {
             json['has_partial_dispatch_remainder'] == true,
         dispatchInvoiceId: asInt(json['dispatch_invoice_id']),
         dispatchInvoiceNumber: json['dispatch_invoice_number'] as String?,
-        canPrepareDispatchedInvoice: json['can_prepare_dispatched_invoice'] == true,
+        dispatchInvoices: asList(
+            json['dispatch_invoices'],
+            (row) => (
+                  id: row['id'] as int,
+                  number: row['invoice_number'] as String
+                )),
+        canPrepareDispatchedInvoice:
+            json['can_prepare_dispatched_invoice'] == true,
+        cardValue: num.tryParse(s(json['total_value'])),
+        cardUnpackedLines: asInt(json['unpacked_lines']),
       );
 
   Order copyWith({List<OrderItem>? items, String? status}) => Order(
@@ -733,8 +767,12 @@ class Order {
         splitFrom: splitFrom,
         dispatchHistory: dispatchHistory,
         hasPartialDispatchRemainder: hasPartialDispatchRemainder,
+        cardValue: items == null && status == null ? cardValue : null,
+        cardUnpackedLines:
+            items == null && status == null ? cardUnpackedLines : null,
         dispatchInvoiceId: dispatchInvoiceId,
         dispatchInvoiceNumber: dispatchInvoiceNumber,
+        dispatchInvoices: dispatchInvoices,
         canPrepareDispatchedInvoice: canPrepareDispatchedInvoice,
       );
 }
@@ -843,8 +881,10 @@ class Customer {
         gstTreatment: json['gst_treatment'] as String?,
         ledgerSyncEligible: json['ledger_sync_eligible'] as bool?,
         ledgerStatusLabel: json['ledger_status_label'] as String?,
-        tallyLedgerId: json['tally_group'] is Map ? asInt(json['tally_ledger']) : null,
-        placeOfSupplyWarning: (json['place_of_supply_warning'] as List?)?.cast<String>(),
+        tallyLedgerId:
+            json['tally_group'] is Map ? asInt(json['tally_ledger']) : null,
+        placeOfSupplyWarning:
+            (json['place_of_supply_warning'] as List?)?.cast<String>(),
       );
 }
 
@@ -854,7 +894,8 @@ class Customer {
 
 @immutable
 class AgentUser {
-  const AgentUser({required this.id, this.username, this.email, this.displayName});
+  const AgentUser(
+      {required this.id, this.username, this.email, this.displayName});
   final int id;
   final String? username;
   final String? email;
@@ -895,7 +936,8 @@ class AgentItemVariant {
   final String? qrCode;
   final List<AssignedVariantSize> sizeRanges;
   final String? createdAt;
-  factory AgentItemVariant.fromJson(Map<String, dynamic> json) => AgentItemVariant(
+  factory AgentItemVariant.fromJson(Map<String, dynamic> json) =>
+      AgentItemVariant(
         id: asInt(json['id']) ?? 0,
         image: json['image'] as String?,
         qrCode: json['qr_code'] as String?,
@@ -906,7 +948,12 @@ class AgentItemVariant {
 
 @immutable
 class AssignedItem {
-  const AssignedItem({required this.id, required this.name, this.type, required this.price, required this.variants});
+  const AssignedItem(
+      {required this.id,
+      required this.name,
+      this.type,
+      required this.price,
+      required this.variants});
   final int id;
   final String name;
   final String? type;
@@ -936,16 +983,17 @@ class Agent {
   final String? totalCustomers;
   final List<AssignedItem>? assignedItems;
 
-  String get displayName =>
-      user.displayName?.isNotEmpty == true
-          ? user.displayName!
-          : (user.username ?? 'Agent ${user.id}');
+  String get displayName => user.displayName?.isNotEmpty == true
+      ? user.displayName!
+      : (user.username ?? 'Agent ${user.id}');
 
   factory Agent.fromJson(Map<String, dynamic> json) => Agent(
         id: asInt(json['id']) ?? 0,
         user: json['user'] is Map<String, dynamic>
             ? AgentUser.fromJson(json['user'] as Map<String, dynamic>)
-            : AgentUser(id: asInt(json['id']) ?? 0, username: json['username'] as String?),
+            : AgentUser(
+                id: asInt(json['id']) ?? 0,
+                username: json['username'] as String?),
         contact: json['contact'] as String?,
         totalCustomers: json['total_customers']?.toString(),
         assignedItems: json['assigned_items'] == null
@@ -968,7 +1016,8 @@ class Agent {
 
 @immutable
 class Transport {
-  const Transport({required this.id, required this.name, this.isActive, this.createdAt});
+  const Transport(
+      {required this.id, required this.name, this.isActive, this.createdAt});
   final int id;
   final String name;
   final bool? isActive;
@@ -1035,7 +1084,8 @@ class LeaderboardEntry {
   final int? id;
   final String? name;
   final int? count;
-  factory LeaderboardEntry.fromJson(Map<String, dynamic> json) => LeaderboardEntry(
+  factory LeaderboardEntry.fromJson(Map<String, dynamic> json) =>
+      LeaderboardEntry(
         id: asInt(json['id']),
         name: json['name'] as String? ?? json['username'] as String?,
         count: asInt(json['count'] ?? json['qty']),
@@ -1149,8 +1199,7 @@ class ItemAnalyticsData {
   factory ItemAnalyticsData.fromJson(Map<String, dynamic> json) =>
       ItemAnalyticsData(
         summary: json['summary'] is Map<String, dynamic>
-            ? ItemSalesSummary.fromJson(
-                json['summary'] as Map<String, dynamic>)
+            ? ItemSalesSummary.fromJson(json['summary'] as Map<String, dynamic>)
             : const ItemSalesSummary(),
         categories: asList(json['categories'], ItemSalesRow.fromJson),
         fabrics: asList(json['fabrics'], ItemSalesRow.fromJson),
@@ -1159,14 +1208,19 @@ class ItemAnalyticsData {
 
 @immutable
 class TimeMetrics {
-  const TimeMetrics({this.avgDispatchHours, this.medianDispatchHours, this.dispatchedWithin24hPct});
+  const TimeMetrics(
+      {this.avgDispatchHours,
+      this.medianDispatchHours,
+      this.dispatchedWithin24hPct});
   final double? avgDispatchHours;
   final double? medianDispatchHours;
   final double? dispatchedWithin24hPct;
   factory TimeMetrics.fromJson(Map<String, dynamic> json) => TimeMetrics(
         avgDispatchHours: (json['avg_dispatch_hours'] as num?)?.toDouble(),
-        medianDispatchHours: (json['median_dispatch_hours'] as num?)?.toDouble(),
-        dispatchedWithin24hPct: (json['dispatched_within_24h_pct'] as num?)?.toDouble(),
+        medianDispatchHours:
+            (json['median_dispatch_hours'] as num?)?.toDouble(),
+        dispatchedWithin24hPct:
+            (json['dispatched_within_24h_pct'] as num?)?.toDouble(),
       );
 }
 

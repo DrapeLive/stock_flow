@@ -18,6 +18,7 @@ public class ConnectionSettings
     public string? Dsn { get; set; }
     public string? ConnectionString { get; set; }
     public string? TallyXmlUrl { get; set; }
+    public string? InitialCompanyDirectory { get; set; }
     public string? CompanyName { get; set; }
     public DateTime? LastTestedAt { get; set; }
     public string BackendUrl { get; set; } = "";
@@ -50,11 +51,13 @@ public class ConnectionSettings
     [JsonIgnore] public string? RegisteredCompanyName { get; set; }
     [JsonIgnore] public CustomerRefreshRuntime? QueuedCustomerRefresh { get; set; }
     [JsonIgnore] public CustomerRefreshRuntime? ManualDesktopRefresh { get; set; }
+    [JsonIgnore] public bool ScheduledMasterRefreshDue { get; set; }
     [JsonIgnore] public bool InstalledOptionalSales { get; set; }
     [JsonIgnore] public bool InstalledOptionalRequested { get; set; }
     [JsonIgnore] public bool InstalledOptionalObservationRequested { get; set; }
     [JsonIgnore] public bool InterruptedOptionalObservation { get; set; }
     [JsonIgnore] public bool InvoiceSetupCheckRequested { get; set; }
+    [JsonIgnore] public bool InvoiceSetupCheckWaiting { get; set; }
     [JsonIgnore] public string? FleetPause { get; set; }
     [JsonIgnore] public string? ProviderWindow { get; set; }
     [JsonIgnore] public IReadOnlyDictionary<string, int?> PollIntervals { get; private set; }

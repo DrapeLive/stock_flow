@@ -7,7 +7,7 @@ import { User } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 interface stockflowAvatarProps {
-  user?: AuthUser | SimpleAgent | SimpleCustomer | AgentUser | Admin | null;
+  user?: AuthUser | SimpleAgent | Pick<SimpleCustomer, "id" | "name"> | AgentUser | Admin | null;
 }
 
 function useIsClient() {

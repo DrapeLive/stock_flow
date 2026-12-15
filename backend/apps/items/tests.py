@@ -954,6 +954,66 @@ class ItemSyncAPITests(TestCase):
         from urllib.parse import quote
         return f"{SYNC_URL}?since={quote(cursor)}"
 
+    def test_local_catalogue_catches_writes_between_keyset_pages(self):
+        second = Item.objects.create(name="Second", price=5, type="kids", brand=self.brand)
+        first = self._sync(protocol=2, page_size=1).data
+        self.assertEqual(first["schema"], 2)
+        self.assertEqual([row["id"] for row in first["items"]], [self.item.pk])
+        self.assertIsNotNone(first["next_snapshot"])
+
+        self.item.is_deleted = True
+        self.item.save(update_fields=["is_deleted"])
+        self.size_s.stock = 12
+        self.size_s.save(update_fields=["stock"])
+        newest = Item.objects.create(name="During download", price=6, type="kids", brand=self.brand)
+        continuation = self.client.get(SYNC_URL, {"protocol": 2, "page_size": 1, "snapshot": first["next_snapshot"]}).data
+        self.assertEqual(continuation["cursor"], first["cursor"])
+        self.assertEqual([row["id"] for row in continuation["items"]], [second.pk])
+        self.assertIsNone(continuation["next_snapshot"])
+
+        delta = self.client.get(SYNC_URL, {"protocol": 2, "since": first["cursor"], "scope": first["scope"]}).data
+        self.assertEqual([row["id"] for row in delta["items"]], [newest.pk])
+        self.assertEqual(delta["removed_item_ids"], [self.item.pk])
+        unchanged = self.client.get(SYNC_URL, {"protocol": 2, "since": delta["cursor"], "scope": first["scope"]}).data
+        self.assertEqual((unchanged["cursor"], unchanged["items"], unchanged["removed_item_ids"]),
+                         (delta["cursor"], [], []))
+        self.assertEqual(self.client.get(SYNC_URL, {"protocol": 2, "since": delta["cursor"], "scope": "other"})
+                         .data["mode"], "reset")
+        self.assertEqual(self._sync(protocol=2, snapshot="corrupt-token").data["mode"], "reset")
+
+    def test_local_catalogue_agent_assignment_revocation_and_variant_removal(self):
+        from apps.agents.models import Agent, AgentItem
+
+        account = User.objects.create_user(username="catalogue-agent", email="catalogue-agent@example.test",
+                                           role="AGENT", brand=self.brand)
+        agent = Agent.objects.create(user=account, contact="fixture")
+        assignment = AgentItem.objects.create(agent=agent, variant=self.variant)
+        hidden_variant = ItemVariant.objects.create(item=self.item, display_order="Hidden")
+        self.client.credentials(**get_auth_header(account))
+        first = self._sync(protocol=2).data
+        self.assertEqual([row["id"] for row in first["items"]], [self.item.pk])
+        self.assertEqual([row["id"] for row in first["items"][0]["variants"]], [self.variant.pk])
+        ItemVariantSize.objects.create(item_variant=hidden_variant, size="38", stock=90)
+        self.size_m.delete()
+        delta = self.client.get(SYNC_URL, {"protocol": 2, "since": first["cursor"], "scope": first["scope"]}).data
+        self.assertEqual([row["id"] for row in delta["items"][0]["variants"][0]["sizes"]], [self.size_s.pk])
+        assignment.delete()
+        removal = self.client.get(SYNC_URL, {"protocol": 2, "since": delta["cursor"], "scope": first["scope"]}).data
+        self.assertEqual((removal["items"], removal["removed_item_ids"]), ([], [self.item.pk]))
+        self.assertEqual(self._sync().status_code, 403)
+
+    def test_local_catalogue_requires_rebaseline_when_its_history_is_pruned(self):
+        from apps.sync.models import SyncSequence
+
+        extra = Item.objects.create(name="Extra", price=5, type="kids", brand=self.brand)
+        first = self._sync(protocol=2, page_size=1).data
+        extra.name = "Changed after the first snapshot page"
+        extra.save(update_fields=["name"])
+        SyncSequence.objects.filter(company_id=self.brand.pk).update(pruned_through_seq=int(first["cursor"]) + 1)
+        self.assertEqual(self.client.get(SYNC_URL, {"protocol": 2, "snapshot": first["next_snapshot"]}).data["mode"], "reset")
+        self.assertEqual(self.client.get(SYNC_URL, {"protocol": 2, "since": first["cursor"], "scope": first["scope"]})
+                         .data["mode"], "reset")
+
     def test_full_bootstrap_shape_and_check(self):
         resp = self._sync()
         self.assertEqual(resp.status_code, 200)
@@ -1396,7 +1456,8 @@ class ItemEditMatrixAPITests(TestCase):
             os.path.exists(os.path.join(settings.MEDIA_ROOT, stored_name))
         )
 
-        resp = self._put([self._variant_payload(remove_image=True)])
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self._put([self._variant_payload(remove_image=True)])
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.variant.refresh_from_db()
         self.assertFalse(bool(self.variant.image))
@@ -1428,15 +1489,31 @@ class ItemEditMatrixAPITests(TestCase):
         )
         old_name = self.variant.image.name
 
-        resp = self._multipart_put(
-            [self._variant_payload(image=self._upload("replacement.png", "PNG"))]
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self._multipart_put(
+                [self._variant_payload(image=self._upload("replacement.png", "PNG"))]
+            )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.variant.refresh_from_db()
         self.assertNotEqual(self.variant.image.name, old_name)
         self.assertFalse(
             os.path.exists(os.path.join(settings.MEDIA_ROOT, old_name))
         )
+
+    def test_rolled_back_variant_image_edit_keeps_the_current_photo(self):
+        from django.db import transaction
+
+        self.variant.image.save("seed.jpg", ContentFile(_image_bytes()), save=True)
+        old_name = self.variant.image.name
+        with transaction.atomic():
+            response = self._multipart_put(
+                [self._variant_payload(image=self._upload("replacement.png", "PNG"))]
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            transaction.set_rollback(True)
+        self.variant.refresh_from_db()
+        self.assertEqual(self.variant.image.name, old_name)
+        self.assertTrue(self.variant.image.storage.exists(old_name))
 
     # ── stock deltas ─────────────────────────────────────────────────────────
     def test_edit_change_stock_produces_stock_delta(self):

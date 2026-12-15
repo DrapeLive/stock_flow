@@ -239,6 +239,8 @@ export const SIZE_RANGE_TO_SIZES: Record<FrontendSizeRange, string[]> = {
 };
 
 export const SIZE_RANGE_PIECE_COUNT: Record<string, number> = {
+  "20-24": 3,
+  "26-30": 3,
   "20-38": 10,
   "20-36": 9,
   "26-38": 7,

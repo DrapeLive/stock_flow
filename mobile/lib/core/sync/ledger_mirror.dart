@@ -1,9 +1,13 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:sqflite/sqflite.dart';
 
+import '../../data/catalogue_database.dart';
+import '../../features/items/catalogue_sync.dart';
 import '../api/api_client.dart';
 import '../cache/app_cache.dart';
+import '../config/app_config.dart';
 import 'sync_store.dart';
 
 typedef LedgerData = Map<String, dynamic>;
@@ -13,6 +17,7 @@ class LedgerMirror {
   LedgerMirror._();
 
   static final instance = LedgerMirror._();
+  static bool get enabled => AppConfig.localFinancial && CatalogueSync.directoryEnabled;
   static const pageSize = 50;
   static const _tables = [
     'ledger_meta',
@@ -32,6 +37,9 @@ class LedgerMirror {
       if (user is! Map || user['id'] is! int || store.refreshing) return null;
       final workspace = ApiClient.workspace ?? store.workspace;
       if (workspace == null) return null;
+      if (user['brand_id'] is int && !workspace.startsWith("${user['brand_id']}:")) {
+        return null;
+      }
       return jsonEncode(
           [ApiClient.dio.options.baseUrl, user['id'], user['role'], workspace]);
     } catch (_) {
@@ -42,26 +50,55 @@ class LedgerMirror {
   static String ledgerScope(String session, int ledger, int? customer) =>
       '$session|$ledger|$customer|';
 
-  Future<Database> _open() => _database ??= _openDatabase();
+  static String reportScope(String session, List<Object?> query) =>
+      '$session|report|${jsonEncode(query)}';
+
+  Future<Database> _open() async {
+    try {
+      return await (_database ??= _openDatabase());
+    } catch (_) {
+      _database = null;
+      rethrow;
+    }
+  }
 
   Future<Database> _openDatabase() async {
-    final directory = await getDatabasesPath();
-    return openDatabase('$directory/tally-ledgers.db', version: 1,
-        onCreate: (db, _) async {
+    if (!enabled) throw StateError('Protected ledger storage is unavailable.');
+    final store = await CatalogueDatabase.openProtectedStore();
+    await store.transaction((db) async {
       await db.execute(
-          'CREATE TABLE ledger_meta (scope TEXT PRIMARY KEY, marker TEXT NOT NULL, payload TEXT NOT NULL)');
+          'CREATE TABLE IF NOT EXISTS ledger_meta (scope TEXT PRIMARY KEY, marker TEXT NOT NULL, payload TEXT NOT NULL)');
       await db.execute(
-          'CREATE TABLE ledger_documents (scope TEXT PRIMARY KEY, payload TEXT NOT NULL)');
+          'CREATE TABLE IF NOT EXISTS ledger_documents (scope TEXT PRIMARY KEY, payload TEXT NOT NULL)');
       for (final table in ['ledger_rows', 'ledger_pending']) {
-        await db.execute('CREATE TABLE $table ('
+        await db.execute('CREATE TABLE IF NOT EXISTS $table ('
             'scope TEXT NOT NULL, row_key TEXT NOT NULL, revision TEXT NOT NULL, '
             'day TEXT NOT NULL, voucher_id INTEGER NOT NULL, category TEXT NOT NULL, '
             'number TEXT NOT NULL, type TEXT NOT NULL, reference TEXT NOT NULL, '
             'payload TEXT NOT NULL, PRIMARY KEY (scope, row_key))');
       }
       await db.execute(
-          'CREATE INDEX ledger_rows_date ON ledger_rows (scope, day DESC, voucher_id DESC)');
+          'CREATE INDEX IF NOT EXISTS ledger_rows_date ON ledger_rows (scope, day DESC, voucher_id DESC)');
     });
+    return store;
+  }
+
+  bool _withinLease(LedgerData data) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final saved = data['_retained_at'];
+    final expires = data['_retained_until'];
+    return CatalogueSync.owner() != null &&
+        saved is int && expires is int && saved <= now && now < expires;
+  }
+
+  LedgerData _withLease(LedgerData payload) {
+    final now = DateTime.now();
+    return {
+      ...payload,
+      '_retained_at': now.millisecondsSinceEpoch,
+      '_retained_until': min(now.add(const Duration(minutes: 15)).millisecondsSinceEpoch,
+          CatalogueSync.sessionExpiry()),
+    };
   }
 
   Future<LedgerData?> read(
@@ -71,15 +108,24 @@ class LedgerMirror {
       final meta = await txn
           .query('ledger_meta', where: 'scope = ?', whereArgs: [scope]);
       if (meta.isEmpty) return null;
+      final summary = _json(meta.single['payload']);
+      final session = sessionScope();
+      if (!_withinLease(summary) || session == null || !scope.startsWith('$session|')) return null;
+      final categories = switch (category) {
+        'all' => const <String>[],
+        'payment_activity' => const ['receipts', 'payments'],
+        _ => [category],
+      };
       final filter = [
         'scope = ?',
-        if (category != 'all') 'category = ?',
+        if (categories.isNotEmpty)
+          'category IN (${List.filled(categories.length, '?').join(',')})',
         if (search.isNotEmpty)
           '(instr(number, ?) > 0 OR instr(type, ?) > 0 OR instr(reference, ?) > 0)',
       ].join(' AND ');
       final args = [
         scope,
-        if (category != 'all') category,
+        ...categories,
         if (search.isNotEmpty) ...[search, search, search]
       ];
       final count = Sqflite.firstIntValue(await txn.rawQuery(
@@ -93,7 +139,7 @@ class LedgerMirror {
           limit: pageSize,
           offset: (page - 1) * pageSize);
       return {
-        ..._json(meta.single['payload']),
+        ...summary,
         'count': count,
         'next': count > page * pageSize ? page + 1 : null,
         'previous': page > 1 ? page - 1 : null,
@@ -133,6 +179,7 @@ class LedgerMirror {
     final removed = <String>{};
     if (!unchanged) {
       final index = _revisions(header['index']);
+      if (index.length > 2000) return false;
       final saved = {
         for (final row in await db.query('ledger_rows',
             columns: ['row_key', 'revision'],
@@ -192,6 +239,11 @@ class LedgerMirror {
     final metadata = Map<String, dynamic>.of(header)..remove('index');
     await db.transaction((txn) async {
       requireScope();
+      final current = await txn.query('ledger_meta',
+          columns: ['marker'], where: 'scope = ?', whereArgs: [scope]);
+      if ((current.firstOrNull?['marker']) != known) {
+        throw StateError('The saved ledger changed during refresh.');
+      }
       if (!unchanged) {
         final batch = txn.batch();
         for (final key in removed) {
@@ -206,8 +258,12 @@ class LedgerMirror {
             .delete('ledger_pending', where: 'scope = ?', whereArgs: [scope]);
       }
       await txn.insert('ledger_meta',
-          {'scope': scope, 'marker': marker, 'payload': jsonEncode(metadata)},
+          {'scope': scope, 'marker': marker, 'payload': jsonEncode(_withLease(metadata))},
           conflictAlgorithm: ConflictAlgorithm.replace);
+      await txn.rawDelete('DELETE FROM ledger_rows WHERE scope IN '
+          '(SELECT scope FROM ledger_meta ORDER BY rowid DESC LIMIT -1 OFFSET 12)');
+      await txn.rawDelete('DELETE FROM ledger_meta WHERE rowid IN '
+          '(SELECT rowid FROM ledger_meta ORDER BY rowid DESC LIMIT -1 OFFSET 12)');
     });
     return true;
   }
@@ -227,31 +283,37 @@ class LedgerMirror {
   Future<LedgerData?> readDocument(String scope, String session) async {
     final rows = await (await _open())
         .query('ledger_documents', where: 'scope = ?', whereArgs: [scope]);
-    return rows.isNotEmpty && sessionScope() == session
-        ? _json(rows.single['payload'])
-        : null;
+    if (rows.isEmpty || sessionScope() != session) return null;
+    final saved = _json(rows.single['payload']);
+    return _withinLease(saved) ? saved : null;
+  }
+
+  Future<void> forgetDocument(String scope) async {
+    await (await _open()).delete('ledger_documents', where: 'scope = ?', whereArgs: [scope]);
   }
 
   Future<void> saveDocument(
       String scope, String session, LedgerData data) async {
     final generation = _generation;
+    final encoded = jsonEncode(_withLease(data));
+    if (utf8.encode(encoded).length > 200 * 1024) return;
     await (await _open()).transaction((txn) async {
       if (_generation != generation || sessionScope() != session) return;
       await txn.insert(
-          'ledger_documents', {'scope': scope, 'payload': jsonEncode(data)},
+          'ledger_documents', {'scope': scope, 'payload': encoded},
           conflictAlgorithm: ConflictAlgorithm.replace);
+      await txn.rawDelete('DELETE FROM ledger_documents WHERE rowid IN '
+          '(SELECT rowid FROM ledger_documents ORDER BY rowid DESC LIMIT -1 OFFSET 100)');
     });
   }
 
   Future<void> clear() async {
     _generation++;
-    final current = _database;
-    if (current == null) {
-      final directory = await getDatabasesPath();
-      await deleteDatabase('$directory/tally-ledgers.db');
-      return;
-    }
-    final db = await current;
+    final directory = await getDatabasesPath();
+    final plainCache = '$directory/tally-ledgers.db';
+    if (await databaseExists(plainCache)) await deleteDatabase(plainCache);
+    if (!enabled) return;
+    final db = await _open();
     await db.transaction((txn) async {
       for (final table in _tables) {
         await txn.delete(table);

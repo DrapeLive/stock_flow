@@ -14,6 +14,7 @@ public sealed class ConnectorPollSchedule(Func<DateTimeOffset>? clock = null)
     private int _failures;
     private DateTimeOffset _retryAt;
     private bool _configurationRejected;
+    private int _invoiceTurns;
 
     public bool CanConnect => !_configurationRejected && _now() >= _retryAt;
 
@@ -32,6 +33,7 @@ public sealed class ConnectorPollSchedule(Func<DateTimeOffset>? clock = null)
     {
         if (_workspace == workspace) return;
         _workspace = workspace;
+        _invoiceTurns = 0;
         var hadMasterCheck = _lastCompleted.TryGetValue(MasterCheck, out var lastMasterCheck);
         _lastCompleted.Clear();
         if (preserveMasterCheck && hadMasterCheck)
@@ -52,7 +54,14 @@ public sealed class ConnectorPollSchedule(Func<DateTimeOffset>? clock = null)
         intervalMinutes is >= ConnectionSettings.MinimumAutoSyncIntervalMinutes and <= ConnectionSettings.MaximumAutoSyncIntervalMinutes
         && IsDue(MasterCheck, TimeSpan.FromMinutes(intervalMinutes));
 
-    public void CompleteMasterCheck() => CompletePoll(MasterCheck);
+    public bool RoutineSyncHasTurn => _invoiceTurns >= 3;
+    public void CompleteInvoiceTurn() => _invoiceTurns = Math.Min(_invoiceTurns + 1, 3);
+
+    public void CompleteMasterCheck()
+    {
+        _invoiceTurns = 0;
+        CompletePoll(MasterCheck);
+    }
 
     public void CompletePoll(string operation) => _lastCompleted[operation] = _now();
 

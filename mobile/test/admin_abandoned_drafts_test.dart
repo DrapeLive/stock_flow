@@ -409,6 +409,23 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     });
 
+    testWidgets('background drafts cannot hide an orders load failure',
+        (tester) async {
+      useTallSurface(tester);
+      mockDashboard();
+      mockGet('/api/orders/',
+          query: const {'page': 1, 'page_size': 50, 'status': ['PENDING']},
+          status: 503);
+      dioAdapter.onGet('/api/orders/admin-drafts/', (server) {
+        server.reply(200, draftsBody([]), delay: const Duration(milliseconds: 100));
+      });
+      await pumpScreen(tester, const DashboardScreen(), container);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Could not load orders'), findsOneWidget);
+      expect(find.text('No Pending Orders'), findsNothing);
+    });
+
     testWidgets('no drafts: no banner, empty state on the tab',
         (tester) async {
       useTallSurface(tester);

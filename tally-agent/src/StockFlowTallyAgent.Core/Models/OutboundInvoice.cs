@@ -18,6 +18,7 @@ public sealed class OutboundInvoice
     public string InvoiceTaxMode { get; set; } = "NORMAL_GST";
     public bool AccountingVoucherVerified { get; set; }
     public bool TallyStockDeductionAllowed { get; set; }
+    public bool TallyOptionalStockVerified { get; set; }
     public string SyncIntent { get; set; } = "REGULAR";
     public string Unit { get; set; } = string.Empty;
     public string Hsn { get; set; } = string.Empty;
@@ -27,6 +28,7 @@ public sealed class OutboundInvoice
     public string GstRegistrationType { get; set; } = string.Empty;
     public bool IntraState { get; set; }
     public bool PartyBillWise { get; set; } = true;
+    public bool TallyManagesBillAllocations { get; set; }
     public string Godown { get; set; } = string.Empty;
     public string BatchName { get; set; } = string.Empty;
     public string TrackingNumber { get; set; } = string.Empty;

@@ -20,6 +20,114 @@ from apps.tally.services import _outbound_invoice_snapshot, enqueue_dispatch_inv
 
 
 class OptionalReadbackSummaryTests(SimpleTestCase):
+    def test_original_observation_checks_legacy_and_stock_impact_report_digests(self):
+        from .invoice_rehearsal import _verify_creation_receipt
+        from .services import canonical_hash
+
+        scope = {"job_id": 18}
+        receipt, readback = {"created": 1}, {"optional": True}
+        original = {"scope": scope, "status": "OPTIONAL_PENDING", "receipt": receipt, "readback": readback}
+        for wire_fields, stored_fields in (({}, {}), ({"impact_sha256": None}, {}),
+                                           ({"impact_sha256": "a" * 64}, {"impact_sha256": "a" * 64})):
+            with self.subTest(wire_fields=wire_fields, stored_fields=stored_fields):
+                job = TallyInvoiceSyncJob(reconciliation_details={
+                    "creation_receipt": receipt, "creation_readback": readback,
+                    "report_sha256": canonical_hash({**original, **wire_fields}), **stored_fields,
+                })
+                _verify_creation_receipt(job, scope, required=True)
+                job.reconciliation_details["creation_readback"] = {"optional": False}
+                with self.assertRaisesMessage(ValidationError, "original verified receipt and readback changed"):
+                    _verify_creation_receipt(job, scope, required=True)
+
+    def test_live_retry_requires_acknowledged_presend_stop_and_preserves_invoice_reference(self):
+        from . import services
+
+        snapshot = {"execution_setup_check": 45, "approval_sha256": "b" * 64, "external_reference": "same-reference"}
+        report = {"scope": {"job_id": 18}, "status": "NEEDS_REVIEW"}
+        job = mock.Mock(pk=18, invoice_id=6, invoice_snapshot=snapshot, attempt_count=1, status="NEEDS_REVIEW",
+            error_code="REHEARSAL_STOPPED", verified_at=None, tally_voucher_identifier="",
+            reconciliation_details={"synthetic_claim": report["scope"], "report_sha256": services.canonical_hash(report)})
+        job.invoice.approved_tally_snapshot = snapshot
+        with (mock.patch.object(services, "installed_optional_job", return_value=True),
+              mock.patch.object(services, "installed_optional_runtime", return_value={"installation": "device"}),
+              mock.patch.object(services, "_current_dispatch_approval"),
+              mock.patch.object(services, "_create_optional_sync_job") as create,
+              mock.patch.object(services.TallyVoucher.objects, "filter") as vouchers,
+              mock.patch.object(services.TallyInvoiceSyncAction.objects, "create") as audit,
+              mock.patch("apps.tally.fleet.prevent_new")):
+            job.actions.filter.return_value.exists.return_value = False
+            self.assertFalse(services.can_retry_unsent_live_invoice(job))
+            job.actions.filter.return_value.exists.return_value = True
+            job.error_code = "OUTCOME_UNKNOWN"
+            self.assertFalse(services.can_retry_unsent_live_invoice(job))
+            job.error_code = "REHEARSAL_STOPPED"
+            self.assertTrue(services.can_retry_unsent_live_invoice(job))
+            vouchers.return_value.exists.return_value = True
+            context, connection, actor = mock.Mock(), mock.Mock(), mock.Mock()
+            with self.assertRaisesMessage(ValidationError, "existing Tally voucher"):
+                services._replace_unsent_live_invoice(job, job.invoice, context, connection, actor)
+            create.assert_not_called()
+            vouchers.return_value.exists.return_value = False
+            replacement = services._replace_unsent_live_invoice(job, job.invoice, context, connection, actor)
+            self.assertEqual((job.status, job.error_code), ("FAILED", "SUPERSEDED_BEFORE_SEND"))
+            self.assertIs(replacement, create.return_value)
+            create.assert_called_once_with(job.invoice, context, connection, snapshot, actor, "MANUAL", retry_of=18)
+            self.assertEqual(audit.call_args.kwargs["details"]["previous_job_id"], 18)
+            self.assertTrue(services.stopped_before_optional_send(job, superseded=True))
+
+    def test_first_customer_uses_verified_live_setup_without_an_execution_review(self):
+        from . import optional_execution_authority as authority
+
+        invoice, connection, context = mock.Mock(), mock.Mock(), mock.Mock()
+        main = {"customer": "party", "stock": "item", "sales": "interstate", "voucher_type": "voucher",
+                "registration": "registration", "tax_ledgers": {"IGST": "igst"}}
+        expected = {"party_fingerprint": "party-facts", "party": {"id": main["customer"]}, "stock": {"id": main["stock"]},
+                    "sales": {"id": main["sales"]}, "voucher": {"id": main["voucher_type"]},
+                    "supplier": {"id": main["registration"]}, "taxes": [{"kind": "IGST", "ledger": "igst"}]}
+        result = {"status": "VERIFIED", "request": 45, "bill_wise": True,
+                  "igst_rate": "5", "gst_rate": "5", "tax_ledgers": ["IGST"],
+                  "item_invoice_layout": {"allocation": {"godown": "Verified depot"}}}
+        row = {"snapshot": {"sales_rule": {"name": "Interstate Sales"}, "bill_wise": True, "installation": "paired",
+                            "master_identities": main}, "evidence": {"party_fingerprint": "party-facts", "verified": result}}
+        with (mock.patch.object(authority, "runtime", return_value={"installation": "paired"}),
+              mock.patch.object(authority.fleet, "state_for"),
+              mock.patch.object(authority, "_setup_selection", return_value=((1, 2, "5%"), timezone.localdate())),
+              mock.patch.object(authority, "_expectations", return_value=expected),
+              mock.patch.object(authority, "_latest_result", return_value=result) as observed,
+              mock.patch.object(authority, "_check") as check,
+              mock.patch.object(authority, "_reviews") as reviews):
+            live = authority.live_setup(invoice, connection, context, row)
+            self.assertEqual((live.action, live.pk), (authority.LIVE_SETUP, 45))
+            reviews.assert_not_called()
+            check.assert_called_once()
+            self.assertFalse(observed.call_args.kwargs["for_preparation"])
+            self.assertEqual(authority.live_setup(invoice, connection, context, row, for_display=True).pk, 45)
+            self.assertTrue(observed.call_args.kwargs["for_preparation"])
+            observed.return_value = {**result, "bill_wise": False}
+            with self.assertRaisesMessage(ValidationError, "accounting details changed"):
+                authority.live_setup(invoice, connection, context, row)
+            row["snapshot"]["bill_allocation_policy"] = "TALLY"
+            observed.return_value = {**result, "bill_wise": True, "bill_credit_period": "30 Days"}
+            self.assertTrue(authority.live_setup(invoice, connection, context, row).details["bill_wise"])
+
+    def test_rule_date_edits_keep_existing_invoice_when_rule_still_applies(self):
+        from . import optional_execution_authority as authority, sales_rules
+
+        saved_rule = {"id": "local", "starts_on": None, "ends_on": None, "sales_ledger_id": 1}
+        current_rule = {**saved_rule, "ends_on": "2026-12-31"}
+        row = {"snapshot": {"invoice_date": "2026-12-11", "sales_rule": saved_rule}, "evidence": {"verified": {}}}
+        invoice, connection, context = mock.Mock(), mock.Mock(), mock.Mock()
+        with (mock.patch.object(authority.company_onboarding, "active_scope", return_value=None),
+              mock.patch.object(sales_rules, "resolve", return_value=current_rule) as resolve,
+              mock.patch.object(sales_rules, "scoped_config") as scoped):
+            with self.assertRaisesMessage(ValidationError, "original approved company"):
+                authority._check(invoice, connection, context, row, fresh=False)
+            self.assertEqual(resolve.call_args.args[2].isoformat(), "2026-12-11")
+            scoped.assert_called_once_with(connection, current_rule)
+            resolve.return_value = {**current_rule, "sales_ledger_id": 2}
+            with self.assertRaisesMessage(ValidationError, "The Sales rule changed"):
+                authority._check(invoice, connection, context, row, fresh=False)
+
     def test_waiting_send_records_exact_intent_once_without_creating_a_job(self):
         from apps.orders.models import DispatchInvoiceAudit
         from . import optional_execution_authority as authority
@@ -113,14 +221,19 @@ class OptionalReadbackSummaryTests(SimpleTestCase):
                                                 "reference_voucher_date": "2026-12-10"}}
         witness = mock.Mock(pk=1, invoice_id=1, invoice_snapshot=sample)
         invoices = [mock.Mock(pk=pk) for pk in (2, 3)]
-        drafts = [{"snapshot": {**sample, "bill_wise": True}, "sha256": str(invoice.pk)} for invoice in invoices]
+        rule = {"id": "interstate"}
+        rule_config = {**sample["accounting_config"], "tax_ledgers": [{"kind": "IGST"}]}
+        drafts = [{"snapshot": {**sample, "bill_wise": True, "sales_rule": rule}, "sha256": str(invoice.pk)}
+                  for invoice in invoices]
         request = {"invoices": [2, 3], "operator_approved": True, "stock_effect_accepted": True,
                    "automatic": False, "witness_job": 1}
         with (mock.patch.object(TallyInvoiceSyncJob.objects, "filter") as jobs,
               mock.patch.object(DispatchInvoice.objects, "filter", return_value=invoices),
               mock.patch.object(authority, "approved_job", return_value=True),
               mock.patch.object(authority.company_onboarding, "active_scope", return_value={"onboarding_decision": 7}),
-              mock.patch("apps.tally.invoice_class_qualification.current", return_value={"decision": 12}),
+              mock.patch("apps.tally.sales_rules.scoped_config", return_value=rule_config),
+              mock.patch("apps.tally.invoice_class_qualification.current", side_effect=lambda *args, **kwargs:
+                         {"decision": 12} if kwargs.get("config_override") == rule_config else None),
               mock.patch.object(authority, "_draft", side_effect=drafts * 2),
               mock.patch.object(authority, "_check"),
               mock.patch.object(authority, "_record_profile") as record):
@@ -128,10 +241,20 @@ class OptionalReadbackSummaryTests(SimpleTestCase):
             authority.review_profile(mock.Mock(), mock.Mock(), mock.Mock(), request)
             details = record.call_args.args[2]
             self.assertTrue(details["profile"]["bill_wise"])
+            self.assertEqual(details["class_review"], 12)
             self.assertNotIn("legacy_impact_sha256", details)
             with self.assertRaisesMessage(ValidationError, "Only a distinct"):
                 authority.review_profile(mock.Mock(), mock.Mock(), mock.Mock(), {**request, "legacy_impact": {}})
             self.assertEqual(record.call_count, 1)
+
+    def test_bill_wise_hold_names_the_rule_and_missing_stock_allocation(self):
+        from .invoice_setup_verification import shipment_execution_message
+
+        draft = {"bill_wise": True, "invoice_representation": "INVENTORY", "sales_rule": {"name": "Interstate Sales"}}
+        self.assertIn("Interstate Sales needs company-level approval", shipment_execution_message(draft))
+        self.assertIn("Verify the Tally stock location and batch", shipment_execution_message(draft))
+        self.assertNotIn("Verify the Tally stock location and batch",
+                         shipment_execution_message({**draft, "stock_allocation": {"godown": "Main Location"}}))
 
     def test_an_expired_first_claim_queues_a_read_without_replacing_the_invoice_job(self):
         from . import optional_execution_authority as authority
@@ -162,21 +285,51 @@ class OptionalReadbackSummaryTests(SimpleTestCase):
         from . import optional_execution_authority as authority
 
         request = {"qualification": 12, "acceptance_sha256": "a" * 64, "operator_approved": True}
-        test_scope = mock.Mock(details={"candidates": {str(pk): str(pk) for pk in range(1, 6)}})
+        test_scope = mock.Mock(pk=12, details={"candidates": {str(pk): str(pk) for pk in range(1, 6)},
+            "scope": 7, "profile": {}, "class_review": 9, "allocation_review": 8, "reference": {},
+            "risk_acknowledged": True})
         with (mock.patch.object(authority.company_onboarding, "active_scope", return_value={"onboarding_decision": 7}),
               mock.patch.object(authority, "_profiles") as profiles,
               mock.patch.object(authority.TallyInvoiceSyncJob.objects, "filter", return_value=[]),
               mock.patch.object(authority, "_record_profile") as record):
-            profiles.return_value.filter.return_value.first.return_value = test_scope
+            profiles.return_value.filter.return_value.filter.return_value.first.return_value = test_scope
             with self.assertRaisesMessage(ValidationError, "Complete all qualified test shipments"):
                 authority.promote_profile(mock.Mock(), mock.Mock(), mock.Mock(), request)
             record.assert_not_called()
+
+    def test_promotion_combines_distinct_verified_shipments_with_the_same_bill_profile(self):
+        from . import optional_execution_authority as authority
+
+        details = {"scope": 7, "profile": {"bill_wise": True}, "class_review": 9, "allocation_review": 8,
+                   "reference": {"master_id": 32}, "risk_acknowledged": True, "witness_job": 1}
+        one = mock.Mock(pk=12, details={**details, "candidates": {"11": "a", "12": "b"}})
+        two = mock.Mock(pk=14, details={**details, "candidates": {"13": "c", "14": "d", "15": "e"}})
+        jobs = [mock.Mock(invoice_id=int(invoice), tally_voucher_identifier=f"voucher-{invoice}",
+                          invoice_snapshot={"operation_profile": group.pk, "candidate_sha256": digest},
+                          reconciliation_details={"impact_sha256": "c" * 64})
+                for group in (one, two) for invoice, digest in group.details["candidates"].items()]
+        request = {"qualification": 12, "related_qualifications": [14],
+                   "acceptance_sha256": "a" * 64, "operator_approved": True}
+        with (mock.patch.object(authority.company_onboarding, "active_scope", return_value={"onboarding_decision": 7}),
+              mock.patch.object(authority, "_profiles") as profiles,
+              mock.patch.object(authority.TallyInvoiceSyncJob.objects, "filter", return_value=jobs),
+              mock.patch.object(authority, "_record_profile") as record):
+            candidates = profiles.return_value.filter.return_value
+            candidates.filter.side_effect = lambda **query: mock.Mock(first=lambda: one) if "pk" in query else [two]
+            authority.promote_profile(mock.Mock(), mock.Mock(), mock.Mock(), request)
+            saved = record.call_args.args[2]
+            self.assertTrue(saved["routine"])
+            self.assertEqual(saved["related_qualifications"], [14])
+            two.details["profile"] = {"bill_wise": False}
+            with self.assertRaisesMessage(ValidationError, "same verified company"):
+                authority.promote_profile(mock.Mock(), mock.Mock(), mock.Mock(), request)
+            self.assertEqual(record.call_count, 1)
 
     def test_a_qualified_routine_profile_applies_to_a_subsequent_invoice(self):
         from . import optional_execution_authority as authority
 
         invoice, connection, context = mock.Mock(pk=42), mock.Mock(), mock.Mock()
-        row = {"sha256": "new-draft", "snapshot": object()}
+        row = {"sha256": "new-draft", "snapshot": object(), "evidence": {"verified": {}}}
         profile = mock.Mock(details={"routine": True})
         with (mock.patch.object(authority, "runtime", return_value={"installation": "enrolled"}),
               mock.patch.object(authority.company_onboarding, "active_scope", return_value={"onboarding_decision": 7}),

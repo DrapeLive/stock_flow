@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import TallyHealthPage from "../../app/(admin)/admin/tally/page";
+import HistoricalWorkspace from "../../app/(admin)/admin/tally/HistoricalWorkspace";
 import IncidentPage from "../../app/(admin)/admin/tally/incidents/[incidentId]/page";
 
 const fixture = vi.hoisted(() => ({
@@ -30,6 +31,8 @@ vi.mock("@/lib/api/commercialWorkspace", () => ({
 }));
 vi.mock("@/lib/sync/syncClient", () => ({
   syncClient: {
+    subscribe: () => () => {},
+    onResync: () => () => {},
     subscribeWorkspace: (callback: () => void) => {
       fixture.listeners.add(callback);
       return () => fixture.listeners.delete(callback);
@@ -60,6 +63,28 @@ beforeEach(() => {
   fixture.history = false;
 });
 afterEach(cleanup);
+
+it("opens archived orders using the current workspace and issues only read requests", async () => {
+  const page = (results: unknown[]) => ({ data: { workspace: fixture.scope, results, next: null, previous: null } });
+  fixture.get.mockResolvedValueOnce(page([{ connection_id: 12, name: "Previous company" }]))
+    .mockResolvedValueOnce(page([]))
+    .mockResolvedValueOnce(page([{ id: 52, customer: "Prior customer", status: "DISPATCHED",
+      invoices: [{ invoice_number: "INV-52-01", total: "500.00" }] }]));
+  const view = render(<HistoricalWorkspace dataset={11} />);
+  const details = view.container.querySelector("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle", { bubbles: true }));
+  fireEvent.click(await screen.findByRole("button", { name: "Previous company" }));
+  await screen.findByText("No verified records are available for this selection.");
+  fireEvent.click(screen.getByRole("button", { name: "Orders, dispatches and invoices" }));
+  await screen.findByText("Order #52 · Prior customer · DISPATCHED");
+  expect(screen.getByText("INV-52-01 · ₹500.00")).toBeTruthy();
+  expect(fixture.get).toHaveBeenLastCalledWith("/api/tally/outstanding/summary/", expect.objectContaining({
+    headers: { "X-StockFlow-Workspace": fixture.scope },
+    params: expect.objectContaining({ part: "orders", dataset: "11", connection: "12" }),
+  }));
+  expect(fixture.post).not.toHaveBeenCalled();
+});
 
 it("uses the authenticated revision and keeps transport acceptance distinct from acknowledgment", async () => {
   fixture.get.mockResolvedValueOnce(detail()).mockResolvedValueOnce(detail(true));

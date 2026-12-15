@@ -246,21 +246,22 @@ def _resolve_invoice_tax_rules(connection, lines, supplier_code, place_of_supply
     return allocations, resolved_ledgers, tax_rule_snapshots, diagnostics
 
 
-def dispatch_invoice_items(selected_lines):
-    """Project (order item, dispatched sets) using the shared physical piece count."""
+def dispatch_invoice_items(selected_lines, *, quantities_in_pieces=False):
+    """Project dispatched sets or invoice pieces at the original per-piece price."""
     from apps.orders.utils import get_piece_count
 
     items = []
     subtotal = Decimal("0")
-    for item, sets in selected_lines:
-        pieces = get_piece_count(item.size_group, item.item_type or "gents")
-        line_total = Decimal(item.item_price) * sets * pieces
+    for item, quantity in selected_lines:
+        pieces = 1 if quantities_in_pieces else get_piece_count(item.size_group, item.item_type or "gents")
+        line_total = Decimal(item.item_price) * quantity * pieces
         subtotal += line_total
         items.append(
             {
                 "order_item_id": item.id,
                 "item_name": item.item_name,
-                "quantity": sets,
+                "quantity": quantity,
+                **({"quantity_is_pieces": True} if quantities_in_pieces else {}),
                 "item_price": str(item.item_price),
                 "size_group": item.size_group,
                 "item_type": item.item_type,
@@ -291,7 +292,8 @@ def _attach_dispatch_evidence(items, readiness):
 
 
 @transaction.atomic
-def create_dispatch_invoice(order, dispatched_at=None, selected_sets=None, readiness=None):
+def create_dispatch_invoice(order, dispatched_at=None, selected_sets=None, readiness=None, *,
+                            quantities_in_pieces=False, preparation_digest=None, order_items=None):
     from apps.orders.models import Order, DispatchInvoice, DispatchInvoiceAudit
 
     dispatched_at = dispatched_at or timezone.now()
@@ -299,22 +301,23 @@ def create_dispatch_invoice(order, dispatched_at=None, selected_sets=None, readi
     while root.split_from_id:
         root = root.split_from
     Order.objects.select_for_update().get(pk=root.pk)
-    existing = DispatchInvoice.objects.filter(dispatch_order=order).first()
-    if existing:
-        return existing
+    if not quantities_in_pieces:
+        existing = DispatchInvoice.objects.filter(dispatch_order=order).first()
+        if existing:
+            return existing
     sequence = (
         DispatchInvoice.objects.select_for_update()
         .filter(original_order=root)
         .count()
         + 1
     )
-    items_by_id = {item.pk: item for item in order.items.all()}
+    items_by_id = {item.pk: item for item in (order.items.all() if order_items is None else order_items)}
     lines = (
         (items_by_id[item_id], sets)
         for item_id, sets in sorted((selected_sets or {}).items())
         if sets > 0 and item_id in items_by_id
     ) if selected_sets is not None else ((item, item.quantity) for item in items_by_id.values())
-    items, subtotal = dispatch_invoice_items(lines)
+    items, subtotal = dispatch_invoice_items(lines, quantities_in_pieces=quantities_in_pieces)
     if readiness and readiness.get("accounting_required") and readiness.get("lines"):
         items = _attach_dispatch_evidence(items, readiness)
     total = Decimal(readiness["total"]) if items and items[0].get("dispatch_evidence") else subtotal
@@ -338,6 +341,7 @@ def create_dispatch_invoice(order, dispatched_at=None, selected_sets=None, readi
         details={
             "dispatch_order_id": order.id,
             "dispatch_evidence_required": bool(readiness and readiness.get("accounting_required")),
+            **({"preview_digest": preparation_digest} if preparation_digest else {}),
         },
     )
     if readiness and (readiness.get("remember_sales_ledger") or readiness.get("remember_voucher_type")):
@@ -621,7 +625,8 @@ def dispatch_voucher_config(connection, config, voucher_type):
 
 def _optional_invoice_policy(connection, config=None, *, invoice=None):
     config = config if config is not None else (connection.accounting_config or {})
-    if invoice and (snapshot := invoice.approved_tally_snapshot or {}).get("controlled_execution_review"):
+    if invoice and ((snapshot := invoice.approved_tally_snapshot or {}).get("controlled_execution_review")
+                    or snapshot.get("execution_setup_check")):
         return TallyVoucherType.objects.filter(pk=snapshot["approval_facts"]["voucher"]["id"], connection=connection,
             company_id=connection.company_id, numbering_method__iexact="Automatic").first()
     if invoice and (rule := _dispatch_master_selection(invoice, "sales_rule")) and config.get("optional_voucher_enabled") is True:
@@ -718,7 +723,7 @@ def installed_no_gst_accounting_evidence(connection, config, *, voucher=None):
 def installed_optional_job(job, connection):
     from .optional_execution_authority import approved_job
 
-    if job and job.invoice_snapshot.get("controlled_execution_review"):
+    if job and (job.invoice_snapshot.get("controlled_execution_review") or job.invoice_snapshot.get("execution_setup_check")):
         return (job.sync_intent == "OPTIONAL" and approved_job(job, connection)
                 and job.test_import_confirmed_at and job.actions.filter(action="OPTIONAL_SEND_REQUESTED",
                     details__approval_sha256=job.invoice_snapshot.get("approval_sha256")).exists())
@@ -761,12 +766,23 @@ def installed_optional_uses_creation_date(connection, gst_profile=None):
     return profile.get("manual_execution") is True and not profile.get("job_id")
 
 
-def installed_optional_requests(connection, revision):
-    return TallyInvoiceSyncJob.objects.filter(
+def installed_optional_requests(connection, revision, *, contract):
+    jobs = TallyInvoiceSyncJob.objects.filter(
         company_id=connection.company_id, connection=connection, workspace_revision=revision,
         invoice__dataset_id=connection.dataset_id, sync_intent="OPTIONAL", job_type="TEST_IMPORT",
         reconciliation_only=False, test_import_confirmed_at__isnull=False,
     ).filter(Q(request_source="MANUAL") | Q(request_source="AUTO", invoice_snapshot__has_key="operation_profile"))
+    if contract not in {"2", "3"}:
+        jobs = jobs.exclude(invoice_snapshot__has_key="operation_profile")
+    if contract != "3":
+        tracked = (
+            Q(invoice_snapshot__has_key="bill_wise", invoice_snapshot__bill_wise=True)
+            | Q(invoice_snapshot__installed_gst_item_invoice__has_key="bill_wise",
+                invoice_snapshot__installed_gst_item_invoice__bill_wise=True)
+        )
+        jobs = jobs.exclude(tracked, invoice_snapshot__has_key="bill_allocation_policy",
+                            invoice_snapshot__bill_allocation_policy="TALLY")
+    return jobs
 
 
 def queue_installed_optional_invoice(job, actor, *, automatic=False):
@@ -900,7 +916,7 @@ def _approve_dispatch_invoice(invoice, actor, company, source, context):
 
         connection = operational_connections(company.pk, context=context).select_for_update(of=("self",)).first()
         if (source != "MANUAL" or not connection or not active_request_administrator(actor.pk, context.brand_id)
-                or TallyInvoiceSyncJob.objects.filter(order_id=locked.dispatch_order_id).exists()):
+                or invoice_operation_jobs(locked).exists()):
             raise ValidationError("Only a current administrator can approve this prepared invoice before sending.")
         row = business_review_draft(locked, connection, context)
         if not ready(locked, connection, context):
@@ -965,6 +981,8 @@ def _approve_dispatch_invoice(invoice, actor, company, source, context):
         frozen["sync_intent"] = "OPTIONAL"
         frozen["voucher_state"] = "OPTIONAL_PENDING"
         frozen["optional_voucher"] = frozen["accounting_config"]["voucher_type"]
+        frozen["bill_allocation_policy"] = "TALLY"
+        frozen["bill_allocations"] = []
     else:
         frozen["sync_intent"] = "REGULAR"
         frozen["voucher_state"] = "UNKNOWN"
@@ -1026,7 +1044,9 @@ def _seal_prepared_invoice(invoice, context, actor):
     invoice.save(update_fields=["review_status", "approved_by", "approved_at", "approved_tally_snapshot"])
     DispatchInvoiceAudit.objects.create(invoice=invoice, actor=actor, action="INVOICE_APPROVED",
         old_status="AWAITING_REVIEW", new_status="APPROVED",
-        details={"approval_sha256": snapshot["approval_sha256"], "controlled_execution": snapshot["controlled_execution_review"]})
+        details={"approval_sha256": snapshot["approval_sha256"],
+                 **({"controlled_execution": snapshot["controlled_execution_review"]}
+                    if "controlled_execution_review" in snapshot else {"execution_setup_check": snapshot["execution_setup_check"]})})
     return snapshot
 
 
@@ -1048,7 +1068,9 @@ def new_optional_invoice_reference():
     return "SF" + b32encode(token_bytes(10)).decode("ascii")
 
 
-def dispatch_invoice_job_key(invoice_id, digest, *, replacement=False):
+def dispatch_invoice_job_key(invoice_id, digest, *, replacement=False, retry_of=None):
+    if retry_of is not None:
+        return f"dispatch-invoice:{invoice_id}:retry:{retry_of}"
     return f"dispatch-invoice:{invoice_id}:{digest}" if replacement else f"dispatch-invoice:{invoice_id}"
 
 
@@ -1174,9 +1196,7 @@ def _prepare_invoice_sync_job(invoice, requested_by, source, connection, context
             invoice=locked, action="INVOICE_APPROVED", details__approval_sha256=digest,
         ).exists()):
         raise ValidationError({"invoice": ["approved_snapshot_identity_invalid"]})
-    related = TallyInvoiceSyncJob.objects.select_for_update(of=("self",)).filter(
-        Q(invoice=locked) | Q(invoice__isnull=True, order_id=locked.dispatch_order_id),
-    )
+    related = invoice_operation_jobs(locked).select_for_update(of=("self",))
     existing = list(related.exclude(SUPERSEDED_BEFORE_SEND, company_id=context.brand_id,
                                     workspace_revision=context.provenance, connection=connection,
                                     invoice=locked).order_by("pk")[:2])
@@ -1185,6 +1205,8 @@ def _prepare_invoice_sync_job(invoice, requested_by, source, connection, context
         if (len(existing) == 1 and job.company_id == context.brand_id and job.connection_id == connection.pk
             and job.workspace_revision == context.provenance and job.sync_intent == "OPTIONAL"
             and (job.invoice_snapshot == snapshot or source == "MANUAL" and reviewed_optional_job(job))):
+            if execute and source == "MANUAL" and can_retry_unsent_live_invoice(job):
+                return _replace_unsent_live_invoice(job, locked, context, connection, requested_by)
             return job
         raise ValidationError({"invoice": ["earlier_invoice_job_requires_review"]})
     readiness = _current_dispatch_approval(locked, connection, context, fresh=not snapshot.get("operation_profile"))
@@ -1196,13 +1218,15 @@ def _prepare_invoice_sync_job(invoice, requested_by, source, connection, context
     return job
 
 
-def _create_optional_sync_job(invoice, context, connection, snapshot, requested_by, source, *, replacement=False):
+def _create_optional_sync_job(invoice, context, connection, snapshot, requested_by, source, *, replacement=False,
+                              retry_of=None):
     digest = snapshot["approval_sha256"]
     job = TallyInvoiceSyncJob.objects.create(
         company_id=context.brand_id, connection=connection, workspace_revision=context.provenance,
         order_id=invoice.dispatch_order_id, invoice=invoice, customer_id=invoice.customer_id,
         ledger_id=snapshot["ledger_id"], invoice_number=invoice.invoice_number,
-        idempotency_key=dispatch_invoice_job_key(invoice.pk, digest, replacement=replacement), invoice_snapshot=snapshot,
+        idempotency_key=dispatch_invoice_job_key(invoice.pk, digest, replacement=replacement, retry_of=retry_of),
+        invoice_snapshot=snapshot,
         rule_snapshot=snapshot["rule_snapshot"], request_source=source, requested_by=requested_by,
         status="VALIDATION_ONLY", job_type="TEST_IMPORT", sync_intent="OPTIONAL",
         invoice_representation=snapshot["invoice_representation"], optional_voucher=snapshot["optional_voucher"],
@@ -1219,6 +1243,19 @@ def _current_dispatch_approval(invoice, connection, context, *, review_bill_wise
     from .dispatch_readiness import dispatch_accounting_readiness, dispatch_freshness_policy
 
     approved = invoice.approved_tally_snapshot or {}
+    if approved.get("execution_setup_check"):
+        from .optional_execution_authority import business_review_draft, live_setup
+
+        row = business_review_draft(invoice, connection, context)
+        if row["sha256"] != approved.get("candidate_sha256"):
+            raise ValidationError("The original reviewed invoice changed.")
+        if fresh:
+            current = live_setup(invoice, connection, context, row, lock=True)
+            if (not current or current.details["allocation"] != approved["stock_allocation"]
+                    or approved.get("bill_allocation_policy") != "TALLY"
+                    and current.details["bill_wise"] is not approved["bill_wise"]):
+                raise ValidationError("The connector must confirm the current invoice and stock details before sending.")
+        return {"invoice_snapshot": approved, "approval_facts": approved["approval_facts"]}
     if reviewed := approved.get("controlled_execution_review"):
         from .optional_execution_authority import decision
 
@@ -1251,6 +1288,7 @@ def _current_dispatch_approval(invoice, connection, context, *, review_bill_wise
         voucher_type_id=(basis.get("selected_voucher_type") or {}).get("id"),
         voucher_class=basis.get("selected_voucher_class"),
         apply_sales_rules=bool(basis.get("sales_rule")),
+        quantities_in_pieces=invoice.item_snapshot[0].get("quantity_is_pieces") is True,
     )
     if not readiness["ready"]:
         raise ValidationError({"invoice": [issue["code"] for issue in readiness["blocking"]],
@@ -1274,10 +1312,16 @@ def refresh_unapproved_dispatch_accounting(invoice, actor, context):
     """Revalidate an unsent draft under the current setup, preserving the shipment."""
     from apps.orders.models import DispatchInvoiceAudit
     from .dispatch_readiness import dispatch_accounting_readiness, dispatch_freshness_policy, verified_item_invoice_setups
+    from .invoice_setup_verification import PREPARED
+
+    if invoice.audit_events.filter(action=PREPARED).exists():
+        from .optional_execution_authority import refresh_unsent_bill_policy
+
+        return refresh_unsent_bill_policy(invoice, actor, context)
 
     if (invoice.review_status != "AWAITING_REVIEW" or invoice.approved_tally_snapshot or invoice.approved_at
             or invoice.dispatch_order.status != "DISPATCHED" or invoice.discount
-            or TallyInvoiceSyncJob.objects.filter(Q(invoice=invoice) | Q(order_id=invoice.dispatch_order_id)).exists()):
+            or invoice_operation_jobs(invoice).exists()):
         raise ValidationError("Only a dispatched invoice awaiting its first approval can use the current setup.")
     rows = _dispatch_evidence_rows(invoice)
     if not rows or not context.managed or context.mode != "TALLY" or invoice.dataset_id != context.dataset_id:
@@ -1310,7 +1354,8 @@ def refresh_unapproved_dispatch_accounting(invoice, actor, context):
     selected_sets = {row["order_item_id"]: row["quantity"] for row in rows}
     readiness = dispatch_accounting_readiness(
         context, invoice.dispatch_order_id, selected_sets, freshness=dispatch_freshness_policy(context),
-        dispatched_at=invoice.dispatched_at, invoice_created_at=invoice.created_at, **selections,
+        dispatched_at=invoice.dispatched_at, invoice_created_at=invoice.created_at,
+        quantities_in_pieces=rows[0].get("quantity_is_pieces") is True, **selections,
     )
     if not readiness["ready"]:
         raise ValidationError({"invoice": [issue["message"] for issue in readiness["blocking"]]})
@@ -1336,13 +1381,14 @@ def refresh_unapproved_dispatch_accounting(invoice, actor, context):
     return invoice
 
 
-def stopped_before_optional_send(job):
+def stopped_before_optional_send(job, *, superseded=False):
     scope = job.reconciliation_details.get("synthetic_claim")
     report_digest = job.reconciliation_details.get("report_sha256")
     report = {"scope": scope, "status": "NEEDS_REVIEW"}
     if proof := job.reconciliation_details.get("party_bill_wise"):
         report["party_bill_wise"] = proof
-    return (job.status == "NEEDS_REVIEW" and job.error_code == "REHEARSAL_STOPPED"
+    expected = ("FAILED", "SUPERSEDED_BEFORE_SEND") if superseded else ("NEEDS_REVIEW", "REHEARSAL_STOPPED")
+    return ((job.status, job.error_code) == expected
             and job.attempt_count == 1 and not job.verified_at and not job.tally_voucher_identifier
             and not job.reconciliation_details.get("creation_receipt")
             and installed_optional_job(job, job.connection) and bool(scope)
@@ -1352,6 +1398,48 @@ def stopped_before_optional_send(job):
                                    details__report_sha256=report_digest).exists())
 
 
+def can_retry_unsent_live_invoice(job):
+    return bool(job.invoice_id and job.invoice_snapshot.get("execution_setup_check")
+                and job.invoice_snapshot == job.invoice.approved_tally_snapshot
+                and stopped_before_optional_send(job) and installed_optional_runtime(job.connection))
+
+
+def _replace_unsent_live_invoice(job, invoice, context, connection, actor):
+    from .fleet import prevent_new
+
+    prevent_new(connection)
+    snapshot = invoice.approved_tally_snapshot
+    if TallyVoucher.objects.filter(company_id=context.brand_id, connection__dataset_id=context.dataset_id,
+                                  reference_number=snapshot["external_reference"]).exists():
+        raise ValidationError("An existing Tally voucher requires reconciliation.")
+    _current_dispatch_approval(invoice, connection, context, fresh=False)
+    digest = snapshot["approval_sha256"]
+    job.status, job.error_code = "FAILED", "SUPERSEDED_BEFORE_SEND"
+    job.error_message = "The original attempt stopped before sending. A new attempt uses the same invoice reference."
+    job.save(update_fields=["status", "error_code", "error_message", "updated_at"])
+    replacement = _create_optional_sync_job(invoice, context, connection, snapshot, actor, "MANUAL", retry_of=job.pk)
+    TallyInvoiceSyncAction.objects.create(
+        job=replacement, company_id=context.brand_id, connection=connection, actor=actor,
+        action="UNSENT_LIVE_INVOICE_RETRIED", new_status=replacement.status,
+        details={"previous_job_id": job.pk, "approval_sha256": digest},
+    )
+    return replacement
+
+
+def unsent_live_retry_parent(job):
+    if not job.invoice_snapshot.get("execution_setup_check"):
+        return None
+    previous_id = job.actions.filter(company_id=job.company_id, connection_id=job.connection_id,
+        action="UNSENT_LIVE_INVOICE_RETRIED", details__approval_sha256=job.invoice_snapshot.get("approval_sha256"),
+    ).values_list("details__previous_job_id", flat=True).first()
+    if not previous_id:
+        return None
+    previous = TallyInvoiceSyncJob.objects.filter(SUPERSEDED_BEFORE_SEND, pk=previous_id, pk__lt=job.pk,
+        invoice_id=job.invoice_id, company_id=job.company_id, connection_id=job.connection_id,
+        workspace_revision=job.workspace_revision, invoice_snapshot=job.invoice_snapshot).first()
+    return previous.pk if previous and stopped_before_optional_send(previous, superseded=True) else None
+
+
 def can_review_unsent_optional_bill_wise(job):
     if not job.invoice_id or not stopped_before_optional_send(job) or not installed_optional_runtime(job.connection):
         return False
@@ -1359,13 +1447,18 @@ def can_review_unsent_optional_bill_wise(job):
     return _bill_wise_correction(job.invoice_snapshot, profile) is not None
 
 
+def invoice_operation_jobs(invoice):
+    return TallyInvoiceSyncJob.objects.filter(
+        Q(invoice=invoice) | Q(invoice__isnull=True, order_id=invoice.dispatch_order_id),
+    )
+
+
 def review_unsent_optional_bill_wise(invoice, actor, context):
     from .fleet import prevent_new
 
     original = invoice.approved_tally_snapshot
-    jobs = list(TallyInvoiceSyncJob.objects.filter(
-        Q(invoice=invoice) | Q(invoice__isnull=True, order_id=invoice.dispatch_order_id),
-    ).exclude(SUPERSEDED_BEFORE_SEND, company_id=context.brand_id, workspace_revision=context.provenance,
+    jobs = list(invoice_operation_jobs(invoice).exclude(
+              SUPERSEDED_BEFORE_SEND, company_id=context.brand_id, workspace_revision=context.provenance,
               connection_id=original.get("connection_id"), invoice=invoice).select_for_update(of=("self",))[:2])
     if (len(jobs) == 1 and jobs[0].invoice_id == invoice.pk and jobs[0].company_id == context.brand_id
             and jobs[0].workspace_revision == context.provenance and reviewed_optional_job(jobs[0])):
@@ -3252,7 +3345,9 @@ def _validate_company(connection, identifier):
 
 
 def start_sync(connection, agent, data):
-    with commercial_operation(connection.company_id, lane="accounting"):
+    from apps.sync.events import defer_publication_changes
+
+    with commercial_operation(connection.company_id, lane="accounting"), defer_publication_changes(connection.company_id):
         sweep_stale_runs(brand_id=connection.company_id)
         connection = TallyCompanyConnection.objects.select_for_update(no_key=True).get(
             pk=connection.pk
@@ -3267,7 +3362,7 @@ def start_sync(connection, agent, data):
 def _start_sync_inner(connection, agent, data):
     from . import accounting_incremental
     from .financial_capture import FINANCIAL, capture_contract
-    from .master_sync import MASTER, capture_contract as master_contract, legacy_start, validate_start
+    from .master_sync import MASTER, PARTIAL_ACTUAL, capture_contract as master_contract, legacy_start, validate_start
 
     _validate_company(connection, data["tally_company_identifier"])
     revision = operating_context(connection.company_id).provenance
@@ -3306,6 +3401,10 @@ def _start_sync_inner(connection, agent, data):
     if capture:
         published = published.filter(sync_run__workspace_revision=revision,
             reconciliation__financial_capture__capture_type=capture["capture_type"])
+        if capture.get("ledger_report"):
+            published = published.filter(reconciliation__financial_capture__ledger_report=True)
+        else:
+            published = published.filter(reconciliation__financial_capture__ledger_report__isnull=True)
     else:
         published = published.filter(reconciliation__financial_capture__isnull=True, reconciliation__ledger_vouchers__isnull=True)
     latest = published.order_by("-snapshot_at").first()
@@ -3350,12 +3449,13 @@ def _start_sync_inner(connection, agent, data):
     )
     if capture:
         return run, True
-    connection.status = "SYNCING"
     connection.last_sync_at = timezone.now()
-    connection.last_error = ""
-    connection.save(
-        update_fields=["status", "last_sync_at", "last_error", "updated_at"]
-    )
+    if master and master["source"]["version"] in PARTIAL_ACTUAL:
+        connection.save(update_fields=["last_sync_at", "updated_at"])
+    else:
+        connection.status = "SYNCING"
+        connection.last_error = ""
+        connection.save(update_fields=["status", "last_sync_at", "last_error", "updated_at"])
     return run, True
 
 
@@ -4278,7 +4378,7 @@ def finalize_sync(run, *, actor=None):
         return run
 
 
-def fail_sync(run, errors, *, actor=None):
+def fail_sync(run, errors, *, actor=None, mark_connection_failed=True):
     from .financial_capture import FINANCIAL, check_capture_scope
 
     with commercial_operation(run.company_id, lane="accounting"):
@@ -4306,7 +4406,7 @@ def fail_sync(run, errors, *, actor=None):
         if snapshot is not None and snapshot.status == "PENDING":
             snapshot.status = "FAILED"
             snapshot.save(update_fields=["status"])
-        if financial:
+        if financial or not mark_connection_failed:
             return run
         connection = run.connection
         connection.status = "FAILED"

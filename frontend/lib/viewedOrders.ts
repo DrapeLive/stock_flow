@@ -1,21 +1,28 @@
 import { orderApi } from "@/lib/api/order";
-
-let cachedViewedIds: Set<number> | null = null;
-
-export async function fetchViewedOrderIds(): Promise<Set<number>> {
-    if (cachedViewedIds) return cachedViewedIds;
-    const ids = await orderApi.getViewedIds();
-    cachedViewedIds = new Set(ids);
-    return cachedViewedIds;
-}
-
-export function clearViewedCache() {
-    cachedViewedIds = null;
-}
+import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
+import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
 
 export async function markOrderAsViewed(orderId: number) {
     await orderApi.markAsViewed(orderId);
-    if (cachedViewedIds) cachedViewedIds.add(orderId);
+}
+
+export function watchViewedOrderIds(update: (ids: Set<number>) => void) {
+    let revision = 0;
+    let active = true;
+    const refresh = async () => {
+        const requested = ++revision;
+        const scope = captureCommercialWorkspace();
+        try {
+            const ids = await orderApi.getViewedIds();
+            if (active && requested === revision && captureCommercialWorkspace() === scope) update(new Set(ids));
+        } catch {
+            // Keep current read-state indicators during a temporary outage.
+        }
+    };
+    void refresh();
+    const stop = subscribeSyncRefresh((event) => event.entity === "order_read", refresh,
+        () => { revision++; update(new Set()); });
+    return () => { active = false; stop(); };
 }
 
 export function getViewedOrdersCount(

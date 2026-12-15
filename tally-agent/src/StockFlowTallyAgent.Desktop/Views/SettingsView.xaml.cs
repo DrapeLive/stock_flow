@@ -205,10 +205,20 @@ public partial class SettingsView : UserControl
         PairCodeBox.Clear();
         PairingForm.Visibility = Visibility.Collapsed;
         AccountStatus.Text = $"Device connected to {paired.BusinessName ?? "XL Apparals"}.";
+        AccountStatus.Tag = paired.PreparationOnly ? null : "Connected";
         await DiscoverAsync(scanUnpaired: !paired.PreparationOnly);
     }
 
     private async void FindTally_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(() => DiscoverAsync());
+
+    private async void RefreshCompany_Click(object sender, RoutedEventArgs e) =>
+        await WithSetupAsync(() => DiscoverAsync(scanUnpaired: false));
+
+    internal void FocusSyncPreferences() => Dispatcher.BeginInvoke(() =>
+    {
+        SyncIntervalBox.BringIntoView();
+        SyncIntervalBox.Focus();
+    }, System.Windows.Threading.DispatcherPriority.Loaded);
 
     private async Task DiscoverAsync(bool scanUnpaired = true)
     {
@@ -221,6 +231,9 @@ public partial class SettingsView : UserControl
         ResumeDiscoveryButton.Visibility = Visibility.Collapsed;
         CompaniesBox.ItemsSource = null;
         var current = await _settings.GetAsync();
+        RefreshCompanyButton.Visibility = FirstNonEmpty(current.TallyCompanyIdentifier, current.PairedCompanyIdentifier) is not null
+            ? Visibility.Visible : Visibility.Collapsed;
+        AccountStatus.Tag = null;
         _preparation = current.PreparationOnly ? current : null;
         _pairedCompany = Guid.TryParse(current.PairedCompanyIdentifier, out var paired) ? paired : null;
         var fresh = string.IsNullOrWhiteSpace(current.AuthToken) && string.IsNullOrWhiteSpace(current.ApiKey)
@@ -254,6 +267,7 @@ public partial class SettingsView : UserControl
                 AccountStatus.Text = current.PreparationOnly
                     ? $"Device enrolled for {current.CompanyName}. Open Tally Integration to review the read-only import approval."
                     : $"Device connected to {current.BusinessName ?? "XL Apparals"}.";
+                if (!current.PreparationOnly) AccountStatus.Tag = "Connected";
             }
             catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized
                 && ConnectorSetup.CanReconnectUnconfirmedPairing(current, origin))
@@ -319,6 +333,7 @@ public partial class SettingsView : UserControl
         ManualPairing.Visibility = Visibility.Collapsed;
         PairingForm.Visibility = Visibility.Visible;
         AccountStatus.Text = $"Sign in as an administrator to connect {selected.Name}.";
+        AccountStatus.Tag = null;
         ShowPairingFeedback("This company will be prepared for a verified read-only import.");
     });
 
@@ -382,10 +397,14 @@ public partial class SettingsView : UserControl
     {
         CompaniesBox.IsEnabled = !_setupBusy && CompaniesBox.HasItems;
         ConfirmButton.IsEnabled = false;
+        ConfirmButton.Visibility = Visibility.Collapsed;
         AdditionalCompanyActions.Visibility = App.BackendOrigin is not null && _pairedCompany.HasValue
             && CompaniesBox.SelectedItem is LocalTallyCompany selected && !IsApproved(selected) && !IsPrepared(selected)
             ? Visibility.Visible : Visibility.Collapsed;
         AdditionalCompanyActions.IsEnabled = !_setupBusy;
+        CompanyDirectoryButton.Visibility = CompaniesBox.SelectedItem is LocalTallyCompany prepared && IsPrepared(prepared)
+            ? Visibility.Visible : Visibility.Collapsed;
+        CompanyDirectoryButton.IsEnabled = !_setupBusy;
         if (CompaniesBox.SelectedItem is not LocalTallyCompany company)
         {
             SelectionStatus.Visibility = Visibility.Collapsed;
@@ -394,7 +413,7 @@ public partial class SettingsView : UserControl
 
         SelectionStatus.Visibility = Visibility.Visible;
         if (IsPrepared(company))
-            SelectionStatus.Text = "This company is enrolled for preparation. Synchronization requires separate approval in Tally Integration.";
+            SelectionStatus.Text = "Authorize this company in Tally Integration. For a custom data location, select its numbered folder here.";
         else if (_pairedCompany.HasValue && company.Id != _pairedCompany)
             SelectionStatus.Text = "Use this device’s saved setup or connect this company with admin sign-in.";
         else if (_verifiedWorkspace is null)
@@ -413,6 +432,7 @@ public partial class SettingsView : UserControl
                 ? $"{company.Name} is selected for sync."
                 : $"{company.Name} is approved. Choose Confirm company to use this connection.";
             ConfirmButton.IsEnabled = !_setupBusy;
+            ConfirmButton.Visibility = Visibility.Visible;
         }
     }
 
@@ -426,6 +446,23 @@ public partial class SettingsView : UserControl
         var company = await LocalTallyDiscovery.VerifySelectionAsync(TallyXmlUrlBox.Text.Trim(), CompanyNameBox.Text.Trim(), CancellationToken.None);
         ShowCompanies([company]);
         CompanyStatus.Text = "Tally returned the verified company identity.";
+    });
+
+    private async void CompanyDirectory_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
+    {
+        if (CompaniesBox.SelectedItem is not LocalTallyCompany company || !IsPrepared(company)) return;
+        var settings = await _settings.GetAsync();
+        var picker = new Microsoft.Win32.OpenFolderDialog { Title = "Select the numbered folder for the open Tally company" };
+        if (picker.ShowDialog(Window.GetWindow(this)) != true) return;
+
+        var directory = await LocalTallyDiscovery.VerifyInitialCompanyDirectoryAsync(company, picker.FolderName, CancellationToken.None);
+        var current = await _settings.GetAsync();
+        if (!current.PreparationOnly || !ConnectorSetup.IsApprovedSelection(current, company)
+            || current.FleetInstallation != settings.FleetInstallation || current.BackendUrl != settings.BackendUrl)
+            throw new InvalidOperationException("The selected enrollment changed. Choose the open company and try again.");
+        current.InitialCompanyDirectory = directory;
+        await _settings.SaveAsync(current);
+        CompanyStatus.Text = "The open company’s folder was verified and saved for the first import.";
     });
 
     private async void ConfirmCompany_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
@@ -453,7 +490,7 @@ public partial class SettingsView : UserControl
     {
         if (_setupBusy) return;
         _setupBusy = true;
-        PairingForm.IsEnabled = DiscoverButton.IsEnabled = CompaniesBox.IsEnabled = ConfirmButton.IsEnabled =
+        PairingForm.IsEnabled = DiscoverButton.IsEnabled = RefreshCompanyButton.IsEnabled = CompaniesBox.IsEnabled = ConfirmButton.IsEnabled =
             ResumeDiscoveryButton.IsEnabled = false;
         try { await action(); }
         catch (Exception ex)
@@ -482,7 +519,7 @@ public partial class SettingsView : UserControl
         finally
         {
             _setupBusy = false;
-            PairingForm.IsEnabled = DiscoverButton.IsEnabled = ResumeDiscoveryButton.IsEnabled = true;
+            PairingForm.IsEnabled = DiscoverButton.IsEnabled = RefreshCompanyButton.IsEnabled = ResumeDiscoveryButton.IsEnabled = true;
             UpdatePairButton();
             UpdateCompanySelection();
         }

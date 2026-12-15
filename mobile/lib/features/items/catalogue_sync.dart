@@ -1,0 +1,531 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+
+import '../../core/api/api_client.dart';
+import '../../core/cache/app_cache.dart';
+import '../../core/config/app_config.dart';
+import '../../core/sync/sync_store.dart';
+import '../../data/catalogue_database.dart';
+
+class CatalogueSync {
+  CatalogueSync._({this.entity});
+
+  static final instance = CatalogueSync._();
+  static final directory = CatalogueSync._(entity: 'customers');
+  static final orders = CatalogueSync._(entity: 'orders');
+  static final agents = CatalogueSync._(entity: 'agents');
+  static final finance = CatalogueSync._(entity: 'customer-finance');
+  static final ledgerMasters = CatalogueSync._(entity: 'ledger-masters');
+  static final ledgerGroups = CatalogueSync._(entity: 'ledger-groups');
+  static final supplierFinance = CatalogueSync._(entity: 'supplier-finance');
+  static final voucherSummaries = CatalogueSync._(entity: 'voucher-summaries');
+  static final tallyProjections = [
+    finance,
+    ledgerMasters,
+    ledgerGroups,
+    supplierFinance,
+    voucherSummaries
+  ];
+  static bool get directoryEnabled =>
+      AppConfig.localDirectory &&
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android;
+  static bool get ordersEnabled => directoryEnabled && AppConfig.localOrders;
+  static bool get isAgent =>
+      (AppCache.sessionGet('user') as Map?)?['role'] == 'AGENT';
+  final String? entity;
+  bool get isDirectory => entity != null;
+  bool get _customerFinance => entity == 'customer-finance';
+  bool get _ledgerMaster =>
+      entity == 'ledger-masters' || entity == 'ledger-groups';
+  bool get _supplier => entity == 'supplier-finance';
+  bool get _vouchers => entity == 'voucher-summaries';
+  bool get _billProjection => _customerFinance || _supplier;
+  bool get _tallyProjection => _billProjection || _ledgerMaster || _vouchers;
+  bool get _accountingList => _ledgerMaster || _vouchers;
+  CatalogueDatabase get _store =>
+      isDirectory ? CatalogueDatabase.directory : CatalogueDatabase.instance;
+  final directoryRevision = ValueNotifier(0);
+  Future<void>? _directoryRefresh;
+  bool _directoryPending = false;
+  int _generation = 0;
+  int _detailRevision = 0;
+  DateTime? _lastRefresh;
+  final _revokingCustomers = <int>{};
+  bool _accountingReadBlocked = false;
+  void Function()? onAuthorizationChanged;
+  void Function()? onInvalidated;
+
+  static int sessionExpiry() {
+    try {
+      final token = AppCache.sessionGet('access') as String;
+      final claims = jsonDecode(utf8.decode(
+          base64Url.decode(base64Url.normalize(token.split('.')[1])))) as Map;
+      return (claims['exp'] as num).toInt() * 1000;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static String? owner() {
+    if (!ApiClient.hasToken ||
+        sessionExpiry() <= DateTime.now().millisecondsSinceEpoch) {
+      return null;
+    }
+    try {
+      final user = AppCache.sessionGet('user');
+      if (user is! Map ||
+          user['id'] is! int ||
+          user['brand_id'] is! int ||
+          user['role'] != 'ADMIN' && user['role'] != 'AGENT') {
+        return null;
+      }
+      final business = user['role'] == 'ADMIN' &&
+              const ['kids', 'gents'].contains(user['business'])
+          ? user['business']
+          : '';
+      return jsonEncode([
+        ApiClient.dio.options.baseUrl,
+        user['brand_id'],
+        user['id'],
+        user['role'],
+        business
+      ]);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? _owner() {
+    final base = owner();
+    if (!isDirectory || base == null) return base;
+    final stored = SyncStore.instance.workspace;
+    if (stored == null ||
+        SyncStore.instance.refreshing ||
+        (ApiClient.workspace != null && ApiClient.workspace != stored)) {
+      return null;
+    }
+    final identity = jsonDecode(base) as List;
+    if ((entity == 'agents' || _supplier || _vouchers) &&
+        identity[3] != 'ADMIN') return null;
+    final prefix = '${identity[1]}:';
+    if (!stored.startsWith(prefix)) return null;
+    return jsonEncode([
+      ...identity,
+      if (entity != 'customers') entity,
+      stored.substring(prefix.length),
+    ]);
+  }
+
+  Future<({List<CatalogueRow> rows, int count, int expiresAt})?> readDirectory(
+      {required int limit, required int offset, required String search}) async {
+    final identity = _owner();
+    if (identity == null) return null;
+    final result = await _store.directoryPage(identity,
+        limit: limit, offset: offset, search: search);
+    return _owner() == identity ? result : null;
+  }
+
+  Future<({CatalogueRow row, int expiresAt})?> retainedCustomer(int id) async {
+    final identity = _owner();
+    if (entity != 'customers' ||
+        identity == null ||
+        ApiClient.commercialRefreshPending) return null;
+    final saved = await _store.directoryRecord(identity, id);
+    return identity == _owner() && !ApiClient.commercialRefreshPending
+        ? saved
+        : null;
+  }
+
+  Future<int?> customerLease(int id) async =>
+      (await retainedCustomer(id))?.expiresAt;
+
+  Future<CatalogueRow?> accountingPage(
+      {int? connectionId,
+      required int page,
+      required int pageSize,
+      String? search}) async {
+    if (!_accountingList ||
+        !AppConfig.localFinancial ||
+        _accountingReadBlocked ||
+        ApiClient.commercialRefreshPending) return null;
+    final owner = _owner();
+    if (owner == null) return null;
+    final revision = ApiClient.commercialReadRevision.value;
+    final ({List<CatalogueRow> rows, int count, int expiresAt})? data;
+    try {
+      data = await _store.directoryPage(owner,
+          limit: pageSize,
+          offset: (page - 1) * pageSize,
+          search: search ?? '',
+          connectionId: connectionId,
+          vouchers: _vouchers);
+    } catch (_) {
+      return null;
+    }
+    if (data == null ||
+        _owner() != owner ||
+        _accountingReadBlocked ||
+        revision != ApiClient.commercialReadRevision.value) return null;
+    return {
+      'results': data.rows,
+      'count': data.count,
+      'previous': page > 1 ? page - 1 : null,
+      'next': page * pageSize < data.count ? page + 1 : null,
+      '_retained_until': data.expiresAt,
+    };
+  }
+
+  Future<void> invalidateMasterEntitlement() async {
+    if (!_ledgerMaster || !AppConfig.localFinancial) return;
+    final owner = _owner();
+    if (owner == null) return;
+    _generation++;
+    _accountingReadBlocked = true;
+    _invalidateView();
+    try {
+      await _store.clear(owner);
+    } catch (_) {} // A verified replacement is required before this view can be read again.
+  }
+
+  Future<CatalogueRow?> readCustomerFinance(
+      int customer, String part, int page) async {
+    if (!_customerFinance ||
+        !AppConfig.localFinancial ||
+        ApiClient.commercialRefreshPending ||
+        _revokingCustomers.contains(customer)) return null;
+    final owner = _owner();
+    if (owner == null) return null;
+    final generation = _generation;
+    final row =
+        await _store.readCustomerFinance(owner, customer, part, page, 15);
+    return _owner() == owner &&
+            generation == _generation &&
+            !ApiClient.commercialRefreshPending
+        ? row
+        : null;
+  }
+
+  Future<void> invalidateCustomerFinance(int customer) async {
+    if (!_customerFinance || !AppConfig.localFinancial) return;
+    final owner = _owner();
+    if (owner == null) return;
+    _generation++;
+    _revokingCustomers.add(customer);
+    try {
+      await _store.forgetDirectoryRecord(owner, customer);
+      _revokingCustomers.remove(customer);
+    } catch (_) {
+      // Keep the revoked record hidden until an authorized delta succeeds.
+    }
+  }
+
+  Future<void> refreshIfDue() async {
+    final last = _lastRefresh;
+    if (last == null ||
+        DateTime.now().difference(last) >= const Duration(minutes: 4)) {
+      await refreshDirectory();
+    }
+  }
+
+  Future<void> refreshDirectory() async {
+    if (!directoryEnabled ||
+        (entity == 'orders' && !ordersEnabled) ||
+        (_tallyProjection &&
+            (!AppConfig.localFinancial ||
+                ApiClient.workspace == null ||
+                ApiClient.commercialRefreshPending))) return;
+    final pending = _directoryRefresh;
+    if (pending != null) {
+      _directoryPending = true;
+      await pending;
+      return;
+    }
+    final identity = _owner();
+    if (identity == null) return;
+    _lastRefresh = DateTime.now();
+    final generation = _generation;
+    final work = synchronize(identity, (_) {}).then((_) {
+      if (generation == _generation && identity == _owner()) {
+        if (_customerFinance) _revokingCustomers.clear();
+        if (_accountingReadBlocked) {
+          _accountingReadBlocked = false;
+          _invalidateView();
+        }
+        if (!_accountingList) directoryRevision.value++;
+      }
+    }, onError: (Object _) {
+      if (generation == _generation) directoryRevision.value++;
+    }).whenComplete(() {
+      _directoryRefresh = null;
+      if (_directoryPending) {
+        _directoryPending = false;
+        unawaited(refreshDirectory());
+      }
+    });
+    _directoryRefresh = work;
+    await work;
+  }
+
+  Future<({List<CatalogueRow> rows, int savedAt, int expiresAt})?>
+      readOrders() async {
+    final identity = _owner();
+    if (!ordersEnabled || entity != 'orders' || identity == null) return null;
+    final result = await _store.read(identity, limit: 150);
+    if (result == null || _owner() != identity) return null;
+    final cutoff = DateTime.now().subtract(const Duration(days: 30));
+    return (
+      rows: result.rows.where((row) {
+        final dispatched = DateTime.tryParse('${row['dispatched_at']}');
+        return row['status'] != 'DISPATCHED' ||
+            dispatched == null ||
+            dispatched.isAfter(cutoff);
+      }).toList(),
+      savedAt: result.state['saved_at'] as int,
+      expiresAt: result.state['expires_at'] as int,
+    );
+  }
+
+  Future<({CatalogueRow payload, int savedAt, int expiresAt})?> readOrderDetail(
+      int id) async {
+    final owner = _owner();
+    if (!ordersEnabled || owner == null || ApiClient.commercialRefreshPending)
+      return null;
+    final revision = _detailRevision;
+    final saved = await _store.readOrderDetail(
+        owner, id, DateTime.now().millisecondsSinceEpoch);
+    return owner == _owner() &&
+            revision == _detailRevision &&
+            !ApiClient.commercialRefreshPending
+        ? saved
+        : null;
+  }
+
+  Future<void> saveOrderDetail(
+      Map<String, dynamic> envelope, int id, int revision) async {
+    final owner = _owner();
+    final workspace = ApiClient.workspace;
+    if (!ordersEnabled ||
+        owner == null ||
+        workspace == null ||
+        envelope['workspace'] != workspace) return;
+    final payload = envelope['order'];
+    final server = DateTime.tryParse('${envelope['server_time']}');
+    final expiry = DateTime.tryParse('${envelope['authorized_until']}');
+    if (payload is! Map<String, dynamic> ||
+        payload['id'] != id ||
+        server == null ||
+        expiry == null) return;
+    final duration = expiry.difference(server).inMilliseconds;
+    if (duration <= 0 || duration > const Duration(minutes: 30).inMilliseconds)
+      return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await _store.writeOrderDetail(
+        owner,
+        payload,
+        now,
+        min(now + duration, sessionExpiry()),
+        () =>
+            owner == _owner() &&
+            revision == _detailRevision &&
+            workspace == ApiClient.workspace &&
+            !ApiClient.commercialRefreshPending);
+  }
+
+  int get orderDetailRevision => _detailRevision;
+
+  Future<void> invalidateOrderDetail([int? id]) async {
+    _detailRevision++;
+    final owner = _owner();
+    if (ordersEnabled && owner != null)
+      await _store.removeOrderDetail(owner, id);
+  }
+
+  static bool _scopeMatches(String owner, String scope) {
+    final identity = jsonDecode(owner) as List;
+    return scope.startsWith(
+        '${identity[1]}:${identity[2]}:${identity[3]}:${identity[4]}:');
+  }
+
+  Future<void> clear() async {
+    _generation++;
+    _directoryPending = false;
+    if (isDirectory) directoryRevision.value++;
+    await _store.clear();
+  }
+
+  void _invalidateView() {
+    onInvalidated?.call();
+    if (isDirectory) directoryRevision.value++;
+  }
+
+  Future<void> synchronize(String identity, void Function(int) progress) async {
+    final generation = _generation;
+    bool current() => generation == _generation && _owner() == identity;
+    try {
+      final saved = _accountingReadBlocked ? null : await _store.state(identity);
+      if (saved != null) {
+        final result = await _changes(
+            identity,
+            saved['slot'] as int,
+            saved['scope'] as String,
+            saved['cursor'] as String,
+            saved['options'] as String,
+            current,
+            staging: false);
+        if (result) return;
+        if (!current()) return;
+        await _store.clear(identity);
+        _invalidateView();
+      }
+      if (!current()) return;
+      final slot = await _store.beginSnapshot(identity);
+      String? next;
+      String? scope;
+      String? cursor;
+      String options = '{}';
+      var count = 0;
+      var last = 0;
+      do {
+        final page = await _request(
+            identity, current, {if (next != null) 'snapshot': next});
+        if (page['mode'] != 'snapshot' ||
+            (scope != null &&
+                (scope != page['scope'] || cursor != page['cursor']))) {
+          throw StateError('Catalogue snapshot expired.');
+        }
+        scope = page['scope'] as String;
+        cursor = page['cursor'] as String;
+        if (_accountingList) {
+          options = jsonEncode({'connection_id': page['connection_id']});
+        } else if (page['size_options'] != null) {
+          options = jsonEncode(page['size_options']);
+        }
+        final rows = _rows(page);
+        for (final row in rows) {
+          final id = row['id'] as int;
+          if (id <= last) throw StateError('Catalogue page is out of order.');
+          last = id;
+        }
+        next = page['next_snapshot'] as String?;
+        if (next != null && rows.isEmpty) {
+          throw StateError('Empty catalogue continuation.');
+        }
+        await _store.write(identity, slot, rows, const [],
+            current: current, customerFinance: _billProjection);
+        count += rows.length;
+        progress(count);
+      } while (next != null);
+      final published = await _changes(
+          identity, slot, scope, cursor, options, current,
+          staging: true);
+      if (!published) {
+        throw StateError('Catalogue snapshot expired during synchronization.');
+      }
+      if (_accountingList && current()) _invalidateView();
+    } on DioException catch (error) {
+      if (current() &&
+          (const [401, 403].contains(error.response?.statusCode) ||
+              (isDirectory && error.response?.statusCode == 409))) {
+        await _store.clear(identity);
+        _invalidateView();
+        if (error.response?.statusCode == 403) onAuthorizationChanged?.call();
+      }
+      rethrow;
+    }
+  }
+
+  Future<bool> _changes(String identity, int slot, String scope, String cursor,
+      String options, bool Function() current,
+      {required bool staging}) async {
+    var changed = false;
+    for (var pageNumber = 0; pageNumber < 100; pageNumber++) {
+      final page =
+          await _request(identity, current, {'scope': scope, 'since': cursor});
+      if (page['mode'] == 'reset') return false;
+      if (page['mode'] != 'delta' || page['scope'] != scope) {
+        throw StateError('Catalogue scope changed.');
+      }
+      final next = page['cursor'] as String;
+      final more = page['has_more'] as bool;
+      final order = BigInt.parse(next).compareTo(BigInt.parse(cursor));
+      if (order < 0 || (more && order == 0)) {
+        throw StateError('Invalid catalogue cursor.');
+      }
+      final rows = _rows(page);
+      final removed =
+          (page[isDirectory ? 'removed_ids' : 'removed_item_ids'] as List)
+              .cast<int>();
+      changed = changed || rows.isNotEmpty || removed.isNotEmpty;
+      await _store.write(identity, slot, rows, removed,
+          current: current,
+          previous: staging ? null : cursor,
+          customerFinance: _billProjection,
+          checkpoint: staging && more ? null : _checkpoint(page, options));
+      if (!more) {
+        if (!staging && changed && _accountingList && current())
+          _invalidateView();
+        return true;
+      }
+      cursor = next;
+    }
+    if (staging) throw StateError('Catalogue catch-up is still in progress.');
+    if (changed && _accountingList && current()) _invalidateView();
+    return true;
+  }
+
+  Future<CatalogueRow> _request(
+      String identity, bool Function() current, CatalogueRow params) async {
+    if (!current()) throw StateError('Catalogue session changed.');
+    final response = await ApiClient.dio.get<CatalogueRow>(
+        isDirectory ? '/api/sync/snapshot/' : '/api/items/sync/',
+        queryParameters: {
+          'protocol': 2,
+          if (isDirectory) 'entity': entity,
+          ...params
+        },
+        options: ApiClient.pinWorkspace(
+            _tallyProjection ? ApiClient.workspace : null));
+    final data = response.data;
+    if (!current() ||
+        data == null ||
+        data['schema'] != 2 ||
+        !_scopeMatches(identity, data['scope'] as String) ||
+        (isDirectory &&
+            data['workspace'] != (jsonDecode(identity) as List).last)) {
+      if (current()) {
+        await _store.clear(identity);
+        _invalidateView();
+        if (data?['schema'] == 2) onAuthorizationChanged?.call();
+      }
+      throw StateError('Catalogue response is incompatible with the session.');
+    }
+    return data;
+  }
+
+  List<CatalogueRow> _rows(CatalogueRow page) =>
+      (page[isDirectory ? 'rows' : 'items'] as List).cast<CatalogueRow>();
+
+  Map<String, Object?> _checkpoint(CatalogueRow page, String options) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final server =
+        DateTime.parse(page['server_time'] as String).millisecondsSinceEpoch;
+    final deadline = DateTime.parse(page['authorized_until'] as String)
+        .millisecondsSinceEpoch;
+    final granted =
+        (deadline - server).clamp(0, const Duration(hours: 2).inMilliseconds);
+    return {
+      'scope': page['scope'],
+      'cursor': page['cursor'],
+      'saved_at': now,
+      'expires_at': (now + granted).clamp(0, sessionExpiry()),
+      'server_offset': server - now,
+      'archive_days': page['archive_after_days'] ?? 0,
+      'options': options
+    };
+  }
+}

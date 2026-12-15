@@ -363,6 +363,23 @@ class FleetTests(ActivationFixture):
             a, b = worker.submit(perform, first), worker.submit(perform, second)
             return a.result(timeout=35), b.result(timeout=35)
 
+    def test_unassigned_recovery_requires_idle_clear_journals_and_no_job(self):
+        device = self.initialize(1)[0]
+        window = self.window(device)
+
+        def recover(proof):
+            return self.operate(device, "close", window=window, unassigned_only=True, completion=proof)
+
+        for field, value in (("provider_idle", False), ("ledger", "OPEN"), ("invoice", "POSSIBLE_SEND")):
+            self.assertEqual(recover({**self.clear, field: value}).status_code, 409)
+        self.assertEqual(recover(self.clear).status_code, 200)
+        self.assertEqual(recover(self.clear).status_code, 200)
+        window = self.window(device)
+        lease = self.acquire(device, window)
+        self.assertEqual(self.begin(device, window, lease).status_code, 200)
+        self.assertEqual(recover(self.clear).status_code, 409)
+        self.assertEqual(self.operate(device, "open").status_code, 409)
+
     def test_three_installations_finish_drain_and_restore(self):
         proof = self.observe(self.first, self.admin, self.first.agent, UUID(self.first.external_id))
         before = self.preserve()

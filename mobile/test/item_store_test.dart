@@ -287,34 +287,34 @@ void main() {
       await resetTestInfra();
     });
 
-    test('persists the offset and recovers it after a save', () {
+    test('persists the offset and recovers it after a save', () async {
       final store = ItemStore.instance;
       final server = DateTime.utc(2026, 9, 20, 12);
 
-      store.adoptServerTime(server.toIso8601String(),
+      await store.adoptServerTime(server.toIso8601String(),
           receivedAt: server.add(const Duration(days: 1)));
       expect(store.serverTimeOffsetMs, -const Duration(days: 1).inMilliseconds);
-      store.upsertItems([
+      await store.upsertItems([
         item(1, 'A', [variant(10, [sizeRow(100, 'S', 1)])])
       ]);
       expect(store.serverTimeOffsetMs, -const Duration(days: 1).inMilliseconds);
 
-      store.adoptServerTime(server.toIso8601String(),
+      await store.adoptServerTime(server.toIso8601String(),
           receivedAt: server.subtract(const Duration(days: 1)));
       expect(store.serverTimeOffsetMs, const Duration(days: 1).inMilliseconds);
     });
 
-    test('check() runs against the offset-corrected clock', () {
+    test('check() runs against the offset-corrected clock', () async {
       final store = ItemStore.instance;
       final ref = DateTime.now();
       // Device 5 days behind the server.
-      store.adoptServerTime(ref.toUtc().toIso8601String(),
+      await store.adoptServerTime(ref.toUtc().toIso8601String(),
           receivedAt: ref.subtract(const Duration(days: 5)));
       expect(store.serverTimeOffsetMs, const Duration(days: 5).inMilliseconds);
 
       final oos =
           ref.toUtc().subtract(const Duration(days: 27)).toIso8601String();
-      store.upsertItems([
+      await store.upsertItems([
         item(1, 'Cellar', [variant(10, [sizeRow(100, 'S', 2)])], oos: oos),
         item(2, 'Fresh', [variant(20, [sizeRow(200, 'M', 3)])]),
       ]);
@@ -324,13 +324,13 @@ void main() {
       expect(store.check(), (items: 1, totalStock: 3));
     });
 
-    test('clearStore resets the offset', () {
+    test('clearStore resets the offset', () async {
       final store = ItemStore.instance;
       final server = DateTime.utc(2026, 9, 20, 12);
-      store.adoptServerTime(server.toIso8601String(),
+      await store.adoptServerTime(server.toIso8601String(),
           receivedAt: server.add(const Duration(days: 1)));
       expect(store.serverTimeOffsetMs, -const Duration(days: 1).inMilliseconds);
-      store.clearStore();
+      await store.clearStore();
       expect(store.serverTimeOffsetMs, 0);
     });
   });
@@ -341,7 +341,7 @@ void main() {
     });
 
     test('re-applying an unchanged payload keeps variant order and display_order text',
-        () {
+        () async {
       final store = ItemStore.instance;
       final payload = [
         item(9, 'Stable', [
@@ -349,29 +349,35 @@ void main() {
           variant(91, [sizeRow(901, 'M', 1)], order: '1'),
         ], rev: 'r1'),
       ];
-      store.upsertItems(payload);
+      await store.upsertItems(payload);
       final first = store.entries().single.variants;
       final beforeIds = first.map((v) => v.id).toList();
       final beforeOrders = first.map((v) => v.displayOrder).toList();
 
-      store.upsertItems(payload);
+      await store.upsertItems(payload);
       final after = store.entries().single.variants;
       expect(after.map((v) => v.id).toList(), beforeIds);
       expect(after.map((v) => v.displayOrder).toList(), beforeOrders);
     });
 
-    test('an in-place stock delta does not rescramble variant order', () {
+    test('stock deltas persist only affected items and keep variant order', () async {
       final store = ItemStore.instance;
-      store.upsertItems([
+      await store.upsertItems([
         item(5, 'K', [
           variant(50, [sizeRow(500, 'S', 1)], order: '1'),
           variant(51, [sizeRow(501, 'M', 1)], order: '2'),
         ], rev: 'r1'),
+        item(6, 'Other', [variant(60, [sizeRow(600, 'L', 8)])]),
       ]);
 
-      ItemSyncData.applyStockRow(
-          store.storedItems(), {'id': 501, 'size': 'M', 'stock': 7});
-      final entry = store.entries().single;
+      final changes = await store.applyStockRows([
+        {'id': 501, 'size': 'M', 'stock': 5},
+        {'id': 999, 'size': 'L', 'stock': 9},
+        {'id': 501, 'size': 'M', 'stock': 7},
+      ]);
+      expect(changes, 1);
+      expect(store.entries().singleWhere((item) => item.id == 6).variants.single.sizes.single.stock, 8);
+      final entry = store.entries().singleWhere((item) => item.id == 5);
       expect(entry.variants.map((v) => v.id).toList(), [50, 51]);
       expect(entry.variants.last.sizes.first.stock, 7);
       expect(entry.variants.map((v) => v.displayOrder).toList(), ['1', '2']);

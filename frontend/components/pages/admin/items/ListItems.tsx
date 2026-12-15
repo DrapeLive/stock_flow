@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { itemApi } from "@/lib/api/item";
 import { orderApi, UnpackedOrderItem } from "@/lib/api/order";
 import { ItemStockEntry, UIItem } from "@/types/item";
 import { ItemList, StockTab } from "@/components/items";
+import { useCatalogue } from "@/lib/sync/useCatalogue";
 
 interface ListItemsProps {
   initialTab?: StockTab;
@@ -28,45 +29,34 @@ function normalizeAdminItem(item: ItemStockEntry): UIItem {
   };
 }
 const ListItems: React.FC<ListItemsProps> = ({ initialTab }) => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
+  const catalogue = useCatalogue(user);
   const router = useRouter();
-  const [data, setData] = useState<UIItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [orderedItems, setOrderedItems] = useState<UnpackedOrderItem[]>([]);
-
-  const fetchData = useCallback(async () => {
-    try {
-      const [stockResult, unpackedResult] = await Promise.all([
-        itemApi.getStockList(),
-        orderApi.getUnpackedOrderItems(),
-      ]);
-      setData(stockResult.map(normalizeAdminItem));
-      setOrderedItems(unpackedResult);
-    } catch (e) {
-      console.error("Error fetching items:", e);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const owner = user && `${user.brand_id}:${user.id}:${user.business}`;
+  const [data, setData] = useState<{ owner: string; items: UIItem[] }>();
+  const [ordered, setOrdered] = useState<{ owner: string; items: UnpackedOrderItem[] }>();
+  const needsServer = !catalogue.enabled || Boolean(catalogue.fallback && !catalogue.data);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
-
-    fetchData();
-
-    const handleFocus = () => {
-      fetchData();
+    if (!isAuthenticated || !owner) return;
+    let closed = false;
+    const fetchData = () => {
+      if (needsServer) void itemApi.getStockList().then((items) => {
+        if (!closed) setData({ owner, items: items.map(normalizeAdminItem) });
+      }, () => { if (!closed) setData({ owner, items: [] }); });
+      void orderApi.getUnpackedOrderItems().then((items) => {
+        if (!closed) setOrdered({ owner, items });
+      }, () => {});
     };
-
-    window.addEventListener("focus", handleFocus);
-
+    fetchData();
+    window.addEventListener("focus", fetchData);
     const interval = setInterval(fetchData, 30000);
-
     return () => {
-      window.removeEventListener("focus", handleFocus);
+      closed = true;
+      window.removeEventListener("focus", fetchData);
       clearInterval(interval);
     };
-  }, [isAuthenticated, fetchData]);
+  }, [isAuthenticated, needsServer, owner]);
 
   const handleEdit = (id: number) => {
     router.push(`/admin/items/edit/${id}`);
@@ -86,15 +76,19 @@ const ListItems: React.FC<ListItemsProps> = ({ initialTab }) => {
 
   return (
     <ItemList
-      items={data}
-      loading={loading}
+      items={catalogue.data?.items ?? (needsServer && data?.owner === owner ? data?.items ?? [] : [])}
+      loading={catalogue.enabled ? !catalogue.data && catalogue.progress === null && !catalogue.error : data?.owner !== owner}
       context="admin"
+      onCatalogueQuery={catalogue.enabled ? catalogue.queryCatalogue : undefined}
+      hasMoreCatalogue={catalogue.data?.hasMore}
+      catalogueStatus={catalogue.progress !== null ? `Downloaded ${catalogue.progress} items` :
+        catalogue.error && `${catalogue.error}${catalogue.data ? ". Showing last synced stock." : ""}`}
       initialTab={initialTab}
       onAddItem={() => router.push("/admin/items/new")}
       onEdit={handleEdit}
       onPrintAll={handlePrintAll}
       onPrintQR={handlePrintQR}
-      orderedItems={orderedItems}
+      orderedItems={ordered?.owner === owner ? ordered?.items : []}
       onOrderItemClick={handleOrderItemClick}
     />
   );

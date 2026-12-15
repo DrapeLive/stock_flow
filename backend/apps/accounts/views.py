@@ -2,16 +2,23 @@ import uuid
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.middleware.csrf import get_token, rotate_token
 from django.core.mail import send_mail
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
+from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import PasswordResetToken
+from .authentication import (
+    BROWSER_REFRESH_COOKIE, clear_browser_session, require_browser_session,
+    revoke_access, revoke_browser_cookie, rotate_refresh, rotating_session, set_browser_session,
+)
 from .permissions import check_admin_pin
 from .serializers import (
     LoginRequestSerializer,
@@ -33,6 +40,10 @@ class LoginView(APIView):
         tags=["Authentication"],
     )
     def post(self, request):
+        browser = request.data.get("session_mode") == "browser"
+        if browser:
+            require_browser_session(request)
+            SessionAuthentication().enforce_csrf(request)
         test_brand = getattr(request, "tally_commercial_testing_brand", None)
         serializer = LoginRequestSerializer(data=request.data)
 
@@ -59,11 +70,18 @@ class LoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
-        refresh = RefreshToken.for_user(user)
-        return Response(
+        if browser:
+            revoke_browser_cookie(request)
+            credentials = rotating_session(user, browser=True)
+        elif request.data.get("session_mode") == "rotating":
+            credentials = rotating_session(user)
+        else:
+            refresh = RefreshToken.for_user(user)
+            refresh["session"] = f"db:{refresh['jti']}"
+            credentials = {"access": str(refresh.access_token), "refresh": str(refresh)}
+        response = Response(
             {
-                "access": str(refresh.access_token),
-                "refresh": str(refresh),
+                **({} if browser else credentials),
                 "role": user.role,
                 "user_id": user.id,
                 "username": user.username,
@@ -74,6 +92,68 @@ class LoginView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+        if browser:
+            rotate_token(request._request)
+            set_browser_session(response, credentials)
+        add_never_cache_headers(response)
+        return response
+
+
+class RefreshSessionView(APIView):
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request):
+        browser = request.data.get("session_mode") == "browser"
+        if browser:
+            require_browser_session(request)
+            SessionAuthentication().enforce_csrf(request)
+        raw_token = request.COOKIES.get(BROWSER_REFRESH_COOKIE) if browser else request.data.get("refresh")
+        pair = rotate_refresh(raw_token, browser=browser,
+                              testing_brand=getattr(request, "tally_commercial_testing_brand", None))
+        response = (Response({} if browser else pair) if pair else Response(
+            {"error": "This session has ended."}, status=status.HTTP_401_UNAUTHORIZED,
+        ))
+        if browser:
+            if pair:
+                set_browser_session(response, pair)
+            else:
+                clear_browser_session(response)
+        add_never_cache_headers(response)
+        return response
+
+
+class LogoutView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        revoke_access(request.auth)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class BrowserCsrfView(APIView):
+    authentication_classes = []
+    permission_classes = []
+
+    def get(self, request):
+        require_browser_session(request)
+        response = Response({"csrf": get_token(request._request)})
+        add_never_cache_headers(response)
+        return response
+
+
+class BrowserLogoutView(APIView):
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request):
+        require_browser_session(request)
+        SessionAuthentication().enforce_csrf(request)
+        revoke_browser_cookie(request)
+        response = Response(status=status.HTTP_204_NO_CONTENT)
+        clear_browser_session(response)
+        add_never_cache_headers(response)
+        return response
 
 
 class ProfileView(APIView):

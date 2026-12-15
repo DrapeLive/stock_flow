@@ -1,0 +1,50 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/core/cache/app_cache.dart';
+import 'package:stock_flow_admin/core/sync/sync_signals.dart';
+import 'package:stock_flow_admin/features/users/customer_detail_screen.dart';
+
+import 'helpers.dart';
+
+void main() {
+  testWidgets('customer publication updates mounted details and keeps the ID',
+      (tester) async {
+    await resetTestInfra();
+    seedAdminSession();
+    useTallSurface(tester);
+    final customer = <String, dynamic>{
+      'id': 7,
+      'name': 'Fixture customer',
+      'contact': '0000000101',
+    };
+    mockGet('/api/customers/7/', body: customer);
+    mockGet('/api/orders/',
+        query: {'customer': 7, 'page': 1, 'page_size': 50},
+        body: {'count': 0, 'results': []});
+    var historyReads = 0;
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (request, handler) {
+        if (request.path == '/api/orders/') historyReads++;
+        handler.next(request);
+      },
+    ));
+    await tester.pumpWidget(const ProviderScope(
+      child: MaterialApp(home: CustomerDetailScreen(customerId: 7)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('0000000101'), findsOneWidget);
+
+    customer['contact'] = '0000000102';
+    await AppCache.invalidate('customer');
+    SyncSignals.instance.customers.value++;
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+
+    expect(find.text('0000000102'), findsOneWidget);
+    expect(find.text('ID: #7'), findsOneWidget);
+    expect(historyReads, 1);
+  });
+}

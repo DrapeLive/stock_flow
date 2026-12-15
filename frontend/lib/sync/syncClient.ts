@@ -1,4 +1,8 @@
 import { api } from "@/lib/api/axios";
+import { browserSessions } from "@/lib/api/browserSession";
+import { invalidateOrderDetails } from "./catalogueStore";
+
+const retainOrderDetails = process.env.NEXT_PUBLIC_LOCAL_ORDERS === "true";
 
 export interface SyncEvent {
   schema: number;
@@ -23,12 +27,11 @@ const SEEN_LIMIT = 500;
 function websocketUrl(ticket: string): string {
   const base = (
     process.env.NEXT_PUBLIC_WS_BASE_URL ??
-    process.env.NEXT_PUBLIC_API_BASE_URL ??
-    "http://localhost:8000"
+    (browserSessions ? window.location.origin : (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000"))
   )
     .replace(/\/$/, "")
     .replace(/^http/i, "ws");
-  return `${base}${WS_PATH}?ticket=${encodeURIComponent(ticket)}`;
+  return `${base}${WS_PATH}?ticket=${encodeURIComponent(ticket)}&mode=hint`;
 }
 
 interface TicketResponse {
@@ -50,8 +53,7 @@ interface ChangesResponse {
 /// Browser WebSocket client for the realtime sync feed.
 ///
 /// Reconnects with backoff, answers heartbeats, de-duplicates events by
-/// `event_id`, and recovers missed events from `/api/sync/changes/` whenever a
-/// sequence gap appears.
+/// `event_id` and applies changes from the durable HTTP feed.
 export class SyncClient {
   private ws: WebSocket | null = null;
   private listeners = new Set<EventListener>();
@@ -66,8 +68,10 @@ export class SyncClient {
   private retry = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private started = false;
+  private connecting = false;
   private catchingUp = false;
-  private pendingCatchUpFrom: number | null = null;
+  private catchUpTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingTail = 0;
   private sessionGeneration = 0;
 
   get running(): boolean {
@@ -77,18 +81,25 @@ export class SyncClient {
   start(): void {
     if (this.started) return;
     this.started = true;
+    document.addEventListener("visibilitychange", this.onVisibility);
+    window.addEventListener("online", this.onOnline);
     void this.connect();
   }
 
   stop(): void {
     this.started = false;
+    this.connecting = false;
     this.sessionGeneration++;
     this.hasCursor = false;
     this.cursor = 0;
     this.workspace = undefined;
     this.companyId = undefined;
     this.catchingUp = false;
-    this.pendingCatchUpFrom = null;
+    this.pendingTail = 0;
+    if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
+    document.removeEventListener("visibilitychange", this.onVisibility);
+    window.removeEventListener("online", this.onOnline);
     this.seen.clear();
     this.seenOrder = [];
     delete api.defaults?.headers.common["X-StockFlow-Workspace"];
@@ -123,8 +134,17 @@ export class SyncClient {
   };
 
   private async connect(): Promise<void> {
-    if (!this.started) return;
+    if (!this.started || this.connecting || this.ws) return;
     const generation = this.sessionGeneration;
+    this.connecting = true;
+    try {
+      await this.openSocket(generation);
+    } finally {
+      if (generation === this.sessionGeneration) this.connecting = false;
+    }
+  }
+
+  private async openSocket(generation: number): Promise<void> {
     let ticket: string;
     try {
       const res = await api.post<TicketResponse>("/api/sync/ws-ticket/");
@@ -141,6 +161,11 @@ export class SyncClient {
         const { data } = await api.get<Pick<TicketResponse, "workspace" | "company_id" | "cursor">>("/api/sync/state/");
         if (this.started && generation === this.sessionGeneration) {
           this.adoptWorkspace(data.workspace, data.company_id, data.cursor);
+          if (this.hasCursor) this.requestCatchUp(data.cursor);
+          else {
+            this.cursor = data.cursor ?? 0;
+            this.hasCursor = true;
+          }
         }
       } catch {
         // Retry discovery without accepting write provenance from local storage.
@@ -177,6 +202,7 @@ export class SyncClient {
 
     if (data.type === "ping") {
       this.ws?.send(JSON.stringify({ type: "pong" }));
+      this.requestCatchUp(data.cursor);
       return;
     }
     if (data.type === "sync.ready") {
@@ -188,21 +214,34 @@ export class SyncClient {
         typeof data.company_id === "number" ? data.company_id : undefined,
         typeof data.cursor === "number" ? data.cursor : undefined,
       );
-      void this.catchUp(this.cursor);
+      void this.catchUp();
       return;
     }
-    if (data.type !== "sync.event") return;
+    if (data.type === "sync.hint" || data.type === "sync.event") {
+      this.requestCatchUp(data.cursor ?? data.sequence);
+    }
+  }
 
-    const event = data as unknown as SyncEvent;
-    if (!event.event_id || typeof event.sequence !== "number") return;
-    if (this.seen.has(event.event_id)) return;
+  private onVisibility = () => {
+    if (document.visibilityState === "visible" && this.hasCursor) void this.catchUp();
+  };
 
-    const previous = this.cursor;
-    const gap = previous > 0 && event.sequence > previous + 1;
-    this.remember(event.event_id);
-    this.cursor = Math.max(this.cursor, event.sequence);
-    for (const listener of this.listeners) listener(event);
-    if (gap) void this.catchUp(previous);
+  private onOnline = () => {
+    if (this.hasCursor) void this.catchUp();
+    if (this.ws) return;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    void this.connect();
+  };
+
+  private requestCatchUp(tail: unknown): void {
+    if (typeof tail !== "number" || tail <= this.cursor || !this.started) return;
+    this.pendingTail = Math.max(this.pendingTail, tail);
+    if (this.catchingUp || this.catchUpTimer) return;
+    this.catchUpTimer = setTimeout(() => {
+      this.catchUpTimer = null;
+      void this.catchUp();
+    }, 75);
   }
 
   private remember(eventId: string): void {
@@ -226,10 +265,11 @@ export class SyncClient {
       api.defaults.headers.common["X-StockFlow-Commercial-Protocol"] = "2";
     }
     if (changed) {
+      if (retainOrderDetails) void invalidateOrderDetails().catch(() => {});
       this.seen.clear();
       this.seenOrder = [];
       this.cursor = cursor ?? 0;
-      this.pendingCatchUpFrom = null;
+      this.pendingTail = 0;
       for (const listener of this.resyncListeners) listener();
     }
     if (first || changed) for (const listener of this.workspaceListeners) listener();
@@ -246,18 +286,14 @@ export class SyncClient {
     }, delay);
   }
 
-  private async catchUp(from: number): Promise<void> {
-    if (this.catchingUp) {
-      this.pendingCatchUpFrom =
-        this.pendingCatchUpFrom === null
-          ? from
-          : Math.min(this.pendingCatchUpFrom, from);
-      return;
-    }
+  private async catchUp(): Promise<void> {
+    if (!this.started || this.catchingUp) return;
     this.catchingUp = true;
     const generation = this.sessionGeneration;
+    const requestedTail = this.pendingTail;
+    this.pendingTail = 0;
     try {
-      let cursor = from;
+      let cursor = this.cursor;
       const workspace = this.workspace;
       const company = this.companyId;
       for (;;) {
@@ -268,6 +304,7 @@ export class SyncClient {
             workspace !== this.workspace || company !== this.companyId) return;
         const data = res.data;
         if (data.resync_required) {
+          if (retainOrderDetails) await invalidateOrderDetails().catch(() => {});
           if (data.workspace && data.workspace !== workspace) {
             this.adoptWorkspace(data.workspace, company, data.cursor);
           } else {
@@ -276,24 +313,32 @@ export class SyncClient {
           }
           return;
         }
-        for (const change of data.changes ?? []) {
-          if (this.seen.has(change.event_id)) continue;
-          this.remember(change.event_id);
-          this.cursor = Math.max(this.cursor, change.sequence);
-          for (const listener of this.listeners) listener(change);
+        const changes = data.changes ?? [];
+        if (retainOrderDetails && company && workspace) {
+          const scope = `${company}:${workspace}`;
+          const revoke = changes.some((event) => event.entity === "customer" && ["invalidated", "deleted"].includes(event.action));
+          const orders = new Set(changes.filter((event) => event.entity === "order").map((event) => Number(event.entity_id)));
+          if (revoke || orders.size) await invalidateOrderDetails(scope, revoke ? undefined : orders).catch(() => {});
+          if (!this.started || generation !== this.sessionGeneration || workspace !== this.workspace || company !== this.companyId) return;
         }
-        cursor = data.next_cursor ?? cursor;
+        for (const change of changes) {
+          if (this.seen.has(change.event_id)) continue;
+          for (const listener of this.listeners) listener(change);
+          this.remember(change.event_id);
+        }
+        const next = data.next_cursor ?? cursor;
+        if (data.has_more && next <= cursor) break;
+        cursor = next;
+        this.cursor = cursor;
         if (!data.has_more) break;
       }
-      this.cursor = Math.max(this.cursor, cursor);
     } catch {
-      // The next reconnect or event gap retries the catch-up.
+      // Heartbeat or reconnect retries without advancing an unapplied cursor.
     } finally {
-      if (generation === this.sessionGeneration) this.catchingUp = false;
-      if (generation === this.sessionGeneration && this.pendingCatchUpFrom !== null) {
-        const pending = this.pendingCatchUpFrom;
-        this.pendingCatchUpFrom = null;
-        void this.catchUp(pending);
+      if (generation === this.sessionGeneration) {
+        this.catchingUp = false;
+        // Only an event that arrived during this read can trigger an immediate retry.
+        if (this.pendingTail > requestedTail) this.requestCatchUp(this.pendingTail);
       }
     }
   }

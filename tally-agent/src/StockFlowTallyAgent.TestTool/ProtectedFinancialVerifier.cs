@@ -1,0 +1,206 @@
+using System.Net;
+using System.Net.Security;
+using System.Runtime.Versioning;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using Org.BouncyCastle.Crypto.Parameters;
+using Org.BouncyCastle.Crypto.Signers;
+using Org.BouncyCastle.Pkcs;
+using Org.BouncyCastle.Security;
+using StockFlowTallyAgent.Core.Models;
+using StockFlowTallyAgent.Infrastructure.Data;
+using StockFlowTallyAgent.Infrastructure.Http;
+using StockFlowTallyAgent.Infrastructure.Logging;
+using StockFlowTallyAgent.Infrastructure.Sync;
+
+[SupportedOSPlatform("windows")]
+internal static class ProtectedFinancialVerifier
+{
+    private sealed record Configuration(string Origin, string? CertificateSha256, string Profile, string Key,
+        string? EvidenceDirectory, Guid Company, Guid Epoch, string? Sid);
+
+    public static async Task<int> RunAsync(string path, bool provision)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+            throw new UnauthorizedAccessException("Run the protected verifier with its machine elevation boundary.");
+        RequireProtected(Path.GetDirectoryName(Path.GetFullPath(path))!, allowRead: false, directory: true);
+        RequireProtected(path, allowRead: false);
+        var config = JsonSerializer.Deserialize<Configuration>(await File.ReadAllTextAsync(path))
+            ?? throw new InvalidDataException("The protected verifier configuration is unavailable.");
+        if (!provision && config.Sid is not null && identity.User?.Value != config.Sid)
+            throw new UnauthorizedAccessException("The verifier must run under the Windows account enrolled during setup.");
+        RequireProtected(Path.GetDirectoryName(Path.GetFullPath(config.Key))!, allowRead: false, directory: true);
+        if (!Uri.TryCreate(config.Origin, UriKind.Absolute, out var origin) || origin.Scheme != Uri.UriSchemeHttps
+            || origin.AbsolutePath != "/" || origin.Query.Length != 0 || origin.Fragment.Length != 0
+            || origin.UserInfo.Length != 0
+            || !string.IsNullOrEmpty(config.CertificateSha256) && (!origin.IsLoopback || config.CertificateSha256.Length != 64))
+            throw new InvalidDataException("The machine verifier requires a pinned HTTPS origin.");
+        if (provision && !File.Exists(config.Key))
+        {
+            var generated = new Ed25519PrivateKeyParameters(new SecureRandom());
+            var temporaryKey = config.Key + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                await File.WriteAllBytesAsync(temporaryKey, PrivateKeyInfoFactory.CreatePrivateKeyInfo(generated).GetDerEncoded());
+                File.Move(temporaryKey, config.Key);
+            }
+            finally { File.Delete(temporaryKey); }
+        }
+        RequireProtected(config.Key, allowRead: false);
+        var keyBytes = await File.ReadAllBytesAsync(config.Key);
+        Ed25519PrivateKeyParameters key;
+        try
+        {
+            if (keyBytes.AsSpan().StartsWith("-----BEGIN PRIVATE KEY-----"u8))
+            {
+                string pem = Encoding.ASCII.GetString(keyBytes);
+                var parsed = PemEncoding.Find(pem);
+                var der = Convert.FromBase64String(pem[parsed.Base64Data]);
+                try { key = (Ed25519PrivateKeyParameters)PrivateKeyFactory.CreateKey(der); }
+                finally { CryptographicOperations.ZeroMemory(der); }
+            }
+            else key = (Ed25519PrivateKeyParameters)PrivateKeyFactory.CreateKey(keyBytes);
+        }
+        finally { CryptographicOperations.ZeroMemory(keyBytes); }
+        var publicKey = Convert.ToHexString(key.GeneratePublicKey().GetEncoded()).ToLowerInvariant();
+        if (provision)
+        {
+            var health = RandomNumberGenerator.GetBytes(32);
+            var verifier = new Ed25519Signer();
+            verifier.Init(false, key.GeneratePublicKey());
+            verifier.BlockUpdate(health);
+            if (!verifier.VerifySignature(Sign(key, health)))
+                throw new InvalidDataException("The protected signing key did not pass its self-check.");
+            Console.WriteLine(publicKey);
+            return 0;
+        }
+        var expectedOrigin = origin.GetLeftPart(UriPartial.Authority);
+        using var handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false };
+        if (!string.IsNullOrEmpty(config.CertificateSha256))
+        {
+            var pin = Convert.FromHexString(config.CertificateSha256);
+            handler.ServerCertificateCustomValidationCallback = (request, certificate, chain, errors) =>
+                request.RequestUri?.GetLeftPart(UriPartial.Authority) == expectedOrigin && certificate is not null
+                && CryptographicOperations.FixedTimeEquals(certificate.GetCertHash(HashAlgorithmName.SHA256), pin)
+                && certificate.NotBefore.ToUniversalTime() <= DateTime.UtcNow && certificate.NotAfter.ToUniversalTime() > DateTime.UtcNow
+                && (errors == SslPolicyErrors.None || (errors == SslPolicyErrors.RemoteCertificateChainErrors
+                    && chain?.ChainStatus.All(status => status.Status == System.Security.Cryptography.X509Certificates.X509ChainStatusFlags.UntrustedRoot) == true));
+        }
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(45) };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        var ct = deadline.Token;
+        var log = new FileLogger(Path.Combine(Path.GetDirectoryName(config.Key)!, "verifier.log"));
+        var profile = Path.IsPathFullyQualified(config.Profile) ? config.Profile : Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), config.Profile);
+        if (!File.Exists(profile))
+            return 0;
+        var settings = await SqliteSettingsRepository.ReadVerifierProfileAsync(profile, ct);
+        if (settings.BackendUrl.TrimEnd('/') != expectedOrigin)
+            throw new UnauthorizedAccessException("The verifier enrollment uses a different origin.");
+        if (settings.FleetInstallation is null || settings.PreparationOnly) return 0;
+        var backend = new TallyBackendClient(client, NullLogger<TallyBackendClient>.Instance);
+        var pinned = await backend.PinWorkspaceAsync(settings, ct);
+        JsonElement work;
+        try { work = await backend.FleetAsync(pinned, new { action = "routine_finance_basis" }, ct); }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden)
+        {
+            var registration = await backend.FleetAsync(pinned, new { action = "routine_finance_registration" }, ct);
+            if (registration.GetProperty("registered_key").GetString() != publicKey)
+            {
+                var statement = registration.GetProperty("statement");
+                var scope = statement.GetProperty("scope");
+                var company = scope.GetProperty("company_guid").GetGuid();
+                if (!ConnectorSetup.IsApprovedCompany(pinned, company)
+                    || config.Company != Guid.Empty && company != config.Company)
+                    throw new UnauthorizedAccessException("The registration belongs to a different company.");
+                await backend.FleetAsync(pinned, new { action = "routine_finance_register", public_key = publicKey,
+                    signature = Signed(statement) }, ct);
+            }
+            return 0;
+        }
+        var basis = work.GetProperty("basis").Deserialize<LiveFinancialBasis>()
+            ?? throw new InvalidDataException("The assigned financial checkpoint is unavailable.");
+        if (!ConnectorSetup.IsApprovedCompany(pinned, basis.Company)
+            || config.Company != Guid.Empty && basis.Company != config.Company
+            || config.Epoch != Guid.Empty && basis.Epoch != config.Epoch)
+            throw new UnauthorizedAccessException("The assigned company is outside the verifier's protected scope.");
+        var endpoint = work.GetProperty("endpoint").GetString()!;
+        var runtime = work.GetProperty("runtime");
+        using var transport = XmlTallyDataSource.LocalReadOnlyClient(endpoint);
+        var source = new XmlTallyDataSource(transport) { QualificationLog = log };
+        var evidence = await LiveFinancialVerification.CaptureAsync(source, endpoint, work.GetProperty("company").GetString()!,
+            new CustomerRefreshRuntime(runtime.GetProperty("data_directory").GetString()!, runtime.GetProperty("provider_version").GetString()!),
+            basis, ct);
+        var intent = work.GetProperty("intent");
+        var connection = work.GetProperty("connection").GetInt64();
+        var payload = JsonSerializer.SerializeToElement(new
+        {
+            authority = work.GetProperty("authority").GetInt64(),
+            connection,
+            request = intent.GetProperty("request").GetInt64(),
+            nonce = intent.GetProperty("nonce").GetString(),
+            observation = evidence,
+            voucher_types = basis.VoucherTypes
+        });
+        var signed = new { payload, signature = Signed(payload) };
+        if (string.IsNullOrEmpty(config.EvidenceDirectory))
+        {
+            await backend.FleetAsync(pinned, new { action = "routine_finance_submit", envelope = signed }, ct);
+            log.Info($"Live verifier request {intent.GetProperty("request").GetInt64()} delivered {evidence.Vouchers.Count} voucher changes over HTTPS.");
+            return 0;
+        }
+        RequireProtected(config.EvidenceDirectory, allowRead: true, directory: true);
+        var output = Path.Combine(config.EvidenceDirectory, $"{connection}-{basis.Publication:D}.json");
+        var temporary = output + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            var envelope = JsonSerializer.SerializeToUtf8Bytes(signed);
+            if (envelope.Length > 2 * 1024 * 1024)
+                throw new InvalidDataException("The signed financial observation exceeds its bounded envelope.");
+            await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                await file.WriteAsync(envelope, ct);
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, output, overwrite: true);
+        }
+        finally { File.Delete(temporary); }
+        log.Info($"Live verifier request {intent.GetProperty("request").GetInt64()} witnessed {evidence.Vouchers.Count} voucher changes.");
+        return 0;
+
+        string Signed(JsonElement value) => Convert.ToHexString(Sign(key, Encoding.ASCII.GetBytes(
+            "stockflow:TALLY_XML_MOVEMENT_DELTA_V1:" + MasterCaptureSync.Hash(value)))).ToLowerInvariant();
+    }
+
+    private static byte[] Sign(Ed25519PrivateKeyParameters key, byte[] message)
+    {
+        var signer = new Ed25519Signer();
+        signer.Init(true, key);
+        signer.BlockUpdate(message);
+        return signer.GenerateSignature();
+    }
+
+    private static void RequireProtected(string path, bool allowRead, bool directory = false)
+    {
+        if (!Path.IsPathFullyQualified(path) || new Uri(path).IsUnc)
+            throw new UnauthorizedAccessException("The verifier's private paths must be local and absolute.");
+        var file = directory ? (FileSystemInfo)new DirectoryInfo(path) : new FileInfo(path);
+        for (var item = file; item is not null; item = item is DirectoryInfo dir ? dir.Parent : ((FileInfo)item).Directory)
+            if (!item.Exists || item.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new UnauthorizedAccessException("The verifier's private paths cannot be redirected.");
+        FileSystemSecurity acl = directory ? ((DirectoryInfo)file).GetAccessControl() : ((FileInfo)file).GetAccessControl();
+        static bool Privileged(IdentityReference sid) => sid.Value is "S-1-5-18" or "S-1-5-32-544";
+        const FileSystemRights writing = FileSystemRights.Write | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles
+            | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+        if (!Privileged(acl.GetOwner(typeof(SecurityIdentifier))!)
+            || acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+                .Any(rule => rule.AccessControlType == AccessControlType.Allow && !Privileged(rule.IdentityReference)
+                    && (!allowRead || (rule.FileSystemRights & writing) != 0)))
+            throw new UnauthorizedAccessException("Only the protected verifier may control its configuration, key and output.");
+    }
+}

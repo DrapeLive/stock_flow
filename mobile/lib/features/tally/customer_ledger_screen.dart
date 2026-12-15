@@ -7,21 +7,31 @@ import '../../core/api/api_client.dart';
 import '../../core/sync/ledger_mirror.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/perf.dart';
 import '../../data/repositories.dart';
 import 'accounting_pdf.dart';
+import 'customer_ledger_orders.dart';
 import 'tally_ui.dart';
+import 'tally_financial_panel.dart';
 
 const _voucherFilters = {
   'all': 'All',
   'sales': 'Sales',
+  'payment_activity': 'Receipts & payments',
   'receipts': 'Receipts',
   'payments': 'Payments',
   'credit_notes': 'Credit Notes',
   'debit_notes': 'Debit Notes',
   'journals': 'Journals',
+  'contra': 'Contra',
   'purchases': 'Purchases',
   'other': 'Other',
 };
+
+const _orange = Color(0xFFFF6500);
+const _inkOrange = Color(0xFFB34400);
+const _pageBackground = Color(0xFFFBFBFC);
+const _line = Color(0xFFE7E8EB);
 
 IconData voucherIcon(Object? category) => switch (category) {
       'sales' || 'purchases' => Icons.receipt_long_outlined,
@@ -62,10 +72,14 @@ class CustomerLedgerScreen extends StatefulWidget {
 }
 
 class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
+  final _firstContent = FirstContentTiming();
   final _scroll = ScrollController();
   final _search = TextEditingController();
+  final _orderTab = GlobalKey<CustomerLedgerOrdersState>();
   Timer? _debounce;
   Timer? _updates;
+  Timer? _savedLease;
+  late final AppLifecycleListener _lifecycle;
   AccountingData _data = {};
   DateTimeRange? _range;
   String _category = 'all';
@@ -75,10 +89,20 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
   bool _offline = false;
   String? _error;
   String? _session;
+  bool _showOrders = false;
+  bool _ordersOpened = false;
+  bool _showFilters = false;
+  bool _showTransactions = true;
 
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: () {
+      final expiry = _data['_retained_until'];
+      if (expiry is int && expiry <= DateTime.now().millisecondsSinceEpoch) {
+        _expireDisplayedLedger(_data);
+      }
+    });
     _session = LedgerMirror.sessionScope();
     ApiClient.commercialReadRevision.addListener(_workspaceChanged);
     SyncSignals.instance.financial.addListener(_scheduleReload);
@@ -93,6 +117,8 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     SyncSignals.instance.customers.removeListener(_scheduleReload);
     _debounce?.cancel();
     _updates?.cancel();
+    _savedLease?.cancel();
+    _lifecycle.dispose();
     _search.dispose();
     _scroll.dispose();
     super.dispose();
@@ -105,11 +131,23 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     _updates = Timer(const Duration(milliseconds: 250), _reload);
   }
 
+  void _expireDisplayedLedger(AccountingData data) {
+    if (!mounted || !identical(_data, data)) return;
+    setState(() {
+      _data = {};
+      _error = 'Reconnect to refresh this ledger.';
+    });
+  }
+
   void _workspaceChanged() {
     final session = LedgerMirror.sessionScope();
     if (session == _session) return;
+    _savedLease?.cancel();
     _session = session;
-    setState(() => _data = {});
+    setState(() {
+      _data = {};
+      _ordersOpened = _showOrders = false;
+    });
     _reload();
   }
 
@@ -120,7 +158,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     final from = _range == null ? null : toApiDate(_range!.start);
     final to = _range == null ? null : toApiDate(_range!.end);
     final (category, search) = (_category, _search.text.trim());
-    final scope = session == null
+    final scope = session == null || !LedgerMirror.enabled
         ? null
         : '${LedgerMirror.ledgerScope(session, widget.ledgerId, widget.customerId)}$from:$to';
     final mirror = LedgerMirror.instance;
@@ -132,6 +170,21 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
         session == LedgerMirror.sessionScope();
     void show(AccountingData data, {bool offline = false}) {
       if (!getActive()) return;
+      _savedLease?.cancel();
+      if (data['_retained_until'] case final int expiry) {
+        final remaining = expiry - DateTime.now().millisecondsSinceEpoch;
+        if (remaining <= 0) {
+          setState(() {
+            _data = {};
+            _error = 'Reconnect to refresh this ledger.';
+          });
+          return;
+        }
+        _savedLease = Timer(
+          Duration(milliseconds: remaining),
+          () => _expireDisplayedLedger(data),
+        );
+      }
       setState(() {
         _data = data;
         _page = page;
@@ -164,7 +217,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
         }
         if (!getActive()) return;
         if (saved != null) {
-          show(saved, offline: _offline);
+          show(saved, offline: true);
         } else {
           show(await fetchOnline());
           if (!getActive()) return;
@@ -198,8 +251,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
       } else {
         if (session != null && {401, 403, 404}.contains(failure.statusCode)) {
           setState(() => _data = {});
-          await mirror.forgetLedger(
-              session, widget.ledgerId, widget.customerId);
+          if (LedgerMirror.enabled) {
+            await mirror.forgetLedger(session, widget.ledgerId, widget.customerId);
+          }
         }
         if (getActive()) setState(() => _error = failure.message);
       }
@@ -270,321 +324,624 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final period = accountingMap(_data['period']);
-    final rows = accountingRows(_data['results']);
-    final source = accountingMap(_data['source']);
+    if (!_showOrders && _data.isNotEmpty && _error == null) {
+      _firstContent.submit('customer-ledger', context);
+    }
+    final linked = widget.customerId != null && !widget.embedded;
     final complete = _data['complete'] == true;
-    final theme = Theme.of(context);
-    final body = RefreshIndicator(
+    final summary = _summary();
+    final refresh = IconButton(
+      tooltip: _showOrders ? 'Refresh orders' : 'Refresh ledger',
+      onPressed: _showOrders
+          ? () => _orderTab.currentState?.refresh()
+          : _loading
+              ? null
+              : _reload,
+      icon: const Icon(Icons.refresh),
+    );
+    final footer = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (linked && _data.isNotEmpty) ...[
+          _closingBalance(accountingMap(_data['summary'])),
+          const SizedBox(height: 8),
+        ],
+        FilledButtonTheme(
+          data: FilledButtonThemeData(style: _orangeButton()),
+          child: AccountingPdfActions(
+            load: _statementPdfData,
+            statement: true,
+            enabled: complete && !_offline && !_loading && _error == null,
+          ),
+        ),
+      ],
+    );
+    if (widget.embedded) {
+      return Column(children: [
+        Align(alignment: Alignment.centerRight, child: refresh),
+        Expanded(child: summary),
+        footer,
+      ]);
+    }
+    return TallyPage(
+      title: linked ? 'Customer Ledger' : 'Ledger',
+      backgroundColor: _pageBackground,
+      actions: [
+        refresh,
+        if (linked && _data.isNotEmpty)
+          PopupMenuButton<String>(
+            tooltip: 'Customer ledger options',
+            onSelected: (action) {
+              switch (action) {
+                case 'profile':
+                  context.push(
+                      '/admin/users/customers/${widget.customerId}?profile=1');
+                case 'finances':
+                  _showFinancialDetails();
+                case 'filter':
+                  setState(() {
+                    _showOrders = false;
+                    _showFilters = !_showFilters;
+                  });
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'profile', child: Text('Customer details')),
+              PopupMenuItem(
+                  value: 'finances', child: Text('Customer finances')),
+              PopupMenuItem(value: 'filter', child: Text('Filter vouchers')),
+            ],
+          ),
+      ],
+      footer: _showOrders ? null : footer,
+      body: Column(
+        children: [
+          if (_data.isNotEmpty)
+            _LedgerHeader(
+                data: _data, active: linked && !_offline && _error == null),
+          if (linked && (_data.isNotEmpty || _ordersOpened))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 2),
+              child: Row(
+                children: [
+                  _tab('Summary', Icons.bar_chart_rounded, false),
+                  const SizedBox(width: 6),
+                  _tab('Orders', Icons.inventory_2_outlined, true),
+                ],
+              ),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: _showOrders ? 1 : 0,
+              children: [
+                summary,
+                if (_ordersOpened)
+                  FilledButtonTheme(
+                    data: FilledButtonThemeData(style: _orangeButton()),
+                    child: CustomerLedgerOrders(
+                      key: _orderTab,
+                      customerId: widget.customerId!,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tab(String label, IconData icon, bool orders) {
+    final selected = _showOrders == orders;
+    void select() => setState(() {
+          _showOrders = orders;
+          _ordersOpened = _ordersOpened || orders;
+        });
+    return Expanded(
+      child: Semantics(
+        selected: selected,
+        child: selected
+            ? FilledButton.icon(
+                style: _orangeButton(radius: 12),
+                onPressed: select,
+                icon: Icon(icon, size: 19),
+                label: Text(label),
+              )
+            : OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _inkOrange,
+                  side: const BorderSide(color: Color(0xFFE6D5CC)),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+                onPressed: select,
+                icon: Icon(icon, size: 19),
+                label: Text(label),
+              ),
+      ),
+    );
+  }
+
+  Widget _summary() {
+    final period = accountingMap(_data['period']);
+    final source = accountingMap(_data['source']);
+    final summary = accountingMap(_data['summary']);
+    final rows = accountingRows(_data['results']);
+    final complete = _data['complete'] == true;
+    final showFilters = _showFilters || widget.customerId == null;
+    return RefreshIndicator(
       onRefresh: () => _load(),
       child: CustomScrollView(
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverToBoxAdapter(
-              child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-            child: Column(
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+            sliver: SliverToBoxAdapter(
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (_data.isNotEmpty) ...[
-                    _LedgerHeader(data: _data),
-                    const SizedBox(height: 12),
-                  ],
+                  if (widget.embedded && _data.isNotEmpty)
+                    _LedgerHeader(data: _data, active: false),
                   if (_offline)
-                    const Text('Offline · showing the last saved ledger'),
-                  OutlinedButton.icon(
-                      onPressed: _loading ? null : _choosePeriod,
-                      icon: const Icon(Icons.date_range_outlined),
-                      label: Text(period.isEmpty
-                          ? 'Choose statement period'
-                          : "${formatDate(period['from'] as String?)} – ${formatDate(period['to'] as String?)}")),
-                  if (source['provider_observation'] == true)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 6),
-                      child: Text(
-                          'Totals cover posted vouchers synced from Tally for the selected dates. Ledger PDF sharing requires a verified statement.'),
-                    )
-                  else if (source.isNotEmpty && !complete)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 6),
-                      child: Text(
-                          'This period extends beyond the complete verified records. Choose a covered period to share.'),
+                    const Text('Last saved ledger'),
+                  OutlinedButton(
+                    onPressed: _loading ? null : _choosePeriod,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: _inkOrange,
+                      side: const BorderSide(color: Color(0xFFE6D5CC)),
+                      minimumSize: const Size.fromHeight(40),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
-                  if (_data.isNotEmpty && source.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 6),
+                    child: Row(children: [
+                      const Icon(Icons.calendar_today_outlined, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          period.isEmpty
+                              ? 'Choose statement period'
+                              : "${formatDate(period['from'] as String?)} – ${formatDate(period['to'] as String?)}",
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      const Icon(Icons.expand_more),
+                    ]),
+                  ),
+                  if (!complete && _data.isNotEmpty && !_offline)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
                       child: Text(
-                          'Verified statement coverage is unavailable. Individual verified vouchers can still be opened.'),
+                        source.isEmpty
+                            ? 'Statement coverage is unavailable.'
+                            : 'Choose a verified period to share this ledger.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     ),
-                  const SizedBox(height: 8),
-                  TextField(
+                  if (showFilters) ...[
+                    const SizedBox(height: 8),
+                    TextField(
                       controller: _search,
                       decoration: const InputDecoration(
-                          prefixIcon: Icon(Icons.search),
-                          hintText: 'Search vouchers',
-                          isDense: true),
+                        prefixIcon: Icon(Icons.search),
+                        hintText: 'Search vouchers',
+                        isDense: true,
+                      ),
                       onChanged: (_) {
                         _debounce?.cancel();
                         _debounce = Timer(const Duration(milliseconds: 300),
                             () => _load(refresh: false));
-                      }),
-                ]),
-          )),
-          SliverToBoxAdapter(
-              child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            scrollDirection: Axis.horizontal,
-            child: Row(children: [
-              for (final filter in _voucherFilters.entries)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                      label: Text(filter.value),
-                      selected: _category == filter.key,
-                      onSelected: (_) {
-                        setState(() => _category = filter.key);
-                        _load(refresh: false);
-                      }),
-                ),
-            ]),
-          )),
-          if (_loading)
-            const SliverToBoxAdapter(child: LinearProgressIndicator()),
-          if (_loading && _data.isEmpty)
-            SliverList(
-                delegate: SliverChildBuilderDelegate(
-                    (context, index) => Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 6),
-                        child: DecoratedBox(
-                            decoration: BoxDecoration(
-                                color:
-                                    theme.colorScheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(8)),
-                            child: const SizedBox(height: 46))),
-                    childCount: 4)),
-          if (_error != null)
-            SliverToBoxAdapter(
-                child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(children: [
-                      TallyErrorBox(_error!),
-                      TextButton(
-                          onPressed: () => _load(),
-                          child: const Text('Try again'))
-                    ]))),
-          if (!_loading && rows.isEmpty && _error == null)
-            const SliverToBoxAdapter(
-                child: TallyEmpty('No vouchers in this selection.',
-                    icon: Icons.receipt_long_outlined)),
-          SliverList(
-              delegate: SliverChildBuilderDelegate((context, index) {
-            final row = rows[index];
-            final newDay = index == 0 ||
-                rows[index - 1]['voucher_date'] != row['voucher_date'];
-            return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (newDay)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 3),
-                      child: Text(formatDate(row['voucher_date'] as String?),
-                          style: theme.textTheme.labelLarge),
+                      },
                     ),
-                  _LedgerVoucherRow(row: row, onTap: () => _openVoucher(row)),
-                  const Divider(height: 1, indent: 58, endIndent: 16),
-                ]);
-          }, childCount: rows.length)),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(children: [
+                        for (final filter in _voucherFilters.entries)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text(filter.value),
+                              selected: _category == filter.key,
+                              onSelected: (_) {
+                                setState(() => _category = filter.key);
+                                _load(refresh: false);
+                              },
+                            ),
+                          ),
+                      ]),
+                    ),
+                  ],
+                  if (_loading) const LinearProgressIndicator(),
+                  if (_error != null) ...[
+                    TallyErrorBox(_error!),
+                    TextButton(
+                        onPressed: _reload, child: const Text('Try again')),
+                  ],
+                  if (_data.isNotEmpty)
+                    _balanceBar(
+                      summary['opening_basis'] == 'TALLY_BOOKS'
+                          ? 'Tally books opening'
+                          : 'Opening Balance',
+                      summary['opening'],
+                      summary['currency'],
+                      icon: _showTransactions
+                          ? Icons.expand_less
+                          : Icons.expand_more,
+                      onTap: () => setState(
+                          () => _showTransactions = !_showTransactions),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (_showTransactions && !_loading && rows.isEmpty && _error == null)
+            const SliverToBoxAdapter(
+              child: TallyEmpty('No vouchers in this selection.',
+                  icon: Icons.receipt_long_outlined),
+            ),
+          if (_showTransactions)
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              sliver: SliverList.builder(
+                itemCount: rows.length,
+                itemBuilder: (context, index) => _LedgerVoucherRow(
+                  row: rows[index],
+                  onTap: () => _openVoucher(rows[index]),
+                ),
+              ),
+            ),
           if (_data.isNotEmpty)
-            SliverToBoxAdapter(
-                child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: OverflowBar(
-                  alignment: MainAxisAlignment.spaceBetween,
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+              sliver: SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text("${_data['count'] ?? 0} vouchers"),
-                    if (_data['previous'] != null)
-                      TextButton(
-                          onPressed: _loading
-                              ? null
-                              : () => _load(page: _page - 1, refresh: false),
-                          child: const Text('Previous')),
-                    if (_data['next'] != null)
-                      TextButton(
-                          onPressed: _loading
-                              ? null
-                              : () => _load(page: _page + 1, refresh: false),
-                          child: const Text('Next')),
-                  ]),
-            )),
+                    if (_showTransactions &&
+                        (_data['previous'] != null || _data['next'] != null))
+                      OverflowBar(children: [
+                        if (_data['previous'] != null)
+                          TextButton(
+                            onPressed: _loading
+                                ? null
+                                : () => _load(page: _page - 1, refresh: false),
+                            child: const Text('Previous'),
+                          ),
+                        if (_data['next'] != null)
+                          TextButton(
+                            onPressed: _loading
+                                ? null
+                                : () => _load(page: _page + 1, refresh: false),
+                            child: const Text('Next'),
+                          ),
+                      ]),
+                    if (widget.customerId == null) ...[
+                      _closingBalance(summary),
+                      const SizedBox(height: 6),
+                      _balanceBar(
+                          'Total debits', summary['debit'], summary['currency'],
+                          balance: false),
+                      const SizedBox(height: 6),
+                      _balanceBar('Total credits', summary['credit'],
+                          summary['currency'],
+                          balance: false),
+                    ],
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );
-    final refresh = IconButton(
-      tooltip: 'Refresh ledger',
-      onPressed: _loading ? null : () => _load(),
-      icon: const Icon(Icons.refresh),
-    );
-    final footer = AccountingPdfActions(
-      load: _statementPdfData,
-      statement: true,
-      enabled: complete && !_offline && !_loading && _error == null,
-    );
-    if (widget.embedded) {
-      return Column(children: [
-        Align(alignment: Alignment.centerRight, child: refresh),
-        Expanded(child: body),
-        footer,
-      ]);
-    }
-    return TallyPage(
-      title: widget.customerId == null ? 'Ledger' : 'Customer Ledger',
-      actions: [refresh],
-      footer: footer,
-      body: body,
-    );
   }
+
+  Widget _closingBalance(AccountingData summary) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _balanceBar(
+              'Closing Balance', summary['closing'], summary['currency']),
+          if (accountingMap(summary['outstanding']) case final outstanding
+              when outstanding['amount'] == '0.00' &&
+                  outstanding['credit'] == '0.00')
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: _balanceBar(
+                  'Outstanding', outstanding['amount'], outstanding['currency'],
+                  balance: false),
+            ),
+          if (!hasAmount(summary['closing']) &&
+              hasAmount(summary['latest_closing']))
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                "Last verified closing ${_ledgerMoney(summary['latest_closing'], summary['latest_currency'], balance: true)} · ${formatDate(summary['latest_as_of'] as String?)}",
+                style: Theme.of(context).textTheme.bodySmall,
+                textAlign: TextAlign.end,
+              ),
+            ),
+        ],
+      );
+
+  Future<void> _showFinancialDetails() => showModalBottomSheet<void>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        builder: (context) {
+          final summary = accountingMap(_data['summary']);
+          return FractionallySizedBox(
+            heightFactor: 0.85,
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (hasAmount(_data['ledger_name']))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text("Tally ledger: ${_data['ledger_name']}"),
+                  ),
+                if (!hasAmount(summary['opening']) &&
+                    hasAmount(summary['books_opening_as_of'])) ...[
+                  _balanceBar(
+                    "Tally books opening · ${formatDate(summary['books_opening_as_of'] as String?)}",
+                    summary['books_opening'],
+                    summary['currency'],
+                  ),
+                  const SizedBox(height: 6),
+                ],
+                _balanceBar(
+                    summary['totals_basis'] == 'SYNCED_VOUCHERS'
+                        ? 'Synced debits'
+                        : 'Total debits',
+                    summary['debit'],
+                    summary['currency'],
+                    balance: false),
+                const SizedBox(height: 6),
+                _balanceBar(
+                    'Total credits', summary['credit'], summary['currency'],
+                    balance: false),
+                const SizedBox(height: 10),
+                TallyFinancialPanel(customerId: widget.customerId),
+              ],
+            ),
+          );
+        },
+      );
+}
+
+ButtonStyle _orangeButton({double radius = 24}) => FilledButton.styleFrom(
+      backgroundColor: _orange,
+      foregroundColor: const Color(0xFF3D1900),
+      minimumSize: const Size(0, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      shape:
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
+    );
+
+String _ledgerMoney(Object? amount, Object? currency, {bool balance = false}) {
+  final formatted = accountingMoney(amount, currency, balance: balance);
+  return RegExp(r'^-?0+(?:\.0+)?$').hasMatch(accountingText(amount))
+      ? formatted
+      : formatted.replaceFirst(RegExp(r'\.00(?= |$)'), '');
+}
+
+Widget _balanceBar(String label, Object? amount, Object? currency,
+    {IconData? icon, VoidCallback? onTap, bool balance = true}) {
+  return Material(
+    color: const Color(0xFFF3F5F9),
+    shape: RoundedRectangleBorder(
+      side: const BorderSide(color: _line),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+        child: Row(
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 19),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+                child: Text(label,
+                    style: const TextStyle(fontWeight: FontWeight.w700))),
+            Expanded(
+              child: Text(_ledgerMoney(amount, currency, balance: balance),
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(fontWeight: FontWeight.w800)),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class _LedgerHeader extends StatelessWidget {
-  const _LedgerHeader({required this.data});
+  const _LedgerHeader({required this.data, required this.active});
   final AccountingData data;
+  final bool active;
 
   @override
   Widget build(BuildContext context) {
     final customer = accountingMap(data['customer']);
     final summary = accountingMap(data['summary']);
-    final syncedTotals = summary['totals_basis'] == 'SYNCED_VOUCHERS';
-    final booksDate = summary['books_opening_as_of'] as String?;
     final source = accountingMap(data['source']);
-    final outstanding = accountingMap(summary['outstanding']);
-    final publishedAt =
+    final stamp =
         (source['published_at'] ?? summary['latest_published_at']) as String?;
-    final ledger = accountingText(data['ledger_name']);
-    final name = accountingText(customer['name']);
+    final name = accountingText(customer['name'] ?? data['ledger_name']);
     final theme = Theme.of(context);
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(name,
-          style: theme.textTheme.titleLarge
-              ?.copyWith(fontWeight: FontWeight.w700)),
-      if (ledger.isNotEmpty && ledger != name) Text('Tally ledger  $ledger'),
-      if (hasAmount(customer['agent'])) Text("Agent  ${customer['agent']}"),
-      Text(
-          [
-            if (publishedAt != null)
-              'Financial sync  ${formatDateTime(publishedAt)}'
-            else
-              'Financial sync unavailable',
-            if (data['sync_running'] == true) 'Sync in progress',
-            if (source['freshness'] == 'STALE') 'Verification due',
-          ].join(' · '),
-          style: theme.textTheme.bodySmall),
-      const Divider(height: 18),
-      Text('Closing balance', style: theme.textTheme.labelLarge),
-      Text(
-          accountingMoney(summary['closing'], summary['currency'],
-              balance: true),
-          style: theme.textTheme.headlineSmall
-              ?.copyWith(fontWeight: FontWeight.w800)),
-      if (!hasAmount(summary['closing']) &&
-          hasAmount(summary['latest_closing']))
-        Text(
-            "Last verified closing  ${accountingMoney(summary['latest_closing'], summary['latest_currency'], balance: true)}"
-            "  ·  ${formatDate(summary['latest_as_of'] as String?)}",
-            style: theme.textTheme.bodySmall),
-      const SizedBox(height: 6),
-      Wrap(spacing: 18, runSpacing: 5, children: [
-        _metric(
-            summary['opening_basis'] == 'TALLY_BOOKS'
-                ? 'Tally books opening'
-                : 'Opening balance',
-            accountingMoney(summary['opening'], summary['currency'],
-                balance: true),
-            theme),
-        _metric(syncedTotals ? 'Synced debits' : 'Total debits',
-            accountingMoney(summary['debit'], summary['currency']), theme),
-        _metric(syncedTotals ? 'Synced credits' : 'Total credits',
-            accountingMoney(summary['credit'], summary['currency']), theme),
-        if (!hasAmount(summary['opening']) && booksDate != null)
-          _metric(
-              'Tally books opening · ${formatDate(booksDate)}',
-              accountingMoney(summary['books_opening'], null, balance: true),
-              theme),
-        if (outstanding.isNotEmpty) ...[
-          _metric(
-              'Outstanding',
-              accountingMoney(outstanding['amount'], outstanding['currency']),
-              theme),
-          _metric(
-              'Overdue',
-              accountingMoney(outstanding['overdue'], outstanding['currency']),
-              theme),
-        ],
-      ]),
-      if (outstanding.isNotEmpty)
-        Text("Outstanding as of ${formatDate(outstanding['as_of'] as String?)}",
-            style: theme.textTheme.bodySmall),
-    ]);
+    final secondary = theme.textTheme.bodySmall
+        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 5, 14, 9),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: _line)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 9),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const TallyHubIcon(Icons.storefront_outlined, size: 52),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(name.isEmpty ? 'Ledger' : name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                  fontWeight: FontWeight.w800, height: 1.08)),
+                        ),
+                        if (active) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(20),
+                              color: const Color(0xFFD9F7DD),
+                            ),
+                            child: Text('Active',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                    color: const Color(0xFF146025),
+                                    fontWeight: FontWeight.w700)),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (hasAmount(customer['agent'])) ...[
+                      const SizedBox(height: 3),
+                      Row(children: [
+                        const Icon(Icons.person_outline, size: 15),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text("Agent: ${customer['agent']}",
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: secondary),
+                        ),
+                      ]),
+                    ],
+                    const SizedBox(height: 3),
+                    Text(
+                      [
+                        if (stamp != null)
+                          'Financial sync: ${formatDateTime(stamp)}'
+                        else
+                          'Financial sync unavailable',
+                        if (data['sync_running'] == true) 'Sync in progress',
+                        if (source['freshness'] == 'STALE') 'Verification due',
+                      ].join(' · '),
+                      style: secondary,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
-
-  Widget _metric(String label, String amount, ThemeData theme) =>
-      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label, style: theme.textTheme.bodySmall),
-        Text(amount, style: theme.textTheme.titleSmall),
-      ]);
 }
 
 class _LedgerVoucherRow extends StatelessWidget {
   const _LedgerVoucherRow({required this.row, required this.onTap});
+
   final AccountingData row;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final title = [row['voucher_type'], row['voucher_number']]
-        .map(accountingText)
-        .where((part) => part.isNotEmpty)
-        .join(' · ');
     final theme = Theme.of(context);
-    final details = [
+    final title = theme.textTheme.titleSmall?.copyWith(
+        color: theme.colorScheme.onSurface, fontWeight: FontWeight.w800);
+    final secondary = theme.textTheme.bodySmall
+        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final number = accountingText(row['voucher_number']);
+    final type = accountingText(row['voucher_type']);
+    final currency = row['currency'];
+    final debit = accountingText(row['debit']);
+    final credit = accountingText(row['credit']);
+    bool nonzero(String value) =>
+        value.isNotEmpty && !RegExp(r'^0+(?:\.0+)?$').hasMatch(value);
+    final detail = [
       formatDate(row['voucher_date'] as String?),
-      if (row['state'] != 'REGULAR' ||
-          row['accounting_effect'] == 'NON_ACCOUNTING' ||
-          row['accounting_effect'] == 'UNKNOWN')
-        voucherStatus(row),
-      if (hasAmount(row['balance']))
-        'Balance ${accountingMoney(row['balance'], row['currency'], balance: true)}',
-    ];
+      if (type.isNotEmpty) type,
+      if (voucherStatus(row) != 'Regular') voucherStatus(row),
+    ].join(' · ');
     return Material(
-        color: theme.colorScheme.surface,
-        child: ListTile(
-          onTap: onTap,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-          visualDensity: const VisualDensity(vertical: -1),
-          leading: Icon(voucherIcon(row['category']),
-              color: theme.colorScheme.onSurfaceVariant),
-          title: Text(title.isEmpty ? 'Voucher' : title,
-              style: theme.textTheme.titleSmall),
-          subtitle: Text(details.join(' · '), style: theme.textTheme.bodySmall),
-          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-            Flexible(
+      color: Colors.white,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: _line))),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                flex: 3,
                 child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                if (hasAmount(row['debit']) && row['debit'] != '0.00')
-                  Text("${accountingMoney(row['debit'], row['currency'])} Dr",
-                      style: theme.textTheme.labelMedium
-                          ?.copyWith(color: const Color(0xFF7B4337))),
-                if (hasAmount(row['credit']) && row['credit'] != '0.00')
-                  Text("${accountingMoney(row['credit'], row['currency'])} Cr",
-                      style: theme.textTheme.labelMedium
-                          ?.copyWith(color: const Color(0xFF2E6455))),
-              ],
-            )),
-            const Icon(Icons.chevron_right, size: 20),
-          ]),
-        ));
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                          number.isNotEmpty
+                              ? number
+                              : (type.isNotEmpty ? type : 'Voucher'),
+                          style: title),
+                      Text(detail, style: secondary),
+                    ]),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (nonzero(debit))
+                      _movement(context, _ledgerMoney(debit, currency), 'Debit',
+                          const Color(0xFF167128)),
+                    if (nonzero(credit))
+                      _movement(context, _ledgerMoney('-$credit', currency),
+                          'Credit', const Color(0xFFC4251D)),
+                    if (hasAmount(row['balance']))
+                      Text(
+                          "(${_ledgerMoney(row['balance'], currency, balance: true)})",
+                          textAlign: TextAlign.end,
+                          style: secondary),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
+
+  Widget _movement(
+          BuildContext context, String amount, String side, Color color) =>
+      Semantics(
+        label: '$side $amount',
+        excludeSemantics: true,
+        child: Text(amount,
+            textAlign: TextAlign.end,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                )),
+      );
 }

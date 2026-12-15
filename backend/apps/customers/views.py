@@ -209,7 +209,13 @@ def _bulk_import(request, company, context):
         if connection is None:
             for customer in customers:
                 customer.import_status = "REVIEW"
-    Customer.objects.bulk_create(customers)
+    from apps.sync.events import defer_publication_changes, record_change
+
+    with defer_publication_changes(company.pk):
+        Customer.objects.bulk_create(customers)
+        for customer in customers:
+            record_change(company.pk, "customer", customer.pk, "created", f"agent:{customer.agent_id}",
+                          dataset_id=context.dataset_id)
     if connection is not None:
         from apps.tally.services import enqueue_ledger_sync_job
         for customer in customers:

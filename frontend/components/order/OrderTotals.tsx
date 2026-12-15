@@ -5,6 +5,7 @@ interface OrderTotalsProps {
   totalPieces: number;
   totalPrice: number;
   onPlaceOrder?: () => void;
+  disabled?: boolean;
   isLoading?: boolean;
   buttonText?: string;
   showButton?: boolean;
@@ -15,6 +16,7 @@ export default function OrderTotals({
   totalPieces,
   totalPrice,
   onPlaceOrder,
+  disabled = false,
   isLoading = false,
   buttonText = "Place Order",
   showButton = true,
@@ -51,7 +53,7 @@ export default function OrderTotals({
         {showButton && onPlaceOrder && (
           <button
             onClick={onPlaceOrder}
-            disabled={isLoading || totalSets === 0}
+            disabled={disabled || isLoading || totalSets === 0}
             className="shrink-0 flex items-center justify-center gap-2 bg-primary text-white font-bold py-2.5 px-4 rounded-2xl shadow-lg shadow-primary/30 hover:opacity-90 transition-all active:scale-95 disabled:opacity-50 text-sm whitespace-nowrap"
           >
             {isLoading ? (

@@ -28,6 +28,7 @@ import Image from "next/image";
 import { ImagePreview } from "@/components/pages/ImagePreview";
 import StockFlowButton from "@/components/ui/custom/stockFlowButton";
 import { itemApi } from "@/lib/api/item";
+import { useReferenceRefresh } from "@/lib/sync/useSyncEvents";
 import { updateItem } from "@/lib/updateItem";
 import { toastError, toastSuccess } from "@/lib/toast";
 import EditVariantRow, { DisplayOrderField } from "./editVariantRow";
@@ -71,6 +72,9 @@ export default function ItemEditPage() {
 
   const [variants, setVariants] = useState<EditableVariant[]>([]);
   const [categories, setCategories] = useState<ItemCategory[]>([]);
+  useReferenceRefresh("item_category", async () => {
+    try { setCategories(await itemApi.getCategories()); } catch { /* Keep current choices. */ }
+  });
   const [openAccordions, setOpenAccordions] = useState<string[]>([]);
   const [variantCrop, setVariantCrop] = useState<{
     src: string;

@@ -7,6 +7,9 @@ import { ArrowLeft, ArrowRight, MapPin, Plus, Search, User } from "lucide-react"
 import { customerApi } from "@/lib/api/customer";
 import { orderApi } from "@/lib/api/order";
 import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
+import { useAuth } from "@/context/AuthContext";
+import { localOrdersEnabled, useCustomerDirectory } from "@/lib/sync/useCatalogue";
+import { openLocalOrder } from "@/lib/sync/localOrderDraft";
 import { buildOrderCreatePayload, extractErrorMessage } from "@/lib/orderFlow";
 import { toastError } from "@/lib/toast";
 import type { CustomerAllResponse } from "@/types/customer";
@@ -14,14 +17,18 @@ import { PageLoading } from "@/components/ui/Loading";
 import StockflowAvatar from "@/components/ui/custom/stockflowAvatar";
 
 const PAGE_SIZE = 20;
+type CustomerChoice = Pick<CustomerAllResponse[number], "id" | "name" | "agent" | "agent_name"> & { address?: string; state?: string };
 
 export default function AdminCustomerSelect() {
   const [workspace] = useState(captureCommercialWorkspace);
+  const { user } = useAuth();
+  const viewer = user ? `${user.brand_id}:${user.id}:${user.role}:${user.business}` : undefined;
+  const { read: readDirectory, retained: retainedCustomer, revision: directoryRevision, workspace: directoryWorkspace, enabled: directoryEnabled } = useCustomerDirectory(user);
   const router = useRouter();
   const searchParams = useSearchParams();
   const presetCustomerId = searchParams.get("customer");
 
-  const [customers, setCustomers] = useState<CustomerAllResponse>([]);
+  const [customers, setCustomers] = useState<CustomerChoice[]>([]);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -33,6 +40,9 @@ export default function AdminCustomerSelect() {
     CustomerAllResponse[number] | null
   >(null);
   const creatingRef = useRef(false);
+  const [loaded, setLoaded] = useState<{ viewer?: string; workspace: string | null }>();
+  const lease = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [expired, setExpired] = useState(0);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -43,26 +53,48 @@ export default function AdminCustomerSelect() {
   }, [search]);
 
   useEffect(() => {
+    if (directoryEnabled) {
+      // Drop earlier pages when assignments, permissions or the workspace change.
+      const timer = setTimeout(() => setPage(1), 0);
+      return () => clearTimeout(timer);
+    }
+  }, [directoryEnabled, directoryRevision, directoryWorkspace]);
+
+  useEffect(() => {
     let cancelled = false;
     const append = page > 1;
 
     const load = async () => {
+      const requestedWorkspace = captureCommercialWorkspace();
       if (append) setLoadingMore(true);
-      else setLoading(true);
+      else if (!directoryEnabled) setLoading(true);
       try {
+        const retained = await readDirectory(debouncedSearch, page, PAGE_SIZE);
+        if (cancelled || requestedWorkspace !== captureCommercialWorkspace()) return;
+        clearTimeout(lease.current);
+        if (retained) {
+          setLoaded({ viewer, workspace: retained.checkpoint.workspace ?? null });
+          const rows = retained.customers.map((row) => ({
+            id: row.id, name: row.name, agent: row.agent_id ?? 0, agent_name: row.agent_name ?? "", state: row.state,
+          }));
+          setCustomers((prev) => append ? [...prev.slice(0, (page - 1) * PAGE_SIZE), ...rows] : rows);
+          setTotalCount(retained.count);
+          lease.current = setTimeout(() => { setCustomers([]); setExpired((value) => value + 1); },
+            Math.max(0, retained.checkpoint.expiresAt - Date.now()));
+          return;
+        }
         const res = await customerApi.getAll({
           page,
           page_size: PAGE_SIZE,
           search: debouncedSearch,
         });
-        if (cancelled) return;
-        setCustomers((prev) =>
-          append ? [...prev, ...res.results] : res.results,
-        );
+        if (cancelled || requestedWorkspace !== captureCommercialWorkspace()) return;
+        setLoaded({ viewer, workspace: requestedWorkspace });
+        setCustomers((prev) => append ? [...prev.slice(0, (page - 1) * PAGE_SIZE), ...res.results] : res.results);
         setTotalCount(res.count);
-      } catch (e) {
+      } catch {
         if (cancelled) return;
-        console.error(e);
+        setCustomers([]);
         toastError("Failed to load customers");
       } finally {
         if (cancelled) return;
@@ -76,24 +108,34 @@ export default function AdminCustomerSelect() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [page, debouncedSearch]);
+  }, [page, debouncedSearch, readDirectory, directoryEnabled, directoryRevision, expired, viewer]);
+
+  useEffect(() => () => clearTimeout(lease.current), []);
 
   useEffect(() => {
     if (!presetCustomerId) return;
     customerApi
       .getOne(Number(presetCustomerId))
       .then(setPresetCustomer)
-      .catch(console.error);
+      .catch(() => setPresetCustomer(null));
   }, [presetCustomerId]);
 
   const handleSelect = async (customerId: number, agentId: number) => {
     if (creatingRef.current) return;
+    if (localOrdersEnabled && await retainedCustomer(customerId).catch(() => null)) {
+      openLocalOrder(customerId);
+      return;
+    }
+    if (localOrdersEnabled && !navigator.onLine) {
+      toastError("Reconnect to refresh access to this customer.");
+      return;
+    }
     creatingRef.current = true;
     setCreating(true);
     try {
       const res = await orderApi.create(
         buildOrderCreatePayload(customerId, agentId),
-        workspace,
+        loaded?.workspace ?? workspace,
       );
       if (res.id) localStorage.setItem("orderKey", String(res.id));
       router.push(`/admin/order/new/${customerId}`);
@@ -110,10 +152,13 @@ export default function AdminCustomerSelect() {
     }
   };
 
-  const hasMore = customers.length < totalCount;
+  const visibleCustomers = !viewer || loaded?.viewer !== viewer ||
+    (directoryEnabled && directoryWorkspace && loaded?.workspace !== directoryWorkspace) ? [] : customers;
+  const hasMore = visibleCustomers.length < totalCount;
 
   return (
     <div className="min-h-screen bg-gray-50/50 pb-32">
+
       {/* Header */}
       <div className="bg-white border-b border-gray-100 px-6 py-6 sticky top-0 z-10">
         <div className="max-w-md mx-auto flex items-center gap-4">
@@ -176,14 +221,14 @@ export default function AdminCustomerSelect() {
 
         {loading ? (
           <PageLoading />
-        ) : customers.length === 0 ? (
+        ) : visibleCustomers.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-gray-300">
             <User size={40} className="mb-4 opacity-20" />
             <h2 className="text-xl font-bold">No Customers Found</h2>
           </div>
         ) : (
           <div className="space-y-3">
-            {customers.map((customer) => (
+            {visibleCustomers.map((customer) => (
               <button
                 onClick={() => handleSelect(customer.id, customer.agent)}
                 key={customer.id}
@@ -201,11 +246,11 @@ export default function AdminCustomerSelect() {
                       Agent: {customer.agent_name || "—"}
                     </p>
                   </div>
-                  {customer.address && (
+                  {(customer.address || customer.state) && (
                     <div className="flex items-center gap-1 mt-0.5">
                       <MapPin size={10} className="text-gray-300" />
                       <p className="text-xs text-gray-400 truncate leading-tight font-medium">
-                        {customer.address}
+                      {customer.address || customer.state}
                       </p>
                     </div>
                   )}

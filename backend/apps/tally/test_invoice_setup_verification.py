@@ -1,17 +1,29 @@
+from datetime import date
 from decimal import InvalidOperation
 from types import SimpleNamespace
 from unittest import TestCase, mock
+from xml.etree.ElementTree import fromstring
 
 from django.contrib.auth import get_user_model
 from django.test import TransactionTestCase
 from rest_framework.exceptions import ValidationError
 
 from .invoice_rehearsal import _installed_readback_origin
-from .invoice_setup_verification import _sending_requirements, verify_evidence
+from .invoice_setup_verification import CustomerLedgerConflict, _sending_requirements, _verify_domestic_party_registration, verify_evidence
 from .scheduling import active_request_administrator
 
 
 class InvoiceSetupEvidenceTests(TestCase):
+    def test_party_readback_accepts_explicit_registration_state_when_supply_is_blank(self):
+        party = fromstring("""<LEDGER><COUNTRYNAME>India</COUNTRYNAME><LEDGSTREGDETAILS.LIST>
+            <APPLICABLEFROM>20260401</APPLICABLEFROM><GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>
+            <GSTIN>32ABCDE1234F1Z5</GSTIN><STATE>Kerala</STATE></LEDGSTREGDETAILS.LIST></LEDGER>""")
+        args = (party, "32ABCDE1234F1Z5", "Kerala", date(2026, 12, 12))
+        _verify_domestic_party_registration(*args)
+        party.find("LEDGSTREGDETAILS.LIST/STATE").text = ""
+        with self.assertRaises(CustomerLedgerConflict):
+            _verify_domestic_party_registration(*args)
+
     def test_receipt_recovery_requires_the_qualified_inventory_profile_and_original_provider(self):
         original = {"installation": "device", "data_directory": "copy", "provider_version": "1", "window": "first"}
         recovery = {**original, "window": "recovery"}
@@ -91,6 +103,102 @@ class InvoiceSetupEvidenceTests(TestCase):
         with self.assertRaisesRegex(ValueError, "group"):
             verify_evidence(self.expected, self.evidence)
 
+    def test_connector_reuses_reviewed_layout_only_after_live_stock_location_check(self):
+        from apps.orders.models import Order
+        from . import invoice_setup_verification as verification, optional_execution_authority as authority
+
+        location = {"godown": "Test Depot", "batch": "Primary Batch", "tracking": "Not Applicable",
+                    "godown_identity": "location-guid", "stock_identity": "stock-guid"}
+        reference = {"reference_voucher_guid": "reviewed-guid", "reference_master_id": 3,
+                     "reference_voucher_date": "2026-11-01"}
+        expected = {**self.expected, "order": 25, "epoch": 1, "sales_rule": {"name": "Local GST"},
+                    "stock_allocation": {**location, "optional_witness": reference["reference_voucher_guid"]},
+                    "allocation_review": 7, "discover_item_invoice": True}
+        window = {}
+        state = mock.Mock(installations={"device": {verification.SLOT: 18, "window": window}})
+        request = mock.Mock(data={"action": "claim_invoice_setup_check", "stock_location_check": True})
+        work = SimpleNamespace(details={"expected": expected, "installation": "device"},
+                               created_at=verification.timezone.now(), actor_id=1)
+        approved = {"epoch": 1, "company": "Fixture", "company_guid": "company-id", "endpoint": "localhost"}
+        with (mock.patch.object(verification, "require_actual", return_value=approved),
+              mock.patch.object(verification, "verification_runtime", return_value={"installation": "device",
+                  "data_directory": "fixture", "provider_version": "1"}),
+              mock.patch.object(verification.fleet, "require_window"),
+              mock.patch.object(verification, "active_provider_work", return_value=False),
+              mock.patch.object(verification, "claimed_work", return_value=False),
+              mock.patch.object(verification, "_request", return_value=work),
+              mock.patch.object(verification, "_expectations_current", return_value=True),
+              mock.patch.object(verification, "active_request_administrator", return_value=True),
+              mock.patch("apps.business.datasets.operating_context"), mock.patch.object(Order.objects, "filter"),
+              mock.patch.object(authority, "_reviews") as reviews,
+              mock.patch.object(verification, "verify_evidence") as verify,
+              mock.patch.object(verification, "_finish") as finish):
+            found = reviews.return_value.filter.return_value.order_by.return_value.values_list.return_value.first
+            found.return_value = reference
+            check = verification.connector_action(state, "device", request)["check"]
+            self.assertFalse(check["discover_item_invoice"])
+            self.assertEqual(check["stock_allocation"], expected["stock_allocation"])
+            reviews.return_value.filter.assert_called_with(details__allocation_review=7,
+                details__reference_voucher_guid="reviewed-guid", details__reference_voucher_date__lte=expected["date"])
+            request.data = {"action": "report_invoice_setup_check", "request": 18, "evidence": self.evidence}
+            for bill_wise in (False, True):
+                verify.return_value = {"stock_allocation_review": 7, "bill_wise": bill_wise}
+                verification.connector_action(state, "device", request)
+                verify.assert_called_with(expected, self.evidence, check_stock_location=True)
+                self.assertEqual(finish.call_args.args[-1], {"status": "VERIFIED", "stock_allocation_review": 7,
+                    "bill_wise": bill_wise, "item_invoice_layout": {"allocation": location, "reference": reference}})
+            verify.side_effect = ValueError("The live location changed.")
+            verification.connector_action(state, "device", request)
+            self.assertEqual(finish.call_args.args[-1], {"status": "FAILED", "message": "The live location changed."})
+            window.pop(verification.SLOT)
+            request.data = {"action": "claim_invoice_setup_check", "stock_location_check": True}
+            found.return_value = None
+            self.assertTrue(verification.connector_action(state, "device", request)["check"]["discover_item_invoice"])
+            window.pop(verification.SLOT)
+            request.data["reuse_setup"] = True
+            checked_at = verification.timezone.now()
+            facts = {"item_invoice_layout": {"allocation": location, "reference": reference}}
+            with (mock.patch.object(verification, "_shared_invoice_setup", return_value=(facts, checked_at)),
+                  mock.patch.object(verification, "verify_invoice_party", return_value={"bill_wise": True}) as party):
+                self.assertTrue(verification.connector_action(state, "device", request)["check"]["party_only"])
+                request.data = {"action": "report_invoice_setup_check", "request": 18, "evidence": {"party": "test"}}
+                verification.connector_action(state, "device", request)
+                party.assert_called_once()
+                result = finish.call_args.args[-1]
+                self.assertEqual(result["status"], "VERIFIED")
+                self.assertTrue(result["bill_wise"])
+                self.assertEqual(result["setup_checked_at"], checked_at.isoformat())
+                self.assertEqual(result["item_invoice_layout"], facts["item_invoice_layout"])
+
+    def test_shared_setup_preserves_original_expiry_and_excludes_customer_facts(self):
+        from datetime import timedelta
+        from . import invoice_setup_verification as verification
+
+        now = verification.timezone.now()
+        common = {**self.expected, "epoch": "epoch", "sales_rule": {"name": "Local"}, "checkpoints": {"units": "digest"}}
+        old = {**common, "party": {"name": "First"}, "order": 1, "party_fingerprint": "first"}
+        new = {**common, "party": {"name": "Second"}, "order": 2, "party_fingerprint": "second"}
+        result = {"status": "VERIFIED", "checked_at": now.isoformat(), "bill_wise": True, "bill_credit_period": "30 Days",
+                  "setup_checked_at": (now - timedelta(minutes=2)).isoformat(), "item_invoice_layout": {"allocation": {}}}
+        state = SimpleNamespace(connection_id=4, scope={"brand": 5})
+        with (mock.patch.object(verification, "TallyManagementAudit") as audits,
+              mock.patch.object(verification.fleet, "public_scope", return_value={"revision": 3})):
+            requests = mock.Mock()
+            requests.values_list.return_value = [(23, old)]
+            outcomes = mock.Mock()
+            observations = outcomes.order_by.return_value
+            observations.values_list.return_value = [result]
+            audits.objects.filter.side_effect = [requests, outcomes] * 3
+            facts, checked_at = verification._shared_invoice_setup(state, "paired", new)
+            self.assertEqual(audits.objects.filter.call_args_list[1].kwargs["details__request__in"], [23])
+            self.assertEqual(facts, {"item_invoice_layout": {"allocation": {}}})
+            self.assertEqual(checked_at.isoformat(), result["setup_checked_at"])
+            observations.values_list.return_value = [{**result, "setup_checked_at": (now - timedelta(minutes=6)).isoformat()}]
+            self.assertIsNone(verification._shared_invoice_setup(state, "paired", new))
+            observations.values_list.return_value = []
+            self.assertIsNone(verification._shared_invoice_setup(state, "paired", {**new, "checkpoints": {"units": "changed"}}))
+            self.assertEqual(audits.objects.filter.call_args.kwargs["details__request__in"], [])
+
     def test_preparation_reads_bill_wise_status_and_builds_one_full_new_reference(self):
         from .invoice_setup_verification import new_bill_allocations
 
@@ -133,6 +241,9 @@ class InvoiceSetupEvidenceTests(TestCase):
         with self.assertRaisesRegex(ValueError, "did not confirm whether"):
             verify_evidence(self.expected, self.evidence)
         observed = party.format(mode="Yes")
+        self.evidence["party"] = observed.replace("<ISBILLWISEON>",
+            "<BILLCREDITPERIOD>30 Days</BILLCREDITPERIOD><ISBILLWISEON>")
+        self.assertEqual(verify_evidence(self.expected, self.evidence)["bill_credit_period"], "30 Days")
         self.evidence["party"] = observed.replace("<PLACEOFSUPPLY>", "<STATE>Tamil Nadu</STATE><PLACEOFSUPPLY>")
         with self.assertRaisesRegex(ValueError, "GST state or place of supply differs"):
             verify_evidence(self.expected, self.evidence)
@@ -249,6 +360,123 @@ class InvoiceSetupEvidenceTests(TestCase):
 
 
 class InvoiceVerificationPollingTests(TransactionTestCase):
+    def test_pending_setup_is_visible_at_a_busy_provider_boundary(self):
+        from .invoice_setup_verification import SLOT, pending
+
+        state = SimpleNamespace(pause={}, installations={"paired": {SLOT: 9, "window": {"master_request": 4}}})
+        self.assertFalse(pending(state, "paired"))
+        self.assertTrue(pending(state, "paired", include_busy=True))
+        state.pause = {"id": "held"}
+        self.assertFalse(pending(state, "paired", include_busy=True))
+
+    def test_new_tally_managed_draft_never_generates_a_bill_reference(self):
+        from .invoice_setup_verification import new_bill_allocations
+
+        draft = {"invoice_number": "INV-1", "total": "42.00", "bill_wise": True}
+        self.assertEqual(new_bill_allocations(draft), [{"name": "INV-1", "type": "New Ref", "amount": "-42.00"}])
+        for tracking in (True, False, None):
+            self.assertEqual(new_bill_allocations({**draft, "bill_wise": tracking, "bill_allocation_policy": "TALLY"}), [])
+
+    def test_poll_reads_result_committed_while_the_request_slot_clears(self):
+        from apps.business.models import Brand
+        from . import invoice_setup_verification as verification
+        from .models import TallyCompanyConnection, TallyManagementAudit
+
+        brand = Brand.objects.create(name="Invoice polling fixture")
+        company = TallyCompanyConnection.objects.create(company=brand, external_id="invoice-polling")
+        context = SimpleNamespace(brand_id=brand.pk, dataset_id=None, provenance=3)
+        scope = {"brand": brand.pk, "revision": 3}
+        work = TallyManagementAudit.objects.create(company=brand, connection=company, action=verification.REQUEST,
+            details={"scope": scope, "expected": {"order": 1, "revision": 3}, "installation": "paired"})
+        evidence = {"status": "VERIFIED", "bill_wise": True}
+
+        def connector_finishes(_):
+            TallyManagementAudit.objects.get_or_create(company=brand, connection=company, action=verification.RESULT,
+                details={"request": work.pk, "result": evidence})
+            return SimpleNamespace(), "paired", {}, None
+
+        with (mock.patch.object(verification, "_entry", side_effect=connector_finishes),
+              mock.patch.object(verification.fleet, "public_scope", return_value=scope),
+              mock.patch.object(verification, "_expectations_current", return_value=True),
+              mock.patch.object(verification, "active_request_administrator", return_value=True)):
+            self.assertEqual(verification.read(SimpleNamespace(pk=1), context, work.pk), {"request": work.pk, **evidence})
+
+    def test_draft_reuses_saved_setup_across_parties_and_preserves_unknown_bill_tracking(self):
+        from apps.business.models import Brand
+        from django.db import connection
+        from . import invoice_setup_verification as verification
+        from .models import TallyCompanyConnection, TallyManagementAudit
+
+        if connection.vendor != "postgresql":
+            self.skipTest("PostgreSQL is required for JSON containment.")
+        brand = Brand.objects.create(name="Fleet draft fixture")
+        company = TallyCompanyConnection.objects.create(company=brand, external_id="fleet-draft")
+        state = SimpleNamespace(connection_id=company.pk)
+        scope = {"brand": brand.pk, "revision": 3}
+        common = {"sales_rule": {"rate": "5"}, "revision": 3, "config": "old-config"}
+        first = {**common, "order": 1, "party": {"id": "first"}, "date": "2026-12-12",
+                 "checkpoints": {"units": "current-units", "ledgers": "old-ledgers"}}
+        second = {**first, "order": 2, "party": {"id": "second"}, "date": "2026-12-13",
+                  "checkpoints": {**first["checkpoints"], "ledgers": "current-ledgers"}}
+        evidence = {"status": "VERIFIED", "bill_wise": True, "item_invoice_layout": {"allocation": {}},
+                    "checked_at": verification.timezone.now().isoformat(), "item": "Shirt", "unit": "Nos",
+                    "hsn": "6105", "gst_rate": "5", "cgst_rate": "2.5", "sgst_rate": "2.5", "igst_rate": "5",
+                    "cess_rate": "0", "state_cess_rate": "0", "tax_ledgers": [], "adjustments": []}
+        request = TallyManagementAudit.objects.create(company=brand, connection=company, action=verification.REQUEST,
+            details={"scope": scope, "expected": first, "installation": "paired"})
+        TallyManagementAudit.objects.create(company=brand, connection=company, action=verification.RESULT,
+            details={"request": request.pk, "result": evidence})
+
+        with mock.patch.object(verification.fleet, "public_scope", return_value=scope):
+            result = verification._saved_shipment_setup(state, "paired", second)
+            self.assertTrue(result["saved_setup"])
+            self.assertEqual(result["date"], second["date"])
+            self.assertIsNone(result["bill_wise"])
+            self.assertNotIn("item_invoice_layout", result)
+            self.assertIsNone(verification._saved_shipment_setup(state, "paired", {**second, "config": "changed"}))
+            self.assertIsNone(verification._saved_shipment_setup(state, "paired", {**second,
+                "checkpoints": {"units": "changed"}}))
+            TallyManagementAudit.objects.create(company=brand, connection=company, action=verification.RESULT,
+                details={"request": request.pk, "result": {"status": "FAILED", "issue": "CUSTOMER_LEDGER"}})
+            self.assertTrue(verification._saved_shipment_setup(state, "paired", second)["saved_setup"])
+            TallyManagementAudit.objects.create(company=brand, connection=company, action=verification.RESULT,
+                details={"request": request.pk, "result": {"status": "FAILED"}})
+            self.assertIsNone(verification._saved_shipment_setup(state, "paired", second))
+
+    def test_postgresql_reuses_setup_across_customers_only_for_exact_scope(self):
+        from apps.business.models import Brand
+        from django.db import connection
+        from . import invoice_setup_verification as verification
+        from .models import TallyCompanyConnection, TallyManagementAudit
+
+        if connection.vendor != "postgresql":
+            self.skipTest("PostgreSQL is required for JSON containment.")
+        brand = Brand.objects.create(name="Invoice setup reuse fixture")
+        company = TallyCompanyConnection.objects.create(company=brand, external_id="reuse-fixture")
+        state = SimpleNamespace(connection_id=company.pk, scope={"brand": brand.pk})
+        scope = {"brand": brand.pk, "revision": 3, "epoch": "source"}
+        common = {"sales_rule": {"id": 1}, "checkpoints": {"units": "current"}, "date": "2026-12-12"}
+        first = {**common, "order": 1, "party": {"name": "First"}, "party_fingerprint": "first"}
+        second = {**common, "order": 2, "party": {"name": "Second"}, "party_fingerprint": "second"}
+        evidence = {"item_invoice_layout": {"allocation": {"batch": "Primary Batch"}}}
+        checked_at = verification.timezone.now()
+
+        def request_result(expected, result, *, installation="paired"):
+            request = TallyManagementAudit.objects.create(company=brand, connection=company, action=verification.REQUEST,
+                details={"scope": scope, "expected": expected, "installation": installation})
+            TallyManagementAudit.objects.create(company=brand, connection=company, action=verification.RESULT,
+                details={"request": request.pk, "result": result})
+
+        request_result(first, {"status": "VERIFIED", "bill_wise": True, "checked_at": checked_at.isoformat(), **evidence})
+        request_result(second, {"status": "FAILED", "issue": "CUSTOMER_LEDGER"})
+        request_result({**first, "stock_allocation": {"batch": "Other"}}, {"status": "FAILED"})
+        request_result(first, {"status": "FAILED"}, installation="other")
+        with mock.patch.object(verification.fleet, "public_scope", return_value=scope):
+            self.assertEqual(verification._shared_invoice_setup(state, "paired", second), (evidence, checked_at))
+            self.assertIsNone(verification._shared_invoice_setup(state, "paired", {**second, "date": "2026-12-13"}))
+            request_result(first, {"status": "FAILED"})
+            self.assertIsNone(verification._shared_invoice_setup(state, "paired", second))
+
     def test_polling_checks_administrator_access_without_a_write_transaction(self):
         reviewer = get_user_model().objects.create(
             username="invoice-preview-admin", email="invoice-preview-admin@example.invalid", is_superuser=True,

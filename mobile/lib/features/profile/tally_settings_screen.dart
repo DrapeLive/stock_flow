@@ -5,7 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/sync/sync_client.dart';
-import '../../core/theme/app_theme.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../data/repositories.dart';
 import '../../shared/widgets.dart';
 import '../tally/tally_connector_setup_screen.dart';
@@ -14,8 +14,7 @@ import '../tally/tally_ui.dart';
 import '../tally/tally_workspace_screen.dart';
 
 class _PreparedLedgerList extends StatefulWidget {
-  const _PreparedLedgerList(
-      {super.key, required this.connection, required this.count});
+  const _PreparedLedgerList({required this.connection, required this.count});
 
   final int connection;
   final int count;
@@ -83,7 +82,9 @@ class _PreparedLedgerListState extends State<_PreparedLedgerList> {
 }
 
 class TallySettingsScreen extends ConsumerStatefulWidget {
-  const TallySettingsScreen({super.key});
+  const TallySettingsScreen({super.key, this.advanced = false});
+
+  final bool advanced;
 
   @override
   ConsumerState<TallySettingsScreen> createState() =>
@@ -101,18 +102,32 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
   @override
   void initState() {
     super.initState();
+    SyncSignals.instance.tallyStatus.addListener(_onTallyStatus);
     _load();
   }
 
-  Future<void> _load({bool recoverWorkspace = true}) async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    SyncSignals.instance.tallyStatus.removeListener(_onTallyStatus);
+    super.dispose();
+  }
+
+  void _onTallyStatus() => _load(recoverWorkspace: false, background: true);
+
+  Future<void> _load({bool recoverWorkspace = true, bool background = false}) async {
+    if (!background) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final overview = await repos.tally.overview();
-      final connections = await repos.tally.connections();
-      final keys = await repos.tally.connectorKeys();
+      final connections = overview['connections'] is List
+          ? overview['connections'] as List<dynamic>
+          : await repos.tally.connections();
+      final keys =
+          widget.advanced ? await repos.tally.connectorKeys() : <dynamic>[];
       if (!mounted) return;
       setState(() {
         _overview = overview;
@@ -124,7 +139,8 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
       if (!mounted) return;
       final failure = ApiClient.mapError(e);
       final data = failure.data;
-      if (recoverWorkspace && failure.statusCode == 409 &&
+      if (recoverWorkspace &&
+          failure.statusCode == 409 &&
           (ApiClient.commercialRefreshPending ||
               (data is Map && data['code'] == 'workspace_revision_mismatch'))) {
         try {
@@ -134,7 +150,8 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
         } catch (_) {
           if (!mounted) return;
           setState(() {
-            _error = 'Could not reload the active workspace. Refresh to try again.';
+            _error =
+                'Could not reload the active workspace. Refresh to try again.';
             _loading = false;
           });
           return;
@@ -460,76 +477,23 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
     );
   }
 
-  Widget _companyWorkspacesTile() => TallyCard(
-        padding: EdgeInsets.zero,
-        child: ListTile(
-          leading: const Icon(Icons.swap_horiz),
-          title: const Text('Company workspaces'),
-          subtitle: const Text('Review company status and switch workspaces'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () async {
-            final switched = await context.push<bool>(tallyWorkspacesPath);
-            if (mounted && switched == true) await _load();
-          },
-        ),
-      );
+  Future<void> _open(String path) async {
+    await context.push(path);
+    if (mounted &&
+        (path == tallyWorkspacesPath ||
+            path == tallyConnectorSetupPath ||
+            path == '/admin/profile/tally/settings')) {
+      await _load();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final connections =
-        _overview['connections'] as List<dynamic>? ?? _connections;
-    final preparedConnections =
-        _overview['prepared_connections'] as List<dynamic>? ?? const [];
-    final menus = <(IconData, String, String, String)>[
-      (
-        Icons.health_and_safety_outlined,
-        'Diagnostics',
-        'Current blockers and evidence',
-        '/admin/profile/tally/diagnostics',
-      ),
-      (
-        Icons.sync_outlined,
-        'Sync Status',
-        'Progress, stage counts and errors',
-        '/admin/profile/tally/status',
-      ),
-      (
-        Icons.dns_outlined,
-        'Imported Masters',
-        'Customers, items, groups and units',
-        '/admin/profile/tally/masters',
-      ),
-      (
-        Icons.link_outlined,
-        'Customer-Group Mapping',
-        'Link imported ledgers to customer groups',
-        '/admin/profile/tally/mapping',
-      ),
-      (
-        Icons.groups_outlined,
-        'Agent Assignment',
-        'Assign customer groups to agents',
-        '/admin/profile/tally/agents',
-      ),
-      (
-        Icons.tune_outlined,
-        'Invoice Setup',
-        'Sales rules, GST and stock mapping',
-        '/admin/profile/tally/accounting',
-      ),
-      (
-        Icons.receipt_long_outlined,
-        'Invoice Sync',
-        'Validation, retries and reconciliation',
-        '/admin/profile/tally/invoices',
-      ),
-      (
-        Icons.receipt_outlined,
-        'Sync Logs',
-        'Requests, runs and management audit',
-        '/admin/profile/tally/logs',
-      ),
-    ];
+    if (widget.advanced) return _advancedPage();
+
+    final active = _connections.whereType<Map>().firstOrNull;
+    final currency = _overview['currency'];
+    final receivable = _overview['total_receivable'];
     return TallyPage(
       title: 'Tally Integration',
       leading: BackButton(
@@ -538,229 +502,189 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
       ),
       actions: [
         IconButton(
-          tooltip: 'Refresh',
-          onPressed: _loading ? null : _load,
-          icon: const Icon(Icons.refresh),
+          tooltip: 'Tally settings',
+          onPressed: () => _open('/admin/profile/tally/settings'),
+          icon: const Icon(Icons.settings_outlined),
         ),
       ],
-      body: _loading
-          ? ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                _companyWorkspacesTile(),
-                const LinearProgressIndicator(),
-              ],
-            )
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  _companyWorkspacesTile(),
-                  if (_error != null) TallyErrorBox(_error!),
-                  TallyCard(
-                    padding: EdgeInsets.zero,
-                    child: ListTile(
-                      leading: const Icon(Icons.desktop_windows_outlined),
-                      title: const Text('Connect Windows connector'),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+          children: [
+            if (_loading) const LinearProgressIndicator(),
+            if (_error != null) TallyErrorBox(_error!),
+            TallyCard(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      const Expanded(child: Text('Active company')),
+                      if (active != null) const TallyStatusPill('Active'),
+                    ]),
+                    TallyHubRow(
+                      icon: Icons.apartment_outlined,
+                      title:
+                          tallyText(active?['name'], 'Choose a Tally company'),
                       subtitle:
-                          const Text('Sign in on Windows or use a pairing code'),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () async {
-                        await context.push(tallyConnectorSetupPath);
-                        if (mounted) await _load();
-                      },
+                          active == null ? null : tallyFinancialYear(active),
+                      trailing: const Icon(Icons.expand_more),
+                      onTap: () => _open(tallyWorkspacesPath),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  if (connections.isEmpty && preparedConnections.isEmpty)
-                    const TallyEmpty(
-                      'No approved Tally company is available in this workspace.',
-                      icon: Icons.cable_outlined,
-                    ),
-                  for (final connection in preparedConnections)
-                    TallyCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          TallySectionTitle(
-                            tallyText(connection['name'], 'Tally company'),
-                            trailing: const TallyStatusPill('VERIFIED'),
-                          ),
-                          const Text('Awaiting workspace activation'),
-                          if (connection['ledger_sync_enabled'] == true) ...[
-                            const SizedBox(height: 10),
-                            TallySyncControl(
-                              key: ValueKey(connection['id']),
-                              connection:
-                                  Map<String, dynamic>.from(connection as Map),
-                              onCompleted: _load,
-                            ),
-                            if (connection['ledger_count'] is int &&
-                                connection['ledger_count'] > 0)
-                              _PreparedLedgerList(
-                                key: ValueKey(
-                                    ('prepared-ledgers', connection['id'])),
-                                connection: connection['id'] as int,
-                                count: connection['ledger_count'] as int,
-                              ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  for (final connection in connections)
-                    TallyCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          TallySectionTitle(
-                            tallyText(
-                                connection['name'],
-                                tallyText(connection['external_id'],
-                                    'Tally company')),
-                            trailing: IconButton(
-                              tooltip: 'Remove connection',
-                              icon: const Icon(Icons.delete_outline,
-                                  color: Color(0xFFB91C1C)),
-                              onPressed: _busy
-                                  ? null
-                                  : () => _confirmDelete(connection),
-                            ),
-                          ),
-                          TallyStatusPill(
-                            (connection['status'] ?? 'PENDING').toString(),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Last successful sync: ${tallyDate(connection['last_successful_sync_at'])}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textMuted,
-                            ),
-                          ),
-                          if ((connection['last_error'] ?? '')
-                              .toString()
-                              .isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: Text(
-                                connection['last_error'].toString(),
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Color(0xFFB91C1C),
-                                ),
-                              ),
-                            ),
-                          const SizedBox(height: 10),
-                          TallySyncControl(
-                            connection: Map<String, dynamic>.from(
-                              connection as Map,
-                            ),
-                            onCompleted: _load,
-                          ),
-                        ],
-                      ),
-                    ),
-                  const SizedBox(height: 16),
-                  const TallySectionTitle('Manage'),
-                  TallyCard(
-                    padding: EdgeInsets.zero,
-                    child: Column(
-                      children: [
-                        for (final (icon, title, subtitle, path) in menus)
-                          ListTile(
-                            leading: Icon(icon, color: AppColors.primary),
-                            title: Text(title),
-                            subtitle: Text(subtitle),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => context.push(path),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const TallySectionTitle('Overview'),
-                  TallyMetricGrid(
-                    children: [
-                      TallyMetricCard(
-                        label: 'Imported customers',
-                        value: '${_overview['imported_customer_count'] ?? 0}',
-                        icon: Icons.people_outline,
-                      ),
-                      TallyMetricCard(
-                        label: 'Stock items',
-                        value: '${_overview['stock_master_count'] ?? 0}',
-                        icon: Icons.inventory_2_outlined,
-                      ),
-                      TallyMetricCard(
-                        label: 'Units',
-                        value: '${_overview['unit_count'] ?? 0}',
-                        icon: Icons.straighten,
-                      ),
-                      TallyMetricCard(
-                        label: 'Groups',
-                        value: '${_overview['group_count'] ?? 0}',
-                        icon: Icons.account_tree_outlined,
-                      ),
-                      TallyMetricCard(
-                        label: 'Unlinked customers',
-                        value: '${_overview['unmatched_customer_count'] ?? 0}',
-                        icon: Icons.link_off,
-                      ),
-                      TallyMetricCard(
-                        label: 'Receivable',
-                        value: _overview['currency'] == null
-                            ? 'See outstanding'
-                            : "${_overview['currency']} ${_overview['total_receivable']}",
-                        icon: Icons.account_balance_wallet_outlined,
+                    if (active != null) ...[
+                      const Divider(height: 16),
+                      if (active['status'] case final String status
+                          when status.isNotEmpty)
+                        TallyDetailRow('Connection status', status),
+                      TallySyncControl(
+                        key: ValueKey(active['id']),
+                        connection: Map<String, dynamic>.from(active),
+                        compact: true,
+                        onCompleted: _load,
+                        onDetails: () => _open('/admin/profile/tally/status'),
                       ),
                     ],
-                  ),
-                  ExpansionTile(
-                    title: const Text('Advanced tools'),
-                    children: [
-                      for (final tool in const [
-                        ('Stock mappings', '/admin/profile/tally/stock'),
-                        (
-                          'Customer ledger sync',
-                          '/admin/profile/tally/ledgers'
-                        ),
-                        (
-                          'Legacy customer migration',
-                          '/admin/profile/tally/migration'
-                        ),
-                        ('Data browser', '/admin/tally'),
-                      ])
-                        ListTile(
-                          title: Text(tool.$1),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => context.push(tool.$2),
-                        ),
-                      Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(
-                          children: [
-                            TallySectionTitle(
-                              'Legacy connector API keys',
-                              trailing: TextButton.icon(
-                                onPressed: _busy ? null : _generateKey,
-                                icon: const Icon(Icons.add, size: 18),
-                                label: const Text('Generate'),
-                              ),
-                            ),
-                            if (_keys.isEmpty)
-                              const TallyCard(child: Text('No API keys yet.')),
-                            for (final key in _keys)
-                              _keyCard(key as Map<dynamic, dynamic>),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                ],
-              ),
+                    if (currency is String &&
+                        currency.isNotEmpty &&
+                        receivable != null)
+                      TallyDetailRow(
+                          'Total receivable', '$currency $receivable'),
+                  ]),
             ),
+            const SizedBox(height: 16),
+            const TallySectionTitle('Manage'),
+            TallyCard(
+              padding: EdgeInsets.zero,
+              child: Column(children: [
+                _row(
+                    Icons.storage_outlined,
+                    'Imported Masters',
+                    'Customers, items, groups & units',
+                    '/admin/profile/tally/masters'),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                _row(
+                    Icons.groups_outlined,
+                    'Customers & Agents',
+                    'Group mapping and agent assignment',
+                    '/admin/profile/tally/customers-agents'),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                _row(
+                    Icons.tune,
+                    'Invoice Setup',
+                    'Sales ledger, GST and stock mapping',
+                    '/admin/profile/tally/accounting'),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                _row(
+                    Icons.receipt_long_outlined,
+                    'Invoice Sync',
+                    'Manage invoices and pending entries',
+                    '/admin/profile/tally/invoices'),
+              ]),
+            ),
+            const SizedBox(height: 16),
+            const TallySectionTitle('Connection'),
+            TallyCard(
+              padding: EdgeInsets.zero,
+              child: _row(Icons.desktop_windows_outlined, 'Windows Connector',
+                  'Manage connection and settings', tallyConnectorSetupPath),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _row(IconData icon, String title, String subtitle, String path) =>
+      TallyHubRow(
+        icon: icon,
+        title: title,
+        subtitle: subtitle,
+        onTap: () => _open(path),
+      );
+
+  Widget _advancedPage() {
+    final prepared = (_overview['prepared_connections'] as List? ?? const [])
+        .whereType<Map>();
+    return TallyPage(
+      title: 'Tally settings',
+      actions: [
+        IconButton(
+            tooltip: 'Refresh',
+            onPressed: _loading ? null : _load,
+            icon: const Icon(Icons.refresh)),
+      ],
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (_loading) const LinearProgressIndicator(),
+          if (_error != null) TallyErrorBox(_error!),
+          TallyCard(
+              padding: EdgeInsets.zero,
+              child: Column(children: [
+                _row(
+                    Icons.monitor_heart_outlined,
+                    'Diagnostics',
+                    'Current blockers and evidence',
+                    '/admin/profile/tally/diagnostics'),
+                _row(
+                    Icons.history,
+                    'Sync Logs',
+                    'Requests, runs and management audit',
+                    '/admin/profile/tally/logs'),
+                _row(
+                    Icons.backup_outlined,
+                    'Customer Migration',
+                    'Review historical customer links',
+                    '/admin/profile/tally/migration'),
+                _row(Icons.table_rows_outlined, 'Data browser',
+                    'Browse Tally records', '/admin/tally'),
+              ])),
+          for (final company in prepared)
+            TallyCard(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  TallySectionTitle(
+                      tallyText(company['name'], 'Tally company')),
+                  const TallyStatusPill('VERIFIED'),
+                  const Text('Awaiting workspace activation'),
+                  if (company['ledger_sync_enabled'] == true) ...[
+                    TallySyncControl(
+                      key: ValueKey(company['id']),
+                      connection: Map<String, dynamic>.from(company),
+                      onCompleted: _load,
+                    ),
+                    if (tallyInt(company['ledger_count']) > 0)
+                      _PreparedLedgerList(
+                          connection: company['id'] as int,
+                          count: tallyInt(company['ledger_count'])),
+                  ],
+                ])),
+          for (final company in _connections.whereType<Map>())
+            TallyCard(
+              child: OverflowBar(children: [
+                Text(tallyText(company['name'], 'Tally company')),
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _confirmDelete(Map<String, dynamic>.from(company)),
+                  child: const Text('Remove connection'),
+                ),
+              ]),
+            ),
+          ExpansionTile(
+              title: const Text('Legacy connector API keys'),
+              children: [
+                TextButton(
+                    onPressed: _busy ? null : _generateKey,
+                    child: const Text('Generate')),
+                if (_keys.isEmpty) const Text('No API keys yet.'),
+                for (final key in _keys.whereType<Map>()) _keyCard(key),
+              ]),
+        ],
+      ),
     );
   }
 }

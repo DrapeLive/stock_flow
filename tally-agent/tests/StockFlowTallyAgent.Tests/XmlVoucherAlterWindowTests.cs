@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
+using StockFlowTallyAgent.Core.Models;
 using StockFlowTallyAgent.Infrastructure.Http;
 using Xunit;
 
@@ -18,8 +19,9 @@ public class XmlVoucherAlterWindowTests
     private static string Header(int id, long marker = 12) =>
         $"<GUID>{Company:D}-{id:x8}</GUID><MASTERID>{id}</MASTERID><ALTERID>{marker}</ALTERID><DATE>20261031</DATE>";
 
-    private static string Whole(int id, string amount = "65.00", long marker = 12) =>
+    private static string Whole(int id, string amount = "65.00", long marker = 12, bool optional = false) =>
         $"<VOUCHER>{Header(id, marker)}<VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>" +
+        $"<ISOPTIONAL>{(optional ? "Yes" : "No")}</ISOPTIONAL><ISCANCELLED>No</ISCANCELLED>" +
         "<LEDGERENTRIES.LIST><LEDGERNAME>Buyer</LEDGERNAME><AMOUNT>-65</AMOUNT>" +
         "<BILLALLOCATIONS.LIST><NAME>DUMMY</NAME><BILLTYPE>New Ref</BILLTYPE><AMOUNT>-65</AMOUNT>" +
         "</BILLALLOCATIONS.LIST></LEDGERENTRIES.LIST><ALLINVENTORYENTRIES.LIST><ACCOUNTINGALLOCATIONS.LIST>" +
@@ -50,6 +52,205 @@ public class XmlVoucherAlterWindowTests
     public XmlVoucherAlterWindowTests() => XmlTallyDataSource.ResetTestEndpoints();
 
     [Fact]
+    public void LedgerOutstandingsKeepReportOpeningAndOnAccountSeparate()
+    {
+        var report = XDocument.Parse("""
+            <ENVELOPE>
+              <BILLFIXED><BILLDATE>12-Dec-26</BILLDATE><BILLREF>SF-FA-ADV</BILLREF></BILLFIXED>
+              <BILLOP>500.00</BILLOP><BILLCL>200.00</BILLCL><BILLDUE>12-Dec-26</BILLDUE><BILLOVERDUE>0</BILLOVERDUE>
+              <BILLFIXED><BILLDATE>12-Dec-26</BILLDATE><BILLREF>On Account</BILLREF></BILLFIXED>
+              <BILLOP>750.00</BILLOP><BILLCL>750.00</BILLCL><BILLDUE/><BILLOVERDUE/>
+            </ENVELOPE>
+            """);
+        var asOf = new DateOnly(2026, 12, 12);
+        var rows = XmlTallyDataSource.ReadOutstandingReport(report, asOf);
+        Assert.Equal(new OutstandingReportRow("SF-FA-ADV", asOf, 500m, 200m, asOf, 0), rows[0]);
+        Assert.Equal(new OutstandingReportRow("On Account", asOf, 750m, 750m, null, null), rows[1]);
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.ReadOutstandingReport(report, asOf.AddDays(1)));
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.ReadOutstandingReport(new(new XElement("ENVELOPE")), asOf));
+    }
+
+    [Fact]
+    public void BrowsingDetailsExpireAndNeverCarryAcrossAnAlterIdChange()
+    {
+        var clock = new BrowseClock();
+        var cache = new VoucherBrowseCache(clock);
+        var header = new VoucherCensusRow(Reference(2).Key, 2, Date, false, false, "Sales");
+        cache.Remember(header, new Voucher { RawXml = Whole(2) });
+        Assert.True(XNode.DeepEquals(XElement.Parse(Whole(2)), VoucherBrowseCache.Read(cache.Find(header)!)));
+        clock.Stamp += TimeSpan.FromHours(1).Ticks;
+        Assert.Null(cache.Find(header));
+        cache.Remember(header, new Voucher { RawXml = Whole(2) });
+        Assert.Null(cache.Find(header with { Key = header.Key with { Marker = 13 } }));
+    }
+
+    private sealed class BrowseClock : TimeProvider
+    {
+        public long Stamp { get; set; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Stamp;
+    }
+
+    [Fact]
+    public async Task DailyReferenceRejectsForeignDatesWhileCompactDetailsCanBatchExactIdsAcrossDays()
+    {
+        var end = Date.AddDays(1);
+        var second = Whole(3, optional: true).Replace("20261031", "20261101");
+        var expected = new VoucherCensusRow[]
+        {
+            new(Reference(2).Key, 2, Date, false, false, "Sales"),
+            new(Reference(3).Key, 3, end, false, true, "Sales")
+        };
+        string Report(string vouchers) => "<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY>" +
+            "<DESC><STATICVARIABLES><SVCURRENTCOMPANY>Fixture</SVCURRENTCOMPANY></STATICVARIABLES></DESC>" +
+            $"<DATA><TALLYMESSAGE>{vouchers}</TALLYMESSAGE></DATA></BODY></ENVELOPE>";
+        var transport = new Transport(Report(Whole(2) + second));
+        var source = new XmlTallyDataSource(new HttpClient(transport));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            source.ReadDayBookAsync(Endpoint, "Fixture", Date, expected, default));
+        Assert.Equal("20261031", transport.Requests[0].Descendants("SVTODATE").Single().Value);
+        var bulk = XDocument.Parse(XmlTallyDataSource.BuildDayBookVoucherBatch("Fixture", "Sales", expected));
+        var dates = bulk.Descendants("STATICVARIABLES").Single();
+        Assert.Equal("20261031", dates.Element("SVFROMDATE")?.Value);
+        Assert.Equal("20261101", dates.Element("SVTODATE")?.Value);
+        Assert.Contains("$MasterID = 2 OR $MasterID = 3", bulk.Descendants("SYSTEM").Single().Value);
+    }
+
+    [Fact]
+    public async Task TerminalDayBookSuppliesAnOmittedOptionalVoucherAndRejectsDifferentRevisions()
+    {
+        var report = "<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY>" +
+            "<DESC><STATICVARIABLES><SVCURRENTCOMPANY>Fixture</SVCURRENTCOMPANY></STATICVARIABLES></DESC>" +
+            $"<DATA><TALLYMESSAGE>{Whole(3, optional: true)}</TALLYMESSAGE></DATA></BODY></ENVELOPE>";
+        var source = new XmlTallyDataSource(new HttpClient(new Transport(report, report)));
+        var expected = new Dictionary<long, VoucherCensusRow>();
+        await source.CompleteTerminalVoucherCensusAsync(Endpoint, "Fixture", Company, Date, ["Sales"], expected, default);
+        var recovered = Assert.Single(expected).Value;
+        Assert.Equal(3, recovered.MasterId);
+        Assert.True(recovered.Optional);
+        expected[3] = recovered with { Optional = false };
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            source.CompleteTerminalVoucherCensusAsync(Endpoint, "Fixture", Company, Date, ["Sales"], expected, default));
+    }
+
+    [Theory]
+    [InlineData(250, 20, 16000, 50)]
+    [InlineData(150, 20, 16000, 40)]
+    [InlineData(250, 175, 240000, 100)]
+    [InlineData(150, 175, 240000, 60)]
+    [InlineData(250, 301, 8000, 250)]
+    [InlineData(250, 20, 524289, 250)]
+    [InlineData(1000, 10, 8000, 1000)]
+    public void ProviderIntervalUsesCompletedExportCostAndPreservesExplicitLongDelays(
+        int configured, int responseMs, int responseBytes, int expected)
+    {
+        Assert.Equal(expected, XmlTallyDataSource.ProviderIntervalMs(configured, responseMs, responseBytes));
+    }
+
+    [Fact]
+    public void FinanceDayBookOnlyAllowsOmissionOfAnExpectedOptionalVoucher()
+    {
+        var reply = XDocument.Parse("<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY>" +
+            "<DESC><STATICVARIABLES><SVCURRENTCOMPANY>Fixture</SVCURRENTCOMPANY></STATICVARIABLES></DESC>" +
+            $"<DATA><TALLYMESSAGE>{Whole(2)}</TALLYMESSAGE></DATA></BODY></ENVELOPE>");
+        var first = new VoucherCensusRow(Reference(2).Key, 2, Date, false, false, "Sales");
+        var omitted = new VoucherCensusRow(Reference(3).Key, 3, Date, false, true, "Sales");
+        Assert.Single(XmlTallyDataSource.VerifyDayBookCoverage(reply, "Fixture", Date, [first, omitted],
+            allowMissingOptional: true));
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.VerifyDayBookCoverage(reply, "Fixture", Date,
+            [first, omitted with { Optional = false }], allowMissingOptional: true));
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.VerifyDayBookCoverage(reply, "Fixture", Date,
+            [first, omitted with { Cancelled = true }], allowMissingOptional: true));
+    }
+
+    [Fact]
+    public void InitialCurrencyRequiresTheExactFormalNameOnBothProviderObjects()
+    {
+        var company = new CompanyXmlObservation(Company, "Fixture", new string('a', 64))
+            { CurrencyFormalName = "Indian Rupees", CurrencySymbol = "?" };
+        XDocument Reply(string currency) => XDocument.Parse($"<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER>" +
+            $"<BODY><DATA><COLLECTION>{currency}</COLLECTION></DATA></BODY></ENVELOPE>");
+        const string confirmed = "<CURRENCY><NAME>?</NAME><MAILINGNAME>Indian Rupees</MAILINGNAME></CURRENCY>";
+        Assert.Equal("INR", XmlTallyDataSource.VerifyInitialCurrency(company, Reply(confirmed)).CurrencyCode);
+        const string withOriginal = "<CURRENCY><NAME>?</NAME><MAILINGNAME>Indian Rupees</MAILINGNAME><ORIGINALNAME>?</ORIGINALNAME></CURRENCY>";
+        var original = XmlTallyDataSource.VerifyInitialCurrency(company, Reply(withOriginal));
+        var alias = withOriginal.Replace("<NAME>?</NAME>", "<NAME>I?</NAME>", StringComparison.Ordinal);
+        Assert.Equal(original, XmlTallyDataSource.VerifyInitialCurrency(company, Reply(alias)));
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.VerifyInitialCurrency(company, Reply(alias + withOriginal)));
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.VerifyInitialCurrency(company,
+            Reply(alias.Replace("<ORIGINALNAME>?</ORIGINALNAME>", "<ORIGINALNAME>!</ORIGINALNAME>"))));
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.VerifyInitialCurrency(company, Reply(confirmed + confirmed)));
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.VerifyInitialCurrency(company with { CurrencyFormalName = "" },
+            Reply(confirmed)));
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.VerifyInitialCurrency(company,
+            Reply(confirmed.Replace("Indian Rupees", "Unverified currency"))));
+        var explicitInr = company with { CurrencyFormalName = "INR" };
+        var inrMaster = alias.Replace("Indian Rupees", "INR", StringComparison.Ordinal);
+        Assert.Equal("INR", XmlTallyDataSource.VerifyInitialCurrency(explicitInr, Reply(inrMaster)).CurrencyCode);
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.VerifyInitialCurrency(explicitInr,
+            Reply(inrMaster.Replace("</CURRENCY>", "<ISOCODE>USD</ISOCODE></CURRENCY>", StringComparison.Ordinal))));
+    }
+
+    [Theory]
+    [InlineData("-1000.00", true)]
+    [InlineData("0.00", false)]
+    [InlineData("", false)]
+    public void MonthlySummaryRequiresTheExactSignedClosing(string observedClosing, bool matches)
+    {
+        var report = XDocument.Parse($"""
+            <ENVELOPE><DSPPERIOD>October</DSPPERIOD><DSPACCINFO>
+              <DSPDRAMT><DSPDRAMTA>-1000.00</DSPDRAMTA></DSPDRAMT>
+              <DSPCRAMT><DSPCRAMTA /></DSPCRAMT>
+              <DSPCLAMT><DSPCLAMTA>{observedClosing}</DSPCLAMTA></DSPCLAMT>
+            </DSPACCINFO></ENVELOPE>
+            """);
+        var end = DateOnly.FromDateTime(Date);
+        decimal Read() => XmlTallyDataSource.VerifyLedgerMonthlySummary(report, new(2026, 10, 1), end, 0, [new(end, -1000)]);
+        if (matches)
+            Assert.Equal(-1000m, Read());
+        else
+            Assert.Throws<InvalidDataException>(() => Read());
+    }
+
+    [Theory]
+    [InlineData("match")]
+    [InlineData("changed amount")]
+    [InlineData("changed bill")]
+    [InlineData("wrong day membership")]
+    public async Task NativeDayBookVerifiesChangedDetailsWithoutPerVoucherManifest(string scenario)
+    {
+        var key = Reference(2).Key;
+        var current = new VoucherCensusRow(key, 2, Date, false, false, "Sales");
+        var prior = new VoucherCensus(Company, Company, 10, [], []);
+        var obs = new VoucherCoverageObservation(Company, Company, 12, [current], ["Sales"]);
+        var page = Collection(Whole(2));
+        var report = scenario switch
+        {
+            "changed amount" => Whole(2, "66.00"),
+            "changed bill" => Whole(2).Replace(">DUMMY<", ">OTHER<"),
+            "wrong day membership" => Whole(1),
+            _ => Whole(2)
+        };
+        var day = "<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DESC><STATICVARIABLES>" +
+            $"<SVCURRENTCOMPANY>Fixture</SVCURRENTCOMPANY></STATICVARIABLES></DESC><DATA><TALLYMESSAGE>{report}" +
+            "</TALLYMESSAGE></DATA></BODY></ENVELOPE>";
+        var transport = new Transport(Identity, page, Collection(""), day, page, page, Collection(""), Identity);
+        var source = new XmlTallyDataSource(new HttpClient(transport));
+        Task<HybridVoucherCapture> Read() => source.ReadHybridVoucherWindowAsync(Endpoint, "Fixture", Date, Date,
+            prior, _ => Task.FromResult(obs), null, default);
+        if (scenario == "match")
+        {
+            Assert.Single((await Read()).Changes);
+            var reportVariables = transport.Requests[3].Descendants("STATICVARIABLES").Single();
+            Assert.All(new[] { "SVCURRENTDATE", "SVFROMDATE", "SVTODATE" },
+                field => Assert.Equal("20261031", reportVariables.Element(field)?.Value));
+            Assert.Equal("ID:2", transport.Requests[4].Descendants("ID").Single().Value);
+        }
+        else
+            await Assert.ThrowsAsync<InvalidDataException>(Read);
+    }
+
+    [Fact]
     public async Task ExactCompoundResumeReadsWholePostingAndAllocation()
     {
         var headers = Collection($"<VOUCHER>{Header(2)}</VOUCHER>");
@@ -64,7 +265,8 @@ public class XmlVoucherAlterWindowTests
             metadata.Descendants("SYSTEM").Single().Value);
         Assert.Equal("Default : $AlterID, $GUID", metadata.Descendants("SORT").Single().Value);
         Assert.Equal("2", metadata.Descendants("MAX").Single().Value);
-        Assert.Equal("$MasterID = 2", transport.Requests[2].Descendants("SYSTEM").Single().Value);
+        Assert.Equal("Object", transport.Requests[2].Descendants("TYPE").Single().Value);
+        Assert.Equal("ID:2", transport.Requests[2].Descendants("ID").Single().Value);
         Assert.Equal(new[] { "GUID", "MasterID", "AlterID", "Date", "IsOptional", "IsCancelled" },
             metadata.Descendants("NATIVEMETHOD").Select(x => x.Value));
         Assert.True(XNode.DeepEquals(metadata, transport.Requests[3]));
@@ -140,6 +342,31 @@ public class XmlVoucherAlterWindowTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TypedCensusChecksEmptyTypesAndUnexpectedTail(bool extra)
+    {
+        var row = new VoucherCensusRow(Reference(1).Key, 1, Date, false, false, "Sales");
+        var prior = new VoucherCensus(Company, Company, 12, [row], [row]);
+        var reference = new VoucherCoverageObservation(Company, Company, 12, [row], ["Sales", "Credit Note"]);
+        var page = Collection($"<VOUCHER>{Header(1)}<ISOPTIONAL>No</ISOPTIONAL><ISCANCELLED>No</ISCANCELLED>" +
+            "<VOUCHERTYPENAME>Sales</VOUCHERTYPENAME></VOUCHER>");
+        var empty = Collection("");
+        var transport = new Transport(Identity, page, empty, extra ? page : empty, page, empty, empty, Identity);
+        var source = new XmlTallyDataSource(new HttpClient(transport));
+        Task<HybridVoucherCapture> Capture() => source.ReadHybridVoucherWindowAsync(Endpoint, "Fixture", Date, Date,
+            prior, _ => Task.FromResult(reference), new Dictionary<string, string>(), default, pageSize: 1);
+        if (extra)
+            await Assert.ThrowsAsync<InvalidDataException>(Capture);
+        else
+            Assert.Empty((await Capture()).Changes);
+        var request = transport.Requests[1];
+        Assert.Equal("Vouchers : VoucherType", request.Descendants("COLLECTION").Single().Element("TYPE")?.Value);
+        Assert.Equal("\"Sales\"", request.Descendants("CHILDOF").Single().Value);
+        Assert.Equal("\"Credit Note\"", transport.Requests[3].Descendants("CHILDOF").Single().Value);
+    }
+
+    [Theory]
     [InlineData("short page")]
     [InlineData("unexpected tail")]
     [InlineData("restore")]
@@ -191,10 +418,49 @@ public class XmlVoucherAlterWindowTests
             }, default, pageSize: 1);
         Assert.Equal(new[] { first.Key.Identity, second.Key.Identity }, result.Changes.Select(voucher => voucher.ExternalId));
         Assert.Empty(result.RetirementCandidates);
-        Assert.Equal("$MasterID = 2", transport.Requests[7].Descendants("SYSTEM").Single().Value);
-        Assert.Equal("$MasterID = 3", transport.Requests[12].Descendants("SYSTEM").Single().Value);
+        Assert.Equal("ID:2", transport.Requests[7].Descendants("ID").Single().Value);
+        Assert.Equal("ID:3", transport.Requests[12].Descendants("ID").Single().Value);
         Assert.Contains($"$GUID <= \"{first.Key.Identity}\"", transport.Requests[6].Descendants("SYSTEM").Single().Value);
         Assert.Contains($"$GUID > \"{first.Key.Identity}\"", transport.Requests[11].Descendants("SYSTEM").Single().Value);
+    }
+
+    [Theory]
+    [InlineData(12, true, false)]
+    [InlineData(13, true, false)]
+    [InlineData(13, false, false)]
+    [InlineData(13, true, true)]
+    public async Task HybridChecksIndependentlyDetectedChangesBelowTheCompanyCursor(int marker, bool proved, bool optional)
+    {
+        var retained = new VoucherCensusRow(Reference(1).Key, 1, Date, false, false);
+        var anchor = new VoucherCensusRow(Reference(2).Key with { Marker = 14 }, 2, Date, false, false);
+        var prior = new VoucherCensus(Company, Company, 14, [retained, anchor], [retained, anchor]);
+        var revised = retained with { Key = retained.Key with { Marker = marker } };
+        var observation = new VoucherCoverageObservation(Company, Company, 14, [revised, anchor]);
+        var headers = Collection(string.Concat(new[] { Header(1, marker), Header(2, 14) }
+            .Select(row => $"<VOUCHER>{row}<ISOPTIONAL>No</ISOPTIONAL><ISCANCELLED>No</ISCANCELLED></VOUCHER>")));
+        var whole = Whole(1, marker: marker, optional: optional);
+        var transport = new Transport(Identity, headers, Collection(""), Collection(whole), headers, Collection(""), Identity);
+        var source = new XmlTallyDataSource(new HttpClient(transport));
+        var hashes = proved ? new Dictionary<string, string>
+        {
+            [revised.Key.Identity] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(whole))),
+        } : new Dictionary<string, string>();
+        Task<HybridVoucherCapture> Read() => source.ReadHybridVoucherWindowAsync(Endpoint, "Fixture", Date, Date, prior,
+            _ => Task.FromResult(observation), hashes, default);
+        if (!proved)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(Read);
+            Assert.Equal(3, transport.Requests.Count);
+            return;
+        }
+        if (optional)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(Read);
+            Assert.Equal(4, transport.Requests.Count);
+            return;
+        }
+        Assert.Equal(revised.Key.Identity, Assert.Single((await Read()).Changes).ExternalId);
+        Assert.Equal("ID:1", transport.Requests[3].Descendants("ID").Single().Value);
     }
 
     [Fact]
@@ -229,14 +495,11 @@ public class XmlVoucherAlterWindowTests
         var metadata = fault switch { "missing" => header1, "duplicate" => header1 + header1,
             "out-of-order" => header2 + header1, _ => header1 + header2 };
         var detail = fault == "changed-revision" ? Whole(2, marker: 13) : Whole(2, "64.00");
-        var transport = new Transport(Identity, Collection(metadata), Collection(Whole(1) + detail));
+        var transport = new Transport(Identity, Collection(metadata), Collection(Whole(1)), Collection(detail));
         var source = new XmlTallyDataSource(new HttpClient(transport));
         Task Read() => source.ReadVoucherAlterWindowAsync(Endpoint, Window(Reference(1), Reference(2)), default);
-        if (fault == "changed-revision")
-            await Assert.ThrowsAsync<InvalidOperationException>(Read);
-        else
-            await Assert.ThrowsAsync<InvalidDataException>(Read);
-        Assert.Equal(fault is "changed-revision" or "conflicting-detail" ? 3 : 2, transport.Requests.Count);
+        await Assert.ThrowsAsync<InvalidDataException>(Read);
+        Assert.Equal(fault is "changed-revision" or "conflicting-detail" ? 4 : 2, transport.Requests.Count);
     }
 
     [Fact]
@@ -255,14 +518,17 @@ public class XmlVoucherAlterWindowTests
         foreach (var (component, type) in XmlTallyDataSource.MasterObjectTypes)
         {
             var xml = XDocument.Parse(XmlTallyDataSource.BuildMasterAlterWindowRequest(component, "Fixture", Company, Company,
-                10, 14, Reference(2).Key));
+                10, 14, Reference(2).Key, limit: 2));
             Assert.Equal(type, xml.Descendants("COLLECTION").Single().Element("TYPE")!.Value);
+            Assert.Equal("2", xml.Descendants("COLLECTION").Single().Element("MAX")!.Value);
             Assert.Equal(new[] { "GUID", "AlterID" }, xml.Descendants("NATIVEMETHOD").Select(n => n.Value));
             Assert.Contains($"$GUID > \"{Reference(2).Key.Identity}\"", xml.Descendants("SYSTEM").Single().Value);
             Assert.Equal("Fixture", xml.Descendants("SVCURRENTCOMPANY").Single().Value);
         }
         Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.BuildMasterAlterWindowRequest("ledgers", "Fixture",
             Guid.NewGuid(), Company, 10, 14, Reference(2).Key));
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.BuildMasterAlterWindowRequest("ledgers", "Fixture",
+            Company, Company, 10, 14, limit: 501));
     }
 
     [Fact]

@@ -10,9 +10,12 @@ import DevicePairing from "./DevicePairing";
 import InvoiceSetup from "./InvoiceSetup";
 import SupplierPayables from "./SupplierPayables";
 import SourceReviews, { type SourceReview } from "./SourceReviews";
+import HistoricalWorkspace from "./HistoricalWorkspace";
 
 type Workspace = { workspace: { company_id: number; workspace: string } };
-type Dataset = { id: number; name: string; mode: string; status: string };
+type Dataset = { id: number; name: string; mode: string; status: string; source_kind?: string;
+  fiscal_year_start?: string; fiscal_year_end?: string; books_from?: string;
+  financial_coverage?: { from: string; to: string } | null };
 type Workspaces = Workspace & { datasets: Dataset[]; switch_enabled: boolean; onboarding_enabled?: boolean };
 type Onboarding = Workspace & {
   requested: boolean;
@@ -25,8 +28,10 @@ type Onboarding = Workspace & {
   reviewer: boolean;
   revocable: boolean;
   device_enrolled?: boolean;
+  sync_pause?: string | null;
   last_successful_sync?: string | null;
-  masters?: { groups: number; ledgers: number; customer_ledgers: number; customers: number } | null;
+  masters?: { groups: number; ledgers: number; customer_ledgers: number; customers: number; suppliers?: number } | null;
+  financial_coverage?: { from: string; to: string } | null;
   company_guid: string;
   connection: number;
   source_reviews: SourceReview[];
@@ -37,9 +42,14 @@ const pollOnboarding = (data: Onboarding) => data.initial_sync?.status === "QUEU
   || (Boolean(data.automatic_pending || data.automatic)
     && !data.activation_approved && data.initial_sync?.status !== "FAILED");
 type SwitchPreview = Workspace & {
+  current: Dataset;
   destination: Dataset;
-  archive: { customers: number; orders: number; reserved_orders?: number; pending_dispatches?: number; pending_invoices?: number };
+  archive: { customers: number; orders: number; open_orders: number; reserved_orders?: number; pending_dispatches?: number; pending_invoices?: number };
   destination_customers: number;
+  destination_suppliers?: number | null;
+  pending_sync?: number;
+  invoice_configuration?: string;
+  fleet?: { state: string; guidance: string[] } | null;
   blockers: { code: string; count: number }[];
   confirmation?: string;
   can_pause_for_switch?: boolean;
@@ -74,6 +84,8 @@ type Overview = Workspace & {
       last_evaluation: string | null; last_failure_at: string | null; unavailable_lanes: string[] };
   };
 };
+const affectsTallyOverview = (entity: string) => ["tally_status", "financial", "invoice"].includes(entity);
+
 type Incidents = Workspace & {
   previous: string | null;
   next: string | null;
@@ -97,7 +109,7 @@ export default function TallyHealthPage() {
   if (severity) filters.set("severity", severity);
   if (feature) filters.set("feature", feature);
   if (state) filters.set("state", state);
-  const overview = useTallyRead<Overview>("/api/tally/diagnostics/", "overview=true", refresh);
+  const overview = useTallyRead<Overview>("/api/tally/diagnostics/", "overview=true", refresh, undefined, affectsTallyOverview);
   const incidents = useTallyRead<Incidents>("/api/tally/incidents/", filters.toString(), refresh);
   const workspaces = useTallyRead<Workspaces>("/api/tally/workspaces/", "", refresh);
   const selectedId = selection?.scope === workspaces.scope ? selection?.id : undefined;
@@ -174,7 +186,9 @@ export default function TallyHealthPage() {
           <ul className="divide-y">
             {workspaces.data.datasets.map((dataset) => (
               <li key={dataset.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
-                <span>{dataset.name} · {dataset.status === "ACTIVE" ? "Active" : dataset.status === "PREPARING" ? "Preparing" : "Archived"}</span>
+                <span>{dataset.name} · {dataset.status === "ACTIVE" ? "Active" : dataset.status === "PREPARING" ? "Preparing" : "Historical"}
+                  {dataset.fiscal_year_start && ` · ${dataset.fiscal_year_start} to ${dataset.fiscal_year_end}`}
+                  {dataset.source_kind === "IN_YEAR_SPLIT" && ` · In-year cutover ${dataset.books_from}`}</span>
                 {((workspaces.data?.switch_enabled && dataset.status !== "ACTIVE")
                   || (dataset.mode === "TALLY" && workspaces.data?.onboarding_enabled)) && workspaces.scope && (
                   <button type="button" className="rounded border px-3 py-2" disabled={switching} onClick={() => {
@@ -198,7 +212,10 @@ export default function TallyHealthPage() {
               {companyReview.reviewer && <p>Tally company GUID {companyReview.company_guid}</p>}
               {companyReview.successor && <p>Verified split · Books From {companyReview.successor.books_from}</p>}
               <p>Windows device · {companyReview.device_enrolled ? "Enrolled" : "Check connector setup"}</p>
-              <p>{companyReview.activation_approved ? (selectedCompany?.status === "ACTIVE" ? "Ready to use" : "Ready to activate")
+              <p>{companyReview.sync_pause === "RETIREMENT" ? "Synchronization paused for company switch"
+                : companyReview.sync_pause === "CREDENTIAL_REPLACEMENT" ? "Synchronization paused for connector setup"
+                : companyReview.sync_pause ? "Synchronization paused for maintenance"
+                : companyReview.activation_approved ? (selectedCompany?.status === "ACTIVE" ? "Ready to use" : "Ready to activate")
                 : companyReview.initial_sync?.status === "COMPLETED" ? "Initial synchronization complete"
                 : companyReview.automatic ? "Automatic verification approved"
                 : companyReview.prepared ? "Approved for customer and ledger synchronization"
@@ -209,7 +226,9 @@ export default function TallyHealthPage() {
                 {companyReview.masters.groups} groups · {companyReview.masters.ledgers} ledgers · {selectedCompany?.status === "ACTIVE"
                   ? `${companyReview.masters.customers} linked customers`
                   : `${companyReview.masters.customer_ledgers} customer ledgers`}
+                {companyReview.masters.suppliers != null && ` · ${companyReview.masters.suppliers} suppliers`}
               </p>}
+              {companyReview.financial_coverage && <p>Verified financial coverage · {companyReview.financial_coverage.from} to {companyReview.financial_coverage.to}</p>}
               {companyReview.initial_sync?.status === "CLAIMED" && <p>
                 Importing masters · {companyReview.initial_sync.received_batches} of {companyReview.initial_sync.expected_batches} batches
               </p>}
@@ -229,7 +248,7 @@ export default function TallyHealthPage() {
               )}
               {companyReview.prepared && (
                 <div className="flex flex-wrap gap-2">
-                  {preview.data?.destination.status !== "ARCHIVED" &&
+                  {selectedCompany?.status !== "ARCHIVED" &&
                     <button type="button" className="rounded border px-3 py-2" disabled={switching}
                       onClick={() => void reviewCompany("sync")}>Request master sync</button>}
                   {companyReview.reviewer && companyReview.requested && !companyReview.activation_approved
@@ -246,15 +265,28 @@ export default function TallyHealthPage() {
                   reviews={companyReview.source_reviews} refresh={() => setRefresh((value) => value + 1)} />}
             </div>
           )}
+          {selectedCompany?.status === "ARCHIVED" && selectedCompany.mode === "TALLY" && (
+            <HistoricalWorkspace key={`${workspaces.scope}:${selectedCompany.id}`} dataset={selectedCompany.id} />
+          )}
           {preview.pending && <p role="status">Checking company readiness…</p>}
           {preview.data && preview.data.destination.status !== "ACTIVE" && (
             <div className="space-y-2 rounded border p-3">
               <h3 className="font-semibold">Switch to {preview.data.destination.name}</h3>
+              <p>Current company · {preview.data.current.name}
+                {preview.data.current.fiscal_year_start && ` · ${preview.data.current.fiscal_year_start} to ${preview.data.current.fiscal_year_end}`}</p>
+              {preview.data.destination.fiscal_year_start && <p>Destination financial year · {preview.data.destination.fiscal_year_start} to {preview.data.destination.fiscal_year_end}</p>}
               <p>{preview.data.archive.customers} customers and {preview.data.archive.orders} orders remain in the current workspace.</p>
+              <p>{preview.data.archive.open_orders} open orders and drafts · {preview.data.pending_sync ?? 0} pending synchronization requests</p>
               {preview.data.archive.reserved_orders !== undefined && <p>
                 {preview.data.archive.reserved_orders} orders with stock reserved · {preview.data.archive.pending_dispatches} awaiting dispatch · {preview.data.archive.pending_invoices} pending Tally invoices
               </p>}
-              <p>{preview.data.destination_customers} customers in the selected workspace.</p>
+              <p>{preview.data.destination_customers} customers{preview.data.destination_suppliers != null &&
+                ` and ${preview.data.destination_suppliers} suppliers`} in the selected workspace.</p>
+              {preview.data.destination.financial_coverage && <p>Verified financial coverage · {preview.data.destination.financial_coverage.from} to {preview.data.destination.financial_coverage.to}</p>}
+              {preview.data.invoice_configuration && <p>Invoice configuration · {preview.data.invoice_configuration === "VERIFIED" ? "Verified setup" : "Review Invoice Setup"}</p>}
+              {preview.data.fleet && <p>Outgoing fleet · {preview.data.fleet.state === "DRAINED" ? "Drained" : preview.data.fleet.state === "DRAIN_BLOCKED" ? "Waiting for drain" : "Active"}
+                {preview.data.fleet.guidance.length ? ` · ${preview.data.fleet.guidance.join(" ")}` : ""}</p>}
+              {preview.data.destination.mode === "TALLY" && <p>Physical stock and agent accounts stay shared. Review customer group assignments in the destination company.</p>}
               {!!preview.data.accounting_suggestions?.matches.length && (
                 <div>
                   <h4 className="font-semibold">Accounting setup suggestions</h4>
@@ -304,7 +336,7 @@ export default function TallyHealthPage() {
               {!!discovery.unavailable_lanes.length && <p>Unavailable or partial evidence · {discovery.unavailable_lanes.join(", ")}</p>}
             </div>
           </section>
-          <section className="space-y-2 rounded border p-4">
+          <section id="connection-status" className="space-y-2 rounded border p-4">
             <h2 className="text-lg font-semibold">Connector and scheduling</h2>
             <p>Enrollment · {schedule?.enrollment ?? "Unavailable"}</p>
             <p>Last authorized contact · {schedule?.last_authorized_contact ?? "Unknown"}</p>

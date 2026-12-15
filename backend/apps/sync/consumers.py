@@ -1,14 +1,18 @@
 import asyncio
 import time
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from random import uniform
 from urllib.parse import parse_qs
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
+from apps.accounts.authentication import active_access
 
-from .events import COMMERCIAL_ENTITIES, group_name, tail_cursor
+from .events import COMMERCIAL_ENTITIES, flush_publication_changes, group_name, tail_cursor
 from .models import SyncChange
-from .tickets import resolve_ticket
+from .tickets import redeem_ticket
 from .visibility import visible_changes
 
 CLOSE_UNAUTHORIZED = 4401
@@ -16,12 +20,19 @@ CLOSE_DISABLED = 4403
 CLOSE_ORIGIN = 4404
 CLOSE_STALE = 4408
 
+# Keep connection and heartbeat checks off the single shared sync executor.
+_connection_lookup = partial(
+    database_sync_to_async, thread_sensitive=False,
+    executor=ThreadPoolExecutor(max_workers=4, thread_name_prefix="stockflow-sync"),
+)
 
-@database_sync_to_async
+
+@_connection_lookup
 def _identity(ticket):
-    user = resolve_ticket(ticket)
-    if user is None:
+    session = redeem_ticket(ticket)
+    if session is None:
         return None
+    user, session_until, access_session = session
     from apps.agents.models import Agent
     from apps.business.datasets import actor_context
 
@@ -34,11 +45,14 @@ def _identity(ticket):
         "agent_id": agent.id if agent else None,
         "is_active": user.is_active,
         "workspace": actor_context(user).event_scope or "closed",
+        "session_until": session_until,
+        "access_session": access_session,
     }
 
 
-@database_sync_to_async
+@_connection_lookup
 def _cursor(company_id):
+    flush_publication_changes(company_id)
     return tail_cursor(company_id)
 
 
@@ -48,7 +62,9 @@ def _commercial_delivery(identity, payload, scope):
     from apps.agents.models import Agent
     from apps.business.datasets import actor_context
 
-    user = get_user_model().objects.filter(pk=identity["user_id"], is_active=True).first()
+    if time.time() >= identity.get("session_until", float("inf")) or not active_access(identity.get("access_session")):
+        return None
+    user = get_user_model().objects.filter(pk=identity["user_id"], role=identity["role"], is_active=True).first()
     if user is None or user.brand_id != identity["company_id"]:
         return None
     context = actor_context(user)
@@ -64,11 +80,13 @@ def _commercial_delivery(identity, payload, scope):
     return visible_changes(events, user, agent_id, context).exists()
 
 
-@database_sync_to_async
+@_connection_lookup
 def _live_identity(identity, *, check_workspace=False):
     from django.contrib.auth import get_user_model
     from apps.business.datasets import actor_context
 
+    if time.time() >= identity.get("session_until", float("inf")) or not active_access(identity.get("access_session")):
+        return False
     user = get_user_model().objects.filter(
         pk=identity["user_id"], brand_id=identity["company_id"] or None, role=identity["role"], is_active=True,
     ).first()
@@ -103,7 +121,9 @@ class SyncConsumer(AsyncJsonWebsocketConsumer):
             return
 
         raw_query = self.scope.get("query_string", b"").decode()
-        ticket = (parse_qs(raw_query).get("ticket") or [None])[0]
+        query = parse_qs(raw_query)
+        ticket = (query.get("ticket") or [None])[0]
+        self.hints_only = query.get("mode") == ["hint"]
         identity = await _identity(ticket)
         if identity is None:
             await self.close(code=CLOSE_UNAUTHORIZED)
@@ -146,16 +166,19 @@ class SyncConsumer(AsyncJsonWebsocketConsumer):
     async def _heartbeat_loop(self):
         interval = settings.SYNC_HEARTBEAT_SECONDS
         timeout = settings.SYNC_HEARTBEAT_TIMEOUT_SECONDS
+        # A batch of connections should not revalidate authorization at the same instant.
+        delay = uniform(interval / 2, interval)
         try:
             while True:
-                await asyncio.sleep(interval)
-                if time.monotonic() - self._last_pong > timeout:
+                await asyncio.sleep(delay)
+                delay = interval
+                if time.monotonic() - self._last_pong > timeout or time.time() >= self.identity.get("session_until", float("inf")):
                     await self.close(code=CLOSE_STALE)
                     return
                 if not await _live_identity(self.identity, check_workspace=True):
                     await self.close(code=CLOSE_STALE)
                     return
-                await self.send_json({"type": "ping", "ts": int(time.time())})
+                await self.send_json({"type": "ping", "ts": int(time.time()), "cursor": await _cursor(self.company_id)})
         except asyncio.CancelledError:
             return
 
@@ -174,6 +197,9 @@ class SyncConsumer(AsyncJsonWebsocketConsumer):
             if not await _live_identity(self.identity, check_workspace=True):
                 await self.close(code=CLOSE_STALE)
             return
+        if self.hints_only:
+            await self.send_json({"type": "sync.hint", "cursor": payload["sequence"]})
+            return
         if payload["entity"] in COMMERCIAL_ENTITIES:
             allowed = await _commercial_delivery(self.identity, payload, event.get("commercial_scope"))
             if allowed is None:
@@ -189,3 +215,10 @@ class SyncConsumer(AsyncJsonWebsocketConsumer):
             ):
                 return
         await self.send_json({"type": "sync.event", **payload})
+
+    async def sync_batch(self, event):
+        if self.hints_only and all(item["payload"]["entity"] != "workspace" for item in event["events"]):
+            await self.send_json({"type": "sync.hint", "cursor": event["events"][-1]["payload"]["sequence"]})
+            return
+        for item in event["events"]:
+            await self.sync_event(item)

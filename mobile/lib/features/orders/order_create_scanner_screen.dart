@@ -11,11 +11,9 @@ import 'order_flow_utils.dart';
 
 /// Step 3 - scan a variant QR. Mirrors `components/pages/ScannerPage.tsx`.
 class OrderCreateScannerScreen extends ConsumerStatefulWidget {
-  const OrderCreateScannerScreen(
-      {super.key, required this.customerId, this.returnScanResult = false});
+  const OrderCreateScannerScreen({super.key, required this.customerId});
 
   final int customerId;
-  final bool returnScanResult;
 
   @override
   ConsumerState<OrderCreateScannerScreen> createState() =>
@@ -32,17 +30,21 @@ class _OrderCreateScannerScreenState
     final raw = barcode?.rawValue;
     if (raw == null || raw.isEmpty) return;
     playScanBeep();
-    if (widget.returnScanResult) {
-      setState(() => _busy = true);
-      Navigator.of(context).pop(raw);
-      return;
-    }
     _validate(raw);
   }
 
   Future<void> _validate(String qr) async {
     setState(() => _busy = true);
     try {
+      final local = OrderDraftSession.localFor(widget.customerId);
+      if (local != null) {
+        await local.requireAccess();
+        if (mounted)
+          context.pushReplacement(
+            '/admin/order/new/${widget.customerId}/item/${Uri.encodeComponent(qr)}',
+          );
+        return;
+      }
       final result = await repos.item
           .checkOutOfStock(qr, orderId: OrderDraftSession.orderId);
       if (!mounted) return;

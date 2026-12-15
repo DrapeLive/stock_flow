@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.db import models
+from django.utils.functional import cached_property
 
 from apps.agents.models import Agent
 from apps.customers.models import Customer
@@ -66,8 +67,25 @@ class Order(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     dispatched_at = models.DateTimeField(null=True, blank=True)
 
+    @cached_property
+    def dispatch_invoice(self):
+        return self.shipment_invoices.order_by("-sequence").first()
+
     def __str__(self):
         return f"Order #{self.id}"
+
+
+class LocalOrderSubmission(models.Model):
+    actor = models.ForeignKey(get_user_model(), on_delete=models.CASCADE)
+    operation = models.UUIDField()
+    workspace = models.CharField(max_length=64)
+    payload_digest = models.CharField(max_length=64)
+    order_id = models.PositiveBigIntegerField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["actor", "operation"], name="unique_local_order_submission"),
+        ]
 
 
 class OrderLog(models.Model):
@@ -147,8 +165,8 @@ class DispatchInvoice(models.Model):
     original_order = models.ForeignKey(
         Order, on_delete=models.PROTECT, related_name="dispatch_invoices"
     )
-    dispatch_order = models.OneToOneField(
-        Order, on_delete=models.PROTECT, related_name="dispatch_invoice"
+    dispatch_order = models.ForeignKey(
+        Order, on_delete=models.PROTECT, related_name="shipment_invoices"
     )
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT)
     dataset = models.ForeignKey(

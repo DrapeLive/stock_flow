@@ -2,11 +2,49 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
+using StockFlowTallyAgent.Core.Models;
 
 namespace StockFlowTallyAgent.Infrastructure.Http;
 
 internal static class TallyRuntimeDirectory
 {
+    internal static CustomerRefreshRuntime ReadConfiguredCompany(Uri endpoint, string? companyNumber, string? selectedDirectory = null)
+    {
+        if (!OperatingSystem.IsWindows() || companyNumber is not { Length: >= 1 and <= 12 } || !companyNumber.All(char.IsAsciiDigit))
+            throw new InvalidDataException("Tally did not report an unambiguous company number.");
+        var executable = LocalTallyDiscovery.ReadExecutablePath(LocalTallyDiscovery.RequireProviderOwner(endpoint))
+            ?? throw new InvalidDataException("Windows could not identify the listening Tally installation.");
+        var version = FileVersionInfo.GetVersionInfo(executable).FileVersion
+            ?? throw new InvalidDataException("Windows could not identify the Tally release.");
+        if (selectedDirectory is not null)
+        {
+            if (!Path.IsPathFullyQualified(selectedDirectory))
+                throw new InvalidOperationException("Select the numbered Tally company folder on this computer.");
+            var selected = Path.TrimEndingDirectorySeparator(Path.GetFullPath(selectedDirectory));
+            if (!string.Equals(Path.GetFileName(selected), companyNumber, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Select the numbered folder {companyNumber} for this open company.");
+            Verify(endpoint, selected, version);
+            return new(selected, version);
+        }
+        var install = Path.GetDirectoryName(executable)!;
+        var ini = Path.Combine(install, "tally.ini");
+        var roots = File.Exists(ini) ? File.ReadLines(ini)
+            .Select(line => line.Split('=', 2, StringSplitOptions.TrimEntries))
+            .Where(pair => pair.Length == 2 && pair[0].Equals("Data", StringComparison.OrdinalIgnoreCase))
+            .Select(pair => pair[1].Trim('"')).Where(value => value.Length != 0).Distinct().ToArray() : [];
+        if (roots.Length > 1)
+            throw new InvalidDataException("Tally has multiple configured data locations.");
+        var data = roots.SingleOrDefault() ?? "Data";
+        var directory = Path.GetFullPath(Path.Combine(install, data, companyNumber));
+        try { Verify(endpoint, directory, version); }
+        catch (InvalidOperationException error)
+        {
+            throw new InvalidOperationException(
+                "The open company could not be verified in Tally’s configured data location. In Setup, choose Select company data folder.", error);
+        }
+        return new(directory, version);
+    }
+
     internal static void Verify(Uri endpoint, string directory, string version)
     {
         if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(directory))
@@ -36,12 +74,9 @@ internal static class TallyRuntimeDirectory
         try
         {
             if (RmRegisterResources(session, 1, [path], 0, IntPtr.Zero, 0, IntPtr.Zero) != 0) return false;
-            uint count = 0, reasons = 0;
-            if (RmGetList(session, out var needed, ref count, null, ref reasons) != 234 || needed is 0 or > 32)
-                return false;
-            count = needed;
-            var entries = new ProcessEntry[count];
-            return RmGetList(session, out _, ref count, entries, ref reasons) == 0
+            var entries = new ProcessEntry[32];
+            uint count = (uint)entries.Length, reasons = 0;
+            return RmGetList(session, out _, ref count, entries, ref reasons) == 0 && count <= entries.Length
                 && entries.Take((int)count).Any(entry => entry.Process.Pid == listener);
         }
         finally { RmEndSession(session); }

@@ -11,12 +11,14 @@ interface ScannerPageProps {
   id: string;
   basePath?: string;
   orderId?: number | null;
+  onScan?: (qr: string) => void;
 }
 
 const ScannerPage: React.FC<ScannerPageProps> = ({
   id,
   basePath = "/agent/order/new",
   orderId,
+  onScan,
 }) => {
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [validating, setValidating] = useState(false);
@@ -44,6 +46,10 @@ const ScannerPage: React.FC<ScannerPageProps> = ({
                 const qrValue = data[0].rawValue;
                 setValidating(true);
                 try {
+                  if (onScan) {
+                    onScan(qrValue);
+                    return;
+                  }
                   const result = await itemApi.checkOutOfStock(
                     qrValue,
                     orderId,

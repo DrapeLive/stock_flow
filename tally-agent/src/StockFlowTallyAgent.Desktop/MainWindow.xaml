@@ -1,12 +1,12 @@
 <Window x:Class="StockFlowTallyAgent.Desktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="XL Apparals Tally Connector" FontFamily="Segoe UI" FontSize="13"
-        Height="740" Width="1050" MinHeight="470" MinWidth="760" WindowStartupLocation="CenterScreen"
+        Title="XL Apparals Tally Connector" Icon="Assets/XLApparals.ico" FontFamily="Segoe UI" FontSize="13"
+        Height="740" Width="1100" MinHeight="470" MinWidth="760" WindowStartupLocation="CenterScreen"
         Background="{StaticResource Page}" Foreground="{StaticResource Ink}">
     <Window.Resources>
         <Style x:Key="NavButton" TargetType="RadioButton">
-            <Setter Property="Foreground" Value="#E6ECE8"/>
+            <Setter Property="Foreground" Value="#FFF6EE"/>
             <Setter Property="Margin" Value="0,0,0,5"/>
             <Setter Property="Padding" Value="12,10"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
@@ -14,17 +14,24 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Tile" Background="Transparent" BorderBrush="Transparent"
-                                BorderThickness="1" Padding="{TemplateBinding Padding}" CornerRadius="7">
-                            <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
-                        </Border>
+                        <Grid>
+                            <Border x:Name="Tile" Background="Transparent" BorderBrush="Transparent"
+                                    BorderThickness="1" Padding="{TemplateBinding Padding}" CornerRadius="8">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource Glyph}" Text="{TemplateBinding Tag}" Margin="0,0,11,0"/>
+                                    <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="Marker" Width="4" HorizontalAlignment="Left" CornerRadius="2,0,0,2"
+                                    Background="{StaticResource Orange}" Visibility="Collapsed"/>
+                        </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Tile" Property="Background" Value="#33413A"/>
+                                <Setter TargetName="Tile" Property="Background" Value="#753D25"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Tile" Property="Background" Value="#415049"/>
-                                <Setter TargetName="Tile" Property="BorderBrush" Value="#65766B"/>
+                                <Setter TargetName="Tile" Property="Background" Value="#8F4A29"/>
+                                <Setter TargetName="Marker" Property="Visibility" Value="Visible"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Tile" Property="BorderBrush" Value="#FFBC94"/>
@@ -37,27 +44,43 @@
     </Window.Resources>
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="192"/>
+            <ColumnDefinition Width="178"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
-        <Border Background="#23312B" Padding="14,22">
+        <Border Padding="10,20">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#522714" Offset="0"/>
+                    <GradientStop Color="#67351F" Offset="0.65"/>
+                    <GradientStop Color="#4A2315" Offset="1"/>
+                </LinearGradientBrush>
+            </Border.Background>
             <DockPanel>
-                <StackPanel DockPanel.Dock="Top" Margin="6,0,6,28">
-                    <Border Background="#F4D2BB" CornerRadius="10" Width="42" Height="42" HorizontalAlignment="Left">
-                        <TextBlock Text="XL" FontSize="19" FontWeight="Bold" Foreground="#493024"
-                                   VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                <StackPanel DockPanel.Dock="Top" Margin="10,0,4,23">
+                    <Border BorderBrush="#F5BA92" BorderThickness="1" CornerRadius="10"
+                            Width="43" Height="43" HorizontalAlignment="Left">
+                        <Border.Background>
+                            <ImageBrush ImageSource="Assets/XLApparals.ico"
+                                        ViewboxUnits="RelativeToBoundingBox" Viewbox="0.11,0.09,0.78,0.78"/>
+                        </Border.Background>
                     </Border>
-                    <TextBlock Text="XL Apparals" Foreground="White" FontSize="20" FontWeight="SemiBold" Margin="0,10,0,2"/>
-                    <TextBlock Text="Tally Connector" Foreground="#BBC8BF"/>
+                    <TextBlock Text="XL Apparals" Foreground="White" FontSize="19" FontWeight="SemiBold" Margin="0,10,0,2"/>
+                    <TextBlock Text="Tally Connector" Foreground="#FFE4D4"/>
                 </StackPanel>
                 <StackPanel>
-                    <RadioButton x:Name="BtnDashboard" Content="Dashboard" GroupName="Navigation" Style="{StaticResource NavButton}" Click="BtnDashboard_Click"/>
-                    <RadioButton x:Name="BtnSettings" Content="Setup" GroupName="Navigation" Style="{StaticResource NavButton}" Click="BtnSettings_Click"/>
-                    <RadioButton x:Name="BtnHistory" Content="Sync history" GroupName="Navigation" Style="{StaticResource NavButton}" Click="BtnHistory_Click"/>
-                    <RadioButton x:Name="BtnAbout" Content="About" GroupName="Navigation" Style="{StaticResource NavButton}" Click="BtnAbout_Click"/>
+                    <RadioButton x:Name="BtnDashboard" Content="Dashboard" Tag="&#xE80F;" GroupName="Navigation" Style="{StaticResource NavButton}" Click="BtnDashboard_Click"/>
+                    <RadioButton x:Name="BtnSettings" Content="Setup" Tag="&#xE713;" GroupName="Navigation" Style="{StaticResource NavButton}" Click="BtnSettings_Click"/>
+                    <RadioButton x:Name="BtnHistory" Content="Synchronization" Tag="&#xE895;" GroupName="Navigation" Style="{StaticResource NavButton}" Click="BtnHistory_Click"/>
+                    <RadioButton x:Name="BtnAbout" Content="About" Tag="&#xE946;" GroupName="Navigation" Style="{StaticResource NavButton}" Click="BtnAbout_Click"/>
                 </StackPanel>
             </DockPanel>
         </Border>
+        <Grid Grid.Column="1" ClipToBounds="True" IsHitTestVisible="False">
+            <Path Fill="#FFF0E5" Width="505" Height="135" Stretch="Fill" HorizontalAlignment="Right" VerticalAlignment="Top"
+                  Data="M 0,120 C 205,130 315,-35 505,35 L 505,5 C 330,-32 205,100 0,120 Z"/>
+            <Path Fill="#FCE6D7" Width="375" Height="79" Stretch="Fill" HorizontalAlignment="Right" VerticalAlignment="Top"
+                  Data="M 0,74 C 170,82 238,-16 375,30 L 375,1 C 252,-22 175,63 0,74 Z"/>
+        </Grid>
         <ContentControl Grid.Column="1" x:Name="MainContent" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
     </Grid>
 </Window>

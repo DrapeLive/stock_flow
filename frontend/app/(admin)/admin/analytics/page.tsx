@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { dashboardApi } from "@/lib/api/dashboard";
 import type { AnalyticsResponse } from "@/types/dashboard";
 import RangePresets from "@/components/pages/admin/analytics/RangePresets";
@@ -12,6 +12,8 @@ import AgentHorizontalBarChart from "@/components/pages/admin/analytics/AgentHor
 import ItemBarChart from "@/components/pages/admin/analytics/ItemBarChart";
 import CustomerBarChart from "@/components/pages/admin/analytics/CustomerBarChart";
 import { Spinner } from "@/components/ui/spinner";
+import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
+import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
 
 export default function AdminAnalyticsPage() {
   const [from, setFrom] = useState("");
@@ -19,19 +21,29 @@ export default function AdminAnalyticsPage() {
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refetching, setRefetching] = useState(false);
+  const revision = useRef(0);
 
   const fetchData = async (fromDate: string, toDate: string) => {
     setFrom(fromDate);
     setTo(toDate);
     setRefetching(true);
+    await read(fromDate, toDate);
+  };
+
+  const read = async (fromDate: string, toDate: string) => {
+    const requested = ++revision.current;
+    const workspace = captureCommercialWorkspace();
+    const current = () => revision.current === requested && captureCommercialWorkspace() === workspace;
     try {
       const result = await dashboardApi.getAnalytics(fromDate, toDate);
-      setData(result);
+      if (current()) setData(result);
     } catch (error) {
       console.error("Failed to fetch analytics", error);
     } finally {
-      setLoading(false);
-      setRefetching(false);
+      if (current()) {
+        setLoading(false);
+        setRefetching(false);
+      }
     }
   };
 
@@ -42,6 +54,16 @@ export default function AdminAnalyticsPage() {
     fromDate.setDate(fromDate.getDate() - 30);
     fetchData(fromDate.toISOString().split("T")[0], toDate);
   }, []);
+
+  useEffect(() => {
+    if (!from || !to) return;
+    const unsubscribe = subscribeSyncRefresh(
+      (event) => ["order", "agent", "customer", "item", "item_variant"].includes(event.entity),
+      () => read(from, to),
+      () => { revision.current++; setData(null); },
+    );
+    return () => { unsubscribe(); };
+  }, [from, to]);
 
   if (loading) {
     return (

@@ -1,20 +1,27 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../core/config/app_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/perf.dart';
 import '../../core/utils/piece_counts.dart';
 import '../../core/utils/stock_validators.dart';
 import '../../core/utils/text_symbols.dart';
+import '../../data/catalogue_database.dart';
 import '../../data/item_store.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../providers.dart';
 import '../../shared/admin_shell.dart';
 import '../../shared/scan_beep.dart';
 import '../../shared/widgets.dart';
 import 'display_order.dart';
+import 'catalogue_sync.dart';
 import 'item_sync_service.dart';
 
 enum StockTab { inStock, outOfStock, ordered }
@@ -59,6 +66,7 @@ class ItemsScreen extends ConsumerStatefulWidget {
 }
 
 class _ItemsScreenState extends ConsumerState<ItemsScreen> {
+  final _firstContent = FirstContentTiming();
   StockTab _tab = StockTab.inStock;
   String _search = '';
   String? _qrFilter;
@@ -68,8 +76,18 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   int _visibleCount = 40;
   bool _loading = true;
   String? _error;
+  bool _hasMoreCatalogue = false;
+  String? _displayedCatalogueOwner;
+  int _catalogueRead = 0;
+  Timer? _catalogueExpiry;
+  Timer? _catalogueSearch;
 
-  List<ItemStockEntry> _items = const [];
+  List<ItemStockEntry> _itemRows = const [];
+  List<ItemStockEntry> get _items => !AppConfig.localCatalogue ||
+          _displayedCatalogueOwner == CatalogueSync.owner()
+      ? _itemRows
+      : const [];
+  set _items(List<ItemStockEntry> rows) => _itemRows = rows;
   List<UnpackedItem> _unpacked = const [];
   Map<String, List<String>> _orderGroups = const {};
 
@@ -81,6 +99,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     ItemSyncService.instance.revision.addListener(_onStoreChanged);
     ItemSyncService.instance.lastError.addListener(_onSyncMetaChanged);
     ItemSyncService.instance.syncing.addListener(_onSyncMetaChanged);
+    ItemSyncService.instance.snapshotItems.addListener(_onSyncMetaChanged);
     _load();
   }
 
@@ -89,12 +108,19 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     ItemSyncService.instance.revision.removeListener(_onStoreChanged);
     ItemSyncService.instance.lastError.removeListener(_onSyncMetaChanged);
     ItemSyncService.instance.syncing.removeListener(_onSyncMetaChanged);
+    ItemSyncService.instance.snapshotItems.removeListener(_onSyncMetaChanged);
+    _catalogueExpiry?.cancel();
+    _catalogueSearch?.cancel();
     super.dispose();
   }
 
   /// Re-reads the synced store whenever a sync round mutates it.
   void _onStoreChanged() {
     if (!mounted) return;
+    if (AppConfig.localCatalogue) {
+      unawaited(_readCatalogue());
+      return;
+    }
     setState(() {
       _items = ItemStore.instance.entries();
       _loading = false;
@@ -106,6 +132,72 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _readCatalogue() async {
+    final owner = CatalogueSync.owner();
+    final tag = ++_catalogueRead;
+    if (owner == null) {
+      if (mounted) setState(() => _items = const []);
+      return;
+    }
+    final search = _search.trim();
+    final qr = _qrFilter ?? '';
+    final category = _tab == StockTab.inStock ? _category?.name ?? '' : '';
+    List<ItemStockEntry> items = const [];
+    var more = false;
+    try {
+      final cached = await CatalogueDatabase.instance.read(owner,
+          limit: _visibleCount + 40,
+          search: search,
+          qr: qr,
+          category: category);
+      if (!mounted || tag != _catalogueRead || CatalogueSync.owner() != owner) {
+        return;
+      }
+      if (cached != null) {
+        items = ItemSyncData.toEntries(cached.rows);
+        more = cached.more;
+        final options = jsonDecode(cached.state['options'] as String)
+            as Map<String, dynamic>;
+        final groups =
+            options['order_creation_sizes_by_type'] as Map<String, dynamic>?;
+        if (groups != null) {
+          _orderGroups = {
+            for (final entry in groups.entries)
+              entry.key: List<String>.from(entry.value as List)
+          };
+        }
+        _catalogueExpiry?.cancel();
+        final expires = cached.state['expires_at'] as int;
+        _catalogueExpiry = Timer(
+            Duration(
+                milliseconds: expires - DateTime.now().millisecondsSinceEpoch),
+            () => unawaited(_readCatalogue()));
+      }
+    } catch (_) {
+      // Use the current authorized API when SQLite is unavailable.
+      try {
+        items = await repos.item.liveStockList();
+      } catch (_) {
+        items = const [];
+      }
+    }
+    if (!mounted || tag != _catalogueRead || CatalogueSync.owner() != owner) {
+      return;
+    }
+    setState(() {
+      _displayedCatalogueOwner = owner;
+      _items = items;
+      _hasMoreCatalogue = more;
+      if (items.isNotEmpty) _loading = false;
+    });
+  }
+
+  void _refreshCatalogueQuery() {
+    if (!AppConfig.localCatalogue) return;
+    _catalogueSearch?.cancel();
+    _catalogueSearch = Timer(const Duration(milliseconds: 100), _readCatalogue);
+  }
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -113,7 +205,11 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     });
     // Items render instantly from the synced store (offline-safe); the network
     // round only brightens detail in the background.
-    _items = ItemStore.instance.entries();
+    if (AppConfig.localCatalogue) {
+      unawaited(_readCatalogue());
+    } else {
+      _items = ItemStore.instance.entries();
+    }
     Perf.end('items', 'TTC');
     ItemSyncService.instance.trigger();
     try {
@@ -124,9 +220,10 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       final u = (results[0] as List)
           .map((e) => UnpackedItem.fromJson((e as Map).cast<String, dynamic>()))
           .toList();
-      final byType = (results[1] as Map<String, dynamic>)[
-              'order_creation_sizes_by_type'] as Map<String, dynamic>? ??
-          const <String, dynamic>{};
+      final byType =
+          (results[1] as Map<String, dynamic>)['order_creation_sizes_by_type']
+                  as Map<String, dynamic>? ??
+              const <String, dynamic>{};
       final groups = <String, List<String>>{
         for (final entry in byType.entries)
           entry.key: List<String>.from(entry.value as List? ?? const []),
@@ -155,12 +252,12 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   }
 
   List<String> _groupsFor(String itemType) =>
-      _orderGroups[(itemType == 'kids' || itemType == 'gents') ? itemType : 'gents'] ??
+      _orderGroups[
+          (itemType == 'kids' || itemType == 'gents') ? itemType : 'gents'] ??
       const [];
 
-  bool _isVariantOut(ItemVariantQR v, String itemType) =>
-      variantOutOfStock(
-          sizes: v.sizes, itemType: itemType, orderGroups: _groupsFor(itemType));
+  bool _isVariantOut(ItemVariantQR v, String itemType) => variantOutOfStock(
+      sizes: v.sizes, itemType: itemType, orderGroups: _groupsFor(itemType));
 
   bool _isItemOut(ItemStockEntry item) => itemOutOfStock(
         variantSizes: item.variants.map((v) => v.sizes).toList(),
@@ -228,13 +325,14 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     }
     if (_search.trim().isNotEmpty) {
       final q = _search.trim().toLowerCase();
-      filtered = filtered.where((i) => i.name.toLowerCase().contains(q)).toList();
+      filtered =
+          filtered.where((i) => i.name.toLowerCase().contains(q)).toList();
     }
     if (_qrFilter != null && _qrFilter!.isNotEmpty) {
       final qr = _qrFilter!.toLowerCase();
       filtered = filtered
-          .where((i) =>
-              i.variants.any((v) => (v.qrCode ?? '').toLowerCase().contains(qr)))
+          .where((i) => i.variants
+              .any((v) => (v.qrCode ?? '').toLowerCase().contains(qr)))
           .toList();
     }
     return filtered;
@@ -243,11 +341,12 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   List<UnpackedItem> get _filteredOrdered {
     if (_search.trim().isEmpty) return _unpacked;
     final q = _search.trim().toLowerCase();
-    return _unpacked.where((i) => i.itemName.toLowerCase().contains(q)).toList();
+    return _unpacked
+        .where((i) => i.itemName.toLowerCase().contains(q))
+        .toList();
   }
 
-  int get _inStockCount =>
-      _items.where((i) => !_isItemOut(i)).length;
+  int get _inStockCount => _items.where((i) => !_isItemOut(i)).length;
 
   int get _outOfStockCount => _items.where((i) {
         final groups = _groupsFor(i.type ?? 'gents');
@@ -274,12 +373,15 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
         if (_search.isNotEmpty) 'Name: $_search',
       ].join(' • ');
 
-  void _clearFilters() => setState(() {
-        _search = '';
-        _qrFilter = null;
-        if (_tab == StockTab.inStock) _category = null;
-        _visibleCount = 40;
-      });
+  void _clearFilters() {
+    setState(() {
+      _search = '';
+      _qrFilter = null;
+      if (_tab == StockTab.inStock) _category = null;
+      _visibleCount = 40;
+    });
+    _refreshCatalogueQuery();
+  }
 
   Future<List<ItemCategory>> _fetchCategories() async {
     final categories = await repos.item.categories();
@@ -315,10 +417,13 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       _category = picked;
       _visibleCount = 40;
     });
+    _refreshCatalogueQuery();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_items.isNotEmpty) _firstContent.submit('inventory', context);
+    if (AppConfig.localCatalogue) ref.watch(sessionProvider);
     final filtered = _filteredItems;
     final ordered = _filteredOrdered;
 
@@ -332,12 +437,12 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
             padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
             child: Row(
               children: [
-                const Text('Total Items',
+                Text(_hasMoreCatalogue ? 'Items loaded' : 'Total Items',
                     style: TextStyle(fontSize: 12, color: Color(0xFF9CA3AF))),
                 const SizedBox(width: 8),
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 2),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
                   decoration: BoxDecoration(
                     color: AppColors.primary.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(999),
@@ -370,7 +475,10 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                         ? 'Search ordered items...'
                         : 'Search items...',
                     value: _search,
-                    onChanged: (v) => setState(() => _search = v),
+                    onChanged: (v) {
+                      setState(() => _search = v);
+                      _refreshCatalogueQuery();
+                    },
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -397,8 +505,8 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
                 color: AppColors.primary.withValues(alpha: 0.05),
-                border: Border.all(
-                    color: AppColors.primary.withValues(alpha: 0.2)),
+                border:
+                    Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Row(
@@ -459,6 +567,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
           if (_loading && _items.isNotEmpty ||
               ItemSyncService.instance.syncing.value)
             const LinearProgressIndicator(minHeight: 2),
+          if (ItemSyncService.instance.snapshotItems.value
+              case final int staged)
+            Text('Downloaded $staged items'),
           if (ItemSyncService.instance.lastError.value != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
@@ -469,7 +580,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      ItemSyncService.instance.lastError.value!,
+                      '${ItemSyncService.instance.lastError.value!}${AppConfig.localCatalogue && _items.isNotEmpty ? ' Showing last synced stock.' : ''}',
                       style: const TextStyle(
                           fontSize: 11, color: Color(0xFFB45309)),
                     ),
@@ -519,12 +630,23 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   }
 
   List<Widget> _orderedContent(List<UnpackedItem> ordered) {
-    return [if (ordered.isEmpty) _emptyBox('No ordered items', 'No unpacked items found') else _orderedList(ordered)];
+    return [
+      if (ordered.isEmpty)
+        _emptyBox('No ordered items', 'No unpacked items found')
+      else
+        _orderedList(ordered)
+    ];
   }
 
   List<Widget> _stockContent(List<ItemStockEntry> filtered) {
-    if (filtered.isEmpty) {
-      return [_emptyBox('No items found', _hasActiveFilters ? 'Try a different search' : 'No items in this category')];
+    if (filtered.isEmpty && !_hasMoreCatalogue) {
+      return [
+        _emptyBox(
+            'No items found',
+            _hasActiveFilters
+                ? 'Try a different search'
+                : 'No items in this category')
+      ];
     }
     final result = <Widget>[];
     for (final item in filtered.take(_visibleCount)) {
@@ -541,14 +663,20 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
         }),
         onEdit: () => context.push('/admin/items/edit/${item.id}'),
         onPrintAll: () => context.push('/admin/items/qr-print?item=${item.id}'),
-        onPrintQR: (qr) => context.push('/admin/items/qr/${Uri.encodeComponent(qr)}'),
+        onPrintQR: (qr) =>
+            context.push('/admin/items/qr/${Uri.encodeComponent(qr)}'),
       ));
       result.add(const SizedBox(height: 8));
     }
-    if (_visibleCount < filtered.length) {
+    if (_visibleCount < filtered.length || _hasMoreCatalogue) {
       result.add(StockFlowButton(
-        label: 'Show More (${filtered.length - _visibleCount} remaining)',
-        onPressed: () => setState(() => _visibleCount += 40),
+        label: _hasMoreCatalogue
+            ? 'Show more'
+            : 'Show More (${filtered.length - _visibleCount} remaining)',
+        onPressed: () {
+          setState(() => _visibleCount += 40);
+          _refreshCatalogueQuery();
+        },
         expand: false,
       ));
     }
@@ -560,8 +688,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     for (final item in ordered) {
       (groups[item.itemName] ??= []).add(item);
     }
-    final names = groups.keys.toList()
-      ..sort(compareItemNamesDesc);
+    final names = groups.keys.toList()..sort(compareItemNamesDesc);
     return Column(
       children: [
         for (final name in names)
@@ -600,6 +727,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
         onScanned: (qr) {
           Navigator.pop(ctx);
           setState(() => _qrFilter = qr);
+          _refreshCatalogueQuery();
         },
       ),
     );
@@ -649,9 +777,7 @@ class _TabChip extends StatelessWidget {
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
-              color: active
-                  ? const Color(0xFF111827)
-                  : const Color(0xFF6B7280),
+              color: active ? const Color(0xFF111827) : const Color(0xFF6B7280),
             ),
           ),
         ),
@@ -805,10 +931,9 @@ class _ItemsSearchField extends StatelessWidget {
         onChanged: onChanged,
         decoration: InputDecoration(
           hintText: hint,
-          hintStyle: const TextStyle(
-              fontSize: 12, color: Color(0xFF9CA3AF)),
-          prefixIcon: const Icon(Icons.search,
-              size: 16, color: Color(0xFF9CA3AF)),
+          hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF9CA3AF)),
+          prefixIcon:
+              const Icon(Icons.search, size: 16, color: Color(0xFF9CA3AF)),
           filled: true,
           fillColor: Colors.white,
           contentPadding: const EdgeInsets.symmetric(vertical: 10),
@@ -822,8 +947,8 @@ class _ItemsSearchField extends StatelessWidget {
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(
-                color: AppColors.primary.withValues(alpha: 0.5)),
+            borderSide:
+                BorderSide(color: AppColors.primary.withValues(alpha: 0.5)),
           ),
         ),
       ),
@@ -861,9 +986,9 @@ class _ItemCardView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final variants = [...item.variants]
-      ..sort((a, b) => variantOrderValue(a.displayOrder)
-          .compareTo(variantOrderValue(b.displayOrder)));
+    final variants = [...item.variants]..sort((a, b) =>
+        variantOrderValue(a.displayOrder)
+            .compareTo(variantOrderValue(b.displayOrder)));
 
     return Container(
       decoration: BoxDecoration(
@@ -874,9 +999,8 @@ class _ItemCardView extends StatelessWidget {
                 : Colors.white,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-            color: _itemOut
-                ? const Color(0xFFFECACA)
-                : const Color(0xFFE5E7EB)),
+            color:
+                _itemOut ? const Color(0xFFFECACA) : const Color(0xFFE5E7EB)),
       ),
       child: Column(
         children: [
@@ -970,7 +1094,9 @@ class _ItemCardView extends StatelessWidget {
                     icon: const Icon(Icons.qr_code, size: 15),
                   ),
                   Icon(
-                    expanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                    expanded
+                        ? Icons.keyboard_arrow_up
+                        : Icons.keyboard_arrow_down,
                     size: 18,
                     color: const Color(0xFF6B7280),
                   ),
@@ -1077,9 +1203,7 @@ class _VariantCardView extends StatelessWidget {
               children: [
                 for (final r in ranges)
                   _SizeStockChip(
-                      sizeRange: r.sizeRange,
-                      stock: r.stock,
-                      disabled: out),
+                      sizeRange: r.sizeRange, stock: r.stock, disabled: out),
               ],
             ),
           ),
@@ -1095,7 +1219,8 @@ class _VariantCardView extends StatelessWidget {
                     color: const Color(0xFFF3F4F6),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Icon(Icons.qr_code, size: 12, color: Color(0xFF4B5563)),
+                  child: const Icon(Icons.qr_code,
+                      size: 12, color: Color(0xFF4B5563)),
                 ),
               ),
             ),
@@ -1132,7 +1257,8 @@ class _SizeStockChip extends StatelessWidget {
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w700,
-              color: disabled ? const Color(0xFF9CA3AF) : const Color(0xFF374151),
+              color:
+                  disabled ? const Color(0xFF9CA3AF) : const Color(0xFF374151),
             ),
           ),
           Text(
@@ -1140,7 +1266,8 @@ class _SizeStockChip extends StatelessWidget {
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w800,
-              color: disabled ? const Color(0xFFF87171) : const Color(0xFF111827),
+              color:
+                  disabled ? const Color(0xFFF87171) : const Color(0xFF111827),
             ),
           ),
           Text(
@@ -1253,16 +1380,15 @@ class OrderedGroupCard extends StatelessWidget {
                       const Text(kMiddleDot,
                           style: TextStyle(
                               fontSize: 10, color: Color(0xFFE5E7EB))),
-Text('$totalQty $kMultiply $pieceCount pcs',
-                            style: const TextStyle(
-                                fontSize: 10, color: Color(0xFF9CA3AF))),
+                      Text('$totalQty $kMultiply $pieceCount pcs',
+                          style: const TextStyle(
+                              fontSize: 10, color: Color(0xFF9CA3AF))),
                     ],
                   ),
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right,
-                size: 16, color: Color(0xFFD1D5DB)),
+            const Icon(Icons.chevron_right, size: 16, color: Color(0xFFD1D5DB)),
           ],
         ),
       ),

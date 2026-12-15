@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../core/api/api_client.dart';
 import '../../data/repositories.dart';
+import 'voucher_document_screen.dart';
 
 const _components = {
   'OUTSTANDING': 'Official outstanding',
@@ -9,8 +11,10 @@ const _components = {
 };
 
 class TallyFinancialArchive extends StatefulWidget {
-  const TallyFinancialArchive({super.key, required this.workspace});
+  const TallyFinancialArchive(
+      {super.key, required this.workspace, this.datasetId});
   final String workspace;
+  final int? datasetId;
 
   @override
   State<TallyFinancialArchive> createState() => _TallyFinancialArchiveState();
@@ -36,6 +40,38 @@ class _TallyFinancialArchiveState extends State<TallyFinancialArchive> {
         _request++;
       });
 
+  void _openVoucher(Map<String, dynamic> row, Map generation, Map capture) {
+    final revision = ApiClient.commercialReadRevision.value;
+    Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (context) => ValueListenableBuilder(
+            valueListenable: ApiClient.commercialReadRevision,
+            builder: (context, current, _) => current != revision ||
+                    ApiClient.workspace != widget.workspace
+                ? const Scaffold(
+                    body: Center(
+                        child: Text(
+                            'Reopen the historical voucher from Company workspaces.')))
+                : VoucherDocumentScreen.archived(archivedLoader: () async {
+                    final response = await repos.tally
+                        .archivedFinance(workspace: widget.workspace, filters: {
+                      'part': 'voucher_document',
+                      'component': 'VOUCHER_HISTORY',
+                      'dataset': generation['dataset_id'] as int,
+                      'connection': generation['connection_id'] as int,
+                      'capture': capture['capture_id'] as String,
+                      'version': row['version_id'] as int,
+                    });
+                    final document = response['document'];
+                    if (document is! Map<String, dynamic> ||
+                        ApiClient.workspace != widget.workspace ||
+                        ApiClient.commercialReadRevision.value != revision) {
+                      throw StateError(
+                          'Historical voucher unavailable. Reopen it from Company workspaces.');
+                    }
+                    return document;
+                  }))));
+  }
+
   @override
   Widget build(BuildContext context) {
     final generation = _generation;
@@ -48,9 +84,18 @@ class _TallyFinancialArchiveState extends State<TallyFinancialArchive> {
         subtitle: Text('Historical records · Read only'),
       ),
       if (generation != null) ...[
-        Text(
-            "${generation['name']} · Dataset ${generation['dataset_id']} · Connection ${generation['connection_id']}"),
-        Text("Original company ${generation['company_guid']}"),
+        Text('${generation['name']}'),
+        if (generation['fiscal_year_start'] != null)
+          Text(
+              "${generation['fiscal_year_start']} to ${generation['fiscal_year_end']}"),
+        if (generation['archived_at'] != null)
+          TextButton(
+              onPressed: () {
+                _capture = null;
+                _bill = null;
+                _select('orders');
+              },
+              child: const Text('Orders, dispatches and invoices')),
         TextButton(
             onPressed: () {
               _generation = null;
@@ -107,6 +152,14 @@ class _TallyFinancialArchiveState extends State<TallyFinancialArchive> {
                 },
                 child: const Text('Captured vouchers')),
           ],
+          if (_component == 'OUTSTANDING') ...[
+            TextButton(
+                onPressed: () => _select('balances'),
+                child: const Text('Outstanding balances')),
+            TextButton(
+                onPressed: () => _select('bills'),
+                child: const Text('Pending bills')),
+          ],
         ]),
       ],
       _ArchivePage(
@@ -115,6 +168,8 @@ class _TallyFinancialArchiveState extends State<TallyFinancialArchive> {
         filters: {
           'part': _part,
           'page': _page,
+          if (generation == null && widget.datasetId != null)
+            'dataset': widget.datasetId!,
           if (generation != null) ...{
             'dataset': generation['dataset_id'] as int,
             'connection': generation['connection_id'] as int,
@@ -130,8 +185,8 @@ class _TallyFinancialArchiveState extends State<TallyFinancialArchive> {
           if (_part == 'generations') {
             return ListTile(
                 title: Text(row['name'].toString()),
-                subtitle: Text(
-                    "Dataset ${row['dataset_id']} · Connection ${row['connection_id']} · Retired ${row['retired_at']}"),
+                subtitle:
+                    Text("Archived ${row['retired_at'] ?? row['archived_at']}"),
                 onTap: () {
                   _generation = row;
                   _select('captures');
@@ -144,30 +199,62 @@ class _TallyFinancialArchiveState extends State<TallyFinancialArchive> {
                     "${row['capture_state']} · ${row['freshness']} · Held ${row['held_count'] ?? 0}"),
                 onTap: () {
                   _capture = row;
-                  _select(
-                      _component == 'VOUCHER_HISTORY' ? 'bills' : 'balances');
+                  _select(_component == 'VOUCHER_HISTORY'
+                      ? 'vouchers'
+                      : 'balances');
                 });
+          }
+          if (_part == 'orders') {
+            final invoices = row['invoices'] as List? ?? const [];
+            return ListTile(
+              title: Text("Order #${row['id']} · ${row['customer']}"),
+              subtitle: Text([
+                "${row['status']} · ${row['dispatched_at'] ?? row['created_at']}",
+                for (final invoice in invoices)
+                  "${invoice['invoice_number']} · ₹${invoice['total']}",
+              ].join('\n')),
+            );
           }
           if (_part == 'balances') {
             return ListTile(
                 title: Text(
-                    "Customer ${row['customer_id']} · Ledger ${row['ledger_id']}"),
+                    "${row['ledger_name'] ?? 'Ledger ${row['ledger_id']}'}"),
                 subtitle: Text(_component == 'OUTSTANDING'
                     ? "${row['currency']} ${row['receivable']} receivable · ${row['credit']} credit"
                     : "${row['currency']} ${row['signed_amount']} closing · ${row['opening_amount'] ?? 'Unavailable'} opening"));
           }
           if (_part == 'bills') {
+            final aging = row['aging_bucket'] as String?;
             return ListTile(
                 title: Text("${row['bill_reference']} · ${row['status']}"),
-                subtitle: Text(
-                    "${row['currency']} ${row['pending_amount']} · Due ${row['due_date'] ?? 'unavailable'}"
-                    " · Accounting date ${row['as_of']}"),
-                trailing: TextButton(
-                    onPressed: () {
-                      _bill = row;
-                      _select('vouchers');
-                    },
-                    child: const Text('Allocations')));
+                subtitle: Text([
+                  "${row['currency']} ${row['pending_amount']}",
+                  "Bill date ${row['bill_date'] ?? 'unavailable'}",
+                  "Due ${row['due_date'] ?? 'unavailable'}",
+                  if (aging != null)
+                    "Aging ${aging.toLowerCase().replaceAll('_', ' ')}",
+                  "Accounting date ${row['as_of']}",
+                ].join(' · ')),
+                trailing: row['bill_guid'] == null || row['customer_id'] == null
+                    ? null
+                    : TextButton(
+                        onPressed: () {
+                          _bill = row;
+                          _select('vouchers');
+                        },
+                        child: const Text('Allocations')));
+          }
+          if (row['postings'] is List) {
+            return ListTile(
+              title: Text("${row['voucher_number']} · ${row['voucher_type']}"),
+              subtitle: Text("${row['voucher_date']} · ${row['state']}"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: generation != null &&
+                      capture != null &&
+                      row['version_id'] is int
+                  ? () => _openVoucher(row, generation, capture)
+                  : null,
+            );
           }
           return ListTile(
               title: Text(

@@ -28,6 +28,7 @@ import '../../features/tally/tally_incidents_screen.dart';
 import '../../features/tally/tally_diagnostic_navigation.dart';
 import '../../features/tally/tally_connector_setup_screen.dart';
 import '../../features/tally/tally_workspace_screen.dart';
+import '../../features/tally/tally_ui.dart';
 import '../../features/profile/item_categories_screen.dart';
 import '../../features/profile/profile_screen.dart';
 import '../../features/profile/tally_settings_screen.dart';
@@ -36,6 +37,7 @@ import '../../features/tally/tally_accounting_screen.dart';
 import '../../features/tally/tally_invoice_setup_screen.dart';
 import '../../features/tally/tally_agent_assignment_screen.dart';
 import '../../features/tally/tally_customer_admin_pages.dart';
+import '../../features/tally/tally_customer_mapping_screen.dart';
 import '../../features/tally/tally_data_viewer_screen.dart';
 import '../../features/tally/tally_financial_panel.dart';
 import '../../features/tally/tally_group_settings_screen.dart';
@@ -100,7 +102,27 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (c, s) => ResetScreen(
             token: Uri.decodeComponent(s.pathParameters['token'] ?? '')),
       ),
-      GoRoute(path: '/admin', builder: (c, s) => const DashboardScreen()),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, shell) => shell,
+        branches: [
+          StatefulShellBranch(routes: [
+            GoRoute(path: '/admin', builder: (c, s) => const DashboardScreen()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+                path: '/admin/users', builder: (c, s) => const UsersScreen()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+                path: '/admin/analytics',
+                builder: (c, s) => const AnalyticsScreen()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+                path: '/admin/items', builder: (c, s) => const ItemsScreen()),
+          ]),
+        ],
+      ),
       GoRoute(
         path: '/admin/profile',
         builder: (c, s) => ProfileScreen(
@@ -114,6 +136,25 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/admin/profile/tally',
         builder: (c, s) => const TallySettingsScreen(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/settings',
+        builder: (c, s) => const TallySettingsScreen(advanced: true),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/customers-agents',
+        builder: (c, s) => const TallyCustomersAgentsScreen(),
+      ),
+      GoRoute(
+        path: '/admin/profile/tally/unlinked',
+        builder: (c, s) => TallyPage(
+          title: 'Unlinked customers',
+          body: TallyCustomerMappingScreen(
+            connectionId:
+                int.tryParse(s.uri.queryParameters['connection'] ?? ''),
+            initiallyUnlinked: true,
+          ),
+        ),
       ),
       GoRoute(
         path: tallyConnectorSetupPath,
@@ -241,8 +282,6 @@ final routerProvider = Provider<GoRouter>((ref) {
         ),
       ),
       GoRoute(
-          path: '/admin/analytics', builder: (c, s) => const AnalyticsScreen()),
-      GoRoute(
         path: '/admin/analytics/agents',
         builder: (c, s) => AgentAnalyticsScreen(
           from: s.uri.queryParameters['from'] ?? '',
@@ -261,7 +300,6 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/admin/bulk-import',
         builder: (c, s) => const BulkImportScreen(),
       ),
-      GoRoute(path: '/admin/users', builder: (c, s) => const UsersScreen()),
       GoRoute(
         path: '/admin/users/customers/new',
         builder: (c, s) => const CustomerNewScreen(),
@@ -270,6 +308,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/admin/users/customers/:id',
         builder: (c, s) => CustomerDetailScreen(
           customerId: int.parse(s.pathParameters['id'] ?? '0'),
+          profileOnly: s.uri.queryParameters['profile'] == '1',
         ),
       ),
       GoRoute(
@@ -281,7 +320,6 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (c, s) => AgentDetailScreen(
             agentId: int.parse(s.pathParameters['id'] ?? '0')),
       ),
-      GoRoute(path: '/admin/items', builder: (c, s) => const ItemsScreen()),
       GoRoute(
         path: '/admin/items/new',
         builder: (c, s) => const ItemWizardScreen(),

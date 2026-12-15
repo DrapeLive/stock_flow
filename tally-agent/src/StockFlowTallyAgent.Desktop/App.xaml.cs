@@ -26,7 +26,10 @@ public partial class App : Application
     private bool _exiting;
     internal bool RunInBackground { get; private set; }
 
-#if STOCKFLOW_ACTUAL_MASTER_BUILD
+#if STOCKFLOW_ISOLATED_BACKEND_PROFILE
+    internal static string? BackendOrigin { get; } = ReadApprovedOrigin()
+        ?? throw new InvalidOperationException("An isolated connector requires its configured localhost backend.");
+#elif STOCKFLOW_ACTUAL_MASTER_BUILD
     internal static string? BackendOrigin { get; } = ReadApprovedOrigin() ?? "http://127.0.0.1:8014";
 #elif STOCKFLOW_TEST_BUILD
     internal static string? BackendOrigin => "http://127.0.0.1:8013";
@@ -34,7 +37,7 @@ public partial class App : Application
     internal static string? BackendOrigin { get; } = ReadApprovedOrigin();
 #endif
 
-#if !STOCKFLOW_TEST_BUILD || STOCKFLOW_ACTUAL_MASTER_BUILD
+#if !STOCKFLOW_TEST_BUILD || STOCKFLOW_ACTUAL_MASTER_BUILD || STOCKFLOW_ISOLATED_BACKEND_PROFILE
     private static string? ReadApprovedOrigin()
     {
         var configured = typeof(App).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
@@ -43,6 +46,10 @@ public partial class App : Application
         if (!Uri.TryCreate(configured, UriKind.Absolute, out var origin)
             || origin is not { Scheme: "https", UserInfo: "", AbsolutePath: "/", Query: "", Fragment: "" })
             throw new InvalidOperationException("The configured XL Apparals backend must be an HTTPS origin.");
+#if STOCKFLOW_TEST_BUILD || STOCKFLOW_ISOLATED_BACKEND_PROFILE
+        if (!origin.IsLoopback)
+            throw new InvalidOperationException("This connector test build requires a localhost backend.");
+#endif
         return origin.GetLeftPart(UriPartial.Authority);
     }
 #endif
@@ -89,7 +96,7 @@ public partial class App : Application
         _services = services.BuildServiceProvider();
     }
 
-    protected override void OnStartup(StartupEventArgs e)
+    protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         RunInBackground = File.Exists(BackgroundPreferencePath);
@@ -101,6 +108,12 @@ public partial class App : Application
             {
                 Shutdown();
                 return;
+            }
+            await ValidateSavedTestProfileAsync();
+            try { WindowsStartup.ApplyInstalledDefaults(File.Exists(Path.Combine(_profileDirectory, "agent.db"))); }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                _services.GetRequiredService<IFileLogger>().Error("Connector startup registration is unavailable", ex);
             }
             var main = _services.GetRequiredService<MainWindow>();
             MainWindow = main;
@@ -122,6 +135,25 @@ public partial class App : Application
                 MessageBox.Show(ex.ToString(), "Startup Error", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown();
         }
+    }
+
+    private Task ValidateSavedTestProfileAsync()
+    {
+#if STOCKFLOW_TEST_BUILD || STOCKFLOW_ISOLATED_BACKEND_PROFILE
+        return CheckAsync();
+
+        async Task CheckAsync()
+        {
+            var settings = await _services.GetRequiredService<ISettingsRepository>().GetAsync();
+            if (!string.IsNullOrWhiteSpace(settings.BackendUrl)
+                && (!Uri.TryCreate(settings.BackendUrl, UriKind.Absolute, out var saved)
+                    || !saved.IsLoopback || saved.UserInfo != "" || saved.AbsolutePath != "/"
+                    || saved.Query != "" || saved.Fragment != "" || saved.GetLeftPart(UriPartial.Authority) != BackendOrigin))
+                throw new InvalidOperationException("The saved profile uses a different backend. Open the matching localhost connector build.");
+        }
+#else
+        return Task.CompletedTask;
+#endif
     }
 
     internal void SetRunInBackground(bool enabled)
@@ -164,12 +196,15 @@ public partial class App : Application
 
     private void ShowTrayIcon()
     {
+        using var logo = GetResourceStream(new Uri("/StockFlowTallyAgent.Desktop;component/Assets/XLApparals.ico",
+            UriKind.Relative)).Stream;
+        var icon = new System.Drawing.Icon(logo, 16, 16);
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Open connector", null, (_, _) => Dispatcher.InvokeAsync(OpenWindow));
         menu.Items.Add("Exit connector", null, (_, _) => Dispatcher.InvokeAsync(ExitFromTray));
         _trayIcon = new Forms.NotifyIcon
         {
-            Icon = System.Drawing.SystemIcons.Application,
+            Icon = icon,
             Text = "XL Apparals Tally Connector",
             ContextMenuStrip = menu
         };
@@ -193,8 +228,10 @@ public partial class App : Application
     {
         if (_trayIcon is null) return;
         var menu = _trayIcon.ContextMenuStrip;
+        var icon = _trayIcon.Icon;
         _trayIcon.Dispose();
         menu?.Dispose();
+        icon?.Dispose();
         _trayIcon = null;
     }
 
@@ -214,19 +251,16 @@ public partial class App : Application
 #if STOCKFLOW_ISOLATED_BACKEND_PROFILE
             var pin = typeof(App).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .SingleOrDefault(entry => entry.Key == "StockFlowIsolatedTlsSha256")?.Value;
-            if (pin is not null)
-            {
-                if (new Uri(origin) is not { IsLoopback: true, Scheme: "https" } || pin.Length != 64)
-                    throw new InvalidOperationException("The isolated TLS certificate requires an HTTPS loopback origin.");
-                var digest = Convert.FromHexString(pin);
-                transport.ServerCertificateCustomValidationCallback = (_, certificate, chain, errors) =>
-                    certificate is not null
-                    && CryptographicOperations.FixedTimeEquals(certificate.GetCertHash(HashAlgorithmName.SHA256), digest)
-                    && certificate.NotBefore.ToUniversalTime() <= DateTime.UtcNow
-                    && certificate.NotAfter.ToUniversalTime() > DateTime.UtcNow
-                    && (errors == SslPolicyErrors.None || (errors == SslPolicyErrors.RemoteCertificateChainErrors
-                        && chain?.ChainStatus.All(status => status.Status == X509ChainStatusFlags.UntrustedRoot) == true));
-            }
+            if (new Uri(origin) is not { IsLoopback: true, Scheme: "https" } || pin is not { Length: 64 })
+                throw new InvalidOperationException("The isolated TLS certificate requires an HTTPS loopback origin and a certificate pin.");
+            var digest = Convert.FromHexString(pin);
+            transport.ServerCertificateCustomValidationCallback = (_, certificate, chain, errors) =>
+                certificate is not null
+                && CryptographicOperations.FixedTimeEquals(certificate.GetCertHash(HashAlgorithmName.SHA256), digest)
+                && certificate.NotBefore.ToUniversalTime() <= DateTime.UtcNow
+                && certificate.NotAfter.ToUniversalTime() > DateTime.UtcNow
+                && (errors == SslPolicyErrors.None || (errors == SslPolicyErrors.RemoteCertificateChainErrors
+                    && chain?.ChainStatus.All(status => status.Status == X509ChainStatusFlags.UntrustedRoot) == true));
 #endif
             return transport;
         }

@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
@@ -23,6 +24,10 @@ public sealed record CompanyXmlObservation(Guid Guid, string Company, string Pay
 {
     internal DateOnly? BooksFrom { get; init; }
     internal DateOnly? StartingFrom { get; init; }
+    internal string? CurrencyCode { get; init; }
+    internal string? CurrencySymbol { get; init; }
+    internal string? CurrencyFormalName { get; init; }
+    internal string? CompanyNumber { get; init; }
 }
 
 public partial class XmlTallyDataSource : ITallyDataSource
@@ -31,12 +36,24 @@ public partial class XmlTallyDataSource : ITallyDataSource
     private readonly HttpClient _http;
     private readonly ILogger<XmlTallyDataSource> _logger;
     private readonly TimeSpan _deadline;
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Endpoints = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, ProviderGate> Endpoints = new(StringComparer.OrdinalIgnoreCase);
+    private sealed class ProviderGate
+    {
+        internal readonly SemaphoreSlim Lease = new(1, 1);
+        internal long NextRequestAt;
+        internal long LastCompletedAt;
+        internal long LastExportMs;
+        internal int LastExportBytes;
+        internal bool CheckWindow;
+    }
     internal static string? ProviderStateDirectory { get; set; }
     private static readonly string LegacyProviderStateDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StockFlow", "tally-provider");
     private const int DefaultTimeoutSeconds = 30;
     private const int MaxResponseBytes = 8 * 1024 * 1024;
+    private static readonly SearchValues<char> InvalidXmlControls = SearchValues.Create(
+        "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u000B\u000C\u000E\u000F"
+        + "\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F");
     public const string ProviderHeldMessage = "Tally may still be processing. Check that reports navigate normally, then use Test Connection to resume.";
 
     internal static void ResetTestEndpoints() => ProviderStateDirectory = Path.Combine(Path.GetTempPath(),
@@ -147,10 +164,11 @@ public partial class XmlTallyDataSource : ITallyDataSource
     public async Task<IReadOnlyList<VoucherType>> GetVoucherTypesVerifiedAsync(string dsnOrConnectionString, string expectedCompanyName, string expectedCompanyGuid, CancellationToken ct = default)
     {
         var verifiedCompany = await VerifyCompanyAsync(dsnOrConnectionString, expectedCompanyName, expectedCompanyGuid, ct);
-        var request = BuildVoucherTypeCollectionRequest(verifiedCompany);
-        var xml = await PostXmlAsync(dsnOrConnectionString, request, ct);
-        return ParseVoucherTypes(xml);
+        return await ReadVoucherTypesForCompanyAsync(dsnOrConnectionString, verifiedCompany, ct);
     }
+
+    internal async Task<IReadOnlyList<VoucherType>> ReadVoucherTypesForCompanyAsync(string endpoint, string? verifiedCompany,
+        CancellationToken ct) => ParseVoucherTypes(await PostXmlAsync(endpoint, BuildVoucherTypeCollectionRequest(verifiedCompany), ct));
 
     public async Task<IReadOnlyList<StockGroup>> GetStockGroupsAsync(string dsnOrConnectionString, CancellationToken ct = default)
     {
@@ -247,13 +265,72 @@ public partial class XmlTallyDataSource : ITallyDataSource
     }
 
     internal async Task<IReadOnlyList<Voucher>> ReadLedgerVouchersAsync(string url, string name, Guid companyGuid,
-        CancellationToken ct, IProgress<SyncProgress>? progress)
+        CancellationToken ct, IProgress<SyncProgress>? progress, IReadOnlyList<string>? voucherTypes = null,
+        VoucherBrowseCache? browseCache = null)
     {
         var company = await VerifyCompanyAsync(url, name, companyGuid.ToString(), ct)
             ?? throw new InvalidDataException("The Tally company was not confirmed for voucher export.");
         var from = new DateTime(1900, 1, 1);
         var to = new DateTime(2099, 12, 31);
         progress?.Report(new("Reading Tally voucher headers…"));
+        if (voucherTypes is not null)
+        {
+            var before = await ReadTypedVoucherCensusAsync(url, company, companyGuid, from, to, voucherTypes, ct);
+            var result = new List<Voucher>(before.Count);
+            var reused = 0;
+            var observed = new List<(VoucherCensusRow Row, Voucher Detail)>();
+            foreach (var day in before.Values.GroupBy(row => row.Date).OrderBy(group => group.Key))
+            {
+                var rows = day.ToArray();
+                var recent = rows.Select(row => (Row: row, Data: browseCache?.Find(row))).ToArray();
+                var missing = recent.Where(entry => entry.Data is null).Select(entry => entry.Row).ToArray();
+                // Avoid unfiltered voucher detail collections. A small day can use the native
+                // report directly. On busy days use individual named objects under the same limits.
+                if (missing.Length != 0 && rows.Length <= 12
+                    && await TryReadDayBookForBrowsingAsync(url, company, day.Key, rows, ct) is { } report
+                    && missing.All(row => LedgerVoucherSync.HasOriginalDetails(report[row.MasterId])))
+                {
+                    // Check all rows already returned, including same-marker corrections.
+                    foreach (var row in rows)
+                    {
+                        var value = ParseVouchers(new XDocument(new XElement("DATA", report[row.MasterId])),
+                            strictWhole: true, ledgerBrowsing: true).Single();
+                        observed.Add((row, value));
+                        result.Add(value);
+                    }
+                }
+                else
+                {
+                    foreach (var entry in recent.Where(entry => entry.Data is not null))
+                    {
+                        var value = VoucherBrowseCache.Read(entry.Data!);
+                        result.Add(ParseVouchers(new XDocument(new XElement("DATA", value)), strictWhole: true, ledgerBrowsing: true).Single());
+                        reused++;
+                    }
+                    foreach (var row in missing)
+                    {
+                        var detail = await ReadVoucherObjectAsync(url, row.MasterId, company, companyGuid.ToString("D"),
+                            ct, strictWhole: true, ledgerBrowsing: true);
+                        var node = XElement.Parse(detail.RawXml);
+                        if (detail.AlterId != row.Key.Marker || detail.Date != row.Date || detail.VoucherType != row.VoucherType
+                            || ReadFlag(node, "ISCANCELLED") != row.Cancelled || ReadFlag(node, "ISOPTIONAL") != row.Optional)
+                            throw new InvalidDataException("Voucher details changed during the named-object read.");
+                        result.Add(detail);
+                        observed.Add((row, detail));
+                    }
+                }
+                progress?.Report(new($"Reading ledger vouchers from Tally · {reused:N0} recent details reused", result.Count, before.Count));
+            }
+            var after = await ReadTypedVoucherCensusAsync(url, company, companyGuid, from, to, voucherTypes, ct);
+            if (before.Count != after.Count || before.Any(pair => !after.TryGetValue(pair.Key, out var row) || row != pair.Value))
+                throw new InvalidDataException("Voucher identities or posting status changed during the read.");
+            await RequireExactCompanyAsync(url, name, companyGuid, ct);
+            if (browseCache is not null)
+                foreach (var (row, detail) in observed)
+                    browseCache.Remember(row, detail);
+            return result;
+        }
+
         var opening = await ReadVoucherCensusAsync(url, company, from, to, ct);
         if (opening.Count > 100_000)
             throw new InvalidDataException("Tally returned more than 100,000 vouchers in this read.");
@@ -264,6 +341,66 @@ public partial class XmlTallyDataSource : ITallyDataSource
             throw new InvalidDataException("Vouchers changed in Tally during the read. Run Sync now again when Tally is idle.");
         await RequireExactCompanyAsync(url, name, companyGuid, ct);
         return vouchers;
+    }
+
+    internal async Task<Dictionary<long, VoucherCensusRow>> ReadTypedVoucherCensusAsync(string url, string company,
+        Guid companyGuid, DateTime from, DateTime to, IReadOnlyList<string> types, CancellationToken ct,
+        IEnumerable<VoucherCensusRow>? retainedAnchors = null, int anchorPageSize = 80)
+    {
+        const int limit = 96;
+        if (anchorPageSize < 1 || anchorPageSize >= limit)
+            throw new ArgumentOutOfRangeException(nameof(anchorPageSize));
+        if (types.Count == 0 || types.Distinct(StringComparer.OrdinalIgnoreCase).Count() != types.Count)
+            throw new InvalidDataException("A complete voucher type catalog is required for this read.");
+        var result = new Dictionary<long, VoucherCensusRow>();
+        var anchors = (retainedAnchors ?? []).ToLookup(row => row.VoucherType);
+        foreach (var type in types)
+        {
+            var boundaries = anchors[type].Select(row => row.Key.Marker).Where(marker => marker < int.MaxValue)
+                .Distinct().Order().Chunk(anchorPageSize).Where(page => page.Length == anchorPageSize).Select(page => page[^1]);
+            var lower = 0L;
+            foreach (var upper in boundaries)
+            {
+                await ReadRangeAsync(type, lower, upper);
+                lower = upper;
+            }
+            await ReadRangeAsync(type, lower, null);
+        }
+        return result;
+
+        async Task ReadRangeAsync(string type, long lower, long? upper)
+        {
+            var query = BoundAlterCollection(VoucherMetadata(company, from, to, type), lower, upper, null, limit);
+            var rows = await ReadVoucherAlterHeadersAsync(url, query, ct);
+            if (rows.Length > limit)
+                throw new InvalidDataException("Tally exceeded the requested voucher page size.");
+            if (rows.Any(row => (long?)row.Element("ALTERID") > int.MaxValue))
+                throw new InvalidDataException("The installed provider exceeded the proven voucher marker range.");
+            if (rows.Length == limit)
+            {
+                var pivot = rows.Select(row => (long?)row.Element("ALTERID") ?? 0).Order().ElementAt(limit / 2);
+                if (pivot <= lower || pivot >= (upper ?? int.MaxValue))
+                    throw new InvalidDataException("A native marker tie exceeded its verified page capacity.");
+                await ReadRangeAsync(type, lower, pivot);
+                await ReadRangeAsync(type, pivot, upper);
+                return;
+            }
+            foreach (var row in rows)
+            {
+                var id = (row.Element("GUID")?.Value ?? "").Trim().ToLowerInvariant();
+                var key = new TallyAlterKey((long?)row.Element("ALTERID") ?? 0, id);
+                var master = (long?)row.Element("MASTERID") ?? 0;
+                var date = ParseTallyDate(row.Element("DATE")?.Value);
+                if (!InsideWindow(key, companyGuid, lower, upper ?? int.MaxValue) || master is <= 0 or > uint.MaxValue
+                    || !id.EndsWith($"-{master:x8}", StringComparison.Ordinal))
+                    throw new InvalidDataException("The voucher type page returned an identity outside the exact company or marker bounds.");
+                if (row.Element("VOUCHERTYPENAME")?.Value != type || date < from || date > to)
+                    throw new InvalidDataException($"Tally returned a voucher outside the requested type or dates ({date:yyyy-MM-dd}).");
+                if (!result.TryAdd(master, new(key, master, date, ReadFlag(row, "ISCANCELLED"), ReadFlag(row, "ISOPTIONAL"), type))
+                    || result.Count > 100_000)
+                    throw new InvalidDataException("The voucher type page duplicated an identity or exceeded the capture capacity.");
+            }
+        }
     }
 
     private async Task<Dictionary<long, (string Id, long Alter, DateTime Date)>> ReadVoucherCensusAsync(
@@ -298,16 +435,15 @@ public partial class XmlTallyDataSource : ITallyDataSource
         var masterIds = expected.Keys.ToArray();
         progress?.Report(new("Reading vouchers from Tally", 0, masterIds.Length));
         var batchSize = 4;
-        var pace = VoucherPagePacingMs();
         for (var offset = 0; offset < masterIds.Length;)
         {
-            await Task.Delay(pace, ct);
             var ids = masterIds.Skip(offset).Take(batchSize).ToArray();
             var request = BuildVoucherCollectionRequest(fromDate, toDate, company, observation: ledgerBrowsing);
             var filter = string.Join(" OR ", ids.Select(id => FormattableString.Invariant($"$MasterID = {id}")));
             var started = Stopwatch.GetTimestamp();
             var bytes = 0;
-            var page = await PostXmlAsync(url, WithVoucherFilter(request, filter), ct, observeBytes: size => bytes = size);
+            var page = await PostXmlAsync(url, WithVoucherFilter(request, filter), ct,
+                observeBytes: size => bytes = size, diagnosticOperation: "voucher-detail-batch");
             var nodes = page.Descendants("VOUCHER").Where(node => node.HasElements).ToArray();
             var vouchers = ParseVouchers(page, strictWhole, ledgerBrowsing);
             var required = ids.ToHashSet();
@@ -325,30 +461,49 @@ public partial class XmlTallyDataSource : ITallyDataSource
             }
             offset += ids.Length;
             progress?.Report(new("Reading vouchers from Tally", offset, masterIds.Length));
-            var elapsed = Stopwatch.GetElapsedTime(started);
-            if (elapsed.TotalSeconds >= 2 || bytes >= MaxResponseBytes / 4)
-                batchSize = Math.Max(1, batchSize / 2);
-            else if (elapsed.TotalSeconds < 1 && bytes < MaxResponseBytes / 8)
-                batchSize = Math.Min(12, batchSize * 2);
+            batchSize = NextVoucherBatchSize(batchSize, Stopwatch.GetElapsedTime(started), bytes);
         }
         return masterIds.Select(id => result[id]).ToArray();
     }
+
+    private static int NextVoucherBatchSize(int size, TimeSpan elapsed, int bytes) =>
+        elapsed.TotalSeconds >= 2 || bytes >= MaxResponseBytes / 4 ? Math.Max(1, size / 2)
+        : elapsed.TotalSeconds < 1 && bytes < MaxResponseBytes / 8 ? Math.Min(12, size * 2) : size;
 
     public async Task<Voucher> GetVoucherDetailVerifiedAsync(string url, long masterId, string expectedName,
         string expectedGuid, CancellationToken ct = default)
     {
         if (masterId <= 0) throw new ArgumentOutOfRangeException(nameof(masterId));
         var company = await VerifyCompanyAsync(url, expectedName, expectedGuid, ct);
-        return await GetVoucherDetailAsync(url, masterId, company, ct);
+        return await ReadVoucherObjectAsync(url, masterId, company!, expectedGuid, ct);
     }
 
-    private async Task<Voucher> GetVoucherDetailAsync(string url, long masterId, string? company, CancellationToken ct)
+    internal async Task<Voucher> ReadVoucherObjectAsync(string url, long masterId, string company, string expectedGuid,
+        CancellationToken ct, bool strictWhole = false, bool ledgerBrowsing = false)
     {
-        var xml = await PostXmlAsync(url, BuildVoucherCollectionRequest(null, null, company, masterId: masterId), ct);
-        var nodes = xml.Descendants("VOUCHER").Where(node => node.HasElements).ToList();
-        if (nodes.Count != 1 || nodes[0].Element("MASTERID")?.Value.Trim() != masterId.ToString(System.Globalization.CultureInfo.InvariantCulture))
+        var id = masterId.ToString(CultureInfo.InvariantCulture);
+        var request = $"""
+            <ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Object</TYPE>
+            <SUBTYPE>Voucher</SUBTYPE><ID TYPE="Name">ID:{id}</ID></HEADER><BODY><DESC><STATICVARIABLES>
+            <SVCURRENTCOMPANY>{XmlEscape(company)}</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+            </STATICVARIABLES><FETCHLIST><FETCH>GUID</FETCH><FETCH>MasterID</FETCH><FETCH>AlterID</FETCH><FETCH>Date</FETCH>
+            <FETCH>VoucherNumber</FETCH><FETCH>VoucherTypeName</FETCH><FETCH>IsOptional</FETCH><FETCH>IsCancelled</FETCH>
+            <FETCH>Reference</FETCH><FETCH>PartyLedgerName</FETCH><FETCH>Narration</FETCH><FETCH>AllLedgerEntries</FETCH>
+            <FETCH>LedgerEntries</FETCH><FETCH>AllInventoryEntries</FETCH><FETCH>InventoryEntries</FETCH>
+            <FETCH>InventoryEntriesIn</FETCH><FETCH>InventoryEntriesOut</FETCH><FETCH>VchEntryMode</FETCH><FETCH>PersistedView</FETCH>
+            <FETCH>IsInvoice</FETCH><FETCH>ClassName</FETCH><FETCH>PartyMailingName</FETCH><FETCH>PartyGSTIN</FETCH>
+            <FETCH>Address</FETCH><FETCH>BasicBuyerAddress</FETCH>
+            </FETCHLIST></DESC></BODY></ENVELOPE>
+            """;
+        var xml = await PostXmlAsync(url, request, ct, diagnosticOperation: "voucher-object");
+        ThrowIfTallyFailed(xml);
+        if (xml.Descendants("VOUCHER").Where(node => node.HasElements).ToArray() is not [var row]
+            || row.Element("MASTERID")?.Value.Trim() != id
+            || (!string.IsNullOrWhiteSpace(expectedGuid) &&
+                !string.Equals(row.Element("GUID")?.Value.Trim(), $"{expectedGuid.Trim()}-{masterId:x8}",
+                    StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Tally did not return exactly the requested voucher identity.");
-        return ParseVouchers(xml).Single();
+        return ParseVouchers(xml, strictWhole, ledgerBrowsing).Single();
     }
 
     public async Task<string> ImportVoucherAsync(string url, string xml, CancellationToken ct = default)
@@ -649,6 +804,17 @@ public partial class XmlTallyDataSource : ITallyDataSource
     public Task<CompanyXmlObservation> ObserveCompanyAsync(string url, string companySelector, CancellationToken ct = default) =>
         ObserveCompanyCoreAsync(url, companySelector, ct);
 
+    internal async Task<CompanyXmlObservation> RequireFinancialBooksAsync(string endpoint, string name, Guid company,
+        DateOnly from, CancellationToken ct)
+    {
+        var observation = await ObserveCompanyCoreAsync(endpoint, name, ct, includeBooksFrom: true, includeFiscal: true);
+        if (observation.Guid != company)
+            throw new CompanyMismatchException("Approved isolated company", "Different company GUID");
+        if (observation.Company != name || observation.BooksFrom != from)
+            throw new InvalidDataException("The exact Tally books opening period differs from the committed financial baseline.");
+        return observation;
+    }
+
     internal async Task<CompanyXmlObservation> ObserveSuccessorAsync(string endpoint, string name, Guid company,
         TallySuccessorRuntime approved, CancellationToken ct, bool healthCheck = false)
     {
@@ -670,20 +836,82 @@ public partial class XmlTallyDataSource : ITallyDataSource
         }
     }
 
+    internal async Task<CompanyXmlObservation> ObserveInitialFinancialBooksAsync(string url, string name, Guid company,
+        CancellationToken ct)
+    {
+        var row = await ObserveCompanyCoreAsync(url, name, ct, includeBooksFrom: true, includeFiscal: true, includeCurrency: true);
+        if (row.Guid != company || row.Company != name || row.BooksFrom is null || row.BooksFrom != row.StartingFrom)
+            throw new InvalidDataException("Tally did not verify the company's exact books opening.");
+        if (row.CurrencyCode is not null)
+            return row;
+        if (string.IsNullOrWhiteSpace(row.CurrencyFormalName) || string.IsNullOrWhiteSpace(row.CurrencySymbol))
+            throw new InvalidDataException("Tally did not return explicit base currency evidence.");
+
+        var selector = XmlEscape(name);
+        var request = $"""
+            <ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST>
+            <TYPE>Collection</TYPE><ID>StockFlowCurrencyProbe</ID></HEADER><BODY><DESC><STATICVARIABLES>
+            <SVCURRENTCOMPANY>{selector}</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+            </STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME="StockFlowCurrencyProbe" ISMODIFY="No">
+            <TYPE>Currency</TYPE><NATIVEMETHOD>Name</NATIVEMETHOD><NATIVEMETHOD>OriginalName</NATIVEMETHOD>
+            <NATIVEMETHOD>FormalName</NATIVEMETHOD><NATIVEMETHOD>ISOCode</NATIVEMETHOD>
+            <NATIVEMETHOD>IsBaseCurrency</NATIVEMETHOD>
+            </COLLECTION></TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>
+            """;
+        return VerifyInitialCurrency(row, await PostXmlAsync(url, request, ct));
+    }
+
+    internal static CompanyXmlObservation VerifyInitialCurrency(CompanyXmlObservation company, XDocument currencies)
+    {
+        static string? Value(XElement item, string field) => item.Elements(field).Take(2).ToArray() is [var value]
+            ? value.Value.Trim() : null;
+
+        ThrowIfTallyFailed(currencies);
+        var collection = currencies.Root?.Element("BODY")?.Element("DATA")?.Element("COLLECTION");
+        if (currencies.Root?.Element("HEADER")?.Element("STATUS")?.Value != "1" ||
+            string.IsNullOrEmpty(company.CurrencySymbol) || string.IsNullOrEmpty(company.CurrencyFormalName) ||
+            collection?.Elements("CURRENCY").Where(row =>
+                Value(row, "NAME") is { Length: > 0 } name &&
+                (name == company.CurrencySymbol || Value(row, "ORIGINALNAME") == company.CurrencySymbol) &&
+                string.Equals(Value(row, "MAILINGNAME"), company.CurrencyFormalName, StringComparison.Ordinal)
+            ).Take(2).ToArray() is not [var matched])
+            throw new InvalidDataException("Tally did not identify a unique base currency master for this company.");
+
+        var iso = Value(matched, "ISOCODE");
+        // The installed provider returns a lossy symbol. Both company and currency master
+        // must agree on the observed formal name before using its established ISO code.
+        var indianRupees = company.CurrencyFormalName is "Indian Rupees" or "INR";
+        if (string.IsNullOrEmpty(iso) && indianRupees)
+            iso = "INR";
+        if (iso is null || !Regex.IsMatch(iso, @"\A[A-Z]{3}\z")
+            || indianRupees && iso != "INR")
+            throw new InvalidDataException("The identified Tally currency has no verified ISO code.");
+        // Tally can present an aliased currency name after restart. Use the exact original
+        // symbol agreed by both source objects so a display alias does not invalidate the import journal.
+        var witness = new XElement(matched);
+        if (Value(matched, "NAME") != company.CurrencySymbol)
+            witness.Element("NAME")!.Value = company.CurrencySymbol;
+        var witnessed = company.PayloadSha256 + "\n" + witness.ToString(SaveOptions.DisableFormatting);
+        return company with { CurrencyCode = iso,
+            PayloadSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(witnessed))).ToLowerInvariant() };
+    }
+
     private async Task<CompanyXmlObservation> ObserveCompanyCoreAsync(string url, string companySelector,
         CancellationToken ct, Guid? recoverCompany = null, bool includeBooksFrom = false, bool includeFiscal = false,
-        Action<CompanyXmlObservation>? checkRecovery = null)
+        Action<CompanyXmlObservation>? checkRecovery = null, bool includeCurrency = false)
     {
         if (string.IsNullOrWhiteSpace(companySelector))
             throw new ArgumentException("An explicit company selector is required.", nameof(companySelector));
         var selector = XmlEscape(companySelector);
+        const string currencyFields = "<FETCH>BaseCurrencyName</FETCH><FETCH>FormalName</FETCH>"
+            + "<FETCH>CurrencyName</FETCH><FETCH>ISOCode</FETCH><FETCH>BasicBaseCurrency</FETCH>";
         var request = $"""
             <ENVELOPE>
               <HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Object</TYPE>
               <SUBTYPE>Company</SUBTYPE><ID TYPE="Name">{selector}</ID></HEADER>
               <BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
               <SVCURRENTCOMPANY>{selector}</SVCURRENTCOMPANY></STATICVARIABLES>
-              <FETCHLIST><FETCH>Name</FETCH><FETCH>GUID</FETCH>{(includeBooksFrom ? "<FETCH>BooksFrom</FETCH>" : "")}{(includeFiscal ? "<FETCH>StartingFrom</FETCH>" : "")}</FETCHLIST>
+              <FETCHLIST><FETCH>Name</FETCH><FETCH>GUID</FETCH>{(includeBooksFrom ? "<FETCH>BooksFrom</FETCH>" : "")}{(includeFiscal ? "<FETCH>StartingFrom</FETCH><FETCH>CompanyNumber</FETCH>" : "")}{(includeCurrency ? currencyFields : "")}</FETCHLIST>
               </DESC></BODY>
             </ENVELOPE>
             """;
@@ -711,10 +939,18 @@ public partial class XmlTallyDataSource : ITallyDataSource
             !Guid.TryParse(guids[0].Value.Trim(), out var guid) || guid == Guid.Empty)
             throw new InvalidOperationException("Tally company observation is incomplete or outside the requested scope.");
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes(xml.ToString(SaveOptions.DisableFormatting)));
+        var currency = nodes[0].Elements("CURRENCYNAME").Take(2).ToArray();
+        var currencyName = currency is [var symbol] ? symbol.Value.Trim() : null;
         return new CompanyXmlObservation(guid, names[0].Value.Trim(), Convert.ToHexString(digest).ToLowerInvariant())
         {
             BooksFrom = ReadDate("BOOKSFROM"),
-            StartingFrom = ReadDate("STARTINGFROM")
+            StartingFrom = ReadDate("STARTINGFROM"),
+            CompanyNumber = nodes[0].Elements("COMPANYNUMBER").Take(2).ToArray() is [var companyNumber]
+                ? companyNumber.Value.Trim() : null,
+            CurrencyCode = currencyName is not null && Regex.IsMatch(currencyName, @"\A[A-Z]{3}\z") ? currencyName : null,
+            CurrencySymbol = currencyName,
+            CurrencyFormalName = currencyName is not null && nodes[0].Elements("MAILINGNAME").Take(2).ToArray() is [var formal]
+                ? formal.Value.Trim() : null,
         };
 
         DateOnly? ReadDate(string field)
@@ -821,7 +1057,8 @@ public partial class XmlTallyDataSource : ITallyDataSource
         if (!metadataOnly)
             methods = [..methods, "AllLedgerEntries", "LedgerEntries", "AllInventoryEntries", "InventoryEntries"];
         if (observation)
-            methods = [..methods, "IsDeleted", "PartyLedgerGUID", "VoucherTypeGUID", "VchEntryMode", "PersistedView", "IsInvoice", "ClassName"];
+            methods = [..methods, "IsDeleted", "PartyLedgerGUID", "VoucherTypeGUID", "VchEntryMode", "PersistedView", "IsInvoice",
+                "ClassName", "InventoryEntriesIn", "InventoryEntriesOut", "PartyMailingName", "PartyGSTIN", "Address", "BasicBuyerAddress"];
         var request = BuildCollectionRequest(
             "StockFlowVouchers",
             "Voucher",
@@ -967,21 +1204,31 @@ public partial class XmlTallyDataSource : ITallyDataSource
         catch (UnauthorizedAccessException) { return true; }
     }
 
-    private async Task<XDocument> PostXmlAsync(string url, string xmlContent, CancellationToken ct,
-        Action<XDocument>? verifyRecovery = null, Action<int>? observeBytes = null)
+    internal static int ProviderIntervalMs(int configured, long responseMs, int responseBytes)
     {
-        var gate = Endpoints.GetOrAdd(EndpointKey(url), _ => new SemaphoreSlim(1, 1));
-        var operation = XDocument.Parse(xmlContent).Root?.Element("HEADER")?.Element("TALLYREQUEST")?.Value is "Import" or "Import Data"
+        if (configured > 250 || responseMs > 300 || responseBytes > 512 * 1024) return configured;
+        if (responseMs <= 35 && responseBytes <= 32 * 1024) return Math.Max(40, configured / 5);
+        return Math.Max(60, configured * 2 / 5);
+    }
+
+    private async Task<XDocument> PostXmlAsync(string url, string xmlContent, CancellationToken ct,
+        Action<XDocument>? verifyRecovery = null, Action<int>? observeBytes = null, bool outstandingReport = false,
+        string? diagnosticOperation = null, bool allowEmptyReport = false)
+    {
+        var gate = Endpoints.GetOrAdd(EndpointKey(url), _ => new ProviderGate());
+        var requestXml = XDocument.Parse(xmlContent);
+        var operation = requestXml.Root?.Element("HEADER")?.Element("TALLYREQUEST")?.Value is "Import" or "Import Data"
             ? "import" : "export";
-        var requestShape = XDocument.Parse(xmlContent).Descendants()
+        var requestShape = requestXml.Descendants()
             .Where(e => e.Name.LocalName is "TYPE" or "ID" or "NATIVEMETHOD" or "TALLYREQUEST")
             .Select(e => e.Value);
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|", requestShape))))[..16];
         var id = Guid.NewGuid();
-        var timer = Stopwatch.StartNew();
+        var timer = new Stopwatch();
+        long waitMs = 0, headersMs = 0, bodyMs = 0, parseMs = 0;
         var size = 0;
         var outcome = "success";
-        await gate.WaitAsync(ct);
+        await gate.Lease.WaitAsync(ct);
         try
         {
             var path = ProviderStatePath(url, create: true);
@@ -989,19 +1236,47 @@ public partial class XmlTallyDataSource : ITallyDataSource
             using var legacy = ProviderStateDirectory is null ? OpenLegacyProviderLease(path) : null;
             if ((provider.Length != 0 || legacy is { Length: > 0 }) && verifyRecovery is null)
                 throw new InvalidOperationException(ProviderHeldMessage);
+            var next = gate.NextRequestAt;
+            var paced = diagnosticOperation is "ledger-trial-opening" or "ledger-monthly-summary" or "ledger-opening-object"
+                or "ledger-group-summary" or "ledger-wise-trial" or "ledger-books-opening"
+                or "voucher-headers" or "voucher-object" or "voucher-detail-batch" or "day-book"
+                or "bulk-bills" or "ledger-outstanding" or "native-bills" or "outstanding-ledger";
+            if (paced && gate.LastCompletedAt != 0)
+                next = Math.Max(next, gate.LastCompletedAt
+                    + ProviderIntervalMs(VoucherPagePacingMs(), gate.LastExportMs, gate.LastExportBytes));
+            var remainingMs = next - Environment.TickCount64;
+            if (remainingMs > 0 && verifyRecovery is null)
+            {
+                var waiting = Stopwatch.GetTimestamp();
+                await Task.Delay(TimeSpan.FromMilliseconds(remainingMs), ct);
+                waitMs = (long)Stopwatch.GetElapsedTime(waiting).TotalMilliseconds;
+            }
             ct.ThrowIfCancellationRequested();
+            if (verifyRecovery is null && gate.CheckWindow && ProviderStateDirectory is null && OperatingSystem.IsWindows())
+            {
+                using var tally = Process.GetProcessById(LocalTallyDiscovery.RequireProviderOwner(new Uri(url)));
+                if (tally.MainWindowHandle != IntPtr.Zero && !tally.Responding)
+                {
+                    SetProviderWork(provider, 1);
+                    SetProviderWork(legacy, 1);
+                    throw new InvalidOperationException(ProviderHeldMessage);
+                }
+            }
             // Retain uncertain execution across HTTP cancellation and connector restarts.
             SetProviderWork(provider, 1);
             SetProviderWork(legacy, 1);
+            timer.Start();
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(_deadline);
             using var content = new StringContent(xmlContent, Encoding.UTF8, "text/xml");
             using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
             using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-            if (response.Content.Headers.ContentLength > MaxResponseBytes)
+            headersMs = timer.ElapsedMilliseconds;
+            var declared = response.Content.Headers.ContentLength;
+            if (declared > MaxResponseBytes)
                 throw new InvalidDataException("Tally response exceeds the size limit.");
             await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
-            using var buffer = new MemoryStream();
+            using var buffer = new MemoryStream(declared is > 0 ? (int)declared.Value : 0);
             var chunk = new byte[8192];
             int read;
             while ((read = await stream.ReadAsync(chunk, deadline.Token)) != 0)
@@ -1010,6 +1285,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
                 if (size > MaxResponseBytes) throw new InvalidDataException("Tally response exceeds the size limit.");
                 buffer.Write(chunk, 0, read);
             }
+            bodyMs = timer.ElapsedMilliseconds - headersMs;
             var charset = response.Content.Headers.ContentType?.CharSet?.Trim('"');
             var encoding = string.IsNullOrWhiteSpace(charset) ? Encoding.UTF8 : Encoding.GetEncoding(charset);
             buffer.Position = 0;
@@ -1020,13 +1296,73 @@ public partial class XmlTallyDataSource : ITallyDataSource
                 throw new HttpRequestException($"Tally XML request failed: {(int)response.StatusCode} {response.ReasonPhrase}.");
 
             XDocument xml;
+            // A framed, read-only report can finish successfully at the transport layer and still return unusable data.
+            if (outstandingReport && declared is not null && declared != size)
+                throw new IOException("Tally did not finish sending Ledger Outstandings.");
+            var reportCompleted = (outstandingReport || allowEmptyReport) && verifyRecovery is null && operation == "export" && size > 0
+                && (declared == size || declared is null && response.Headers.TransferEncodingChunked == true)
+                && !deadline.IsCancellationRequested;
             try { xml = XDocument.Parse(StripInvalidXmlCharacters(responseString)); }
             catch (System.Xml.XmlException ex)
             {
+                var unsupportedFormat = false;
+                _logger.LogWarning("TallyXML invalid response requestId={RequestId} operation={Operation} line={Line} column={Column} completedReport={CompletedReport}",
+                    id, operation, ex.LineNumber, ex.LinePosition, reportCompleted);
+                if (outstandingReport)
+                {
+                    var framed = responseString.Trim();
+                    var shape = framed.Length == 0 ? "blank" : framed[0] == '<' ? "markup" :
+                        framed[0] == '\uFEFF' ? "leading-bom" :
+                        framed[0] == '\uFFFD' || framed.IndexOf('\0') >= 0 ? "encoding-suspect" : "plain-text";
+                    var mediaType = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() switch
+                    {
+                        "text/xml" or "application/xml" => "xml",
+                        "text/plain" => "text",
+                        "text/html" => "html",
+                        null => "missing",
+                        _ => "other",
+                    };
+                    unsupportedFormat = diagnosticOperation == "ledger-outstanding" && shape == "plain-text" && mediaType == "xml";
+                    QualificationLog?.Info($"Ledger Outstandings invalid XML requestId={id} line={ex.LineNumber} column={ex.LinePosition} completeHttpResponse={reportCompleted} bodyShape={shape} mediaType={mediaType} decodedEncoding={reader.CurrentEncoding.WebName}");
+                }
+                if (outstandingReport && reportCompleted)
+                {
+                    SetProviderWork(legacy, 0);
+                    SetProviderWork(provider, 0);
+                    throw new UnsupportedLedgerOutstandingReportException(new InvalidDataException(
+                        "Ledger Outstandings returned malformed XML in a complete HTTP response.", ex), unsupportedFormat);
+                }
                 throw new InvalidOperationException("Invalid XML response from Tally.", ex);
             }
 
-            try { ThrowIfTallyFailed(xml); }
+            parseMs = timer.ElapsedMilliseconds - headersMs - bodyMs;
+            var rootName = xml.Root?.Name.LocalName.ToUpperInvariant();
+            if (rootName is not ("ENVELOPE" or "RESPONSE"))
+            {
+                var root = rootName switch
+                {
+                    "HTML" => "HTML",
+                    "LEDGER" => "LEDGER",
+                    "COLLECTION" => "COLLECTION",
+                    "TALLYMESSAGE" => "TALLYMESSAGE",
+                    _ => "other",
+                };
+                QualificationLog?.Info($"TallyXML unexpected envelope requestId={id} rootType={root} responseBytes={size} completeHttpReport={reportCompleted}");
+            }
+            try
+            {
+                // Some valid report scopes have no rows. Accept only the complete, empty envelope.
+                if (!(allowEmptyReport && reportCompleted && rootName == "ENVELOPE" && xml.Root is { HasElements: false } empty
+                    && string.IsNullOrWhiteSpace(empty.Value)))
+                    ThrowIfTallyFailed(xml);
+            }
+            catch (InvalidOperationException ex) when (outstandingReport && reportCompleted)
+            {
+                SetProviderWork(legacy, 0);
+                SetProviderWork(provider, 0);
+                throw new UnsupportedLedgerOutstandingReportException(new InvalidDataException(
+                    "Ledger Outstandings returned an unsupported report envelope.", ex));
+            }
             catch (InvalidOperationException ex) when (verifyRecovery is null &&
                 ex.Message is "Tally returned an error envelope." or "Tally returned an error in its response envelope.")
             {
@@ -1038,10 +1374,18 @@ public partial class XmlTallyDataSource : ITallyDataSource
             SetProviderWork(legacy, 0);
             SetProviderWork(provider, 0);
             observeBytes?.Invoke(size);
+            gate.LastCompletedAt = Environment.TickCount64;
+            gate.LastExportMs = operation == "export" ? timer.ElapsedMilliseconds : long.MaxValue;
+            gate.LastExportBytes = size;
+            gate.CheckWindow = operation == "export" && (gate.LastExportMs >= 2000 || size >= 2 * 1024 * 1024);
+            // Give Tally a chance to service its own reports after an expensive export.
+            if (gate.CheckWindow)
+                gate.NextRequestAt = gate.LastCompletedAt + Math.Clamp(gate.LastExportMs, 1000, 5000);
             return xml;
         }
         catch (Exception ex)
         {
+            gate.LastExportMs = long.MaxValue;
             outcome = ex.GetType().Name;
             throw;
         }
@@ -1049,8 +1393,10 @@ public partial class XmlTallyDataSource : ITallyDataSource
         {
             _logger.LogInformation("TallyXML requestId={RequestId} operation={Operation} durationMs={DurationMs} responseBytes={ResponseBytes} outcome={Outcome} requestHash={RequestHash}",
                 id, operation, timer.ElapsedMilliseconds, size, outcome, hash);
-            gate.Release();
-            QualificationLog?.Info($"TallyXML requestId={id} durationMs={timer.ElapsedMilliseconds} responseBytes={size} outcome={outcome}");
+            gate.Lease.Release();
+            QualificationLog?.Info($"TallyXML requestId={id} durationMs={timer.ElapsedMilliseconds} responseBytes={size} outcome={outcome}"
+                + (diagnosticOperation is null ? "" : $" query={diagnosticOperation}")
+                + $" waitMs={waitMs} headersMs={headersMs} bodyMs={bodyMs} parseMs={parseMs}");
         }
     }
 
@@ -1084,8 +1430,11 @@ public partial class XmlTallyDataSource : ITallyDataSource
             @"&#(?:[0-8]|1[0-1]|1[3-9]|2[0-9]|3[0-1]);",
             string.Empty);
 
-        var builder = new StringBuilder(value.Length);
-        foreach (var ch in value)
+        var firstInvalid = value.AsSpan().IndexOfAny(InvalidXmlControls);
+        if (firstInvalid < 0)
+            return value;
+        var builder = new StringBuilder(value.Length).Append(value.AsSpan(0, firstInvalid));
+        foreach (var ch in value.AsSpan(firstInvalid + 1))
         {
             if (ch == '\t' || ch == '\n' || ch == '\r' || ch >= '\u0020')
                 builder.Append(ch);
@@ -1703,6 +2052,10 @@ public partial class XmlTallyDataSource : ITallyDataSource
                             throw new InvalidDataException("A voucher allocation has no usable amount.");
                         entry.BillAllocations.Add(new BillAllocation
                         {
+                            BillId = NativeBillId(bNode),
+                            BillDate = DateOnly.TryParseExact(ObservationField(bNode, "BILLDATE"), "yyyyMMdd",
+                                CultureInfo.InvariantCulture, DateTimeStyles.None, out var billDate) ? billDate : null,
+                            DueDate = NativeBillDueDate(bNode),
                             BillName = bNode.Element("NAME")?.Value ?? string.Empty,
                             BillType = bNode.Element("BILLTYPE")?.Value ?? string.Empty,
                             Amount = amount
@@ -1710,6 +2063,8 @@ public partial class XmlTallyDataSource : ITallyDataSource
                     }
                     v.LedgerEntries.Add(entry);
                 }
+                if (ledgerBrowsing)
+                    v.RawXml = BrowseVoucherXml(vNode).ToString(SaveOptions.DisableFormatting);
                 vouchers.Add(v);
             }
             catch when (!strictWhole) { }
@@ -1803,9 +2158,9 @@ public partial class XmlTallyDataSource : ITallyDataSource
 
     private static string BuildVoucherTypeCollectionRequest(string? companyName, bool includeClasses = false)
     {
-        string[] fields = ["Name", "GUID", "NUMBERINGMETHOD", "PREFIX", "SUFFIX", "STARTINGNUMBER",
+        string[] fields = ["Name", "GUID", "Parent", "NUMBERINGMETHOD", "PREFIX", "SUFFIX", "STARTINGNUMBER",
             "WIDTHOFNUMBER", "PREVENTDUPLICATES", "ISINVENTORYVOUCHER"];
-        if (includeClasses) fields = [..fields, "Parent", "VoucherClassList"];
+        if (includeClasses) fields = [..fields, "VoucherClassList"];
         return BuildCollectionRequest(
             "StockFlowVoucherTypes",
             "Voucher Type",
@@ -1881,6 +2236,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
             {
                 ExternalId = string.IsNullOrWhiteSpace(guid) ? name : guid,
                 Name = name,
+                NativeParent = DirectValue(node, "PARENT"),
                 NumberingMethod = numberingMethod,
                 Prefix = FirstValue(node, "PREFIX"),
                 Suffix = FirstValue(node, "SUFFIX"),

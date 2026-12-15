@@ -5,8 +5,10 @@ import '../../data/repositories.dart';
 import 'tally_ui.dart';
 
 class TallyCustomerMappingScreen extends StatefulWidget {
-  const TallyCustomerMappingScreen({super.key, this.connectionId});
+  const TallyCustomerMappingScreen(
+      {super.key, this.connectionId, this.initiallyUnlinked = false});
   final int? connectionId;
+  final bool initiallyUnlinked;
 
   @override
   State<TallyCustomerMappingScreen> createState() =>
@@ -29,6 +31,7 @@ class _TallyCustomerMappingScreenState
   @override
   void initState() {
     super.initState();
+    if (widget.initiallyUnlinked) _mapped = false;
     _load();
   }
 

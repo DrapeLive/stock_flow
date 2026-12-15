@@ -1,8 +1,13 @@
+const directory = process.env.NEXT_PUBLIC_LOCAL_DIRECTORY === "true";
+const orders = directory && process.env.NEXT_PUBLIC_LOCAL_ORDERS === "true";
+export const serviceWorkerPath = process.env.NEXT_PUBLIC_LOCAL_CATALOGUE === "true"
+  ? `/sw.js?catalogue=1${directory ? "&directory=1" : ""}${orders ? "&orders=1" : ""}` : "/sw.js";
+
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration> {
   if (!("serviceWorker" in navigator)) {
     throw new Error("Service workers not supported");
   }
-  await navigator.serviceWorker.register("/sw.js");
+  await navigator.serviceWorker.register(serviceWorkerPath);
   return await navigator.serviceWorker.ready;
 }
 

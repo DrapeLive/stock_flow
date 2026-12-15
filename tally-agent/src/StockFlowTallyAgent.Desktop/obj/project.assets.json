@@ -928,7 +928,7 @@
           "buildTransitive/net8.0/System.Text.Json.targets": {}
         }
       },
-      "StockFlowTallyAgent.Core/1.0.0": {
+      "StockFlowTallyAgent.Core/1.0.19": {
         "type": "project",
         "framework": ".NETCoreApp,Version=v8.0",
         "compile": {
@@ -938,7 +938,7 @@
           "bin/placeholder/StockFlowTallyAgent.Core.dll": {}
         }
       },
-      "StockFlowTallyAgent.Infrastructure/1.0.0": {
+      "StockFlowTallyAgent.Infrastructure/1.0.19": {
         "type": "project",
         "framework": ".NETCoreApp,Version=v8.0",
         "dependencies": {
@@ -947,7 +947,7 @@
           "Microsoft.Extensions.Http": "10.0.13",
           "Microsoft.Extensions.Logging": "10.0.13",
           "Microsoft.Extensions.Logging.Console": "10.0.13",
-          "StockFlowTallyAgent.Core": "1.0.0",
+          "StockFlowTallyAgent.Core": "1.0.19",
           "System.Data.Odbc": "10.0.13",
           "System.Security.Cryptography.ProtectedData": "10.0.13",
           "System.Text.Json": "10.0.16"
@@ -1775,7 +1775,7 @@
           "buildTransitive/net8.0/System.Text.Json.targets": {}
         }
       },
-      "StockFlowTallyAgent.Core/1.0.0": {
+      "StockFlowTallyAgent.Core/1.0.19": {
         "type": "project",
         "framework": ".NETCoreApp,Version=v8.0",
         "compile": {
@@ -1785,7 +1785,7 @@
           "bin/placeholder/StockFlowTallyAgent.Core.dll": {}
         }
       },
-      "StockFlowTallyAgent.Infrastructure/1.0.0": {
+      "StockFlowTallyAgent.Infrastructure/1.0.19": {
         "type": "project",
         "framework": ".NETCoreApp,Version=v8.0",
         "dependencies": {
@@ -1794,7 +1794,7 @@
           "Microsoft.Extensions.Http": "10.0.13",
           "Microsoft.Extensions.Logging": "10.0.13",
           "Microsoft.Extensions.Logging.Console": "10.0.13",
-          "StockFlowTallyAgent.Core": "1.0.0",
+          "StockFlowTallyAgent.Core": "1.0.19",
           "System.Data.Odbc": "10.0.13",
           "System.Security.Cryptography.ProtectedData": "10.0.13",
           "System.Text.Json": "10.0.16"
@@ -3122,12 +3122,12 @@
         "useSharedDesignerContext.txt"
       ]
     },
-    "StockFlowTallyAgent.Core/1.0.0": {
+    "StockFlowTallyAgent.Core/1.0.19": {
       "type": "project",
       "path": "../StockFlowTallyAgent.Core/StockFlowTallyAgent.Core.csproj",
       "msbuildProject": "../StockFlowTallyAgent.Core/StockFlowTallyAgent.Core.csproj"
     },
-    "StockFlowTallyAgent.Infrastructure/1.0.0": {
+    "StockFlowTallyAgent.Infrastructure/1.0.19": {
       "type": "project",
       "path": "../StockFlowTallyAgent.Infrastructure/StockFlowTallyAgent.Infrastructure.csproj",
       "msbuildProject": "../StockFlowTallyAgent.Infrastructure/StockFlowTallyAgent.Infrastructure.csproj"
@@ -3137,15 +3137,15 @@
     "net8.0-windows7.0": [
       "Microsoft.Extensions.Hosting >= 10.0.13",
       "Microsoft.Extensions.Logging >= 10.0.13",
-      "StockFlowTallyAgent.Core >= 1.0.0",
-      "StockFlowTallyAgent.Infrastructure >= 1.0.0"
+      "StockFlowTallyAgent.Core >= 1.0.19",
+      "StockFlowTallyAgent.Infrastructure >= 1.0.19"
     ]
   },
   "packageFolders": {
     "C:\\Users\\Lenovo\\.nuget\\packages\\": {}
   },
   "project": {
-    "version": "1.0.0",
+    "version": "1.0.19",
     "restore": {
       "projectUniqueName": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Desktop\\StockFlowTallyAgent.Desktop.csproj",
       "projectName": "StockFlowTallyAgent.Desktop",

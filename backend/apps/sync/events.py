@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import uuid
+from itertools import batched
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -14,7 +15,10 @@ from .models import PendingPublicationChanges, SyncChange, SyncSequence
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
-COMMERCIAL_ENTITIES = ("customer", "order", "invoice", "financial")
+COMMERCIAL_ENTITIES = ("customer", "order", "invoice", "financial", "tally_status", "supplier", "ledger_group", "ledger_master",
+                       "voucher_summary", "tally_configuration", "order_read")
+TRANSACTIONAL_ENTITIES = (*COMMERCIAL_ENTITIES, "agent", "item", "item_variant", "inventory", "catalogue_access", "workspace",
+                          "item_category", "transport")
 _publication_changes = ContextVar("published_customer_changes", default=None)
 _deferred_changes = ContextVar("deferred_publication_changes", default=None)
 
@@ -38,14 +42,19 @@ def audience_groups(company_id, scope):
     return groups
 
 
+def cursor_bounds(company_id):
+    row = SyncSequence.objects.filter(company_id=company_key(company_id)).values_list(
+        "pruned_through_seq", "next_seq"
+    ).first()
+    return (row[0], row[1] - 1) if row else (0, 0)
+
+
 def tail_cursor(company_id):
-    row = SyncSequence.objects.filter(company_id=company_key(company_id)).first()
-    return (row.next_seq - 1) if row else 0
+    return cursor_bounds(company_id)[1]
 
 
 def pruned_through(company_id):
-    row = SyncSequence.objects.filter(company_id=company_key(company_id)).first()
-    return row.pruned_through_seq if row else 0
+    return cursor_bounds(company_id)[0]
 
 
 def event_payload(change):
@@ -81,6 +90,28 @@ def publish_change(change):
         logger.exception("Failed to publish sync change %s", change.pk)
 
 
+def publish_changes(changes):
+    if len(changes) == 1:
+        publish_change(changes[0])
+        return
+    layer = get_channel_layer()
+    if layer is None or not changes:
+        return
+
+    async def send():
+        for batch in batched(changes, 100):
+            await layer.group_send(group_name(batch[0].company_id), {
+                "type": "sync.batch",
+                "events": [{"payload": event_payload(change), "commercial_scope": change.commercial_scope}
+                           for change in batch],
+            })
+
+    try:
+        async_to_sync(send)()
+    except Exception:
+        logger.exception("Failed to notify clients of committed sync changes through %s", changes[-1].seq)
+
+
 def _append_changes(company_id, entries):
     pending = PendingPublicationChanges.objects.filter(company_id=company_id)
     with transaction.atomic():
@@ -109,8 +140,7 @@ def _append_changes(company_id, entries):
             changes = SyncChange.objects.bulk_create([SyncChange(**entry) for entry in changes], batch_size=300)
         if batches:
             pending.filter(pk__in=[batch.pk for batch in batches]).delete()
-        for change in changes:
-            transaction.on_commit(lambda change=change: publish_change(change))
+        transaction.on_commit(lambda: publish_changes(changes), robust=True)
     return changes[len(queued):]
 
 
@@ -187,7 +217,9 @@ def record_change(company_id, entity, entity_id, action, scope="company", versio
             return None
         return _record_changes(company_id, [entry])
     except Exception:
-        # A sync bookkeeping failure must never roll back a business write.
+        if connection.in_atomic_block and entity in TRANSACTIONAL_ENTITIES:
+            # The caller still owns the business transaction and can roll it back with the feed.
+            raise
         logger.exception(
             "Failed to record sync change %s/%s/%s", company_id, entity, entity_id
         )

@@ -104,6 +104,7 @@ describe("SyncClient", () => {
   });
 
   it("dispatches each event exactly once", async () => {
+    get.mockResolvedValue({ data: { changes: [event(1)], next_cursor: 1 } } as never);
     const client = new SyncClient();
     const seen: SyncEvent[] = [];
     client.subscribe((item) => seen.push(item));
@@ -113,7 +114,7 @@ describe("SyncClient", () => {
     socket.emit("sync.event", event(1));
     socket.emit("sync.event", event(1));
 
-    expect(seen).toHaveLength(1);
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
     client.stop();
   });
 
@@ -124,6 +125,17 @@ describe("SyncClient", () => {
     socket.emit("ping", { ts: 1 });
 
     expect(socket.sent).toContain(JSON.stringify({ type: "pong" }));
+    client.stop();
+  });
+
+  it("reconnects immediately on network restoration without parallel ticket requests", async () => {
+    const client = new SyncClient();
+    const socket = await connect(client);
+    socket.close();
+    window.dispatchEvent(new Event("online"));
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(2));
+    expect(post).toHaveBeenCalledTimes(2);
     client.stop();
   });
 
@@ -177,23 +189,15 @@ describe("SyncClient", () => {
     client.stop();
   });
 
-  it("recovers the missed event when a sequence gap appears", async () => {
-    get.mockImplementation(((url: string, config?: { params?: { cursor?: number } }) => {
-      const cursor = config?.params?.cursor ?? 0;
-      return Promise.resolve(
-        cursor >= 1
-          ? {
-              data: {
-                changes: [event(2)],
-                next_cursor: 2,
-                has_more: false,
-                resync_required: false,
-              },
-            }
-          : emptyChanges(0),
-      );
-    }) as never);
-
+  it("recovers a dropped final notification using only the heartbeat tail", async () => {
+    let initialDelivered = false;
+    get.mockImplementation(async () => {
+      if (!initialDelivered) {
+        initialDelivered = true;
+        return emptyChanges(1) as never;
+      }
+      return { data: { changes: [event(2), event(3)], next_cursor: 3 } } as never;
+    });
     const client = new SyncClient();
     const seen: number[] = [];
     client.subscribe((item) => seen.push(item.sequence));
@@ -201,19 +205,11 @@ describe("SyncClient", () => {
 
     socket.emit("sync.ready", { cursor: 0 });
     await vi.waitFor(() => expect(get).toHaveBeenCalled());
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    socket.emit("sync.event", event(1));
-    socket.emit("sync.event", event(3));
-
-    await vi.waitFor(() => expect(seen).toContain(2));
-    expect(
-      get.mock.calls.some(
-        (call) =>
-          (call[1] as { params?: { cursor?: number } } | undefined)?.params
-            ?.cursor === 1,
-      ),
-    ).toBe(true);
+    socket.emit("ping", { cursor: 3 });
+    socket.emit("sync.hint", { cursor: 2 });
+    await vi.waitFor(() => expect(seen).toEqual([2, 3]));
+    expect(get).toHaveBeenLastCalledWith("/api/sync/changes/", { params: { cursor: 1, limit: 200 } });
+    expect(get).toHaveBeenCalledTimes(2);
     client.stop();
   });
 });

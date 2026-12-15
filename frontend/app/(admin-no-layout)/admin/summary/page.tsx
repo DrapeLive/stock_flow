@@ -8,7 +8,7 @@ import { UIItem } from "@/types/item";
 import { ItemStockEntry } from "@/types/item";
 import { ArrowBigLeft } from "lucide-react";
 
-export const SIZE_RANGE_PIECE_COUNT: Record<string, number> = {
+const SIZE_RANGE_PIECE_COUNT: Record<string, number> = {
   "20-38": 10,
   "20-36": 9,
   "26-38": 7,

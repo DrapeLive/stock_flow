@@ -223,13 +223,23 @@ class SyncAuditTests(TallyTestBase):
         self.assertIn("explicit_tax_allocations", job.error_message)
 
     def test_expired_claim_is_not_replayed_and_unsafe_retry_is_rejected(self):
+        from apps.sync.models import PendingPublicationChanges
+
         job = enqueue_dispatch_invoice(self.invoice(), self.admin, "MANUAL")
         job.status = "CLAIMED"
         job.claim_expires_at = timezone.now() - timedelta(minutes=1)
         job.save()
         self.agent_credentials()
+        pending = PendingPublicationChanges.objects.filter(company_id=self.company.pk)
+        before = pending.count()
         response = self.client.get("/api/tally/connector/invoice-sync/")
         self.assertIsNone(response.data["job"])
+        self.assertEqual(pending.count(), before + 1)
+        event, = pending.latest("pk").entries
+        self.assertEqual((event["entity"], event["scope"], event["entity_id"]),
+                         ("invoice", "administrators", str(self.connection.pk)))
+        self.assertIsNone(self.client.get("/api/tally/connector/invoice-sync/").data["job"])
+        self.assertEqual(pending.count(), before + 1)
         job.refresh_from_db()
         self.assertEqual(job.status, "NEEDS_REVIEW")
         self.admin_credentials()

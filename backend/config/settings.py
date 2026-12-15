@@ -44,6 +44,8 @@ TALLY_INVOICE_WRITES_ENABLED = config(
 TALLY_RULE_ENGINE_ENABLED = config(
     "TALLY_RULE_ENGINE_ENABLED", default=False, cast=bool
 )
+TALLY_REPORT_CONCURRENCY = max(0, config("TALLY_REPORT_CONCURRENCY", default=0, cast=int))
+TALLY_REPORT_SHARE_INFLIGHT = config("TALLY_REPORT_SHARE_INFLIGHT", default=False, cast=bool)
 TALLY_OPTIONAL_VOUCHER_ENABLED = config(
     "TALLY_OPTIONAL_VOUCHER_ENABLED", default=False, cast=bool
 )
@@ -93,8 +95,10 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "apps.accounts.authentication.browser_session_cache_control",
     "corsheaders.middleware.CorsMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    "apps.tally.report_admission.financial_report_admission",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -165,6 +169,8 @@ DATABASES = {
 
 TALLY_DURABLE_ONBOARDING_ENABLED = config("TALLY_DURABLE_ONBOARDING_ENABLED", default=False, cast=bool)
 TALLY_SYNTHETIC_ONBOARDING = config("TALLY_SYNTHETIC_ONBOARDING", default="{}", cast=json.loads)
+TALLY_FINANCIAL_REFERENCE_DIRECTORY = config("TALLY_FINANCIAL_REFERENCE_DIRECTORY", default="")
+TALLY_QUALIFIED_FINANCIAL_VERIFIERS = config("TALLY_QUALIFIED_FINANCIAL_VERIFIERS", default="[]", cast=json.loads)
 TALLY_SYNTHETIC_SUPPLIER_REFERENCE = config("TALLY_SYNTHETIC_SUPPLIER_REFERENCE", default="{}", cast=json.loads)
 TALLY_SYNTHETIC_MASTER_REFERENCE = config("TALLY_SYNTHETIC_MASTER_REFERENCE", default="{}", cast=json.loads)
 TALLY_SPLIT_SUCCESSOR_QUALIFICATIONS = config("TALLY_SPLIT_SUCCESSOR_QUALIFICATIONS", default="{}", cast=json.loads)
@@ -325,6 +331,10 @@ STORAGES = {
 }
 
 CSRF_TRUSTED_ORIGINS = [o for o in CORS_ALLOWED_ORIGINS if o.startswith("https://")]
+BROWSER_SESSION_ENABLED = config("BROWSER_SESSION_ENABLED", default=False, cast=bool)
+if BROWSER_SESSION_ENABLED:
+    CSRF_COOKIE_SECURE = True
+    CSRF_COOKIE_HTTPONLY = True
 
 # Realtime sync (Channels). Redis is already required by Celery in production.
 SYNC_REALTIME_ENABLED = config("SYNC_REALTIME_ENABLED", default=True, cast=bool)
@@ -340,6 +350,14 @@ SYNC_ALLOWED_ORIGINS = list(CORS_ALLOWED_ORIGINS)
 SYNC_CHANNEL_CAPACITY = config("SYNC_CHANNEL_CAPACITY", default=500, cast=int)
 
 CHANNEL_REDIS_URL = config("CHANNEL_REDIS_URL", default=CELERY_BROKER_URL)
+CACHES = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    "realtime": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": CHANNEL_REDIS_URL,
+        "KEY_PREFIX": "stockflow-realtime",
+    },
+}
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
@@ -352,11 +370,9 @@ CHANNEL_LAYERS = {
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 USE_X_FORWARDED_HOST = True
-# Production security
-if not DEBUG and not any(
-    h in ("localhost", "127.0.0.1") or h.startswith(("10.", "172.", "192.168."))
-    for h in ALLOWED_HOSTS
-):
+# Loopback-only fixtures may use HTTP. A proxy health-check host must not disable HTTPS for the deployment.
+loopback_hosts = {"localhost", "127.0.0.1", "[::1]", "testserver"}
+if not DEBUG and (not ALLOWED_HOSTS or not loopback_hosts.issuperset(ALLOWED_HOSTS)):
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True

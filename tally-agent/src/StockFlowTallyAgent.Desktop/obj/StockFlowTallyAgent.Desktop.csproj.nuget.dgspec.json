@@ -5,7 +5,7 @@
   },
   "projects": {
     "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Core\\StockFlowTallyAgent.Core.csproj": {
-      "version": "1.0.0",
+      "version": "1.0.19",
       "restore": {
         "projectUniqueName": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Core\\StockFlowTallyAgent.Core.csproj",
         "projectName": "StockFlowTallyAgent.Core",
@@ -68,7 +68,7 @@
       }
     },
     "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Desktop\\StockFlowTallyAgent.Desktop.csproj": {
-      "version": "1.0.0",
+      "version": "1.0.19",
       "restore": {
         "projectUniqueName": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Desktop\\StockFlowTallyAgent.Desktop.csproj",
         "projectName": "StockFlowTallyAgent.Desktop",
@@ -151,7 +151,7 @@
       }
     },
     "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Infrastructure\\StockFlowTallyAgent.Infrastructure.csproj": {
-      "version": "1.0.0",
+      "version": "1.0.19",
       "restore": {
         "projectUniqueName": "C:\\Users\\Lenovo\\OneDrive\\Desktop\\xlclt_beta\\stock_flow\\tally-agent\\src\\StockFlowTallyAgent.Infrastructure\\StockFlowTallyAgent.Infrastructure.csproj",
         "projectName": "StockFlowTallyAgent.Infrastructure",

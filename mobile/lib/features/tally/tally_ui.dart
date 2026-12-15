@@ -58,22 +58,133 @@ class TallyPage extends StatelessWidget {
   }
 }
 
+String? tallyFinancialYear(Map company) {
+  if (company['fiscal_year_start'] case final String start) {
+    if (company['fiscal_year_end'] case final String end) {
+      return '$start to $end';
+    }
+  }
+  if (company.containsKey('source_kind')) return null;
+  final period = DateTime.tryParse('${company['period_start'] ?? ''}');
+  if (period != null) {
+    return 'Financial year ${period.year}–${(period.year + 1).toString().substring(2)}';
+  }
+  final match = RegExp(r'\b((?:20)?\d{2})\s*[-–]\s*((?:20)?\d{2})\b')
+      .firstMatch(company['name']?.toString() ?? '');
+  if (match == null) return null;
+  final start = int.parse(match[1]!);
+  final end = int.parse(match[2]!);
+  final year = start < 100 ? start + 2000 : start;
+  if (end % 100 != (year + 1) % 100) return null;
+  return 'Financial year $year–${(year + 1).toString().substring(2)}';
+}
+
+String tallyCount(Object? value) =>
+    value is num ? NumberFormat.decimalPattern().format(value) : '—';
+
+class TallyHubIcon extends StatelessWidget {
+  const TallyHubIcon(this.icon, {super.key, this.size = 46});
+
+  final IconData icon;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFEFE0),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(icon, color: const Color(0xFFDB5A00)),
+      );
+}
+
+class TallyHubRow extends StatelessWidget {
+  const TallyHubRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.onTap,
+    this.tinted = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final bool tinted;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        tileColor: tinted ? const Color(0xFFF0F8EF) : null,
+        dense: true,
+        minTileHeight: 56,
+        minVerticalPadding: 7,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+        horizontalTitleGap: 10,
+        leading: TallyHubIcon(icon, size: 36),
+        title: Text(title,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        subtitle: subtitle == null
+            ? null
+            : Text(subtitle!, style: const TextStyle(fontSize: 12)),
+        trailing: trailing ?? const Icon(Icons.chevron_right),
+        onTap: onTap,
+      );
+}
+
+class TallyCompanyCard extends StatelessWidget {
+  const TallyCompanyCard(
+      {super.key, required this.company, required this.onTap});
+
+  final Map company;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => TallyCard(
+        padding: EdgeInsets.zero,
+        color: const Color(0xFFFFF6EC),
+        child: ListTile(
+          minVerticalPadding: 12,
+          leading: const TallyHubIcon(Icons.apartment_outlined, size: 50),
+          title:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (company.isNotEmpty)
+              const Text('Active company', style: TextStyle(fontSize: 12)),
+            Text(tallyText(company['name'], 'Choose a Tally company'),
+                style: const TextStyle(fontWeight: FontWeight.w800)),
+            if (tallyFinancialYear(company) case final String year)
+              Text(year, style: Theme.of(context).textTheme.bodySmall),
+          ]),
+          trailing: const Icon(Icons.expand_more),
+          onTap: onTap,
+        ),
+      );
+}
+
 class TallyCard extends StatelessWidget {
   const TallyCard({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(16),
+    this.color = Colors.white,
   });
 
   final Widget child;
   final EdgeInsets padding;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: color,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppColors.cardBorder),
       ),
@@ -109,9 +220,11 @@ class TallySectionTitle extends StatelessWidget {
 }
 
 class TallyMetricGrid extends StatelessWidget {
-  const TallyMetricGrid({super.key, required this.children});
+  const TallyMetricGrid(
+      {super.key, required this.children, this.maxColumns = 3});
 
   final List<TallyMetricCard> children;
+  final int maxColumns;
 
   @override
   Widget build(BuildContext context) {
@@ -121,7 +234,7 @@ class TallyMetricGrid extends StatelessWidget {
         final minWidth = 124 * MediaQuery.textScalerOf(context).scale(13) / 13;
         final columns = ((constraints.maxWidth + gap) / (minWidth + gap))
             .floor()
-            .clamp(1, 3);
+            .clamp(1, maxColumns);
         final width = (constraints.maxWidth - gap * (columns - 1)) / columns;
         return Wrap(
           spacing: gap,
@@ -141,34 +254,46 @@ class TallyMetricCard extends StatelessWidget {
     required this.label,
     required this.value,
     this.icon,
+    this.onTap,
+    this.horizontal = false,
   });
 
   final String label;
   final String value;
   final IconData? icon;
+  final VoidCallback? onTap;
+  final bool horizontal;
 
   @override
   Widget build(BuildContext context) {
+    final count = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(value,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+        Text(label,
+            style: const TextStyle(fontSize: 12, color: AppColors.grayFg)),
+      ],
+    );
+    final details = Padding(
+      padding: EdgeInsets.all(horizontal ? 10 : 12),
+      child: horizontal && icon != null
+          ? Row(children: [
+              TallyHubIcon(icon!, size: 36),
+              const SizedBox(width: 8),
+              Expanded(child: count),
+            ])
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (icon != null) ...[
+                Icon(icon, size: 18, color: AppColors.primary),
+                const SizedBox(height: 8),
+              ],
+              count,
+            ]),
+    );
     return TallyCard(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 18, color: AppColors.primary),
-            const SizedBox(height: 8),
-          ],
-          Text(
-            value,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: const TextStyle(fontSize: 12, color: AppColors.grayFg),
-          ),
-        ],
-      ),
+      padding: EdgeInsets.zero,
+      child: onTap == null ? details : InkWell(onTap: onTap, child: details),
     );
   }
 }

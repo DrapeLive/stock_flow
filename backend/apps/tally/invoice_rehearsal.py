@@ -3,6 +3,7 @@
 from collections import Counter
 from contextlib import contextmanager
 from datetime import timedelta
+from decimal import Decimal
 import json
 import os
 from pathlib import Path
@@ -84,9 +85,10 @@ def _locked_job(connector, job_id, *, installed=False, observing_installed=False
             if not observing_installed and (not installed_optional_job(job, technical)
                     or job.request_source != "MANUAL" and not job.invoice_snapshot.get("operation_profile")):
                 raise ValidationError("The isolated approval does not authorize this invoice.")
-        from .services import dispatch_invoice_job_key, reviewed_optional_job
+        from .services import dispatch_invoice_job_key, reviewed_optional_job, unsent_live_retry_parent
 
         replacement = installed and reviewed_optional_job(job)
+        retry_of = unsent_live_retry_parent(job) if installed else None
         snapshot = job.invoice_snapshot if replacement else job.invoice.approved_tally_snapshot
         digest = snapshot.get("approval_sha256")
         payload = {key: value for key, value in snapshot.items() if key != "approval_sha256"}
@@ -99,7 +101,7 @@ def _locked_job(connector, job_id, *, installed=False, observing_installed=False
         }
         if (job.invoice.review_status != "APPROVED" or job.invoice.dispatch_order_id != job.order_id
             or job.invoice.customer_id != job.customer_id or job.invoice_number != snapshot.get("invoice_number")
-            or job.idempotency_key != dispatch_invoice_job_key(job.invoice_id, digest, replacement=replacement)
+            or job.idempotency_key != dispatch_invoice_job_key(job.invoice_id, digest, replacement=replacement, retry_of=retry_of)
             or canonical_hash(snapshot) != canonical_hash(job.invoice_snapshot)
             or not digest or digest != canonical_hash(payload)
             or any(snapshot.get(key) != value for key, value in expected.items())
@@ -313,18 +315,27 @@ def report_optional_invoice(*, job_id, connector, report, installed=None, recove
                 if report.get("company_unavailable") else
                 "The connector stopped before sending. Verify the invoice setup and customer ledger before retrying."
                 if installed and previous == "CLAIMED" else
-                "Optional Sales stopped. Verify the original voucher in Tally before making changes."
+                "Open the original Tally company and use Verify existing invoice in the Windows connector."
                 if installed else "Rehearsal stopped. Preserve the attempt for review."
             )
         elif report.get("status") == "OPTIONAL_PENDING" and (previous == "PROCESSING" or recovering):
             receipt, readback = report.get("receipt"), report.get("readback")
             if not isinstance(receipt, dict) or not isinstance(readback, dict):
                 raise ValidationError("A correlated receipt and voucher readback are required.")
+            impact = report.get("impact_sha256")
             if installed and snapshot.get("operation_profile"):
-                impact = report.get("impact_sha256")
                 if not isinstance(impact, str) or not fullmatch(r"[a-f0-9]{64}", impact):
                     raise ValidationError("Verified before-and-after stock and posting ledger evidence is required.")
+            if "impact_sha256" in report:
+                if impact is not None and (not isinstance(impact, str) or not fullmatch(r"[a-f0-9]{64}", impact)):
+                    raise ValidationError("The stock and posting ledger evidence digest is invalid.")
                 details["impact_sha256"] = impact
+            if "provider_on_account_amount" in readback:
+                allocation = readback["provider_on_account_amount"]
+                if (not installed or not impact or snapshot.get("bill_allocation_policy") != "TALLY"
+                        or snapshot.get("bill_wise") is not True or snapshot.get("bill_allocations") != []
+                        or not isinstance(allocation, str) or allocation != format(-Decimal(snapshot["total"]), ".2f")):
+                    raise ValidationError("The provider On Account observation must match the original bill-wise Optional invoice.")
             raw_identity = readback.get("voucher_guid")
             voucher_guid = master_record_id(raw_identity, technical.dataset_observed_guid) if installed else guid(raw_identity)
             master = receipt.get("master_id")
@@ -411,11 +422,20 @@ def _verify_creation_receipt(job, claim, *, required=False):
     details = job.reconciliation_details
     if required and not isinstance(details.get("creation_receipt"), dict):
         raise ValidationError("Read-only recovery requires the original positively correlated receipt.")
-    if "creation_receipt" in details and canonical_hash({
+    if "creation_receipt" not in details:
+        return
+    report = {
         "scope": claim, "status": "OPTIONAL_PENDING", "receipt": details["creation_receipt"],
         "readback": details.get("creation_readback"),
-    }) != details.get("report_sha256"):
-        raise ValidationError("The original verified receipt and readback changed.")
+    }
+    if "impact_sha256" in details:
+        report["impact_sha256"] = details["impact_sha256"]
+    if canonical_hash(report) == details.get("report_sha256"):
+        return
+    # Earlier connectors sent an explicit null that the backend did not retain.
+    if "impact_sha256" not in details and canonical_hash({**report, "impact_sha256": None}) == details.get("report_sha256"):
+        return
+    raise ValidationError("The original verified receipt and readback changed.")
 
 
 def _original_observer(job, current, claim, installation):

@@ -6,7 +6,7 @@ from secrets import compare_digest
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
@@ -26,7 +26,9 @@ MINIMUM_SECONDS = {
 MAXIMUM_SECONDS = 7 * 24 * 60 * 60
 RETRY_SECONDS = (30, 60, 120)
 TRANSIENT_READ_FAILURES = {"provider_unavailable", "backend_unavailable"}
-READ_FAILURES = TRANSIENT_READ_FAILURES | {"identity_mismatch", "malformed_evidence", "unsupported", "reference_changed"}
+READ_FAILURES = TRANSIENT_READ_FAILURES | {
+    "identity_mismatch", "malformed_evidence", "unsupported", "reference_changed", "verification_pending",
+}
 
 
 class WorkBlocked(APIException):
@@ -55,7 +57,16 @@ def approved_intervals(context):
         return {}
     if not isinstance(policies, dict):
         raise ValidationError("The server scheduling policy is invalid.")
-    return validate_intervals(policies.get(key, {}), {"master", "invoice_poll", "ledger_poll"})
+    approved = validate_intervals(policies.get(key, {}), {"master", "invoice_poll", "ledger_poll"})
+    if "master" not in approved:
+        from .automatic_onboarding import INSTALLED
+        from .company_onboarding import active_scope
+        from .operating_scope import operational_connections
+
+        technical = operational_connections(context.brand_id, context=context).first()
+        if technical and (scope := active_scope(technical)) and scope.get("automatic_contract") == INSTALLED:
+            return {**approved, "master": MINIMUM_SECONDS["full_verification"]}
+    return approved
 
 
 def configured_intervals(context):
@@ -70,11 +81,46 @@ def configured_intervals(context):
         return base
     return {**base, **validate_intervals({key: value for key, value in latest.items() if key in supported}, supported)}
 
+def component_diagnostics(connection, context, master):
+    from . import actual_financial, financial_capture
+    from .models import TallyOutstandingSnapshot
+
+    result = {"master": {
+        "state": master["request_state"], "last_success": master["last_verified_success"],
+        "interval_seconds": master["effective_interval_seconds"], "changes": master.get("change_counts"),
+    }}
+    captures = TallyOutstandingSnapshot.objects.filter(company_id=connection.company_id, connection=connection,
+        sync_run__company_id=connection.company_id, sync_run__connection=connection,
+        sync_run__workspace_revision=context.provenance, reconciliation__financial_capture__dataset_id=context.dataset_id,
+        reconciliation__financial_capture__protocol__in=(actual_financial.PROTOCOL, financial_capture.PROTOCOL),
+        reconciliation__verified=True)
+    published = Q(status="COMPLETE", sync_run__status="COMPLETED")
+    for key, capture_type in (("voucher_history", actual_financial.HISTORY),
+                              ("ledger_balance", actual_financial.LEDGER_BALANCE), ("outstanding", financial_capture.OUTSTANDING)):
+        eligible = captures.filter(published, reconciliation__financial_capture__capture_type=capture_type)
+        if key == "voucher_history":
+            eligible = eligible.filter(reconciliation__movements_verified=True)
+        elif key == "ledger_balance":
+            initial = captures.filter(reconciliation__financial_capture__capture_type=actual_financial.HISTORY,
+                reconciliation__financial_capture__initial_paged=True, reconciliation__movements_verified=True)
+            eligible = eligible | initial.filter(published | Q(status="SUPERSEDED", sync_run__status="SUPERSEDED"))
+        row = eligible.select_related("sync_run").order_by("-snapshot_at", "-pk").first()
+        scope = row.reconciliation["financial_capture"] if row else {}
+        result[key] = {"state": "VERIFIED_SNAPSHOT" if row else "UNAVAILABLE", "automatic": False,
+                       "last_success": row.completed_at if row else None, "as_of": scope.get("accounting_date"),
+                       "records": (row.reconciliation.get("voucher_count", row.sync_run.total_voucher_count)
+                                   if key == "voucher_history"
+                                   else row.sync_run.total_ledger_count) if row else None}
+    return result
+
+
 def next_due(interval, now, *, completed=None, failure=None, attempt=0):
     if interval is None:
         return None, None
     if completed is None:
         return now, None
+    if failure == "verification_pending":
+        return completed + timedelta(seconds=interval), None
     if failure in TRANSIENT_READ_FAILURES and attempt < len(RETRY_SECONDS):
         delay = RETRY_SECONDS[attempt]
         return completed + timedelta(seconds=delay), delay
@@ -142,14 +188,20 @@ def active_provider_work(connection):
             or TallyLedgerSyncJob.objects.filter(unresolved, **filters).exists())
 
 
-def master_diagnostics(connection, interval, now, *, lease=None):
+def master_diagnostics(connection, interval, now, *, lease=None, include_checkpoints=True):
     rows = request_rows(connection).exclude(scheduling__has_key="synthetic_accounting")
     last = rows.exclude(claimed_at__isnull=True).order_by("-claimed_at", "-pk").first()
     last_closed = rows.exclude(completed_at__isnull=True).order_by("-completed_at", "-pk").first()
     scheduled = rows.filter(scheduling__origin="scheduled", completed_at__isnull=False).order_by("-completed_at", "-pk").first()
+    if (last_closed and last_closed.scheduling.get("failure") == "verification_pending"
+            and (not scheduled or last_closed.completed_at >= scheduled.completed_at)):
+        scheduled = last_closed
     failure = scheduled.scheduling.get("failure") if scheduled else None
     attempts = scheduled.scheduling.get("retry_count", 0) if scheduled else 0
-    last_success = rows.filter(status="COMPLETED").order_by("-completed_at", "-pk").values_list("completed_at", flat=True).first()
+    last_success_row = rows.filter(status="COMPLETED").order_by("-completed_at", "-pk").values_list(
+        "completed_at", "sync_run__snapshot__reconciliation__master_change_counts",
+    ).first()
+    last_success, change_counts = last_success_row or (None, None)
     # A completed manual refresh satisfies the same scheduled master evidence.
     if last_success and (not scheduled or last_success > scheduled.completed_at):
         failure, attempts = None, 0
@@ -164,6 +216,7 @@ def master_diagnostics(connection, interval, now, *, lease=None):
         "last_attempt": last.claimed_at if last else None, "last_completed_attempt": last_closed.completed_at if last_closed else None,
         "last_verified_success": last_success, "next_due_at": due, "retry_delay_seconds": retry,
         "request_state": pending, "failure": last_closed.scheduling.get("failure") if last_closed else None,
+        "change_counts": change_counts,
         "retry_count": attempts,
         "blocked_reason": ("provider_completion_unconfirmed" if pending == "EXPIRED_HELD" else
             "retry_exhausted" if failure in TRANSIENT_READ_FAILURES and due is None and interval is not None else
@@ -171,6 +224,9 @@ def master_diagnostics(connection, interval, now, *, lease=None):
         "action": "Confirm the original connector operation has ended." if pending == "EXPIRED_HELD" else (
             "Review the connector configuration and request a verified refresh." if failure and due is None else None),
     }
+    if not include_checkpoints:
+        return result
+
     from .master_sync import checkpoint_diagnostics, verified_masters_enabled
 
     if verified_masters_enabled(connection.pk):
@@ -209,7 +265,8 @@ def synchronization_status(connection, master):
     checkpoints = master.get("verified_master_checkpoints", {})
     from .company_onboarding import active_scope
 
-    scope = active_scope(connection) or active_actual_baseline()
+    connected = active_scope(connection)
+    scope = connected or active_actual_baseline()
     profile = scope.get("profile") if scope.get("connection") == connection.pk else None
     if profile in PARTIAL_ACTUAL:
         verified = all(checkpoints.get(component, {}).get("profile") in PARTIAL_ACTUAL
@@ -222,10 +279,29 @@ def synchronization_status(connection, master):
                           "Stock tax · Held"])
         else:
             lines.append("Stock and tax · Held")
-        lines.append("Financial synchronization · Held")
+        from .financial_baseline_review import routine_authority
+        from .automatic_onboarding import INSTALLED
+        from .models import TallyFinancialCheckpoint
+        from .routine_financial import _checkpoint, company_authority
+
+        authority = company_authority(connection, connected)
+        if connected and (authority or routine_authority(connection, connected)):
+            current = _checkpoint(connection, connected)
+            if current:
+                lines.append("Vouchers and affected ledger balances · Ready for verified sync")
+            elif (authority and connected.get("automatic_contract") == INSTALLED
+                  and not TallyFinancialCheckpoint.objects.filter(connection=connection,
+                      workspace_revision=connected["workspace_revision"]).exists()):
+                lines.append("Vouchers and ledger balances · Initial financial synchronization pending")
+            else:
+                lines.append("Vouchers and affected ledger balances · Awaiting verified financial baseline")
+        else:
+            lines.append("Financial synchronization · Held")
     if master["request_state"] == "RUNNING":
         lines.append("Synchronization in progress.")
-    if master["failure"]:
+    if master["failure"] == "verification_pending":
+        lines.append("Changed ledgers are being verified across refreshes.")
+    elif master["failure"]:
         lines.append(f"Last completed master attempt failed · {master['failure']}")
     if profile not in PARTIAL_ACTUAL and (stamp := master["last_verified_success"]):
         lines.append(f"Last successful master request · {stamp.isoformat()}")
@@ -261,6 +337,8 @@ def synchronization_status(connection, master):
 
 
 def finish_request(row, status, *, now=None, failure=None):
+    from apps.sync.events import defer_publication_changes
+
     row.status = status
     row.completed_at = now or timezone.now()
     if failure:
@@ -268,4 +346,9 @@ def finish_request(row, status, *, now=None, failure=None):
     row.error_message = "Connector synchronization did not complete." if failure else ""
     if failure == "reference_changed":
         row.error_message = "Tally masters differ from the approved independent reference. Refresh the reference before publishing."
-    row.save(update_fields=["status", "completed_at", "error_message", "scheduling"])
+    elif failure == "verification_pending":
+        row.error_message = "Changed ledgers are still being verified. The next refresh continues verification."
+    # The request and its status notification commit together without acquiring the
+    # shared feed sequence while the accounting transaction can still be held open.
+    with transaction.atomic(), defer_publication_changes(row.company_id):
+        row.save(update_fields=["status", "completed_at", "error_message", "scheduling"])

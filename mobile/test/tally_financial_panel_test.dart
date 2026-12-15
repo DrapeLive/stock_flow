@@ -171,7 +171,7 @@ void main() {
     expect(find.text('Historical records · Read only'), findsOneWidget);
     await tester.tap(find.text('Archived company A'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Dataset 20 · Connection 41'), findsOneWidget);
+    expect(find.text('Archived company A'), findsOneWidget);
     await tester.tap(find.text('2026-11-28T08:00:00Z'));
     await tester.pumpAndSettle();
     expect(find.textContaining('INR 75000.00 receivable'), findsOneWidget);

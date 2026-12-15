@@ -9,7 +9,8 @@ import '../utils/perf.dart';
 /// Thrown for non-2xx responses; [message] is derived from the backend error
 /// payload so screens can surface it directly.
 class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode, this.isNetwork = false, this.data});
+  ApiException(this.message,
+      {this.statusCode, this.isNetwork = false, this.data});
   final String message;
   final int? statusCode;
   final bool isNetwork;
@@ -40,7 +41,10 @@ class ApiClient {
     _commercialRefreshPending = pending;
     commercialReadRevision.value++;
   }
+
   static void Function()? onUnauthorized;
+  static Future<void> Function()? renewSession;
+  static int _authenticationGeneration = 0;
 
   static final Dio dio = Dio(
     BaseOptions(
@@ -58,8 +62,29 @@ class ApiClient {
     }
     dio.interceptors.add(
       InterceptorsWrapper(
-        onRequest: (options, handler) {
-          if (_token != null && _token!.isNotEmpty) {
+        onRequest: (options, handler) async {
+          final explicit = options.headers.containsKey('Authorization');
+          final sessionRequest = const {
+            '/api/auth/login/',
+            '/api/auth/refresh/',
+            '/api/auth/logout/',
+          }.contains(options.path);
+          if (AppConfig.rotatingSessions && !explicit && !sessionRequest) {
+            final generation = _authenticationGeneration;
+            await renewSession?.call();
+            if (generation != _authenticationGeneration) {
+              handler.reject(DioException(
+                requestOptions: options,
+                type: DioExceptionType.cancel,
+                error: 'Authentication changed before this request was sent.',
+              ));
+              return;
+            }
+          }
+          if (_token != null &&
+              _token!.isNotEmpty &&
+              !explicit &&
+              options.path != '/api/auth/refresh/') {
             options.headers['Authorization'] = 'Bearer $_token';
           }
           final workspace = options.extra.containsKey('commercialWorkspace')
@@ -79,7 +104,9 @@ class ApiClient {
               response: Response(
                 requestOptions: options,
                 statusCode: 409,
-                data: {'detail': 'Refresh the commercial workspace before retrying.'},
+                data: {
+                  'detail': 'Refresh the commercial workspace before retrying.'
+                },
               ),
             ));
             return;
@@ -89,6 +116,10 @@ class ApiClient {
         onError: (e, handler) {
           final revision = e.requestOptions.extra['commercialReadRevision'];
           if (e.response?.statusCode == 401 &&
+              e.requestOptions.path != '/api/auth/logout/' &&
+              e.requestOptions.path != '/api/auth/refresh/' &&
+              _token != null &&
+              e.requestOptions.headers['Authorization'] == 'Bearer $_token' &&
               (revision == null || revision == commercialReadRevision.value)) {
             onUnauthorized?.call();
           }
@@ -105,7 +136,16 @@ class ApiClient {
       _workspace = null;
       commercialRefreshPending = false;
     }
-    if (changed) commercialReadRevision.value++;
+    if (changed) {
+      _authenticationGeneration++;
+      commercialReadRevision.value++;
+    }
+  }
+
+  static bool replaceAccess(String previous, String renewed) {
+    if (_token != previous) return false;
+    _token = renewed;
+    return true;
   }
 
   static void setWorkspace(String key) {
@@ -150,10 +190,25 @@ class ApiClient {
 
   static bool get hasToken => _token != null && _token!.isNotEmpty;
 
-  static void _perfBytes(RequestOptions o, int? status, dynamic data, {DioException? error}) {
+  static Future<void> revokeSession(String access) async {
+    try {
+      await dio.post<void>('/api/auth/logout/',
+          options: Options(
+            headers: {'Authorization': 'Bearer $access'},
+            sendTimeout: const Duration(seconds: 4),
+            receiveTimeout: const Duration(seconds: 4),
+          ));
+    } on DioException {
+      // Local logout also works when offline.
+    }
+  }
+
+  static void _perfBytes(RequestOptions o, int? status, dynamic data,
+      {DioException? error}) {
     final start = o.extra[kPerfStartKey];
-    final ms =
-        start is DateTime ? DateTime.now().difference(start).inMilliseconds : -1;
+    final ms = start is DateTime
+        ? DateTime.now().difference(start).inMilliseconds
+        : -1;
     int? bytes;
     if (data is String) {
       bytes = utf8.encode(data).length;
@@ -239,14 +294,15 @@ class _PerfInterceptor extends Interceptor {
 
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
-    ApiClient._perfBytes(response.requestOptions, response.statusCode, response.data);
+    ApiClient._perfBytes(
+        response.requestOptions, response.statusCode, response.data);
     handler.next(response);
   }
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
-    ApiClient._perfBytes(err.requestOptions, err.response?.statusCode,
-        err.response?.data,
+    ApiClient._perfBytes(
+        err.requestOptions, err.response?.statusCode, err.response?.data,
         error: err);
     handler.next(err);
   }

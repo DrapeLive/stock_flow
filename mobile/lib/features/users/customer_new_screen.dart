@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
@@ -37,17 +38,20 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
   bool _loading = true;
   bool _submitting = false;
 
-  static final _gstRegex = RegExp(r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$');
+  static final _gstRegex =
+      RegExp(r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$');
   static final _contactRegex = RegExp(r'^\+?[\d\s\-]{10,}$');
 
   @override
   void initState() {
     super.initState();
     _load();
+    SyncSignals.instance.transports.addListener(_refreshTransports);
   }
 
   @override
   void dispose() {
+    SyncSignals.instance.transports.removeListener(_refreshTransports);
     _nameCtrl.dispose();
     _addressCtrl.dispose();
     _contactCtrl.dispose();
@@ -57,6 +61,22 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
     _pincodeCtrl.dispose();
     _panCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshTransports() async {
+    try {
+      final transports = await repos.transport.active(forceRefresh: true);
+      if (!mounted) return;
+      final previous = _transports.where((row) => row.id == _transport);
+      setState(() => _transports = [
+            ...transports,
+            if (previous.isNotEmpty &&
+                !transports.any((row) => row.id == _transport))
+              previous.first,
+          ]);
+    } catch (_) {
+      // Keep the form and its selections when reference data cannot be read.
+    }
   }
 
   Future<void> _load() async {
@@ -112,8 +132,7 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
     if (val.isEmpty) return 'State code is required';
     if (!RegExp(r'^\d{1,2}$').hasMatch(val)) return 'Invalid state code';
     final gst = _gstCtrl.text.trim().toUpperCase();
-    if (_gstRegex.hasMatch(gst) &&
-        gst.substring(0, 2) != val.padLeft(2, '0')) {
+    if (_gstRegex.hasMatch(gst) && gst.substring(0, 2) != val.padLeft(2, '0')) {
       return 'State code must match GST state';
     }
     return null;
@@ -145,8 +164,7 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
       context.go('/admin/users');
     } catch (e) {
       if (mounted) {
-        AppToast.error(context,
-            e.toString().replaceFirst('Exception: ', ''));
+        AppToast.error(context, e.toString().replaceFirst('Exception: ', ''));
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -172,8 +190,7 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
                         color: Color(0xFF111827))),
                 SizedBox(height: 2),
                 Text('Register a new client in the system',
-                    style: TextStyle(
-                        fontSize: 13, color: Color(0xFF9CA3AF))),
+                    style: TextStyle(fontSize: 13, color: Color(0xFF9CA3AF))),
               ],
             ),
           ),
@@ -211,8 +228,8 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
                           TextFormField(
                             controller: _nameCtrl,
                             validator: _validateName,
-                            decoration: _fieldDecoration(
-                                hint: 'e.g. Fashion Hub'),
+                            decoration:
+                                _fieldDecoration(hint: 'e.g. Fashion Hub'),
                           ),
                           const SizedBox(height: 16),
                           _label('Shipping Address'),
@@ -239,8 +256,8 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
                             controller: _gstCtrl,
                             validator: _validateGst,
                             textCapitalization: TextCapitalization.characters,
-                            decoration: _fieldDecoration(
-                                hint: 'e.g. 29ABCDE1234F1Z5'),
+                            decoration:
+                                _fieldDecoration(hint: 'e.g. 29ABCDE1234F1Z5'),
                           ),
                           const SizedBox(height: 16),
                           _label('GST Registration Type'),
@@ -264,15 +281,16 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
                                   value: 'OTHER', child: Text('Other')),
                             ],
                             decoration: _fieldDecoration(),
-                            onChanged: (v) =>
-                                setState(() => _gstRegistrationType = v ?? 'REGULAR'),
+                            onChanged: (v) => setState(
+                                () => _gstRegistrationType = v ?? 'REGULAR'),
                           ),
                           const SizedBox(height: 16),
                           _label('State'),
                           TextFormField(
                             controller: _stateCtrl,
                             validator: _validateState,
-                            decoration: _fieldDecoration(hint: 'e.g. Karnataka'),
+                            decoration:
+                                _fieldDecoration(hint: 'e.g. Karnataka'),
                           ),
                           const SizedBox(height: 16),
                           _label('State Code'),
@@ -297,8 +315,8 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
                             controller: _panCtrl,
                             textCapitalization: TextCapitalization.characters,
                             maxLength: 10,
-                            decoration: _fieldDecoration(
-                                hint: 'e.g. ABCDE1234F'),
+                            decoration:
+                                _fieldDecoration(hint: 'e.g. ABCDE1234F'),
                           ),
                           const SizedBox(height: 16),
                           _label('Preferred Transport'),
@@ -329,8 +347,8 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () => context.canPop()
-                      ? context.pop()
-                      : context.go('/admin/users'),
+                        ? context.pop()
+                        : context.go('/admin/users'),
                     child: const Text('Cancel'),
                   ),
                 ),

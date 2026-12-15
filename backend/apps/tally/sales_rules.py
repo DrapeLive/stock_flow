@@ -155,6 +155,10 @@ def resolve(connection, customer, day, *, rates=None, context=None):
     registration = _registrations(connection).filter(pk=connection.accounting_config.get("gst_registration_id"),
         effective_from__lte=day).first()
     if errors or supply != "DOMESTIC" or not place:
+        if "regular_customer_requires_gstin" in errors:
+            raise ValidationError("This customer is marked Regular in Tally and has no GSTIN. Correct the customer’s GST registration in Tally and sync the ledger.")
+        if not errors and supply == "DOMESTIC":
+            raise ValidationError("The imported customer has no place of supply. Set its GST place of supply in Tally and sync the ledger.")
         raise ValidationError("Set the customer’s verified GST details and place of supply before preparing the invoice.")
     if not registration or not is_valid_gstin(registration.gstin):
         raise ValidationError("Select a verified supplier GST registration in Invoice Setup.")
@@ -184,8 +188,9 @@ def resolve(connection, customer, day, *, rates=None, context=None):
     raise ValidationError("More than one Sales rule matches. Narrow their GST rate, registration or effective dates in Invoice Setup.")
 
 
-def order_selection(context, order, supplied):
-    connection = operational_connections(context.brand_id, context=context).first() if context.mode == "TALLY" else None
+def order_selection(context, order, supplied, *, connection=None):
+    if connection is None and context.mode == "TALLY":
+        connection = operational_connections(context.brand_id, context=context).first()
     if not connection or connection.sales_rules is None:
         return supplied
     rule = resolve(connection, order.customer, timezone.localdate(), context=context)

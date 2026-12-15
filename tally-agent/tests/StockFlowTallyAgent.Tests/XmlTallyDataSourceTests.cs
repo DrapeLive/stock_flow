@@ -10,6 +10,26 @@ namespace StockFlowTallyAgent.Tests;
 
 public class XmlTallyDataSourceTests
 {
+    [Theory]
+    [InlineData("0.00", "Yes", "<STOCKFLOWOPENINGBILLCOUNT>0</STOCKFLOWOPENINGBILLCOUNT>", true)]
+    [InlineData("0.00", "Yes", "<STOCKFLOWOPENINGBILLCOUNT>2</STOCKFLOWOPENINGBILLCOUNT>", false)]
+    [InlineData("10.00", "Yes", "<STOCKFLOWOPENINGBILLCOUNT>0</STOCKFLOWOPENINGBILLCOUNT>", false)]
+    [InlineData("0.00", "No", "<STOCKFLOWOPENINGBILLCOUNT>0</STOCKFLOWOPENINGBILLCOUNT>", false)]
+    [InlineData("0.00", "Yes", "", false)]
+    [InlineData("", "Yes", "<STOCKFLOWOPENINGBILLCOUNT>0</STOCKFLOWOPENINGBILLCOUNT>", false)]
+    public void InactiveOpeningRequiresExplicitZeroAndBillTracking(string balance, string tracking, string count, bool qualifies)
+    {
+        const string key = "0cb08f8c-463a-4ebd-9672-1cec700ff63c-00000008";
+        var ledger = System.Xml.Linq.XElement.Parse($"""
+            <LEDGER NAME="Customer"><GUID>{key}</GUID><NAME>Customer</NAME><MASTERID>8</MASTERID><ALTERID>371</ALTERID>
+              <OPENINGBALANCE>{balance}</OPENINGBALANCE><ISBILLWISEON>{tracking}</ISBILLWISEON>{count}
+            </LEDGER>
+            """);
+        var result = XmlTallyDataSource.InactiveBillOpening(ledger, "Customer", key);
+        Assert.Equal(qualifies, result?.AlterId == 371);
+        Assert.Null(XmlTallyDataSource.InactiveBillOpening(ledger, "Different ledger", key));
+    }
+
     private readonly XmlTallyDataSource _dataSource;
 
     public XmlTallyDataSourceTests()

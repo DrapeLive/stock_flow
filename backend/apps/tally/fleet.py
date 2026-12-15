@@ -163,6 +163,16 @@ def prevent_new(connection):
         raise WorkBlocked("The connection is paused for fleet drain.")
 
 
+def invoice_connection_hold(connection):
+    state = state_for(connection)
+    if state and state.pause:
+        return "PAUSED", "Tally synchronization is paused. Resume the connection before syncing this invoice."
+    seen = connection.connector_last_seen_at
+    if connection.status != "CONNECTED" or (state and (not seen or seen < timezone.now() - timedelta(seconds=90))):
+        return "OFFLINE", "Open the Windows connector and the active company in Tally before syncing this invoice."
+    return None, None
+
+
 def require_window(state, owner, request, *, admitted=False):
     if state is None:
         return
@@ -187,9 +197,11 @@ def completion(payload):
 
 def _recover_published_window(state, owner, evidence, terminal):
     from .ledger_voucher_sync import finish_interrupted
+    from . import routine_financial
 
     entry = state.installations[owner]
     finish_interrupted(state, entry["window"])
+    routine_financial.finish_interrupted(state, entry["window"])
     entry["last_window"] = {**entry.pop("window"), "completion": evidence, "publication": terminal.sync_run_id}
     state.save(update_fields=["installations"])
     audit(state, "FLEET_PUBLICATION_RECOVERED", installation=owner, request=terminal.pk,
@@ -200,6 +212,7 @@ def operate(state, owner, action, body):
     from .invoice_setup_verification import SLOT, close_interrupted
     from .installed_regularization import SLOT as REGULARIZATION_SLOT
     from .ledger_voucher_sync import finish_interrupted
+    from . import routine_financial
 
     entry = state.installations[owner]
     if action == "open":
@@ -218,8 +231,13 @@ def operate(state, owner, action, body):
             return status(state)
         if not entry.get("window") or entry["window"]["id"] != supplied or evidence["provider_idle"] is not True:
             raise WorkBlocked("The original provider window and terminal transport evidence are required.")
+        if body.get("unassigned_only") is True and (
+            set(entry["window"]) != {"id", "opened_at"} or not clean(evidence)
+        ):
+            raise WorkBlocked("Recover the original assigned work or protected accounting journal first.")
         close_interrupted(state, owner, entry["window"])
         finish_interrupted(state, entry["window"])
+        routine_financial.finish_interrupted(state, entry["window"])
         entry["last_window"] = {**entry.pop("window"), "completion": evidence}
         audit(state, "FLEET_WINDOW_CLOSED", installation=owner, window=entry["last_window"]["id"], completion=evidence)
     elif action == "recover_published":
@@ -264,6 +282,7 @@ def start_master(state, owner, request):
     from .scheduling import require_claim
     from .invoice_setup_verification import SLOT
     from .ledger_voucher_sync import PROFILE, permitted
+    from . import routine_financial
 
     require_window(state, owner, request)
     request_id = request.data.get("request")
@@ -284,6 +303,7 @@ def start_master(state, owner, request):
     if request.data.get("synthetic_master") is True and request.data.get(accounting_incremental.ADMISSION) is True:
         raise ValidationError("Admit exactly one provider profile per request.")
     actual = None
+    finance = None
     if ((getattr(settings, "TALLY_ACTUAL_DOCKER_QUALIFICATION", False) or governed(state.connection_id))
             and request.data.get(master_sync.ADMISSION) is not True):
         raise PermissionDenied("Only the approved XML master profile is available in this service.")
@@ -294,6 +314,27 @@ def start_master(state, owner, request):
         row.scheduling[master_sync.ADMISSION] = True
         if request.data.get(PROFILE) is True and permitted(actual, owner, row):
             row.scheduling[PROFILE] = True
+        if (request.data.get(routine_financial.CONNECTED) is True
+                and routine_financial.company_authority(state.connection, actual, state, owner)):
+            if routine_financial._checkpoint(state.connection, actual):
+                window[routine_financial.CONNECTED] = True
+            elif request.data.get(routine_financial.INITIAL) is True:
+                window[routine_financial.CONNECTED] = True
+                window[routine_financial.INITIAL] = True
+                if request.data.get(routine_financial.INITIAL_PAGED) is True:
+                    window[routine_financial.INITIAL_PAGED] = True
+        if request.data.get(routine_financial.SLOT) is True and not window.get(routine_financial.CONNECTED):
+            finance = routine_financial.load(state.connection, actual)
+            if finance:
+                window[routine_financial.SLOT] = routine_financial.assignment(finance)
+        if request.data.get(routine_financial.LIVE) is True and not finance and not window.get(routine_financial.CONNECTED):
+            from .financial_baseline_review import routine_authority
+
+            decision = routine_authority(state.connection, actual)
+            if decision and routine_financial._checkpoint(state.connection, actual) and (
+                    getattr(settings, "TALLY_FINANCIAL_REFERENCE_DIRECTORY", "")
+                    or routine_financial.registered_key(state, owner, actual) == decision.details["verifier_public_key"]):
+                window[routine_financial.LIVE] = True
     if request.data.get("synthetic_master") is True:
         from .master_sync import require_synthetic
 
@@ -308,6 +349,14 @@ def start_master(state, owner, request):
     result = {"admitted": True}
     if actual:
         result["actual_master"] = master_sync.actual_scope(actual)
+        if finance:
+            result["actual_master"][routine_financial.SLOT] = {key: finance[key] for key in ("start", "batches", "voucher_types")}
+        if window.get(routine_financial.LIVE):
+            result["actual_master"][routine_financial.LIVE] = True
+        if window.get(routine_financial.CONNECTED):
+            result["actual_master"][routine_financial.CONNECTED] = True
+        if window.get(routine_financial.INITIAL):
+            result["actual_master"][routine_financial.INITIAL] = True
         if row.scheduling.get(PROFILE):
             runtime = actual["manual_customer_refresh"]
             result["actual_master"][PROFILE] = {key: runtime[key] for key in ("data_directory", "provider_version")}
@@ -315,7 +364,7 @@ def start_master(state, owner, request):
 
 
 def recover_master_capture(state, owner, request, *, accounting=False, actual=False):
-    from . import accounting_incremental
+    from . import accounting_incremental, routine_financial
     from .financial_capture import FINANCIAL
     from .master_sync import ADMISSION, MASTER, admission, require_profile
     from .services import fail_sync
@@ -356,6 +405,7 @@ def recover_master_capture(state, owner, request, *, accounting=False, actual=Fa
     if not published and row.status == "CLAIMED":
         finish_request(row, "FAILED", failure="provider_unavailable")
     finish_interrupted(state, window)
+    routine_financial.finish_interrupted(state, window)
     entry["last_window"] = {**entry.pop("window"), "completion": proof}
     state.save(update_fields=["installations"])
     audit(state, "FLEET_FINANCE_CAPTURE_RECOVERED" if accounting else "FLEET_MASTER_CAPTURE_RECOVERED",

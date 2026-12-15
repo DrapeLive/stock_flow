@@ -1,11 +1,14 @@
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/config/app_config.dart';
 import '../../data/item_store.dart';
 import '../../models/models.dart';
+import 'catalogue_sync.dart';
 
 /// Orchestrates incremental inventory sync into [ItemStore].
 ///
@@ -49,6 +52,9 @@ class ItemSyncService with WidgetsBindingObserver {
   DateTime? _reconcileAt;
 
   bool _attached = false;
+  Timer? _poll;
+  StreamSubscription<List<ConnectivityResult>>? _connectivity;
+  final snapshotItems = ValueNotifier<int?>(null);
 
   /// Registers the app-lifecycle observer so resuming re-syncs in the
   /// background. Safe to call repeatedly.
@@ -56,12 +62,28 @@ class ItemSyncService with WidgetsBindingObserver {
     if (_attached) return;
     _attached = true;
     WidgetsBinding.instance.addObserver(this);
+    if (AppConfig.localCatalogue) {
+      _poll = Timer.periodic(const Duration(seconds: 60), (_) {
+        if (WidgetsBinding.instance.lifecycleState ==
+            AppLifecycleState.resumed) {
+          trigger();
+        }
+      });
+      _connectivity = Connectivity().onConnectivityChanged.listen((networks) {
+        if (networks.any((network) => network != ConnectivityResult.none)) {
+          trigger(force: true);
+        }
+      });
+    }
   }
 
   void detach() {
     if (!_attached) return;
     _attached = false;
     WidgetsBinding.instance.removeObserver(this);
+    _poll?.cancel();
+    unawaited(_connectivity?.cancel());
+    _lastRun = null;
   }
 
   @override
@@ -99,6 +121,7 @@ class ItemSyncService with WidgetsBindingObserver {
     } finally {
       _inFlight = null;
       syncing.value = false;
+      snapshotItems.value = null;
     }
     if (_pending) {
       final wasForce = _pendingForce;
@@ -109,6 +132,18 @@ class ItemSyncService with WidgetsBindingObserver {
   }
 
   Future<void> _run(DateTime started, {required bool force}) async {
+    if (AppConfig.localCatalogue) {
+      final owner = CatalogueSync.owner();
+      if (owner == null) return;
+      try {
+        await CatalogueSync.instance
+            .synchronize(owner, (count) => snapshotItems.value = count);
+        if (CatalogueSync.owner() == owner) lastSynced.value = DateTime.now();
+      } finally {
+        revision.value++;
+      }
+      return;
+    }
     final store = ItemStore.instance;
     final reconcileDue = _reconcileAt != null && started.isAfter(_reconcileAt!);
     if (reconcileDue) _reconcileAt = null;
@@ -130,7 +165,7 @@ class ItemSyncService with WidgetsBindingObserver {
   /// renderable. Ends with a verify round that double-checks the store.
   Future<void> _bootstrap() async {
     final store = ItemStore.instance;
-    store.clearStore();
+    await store.clearStore();
     revision.value++;
     var page = 1;
     String? cursor;
@@ -143,16 +178,18 @@ class ItemSyncService with WidgetsBindingObserver {
       final data = res.data ?? <String, dynamic>{};
       cursor = s(data['cursor'], '').isEmpty ? null : s(data['cursor']);
       archiveAfterDays = (data['archive_after_days'] as num?)?.toInt();
-      store.adoptServerTime(s(data['server_time'], ''));
+      await store.adoptServerTime(s(data['server_time'], ''));
       final items = data['items'] as List? ?? const [];
-      final changed =
-          store.upsertItems(items.map((e) => (e as Map).cast<String, dynamic>()));
+      final changed = await store.upsertItems(
+        items.map((e) => (e as Map).cast<String, dynamic>()),
+      );
       if (changed > 0) revision.value++;
       final next = data['next_page'];
       if (items.isEmpty || next == null) break;
       page = (next as num).toInt();
     }
-    store.commitBootstrap(cursor: cursor, archiveAfterDays: archiveAfterDays);
+    await store.commitBootstrap(
+        cursor: cursor, archiveAfterDays: archiveAfterDays);
     revision.value++;
     if (cursor != null) {
       await _delta(store, cursor); // verifies via server `check`
@@ -173,20 +210,21 @@ class ItemSyncService with WidgetsBindingObserver {
     }
     final cursor = s(data['cursor'], '').isEmpty ? null : s(data['cursor']);
     final archiveAfterDays = (data['archive_after_days'] as num?)?.toInt();
-    store.adoptServerTime(s(data['server_time'], ''));
+    await store.adoptServerTime(s(data['server_time'], ''));
 
-    final changed = store.upsertItems((data['items'] as List? ?? const [])
+    final changed = await store.upsertItems((data['items'] as List? ?? const [])
         .map((e) => (e as Map).cast<String, dynamic>()));
     if (changed > 0) revision.value++;
 
     final applied =
-        store.applyStockRows((data['stock'] as List?)?.cast<dynamic>() ?? const []);
+        await store.applyStockRows(data['stock'] as List? ?? const []);
     if (applied > 0) revision.value++;
 
-    final removed = store.removeItems(data['removed_item_ids'] as List? ?? const []);
+    final removed =
+        await store.removeItems(data['removed_item_ids'] as List? ?? const []);
     if (removed > 0) revision.value++;
 
-    store.commitDelta(cursor: cursor, archiveAfterDays: archiveAfterDays);
+    await store.commitDelta(cursor: cursor, archiveAfterDays: archiveAfterDays);
 
     final check = (data['check'] as Map?) ?? const <String, dynamic>{};
     final expected = (

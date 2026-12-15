@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/ledger_mirror.dart';
 import '../../core/sync/sync_signals.dart';
+import '../../core/sync/sync_store.dart';
+import '../../core/utils/perf.dart';
 import '../../data/repositories.dart';
 import '../../providers.dart';
 import 'tally_financial_archive.dart';
@@ -139,11 +144,12 @@ class _TallyFinancialPanelState extends ConsumerState<TallyFinancialPanel>
             ValueListenableBuilder<int>(
               valueListenable: ApiClient.commercialReadRevision,
               builder: (context, scopeRevision, _) {
-                final workspace = ApiClient.workspace;
+                final workspace = ApiClient.workspace ??
+                    (LedgerMirror.enabled && !online ? SyncStore.instance.workspace : null);
                 if (workspace == null ||
                     session == null ||
                     !ApiClient.hasToken ||
-                    !online ||
+                    (!online && (!LedgerMirror.enabled || _part == 'archive')) ||
                     !_foreground ||
                     ApiClient.commercialRefreshPending) {
                   return const ListTile(
@@ -203,12 +209,14 @@ class _TallyFinancialPanelState extends ConsumerState<TallyFinancialPanel>
                           session.access,
                           workspace,
                           scopeRevision,
+                          online,
                           _revision
                         )),
                         workspace: workspace,
                       )
                     else
                       _FinancialResult(
+                        part: _part,
                         key: ValueKey((
                           session.access,
                           workspace,
@@ -219,10 +227,11 @@ class _TallyFinancialPanelState extends ConsumerState<TallyFinancialPanel>
                           _nativeId,
                           _page,
                           _range,
-                          _revision
                         )),
-                        load: () => repos.tally.financialReport(
+                        refresh: (_revision, online),
+                        load: () => repos.tally.retainedFinancialReport(
                           workspace: workspace,
+                          online: online,
                           customerId: widget.customerId,
                           connectionId: widget.connectionId,
                           part: _part,
@@ -248,10 +257,14 @@ class _TallyFinancialPanelState extends ConsumerState<TallyFinancialPanel>
 class _FinancialResult extends StatefulWidget {
   const _FinancialResult(
       {super.key,
+      required this.part,
+      required this.refresh,
       required this.load,
       required this.onPage,
       required this.onRelated});
-  final Future<Map<String, dynamic>> Function() load;
+  final Stream<Map<String, dynamic>> Function() load;
+  final (int, bool) refresh;
+  final String part;
   final ValueChanged<int> onPage;
   final void Function(String part, String nativeId) onRelated;
 
@@ -260,7 +273,36 @@ class _FinancialResult extends StatefulWidget {
 }
 
 class _FinancialResultState extends State<_FinancialResult> {
-  late final Future<Map<String, dynamic>> _result = widget.load();
+  final _firstContent = FirstContentTiming();
+  late Stream<Map<String, dynamic>> _result = _load();
+
+  @override
+  void didUpdateWidget(covariant _FinancialResult oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.refresh != oldWidget.refresh) _result = _load();
+  }
+
+  Stream<Map<String, dynamic>> _load() => widget.load().map((data) {
+    if (data['_retained_until'] case final int expiry) {
+      _expiry?.cancel();
+      _expired = false;
+      _expiry = Timer(Duration(milliseconds: expiry - DateTime.now().millisecondsSinceEpoch), () {
+        if (mounted) setState(() => _expired = true);
+      });
+    } else {
+      _expiry?.cancel();
+      _expired = false;
+    }
+    return data;
+  });
+  Timer? _expiry;
+  bool _expired = false;
+
+  @override
+  void dispose() {
+    _expiry?.cancel();
+    super.dispose();
+  }
 
   List<Widget> _amounts(dynamic value) => [
         for (final amounts in _rows(value))
@@ -271,21 +313,25 @@ class _FinancialResultState extends State<_FinancialResult> {
       ];
 
   Widget _source(Map source) => Text(
-        "${_caption(source['report'])} · ${_caption(source['freshness'])}"
-        " · Captured ${source['source_as_of']}"
-        "${source['accounting_as_of'] == null ? '' : ' · Accounting date ${source['accounting_as_of']}'}",
+        [
+          if (source['accounting_as_of'] != null)
+            "As of ${source['accounting_as_of']}",
+          if (source['source_as_of'] != null)
+            "Imported ${tallyDate(source['source_as_of'])}",
+          if (source['freshness'] == 'STALE') 'May be out of date',
+        ].join(' · '),
         style: Theme.of(context).textTheme.bodySmall,
       );
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
-        future: _result,
+  Widget build(BuildContext context) => StreamBuilder<Map<String, dynamic>>(
+        stream: _result,
         builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
+          if (!snapshot.hasData && snapshot.connectionState != ConnectionState.done) {
             return const LinearProgressIndicator();
           }
           final data = snapshot.data;
-          if (data == null || data['mode'] != 'TALLY') {
+          if (_expired || data == null || data['mode'] != 'TALLY') {
             return const ListTile(
                 title: Text('Financial data unavailable'),
                 subtitle:
@@ -296,11 +342,18 @@ class _FinancialResultState extends State<_FinancialResult> {
           final sources = data['sources'] as Map? ?? {};
           final exposure = data['pending_exposure'];
           final records = _rows(data['results']);
+          if (records.isNotEmpty ||
+              data['availability'] == 'VERIFIED' ||
+              data['availability'] == 'VERIFIED_EMPTY') {
+            _firstContent.submit('finance-${widget.part}', context);
+          }
           return Padding(
             padding: const EdgeInsets.all(12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (data['_retained_at'] case final int saved)
+                  Text('Last synced ${tallyDate(DateTime.fromMillisecondsSinceEpoch(saved).toIso8601String())}'),
                 if (period is Map)
                   Text("Activity period ${period['from']} to ${period['to']}"),
                 if (coverage is Map) ...[
@@ -314,13 +367,28 @@ class _FinancialResultState extends State<_FinancialResult> {
                     const Text(
                         'Pending bills reflect the captured observations.'),
                 ],
-                for (final message in _rows(data['diagnostics']))
-                  Text(message['action'].toString()),
                 if (data['availability'] == 'UNAVAILABLE')
                   const Text('No verified amounts are available.'),
                 if (data['verified_zero_bills'] case final Map source) ...[
-                  const Text('No outstanding bills or bill credits in this Tally snapshot.'),
+                  Text(source['currency'] == null
+                      ? 'No outstanding bills or bill credits in this Tally snapshot.'
+                      : "Verified outstanding ${source['currency'] == 'INR' ? '₹' : '${source['currency']} '}0.00"),
                   _source(source),
+                ],
+                if (data['bill_tracking'] == 'NON_BILL_WISE')
+                  const Text('This ledger does not track bills individually.'),
+                if (data['ledger_outstandings'] case final Map report) ...[
+                  Text(report['report_scope'] == 'NAMED_BILLS_ONLY'
+                      ? 'Named bills reported by Tally'
+                      : 'Amounts reported by Tally for this ledger'),
+                  Text("Debit ${report['currency']} ${report['receivable']}"
+                      " · Credit ${report['currency']} ${report['credit']}"),
+                  if (report['on_account_receivable'] != null)
+                    Text("On account · Debit ${report['on_account_receivable']}"
+                        " · Credit ${report['on_account_credit']}")
+                  else
+                    const Text('On-account amounts unavailable'),
+                  _source(report['source'] as Map),
                 ],
                 ..._amounts(data['currencies']),
                 for (final source in sources.entries)
@@ -364,23 +432,48 @@ class _FinancialResultState extends State<_FinancialResult> {
                   if (row['coverage'] is Map)
                     Text("${row['coverage']['verified_outstanding']} of "
                         "${row['coverage']['customers']} customers have verified outstanding"),
-                  if (row['bill_guid'] != null || row['snapshot_row_id'] != null) ...[
+                  if (row['bill_guid'] != null ||
+                      row['snapshot_row_id'] != null) ...[
                     Text(
-                        "${row['bill_reference']} · ${row['status']} · ${row['currency']} ${row['pending_amount']}"),
+                        "${row['bill_reference']} · ${row['is_advance'] == true ? 'Advance' : row['status']} · ${row['currency']} ${row['pending_amount']}"),
+                    if (row['original_amount'] != null)
+                      Text(
+                          "Original ${row['currency']} ${row['original_amount']}"),
                     Text(
                         "Bill date ${row['bill_date'] ?? 'unavailable'} · Due ${row['due_date'] ?? 'unavailable'}"),
                     if (row['aging_bucket'] != null)
                       Text("Aging · ${_caption(row['aging_bucket'])}"),
+                    for (final settlement
+                        in _rows(row['settlement_observations']))
+                      Text(
+                          "${settlement['voucher_number']} · ${settlement['voucher_date']} · "
+                          "${settlement['currency']} ${settlement['amount']}"),
                   ],
                   if (row['voucher_guid'] != null) ...[
                     Text(
                         "${row['voucher_number']} · ${_caption(row['category'])} · ${row['state']} · ${row['voucher_date']}"),
                     Text(
                         "Customer posting · ${row['currency']} ${row['customer_posting_amount']}"),
-                    Text(
-                        "Source voucher amount · ${row['currency']} ${row['source_voucher_amount']}"),
+                    if (row['source_voucher_amount'] != null)
+                      Text(
+                          "Source voucher amount · ${row['currency']} ${row['source_voucher_amount']}"),
                   ],
                   if (row['source'] case final Map source) _source(source),
+                  if (row['allocation_coverage'] == 'VOUCHER_OBSERVATIONS')
+                    for (final allocation
+                        in _rows(row['allocation_observations']))
+                      Text([
+                        'Tally allocation observation',
+                        if (allocation['bill_reference'] case final String ref
+                            when ref.isNotEmpty)
+                          ref,
+                        if (allocation['bill_type'] case final String type
+                            when type.isNotEmpty)
+                          type,
+                        "${allocation['currency']} ${allocation['amount']}",
+                        if (allocation['due_date'] != null)
+                          "Due ${allocation['due_date']}",
+                      ].join(' · ')),
                   for (final allocation in _rows(row['allocations']))
                     Wrap(
                         crossAxisAlignment: WrapCrossAlignment.center,

@@ -36,6 +36,7 @@ CHANNEL_LAYERS = {
         "CONFIG": {"hosts": ["redis://127.0.0.1:6379/9"]},
     }
 }
+CACHES["realtime"] = {**CACHES["realtime"], "LOCATION": "redis://127.0.0.1:6379/9"}
 CELERY_BROKER_URL = "redis://127.0.0.1:6379/9"
 
 SYNC_REALTIME_ENABLED = True

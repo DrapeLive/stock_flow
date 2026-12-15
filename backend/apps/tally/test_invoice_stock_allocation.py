@@ -4,7 +4,7 @@ from xml.etree import ElementTree
 
 from rest_framework.exceptions import ValidationError
 
-from .invoice_stock_allocation import verify_allocation
+from .invoice_stock_allocation import observed_invoice_layout, verify_allocation
 from .invoice_setup_verification import verify_current_stock_location
 
 
@@ -58,3 +58,21 @@ class InvoiceStockAllocationTests(TestCase):
         stock.find("ISBATCHWISEON").text = "Yes"
         with self.assertRaisesRegex(ValueError, "batch-management"):
             verify_current_stock_location(stock, evidence, allocation)
+
+    def test_live_layout_uses_same_company_regular_voucher_without_an_approval(self):
+        stock = ElementTree.fromstring(self.packet["stock"])
+        expected = {"stock": self.scope["stock"], "date": "2026-12-11",
+                    "voucher": {"name": self.scope["voucher_type"], "class": self.scope["voucher_class"]}}
+        voucher = self.packet["independent"].replace("</VOUCHER>",
+            "<DATE>20261210</DATE><MASTERID>4</MASTERID></VOUCHER>")
+        evidence = {"item_invoice_example": voucher, "example_stock_location": self.packet["location"]}
+        layout = observed_invoice_layout(stock, evidence, expected)
+        self.assertEqual(layout["allocation"]["godown_identity"], self.location)
+        self.assertEqual(layout["reference"]["reference_master_id"], 4)
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            observed_invoice_layout(stock, {**evidence, "item_invoice_example": voucher.replace("Item 5%", "Other")}, expected)
+        with self.assertRaisesRegex(ValueError, "company-owned"):
+            observed_invoice_layout(stock, {**evidence, "example_stock_location": self.packet["location"].replace(
+                self.location, f"{uuid4()}-00000002")}, expected)
+        stock.find("ISBATCHWISEON").text = "Yes"
+        self.assertIsNone(observed_invoice_layout(stock, evidence, expected))

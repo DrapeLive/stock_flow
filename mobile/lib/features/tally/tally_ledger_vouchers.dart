@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/perf.dart';
 import '../../data/repositories.dart';
 import 'tally_ui.dart';
 
@@ -18,6 +19,7 @@ class TallyLedgerVouchers extends StatefulWidget {
 }
 
 class _TallyLedgerVouchersState extends State<TallyLedgerVouchers> {
+  final _firstContent = FirstContentTiming();
   Map<String, dynamic> _data = {};
   DateTimeRange? _range;
   int _page = 1;
@@ -77,6 +79,9 @@ class _TallyLedgerVouchersState extends State<TallyLedgerVouchers> {
     final period = _data['period'] as Map?;
     final rows = _data['results'] as List? ?? [];
     final regularized = _data['recent_regularized_invoices'] as List? ?? [];
+    if (rows.isNotEmpty || regularized.isNotEmpty) {
+      _firstContent.submit('ledger-vouchers', context);
+    }
     if (_data.isEmpty && _loading) {
       return const Center(child: CircularProgressIndicator());
     }

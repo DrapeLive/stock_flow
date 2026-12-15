@@ -290,6 +290,12 @@ void main() {
       'shipment_items': [
         {'item_name': 'Shipped shirt', 'quantity': 2, 'piece_count': 4, 'line_total': '4000.00'},
       ],
+      'invoiceable_items': [
+        {'order_item_id': 12, 'item_name': 'Shipped shirt', 'item_price': '500.00',
+         'remaining_quantity': 8, 'quantity_pieces': 8},
+        {'order_item_id': 13, 'item_name': 'Shipped trousers', 'item_price': '100.00',
+         'remaining_quantity': 1, 'quantity_pieces': 1},
+      ],
     };
     mockGet(prepare, body: preview);
     dioAdapter.onGet(
@@ -325,15 +331,53 @@ void main() {
       (server) => server.reply(200, {...preview, 'ready': true, 'preview_digest': 'current-preview'}),
       queryParameters: selections,
     );
+    final editable = (preview['invoiceable_items'] as List).cast<Map>();
+    for (final qty in [7, 8, 2]) {
+      final trousers = qty == 2 ? 0 : 1;
+      dioAdapter.onGet(
+        prepare,
+        (server) => server.reply(200, {
+          ...preview,
+          'invoiceable_items': [{...editable[0], 'quantity_pieces': qty}, {...editable[1], 'quantity_pieces': trousers}],
+          'ready': true, 'preview_digest': 'edited-preview',
+          'invoice': {'taxable': '${500 * qty + 100 * trousers}', 'discount': '0.00',
+                      'tax': qty == 2 ? '50.00' : '205.00', 'total': qty == 2 ? '1050.00' : '4305.00'},
+        }),
+        queryParameters: {...selections, 'quantities': '{"12":$qty,"13":$trousers}'},
+      );
+    }
     dioAdapter.onPost(
       prepare,
       (server) => server.reply(201, {'invoice_id': 81}),
-      data: const JsonBody({...selections, 'preview_digest': 'current-preview'}),
+      data: const JsonBody({...selections, 'preview_digest': 'edited-preview', 'quantities': {'12': 2, '13': 0}}),
     );
     await tester.tap(find.byTooltip('Invoice actions'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Refresh invoice'));
     await tester.pumpAndSettle();
+    final shirt = find.byKey(const ValueKey('invoice-quantity-12'));
+    expect(tester.widget<TextField>(shirt).keyboardType, TextInputType.number);
+    expect(tester.getSize(shirt).width, greaterThanOrEqualTo(36));
+    final increase = find.byWidgetPredicate((widget) =>
+        widget is IconButton && widget.tooltip == 'Increase quantity for Shipped shirt');
+    expect(tester.widget<IconButton>(increase).onPressed, isNull);
+    await tester.tap(find.byTooltip('Decrease quantity for Shipped shirt'));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(shirt).controller!.text, '7');
+    await tester.tap(increase);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    await tester.enterText(shirt, '9');
+    expect(tester.widget<TextField>(shirt).controller!.text, '8');
+    await tester.enterText(shirt, '-1');
+    expect(tester.widget<TextField>(shirt).controller!.text, '8');
+    await tester.enterText(shirt, '2');
+    await tester.enterText(find.byKey(const ValueKey('invoice-quantity-13')), '0');
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(find.text('₹50.00'), findsOneWidget);
+    expect(find.textContaining('1,050.00'), findsOneWidget);
     mockGet('/api/orders/1/', body: {...shipped, 'dispatch_invoice_id': 81});
     mockGet('/api/orders/invoices/81/', body: {'review_status': 'AWAITING_REVIEW'});
     await tester.tap(prepareButton);

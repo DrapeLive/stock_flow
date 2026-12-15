@@ -18,7 +18,7 @@ from .connection_lifecycle import master_record_id
 from .master_sync import require_actual
 from .models import TallyOutstandingSnapshot, TallySyncRun, TallyVoucher, TallyVoucherVersion
 from .scheduling import WorkBlocked, active_request_administrator, require_claim, request_rows
-from .serializers import ActualFinanceInput, ActualPostingInput, ActualVoucherBatchInput, ActualVoucherInput, ExactFinancialAmount
+from .serializers import ActualFinanceInput, ActualPostingInput, ActualVoucherBatchInput, ActualVoucherInput, ExactFinancialAmount, VoucherItemInput
 from .services import canonical_hash
 from .voucher_history import _find_vouchers, _stage
 
@@ -35,20 +35,9 @@ class BrowsingPostingInput(ActualPostingInput):
     amount = ExactFinancialAmount(max_digits=18, decimal_places=2, allow_null=True)
 
 
-class BrowsingItemInput(ActualFinanceInput):
-    tally_stock_item_name = serializers.CharField(max_length=255, allow_blank=True, trim_whitespace=False)
-    billed_quantity = serializers.CharField(max_length=120, allow_blank=True, trim_whitespace=False)
-    actual_quantity = serializers.CharField(max_length=120, allow_blank=True, trim_whitespace=False)
-    source_rate = serializers.CharField(max_length=120, allow_blank=True, trim_whitespace=False)
-    source_amount = serializers.CharField(max_length=120, allow_blank=True, trim_whitespace=False)
-    discount = serializers.CharField(max_length=120, allow_blank=True, trim_whitespace=False)
-    hsn = serializers.CharField(max_length=120, allow_blank=True, trim_whitespace=False)
-    direction = serializers.ChoiceField(choices=("IN", "OUT"), allow_blank=True)
-
-
 class BrowsingVoucherInput(ActualVoucherInput):
     postings = BrowsingPostingInput(many=True, max_length=500)
-    item_lines = BrowsingItemInput(many=True, max_length=500, required=False)
+    item_lines = VoucherItemInput(many=True, max_length=500, required=False)
     entry_mode = serializers.CharField(max_length=120, allow_blank=True, required=False, trim_whitespace=False)
     persisted_view = serializers.CharField(max_length=120, allow_blank=True, required=False, trim_whitespace=False)
     narration = serializers.CharField(max_length=16000, allow_blank=True, required=False, trim_whitespace=False)
@@ -245,7 +234,7 @@ def _page(run, page):
     ledgers = _ledgers(run, keys, scope["company_guid"])
     versions = []
     for row in rows:
-        if ("item_lines" in row) != scope.get("item_details", False):
+        if ("item_lines" in row or "invoice" in row) != scope.get("item_details", False):
             raise ValidationError("The voucher item evidence does not match the declared capture.")
         if any(p["allocations"] or p["currency"] for p in row["postings"]):
             raise ValidationError("Voucher browsing does not publish currency or allocation claims.")

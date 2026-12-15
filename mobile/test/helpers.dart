@@ -60,7 +60,7 @@ Future<void> resetTestInfra() async {
   await AppCache.cacheBox.clear();
   await AppCache.clearSync();
   AppCache.commercialWorkspaceConfirmed = true;
-  AppCache.clearItemSync();
+  await AppCache.clearItemSync();
   ApiClient.setToken(null);
   ApiClient.init();
   dioAdapter = DioAdapter(dio: ApiClient.dio);

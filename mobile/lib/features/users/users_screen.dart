@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/cache/app_cache.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
@@ -13,6 +14,7 @@ import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../shared/admin_shell.dart';
 import '../../shared/widgets.dart';
+import '../items/catalogue_sync.dart';
 
 enum _UsersTab { customers, agents }
 
@@ -109,11 +111,14 @@ class _CustomersTab extends ConsumerStatefulWidget {
 }
 
 class _CustomersTabState extends ConsumerState<_CustomersTab> {
+  final _firstContent = FirstContentTiming();
   List<Customer> _customers = const [];
   bool _loading = true;
   String _search = '';
   Timer? _debounce;
   Timer? _publicationRefresh;
+  Timer? _customerLease;
+  bool _retainedCustomers = false;
   int _request = 0;
   int _page = 1;
   int _total = 0;
@@ -125,6 +130,11 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
     super.initState();
     Perf.start('users:customers');
     SyncSignals.instance.customers.addListener(_onCustomersPublished);
+    if (CatalogueSync.directoryEnabled) {
+      ApiClient.commercialReadRevision.addListener(_customerScopeChanged);
+      CatalogueSync.directory.directoryRevision.addListener(_onCustomersPublished);
+      CatalogueSync.directory.refreshDirectory();
+    }
     _fetch();
   }
 
@@ -132,6 +142,9 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
   void dispose() {
     _debounce?.cancel();
     _publicationRefresh?.cancel();
+    _customerLease?.cancel();
+    ApiClient.commercialReadRevision.removeListener(_customerScopeChanged);
+    CatalogueSync.directory.directoryRevision.removeListener(_onCustomersPublished);
     SyncSignals.instance.customers.removeListener(_onCustomersPublished);
     super.dispose();
   }
@@ -141,20 +154,51 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
     _publicationRefresh = Timer(const Duration(milliseconds: 200), _fetch);
   }
 
+  void _customerScopeChanged() {
+    _request++;
+    _customerLease?.cancel();
+    setState(() { _customers = []; _retainedCustomers = false; });
+    if (!ApiClient.commercialRefreshPending) _fetch();
+  }
+
   Future<void> _fetch() async {
     final request = ++_request;
+    final scope = ApiClient.commercialReadRevision.value;
+    bool current() => mounted && request == _request && scope == ApiClient.commercialReadRevision.value;
+    if (CatalogueSync.directoryEnabled) {
+      final cached = await CatalogueSync.directory.readDirectory(limit: _pageSize,
+          offset: (_page - 1) * _pageSize, search: _search).catchError((Object _) => null);
+      if (!current()) return;
+      if (cached != null) {
+        _customerLease?.cancel();
+        _customerLease = Timer(Duration(milliseconds: cached.expiresAt - DateTime.now().millisecondsSinceEpoch), () {
+          if (mounted && _retainedCustomers) setState(() => _customers = []);
+        });
+        setState(() {
+          _retainedCustomers = true;
+          _customers = cached.rows.map(CustomerRepo.fromSelection).toList();
+          _total = cached.count;
+          _loading = false;
+        });
+      }
+    }
     try {
       final page = await repos.customer.list(
           page: _page, pageSize: _pageSize, search: _search);
-      if (!mounted || request != _request) return;
+      if (!current()) return;
+      _customerLease?.cancel();
       setState(() {
+        _retainedCustomers = false;
         _customers = page.results;
         _total = page.count;
         _loading = false;
       });
       Perf.end('users:customers', 'TTC');
-    } catch (_) {
-      if (mounted && request == _request) setState(() => _loading = false);
+    } catch (error) {
+      if (current()) setState(() {
+        if (const {401, 403, 409}.contains(ApiClient.mapError(error).statusCode)) _customers = [];
+        _loading = false;
+      });
     }
   }
 
@@ -173,6 +217,7 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
   @override
   Widget build(BuildContext context) {
     if (_loading && _customers.isEmpty) return const PageLoading();
+    if (_customers.isNotEmpty) _firstContent.submit('customers', context);
     return RefreshIndicator(
       onRefresh: () async {
         setState(() => _loading = true);
@@ -182,6 +227,7 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(bottom: 40),
         children: [
+          if (_retainedCustomers) const Text('Last synced customer list'),
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Row(
@@ -357,38 +403,98 @@ class _AgentsTab extends ConsumerStatefulWidget {
 }
 
 class _AgentsTabState extends ConsumerState<_AgentsTab> {
+  static const _pageSize = 50;
   List<Agent> _agents = const [];
+  ({List<Map<String, dynamic>> rows, int count, int expiresAt})? _retained;
   bool _loading = true;
+  bool _unavailable = false;
   String _search = '';
   int _request = 0;
+  int _read = 0;
+  int _page = 0;
+  Timer? _lease;
 
   @override
   void initState() {
     super.initState();
     Perf.start('users:agents');
     SyncSignals.instance.agents.addListener(_fetch);
+    if (CatalogueSync.directoryEnabled) {
+      CatalogueSync.agents.directoryRevision.addListener(_readRetained);
+      ApiClient.commercialReadRevision.addListener(_changedWorkspace);
+      unawaited(_readRetained());
+    }
     _fetch();
   }
 
   @override
   void dispose() {
     SyncSignals.instance.agents.removeListener(_fetch);
+    CatalogueSync.agents.directoryRevision.removeListener(_readRetained);
+    ApiClient.commercialReadRevision.removeListener(_changedWorkspace);
+    _lease?.cancel();
     super.dispose();
+  }
+
+  void _changedWorkspace() {
+    _request++;
+    _read++;
+    _lease?.cancel();
+    setState(() {
+      _agents = const [];
+      _retained = null;
+      _loading = true;
+    });
+    if (!ApiClient.commercialRefreshPending) {
+      unawaited(_readRetained());
+      unawaited(_fetch());
+    }
+  }
+
+  Future<void> _readRetained() async {
+    final read = ++_read;
+    try {
+      final saved = await CatalogueSync.agents.readDirectory(
+          limit: _pageSize, offset: _page * _pageSize, search: _search);
+      if (!mounted || read != _read) return;
+      _lease?.cancel();
+      setState(() => _retained = saved);
+      if (saved != null) {
+        _lease = Timer(
+          Duration(milliseconds: saved.expiresAt - DateTime.now().millisecondsSinceEpoch),
+          () {
+            if (mounted) setState(() => _retained = null);
+          },
+        );
+      }
+    } catch (_) {
+      if (mounted && read == _read) setState(() => _retained = null);
+    }
   }
 
   Future<void> _fetch() async {
     final request = ++_request;
     if (!_loading) setState(() => _loading = true);
+    if (CatalogueSync.directoryEnabled) {
+      unawaited(CatalogueSync.agents.refreshDirectory());
+    }
     try {
-      final agents = await repos.agent.list();
+      final agents = await repos.agent.list(live: CatalogueSync.directoryEnabled);
       if (!mounted || request != _request) return;
       setState(() {
         _agents = agents;
         _loading = false;
+        _unavailable = false;
       });
       Perf.end('users:agents', 'TTC');
     } catch (_) {
-      if (mounted && request == _request) setState(() => _loading = false);
+      if (mounted && request == _request) {
+        setState(() {
+          _agents = const [];
+          _loading = false;
+          _unavailable = true;
+        });
+      }
     }
   }
 
@@ -404,7 +510,42 @@ class _AgentsTabState extends ConsumerState<_AgentsTab> {
 
   @override
   Widget build(BuildContext context) {
+    if (_agents.isEmpty && (_loading || _unavailable) && _retained != null) {
+      final retained = _retained!;
+      return ListView(
+        padding: const EdgeInsets.only(bottom: 40),
+        children: [
+          const ListTile(title: Text('Last synced agents')),
+          TextField(
+            onChanged: (value) {
+              _search = value;
+              _page = 0;
+              unawaited(_readRetained());
+            },
+            decoration: const InputDecoration(hintText: 'Search agents...'),
+          ),
+          if (retained.rows.isEmpty) const ListTile(title: Text('No matching agents')),
+          for (final agent in retained.rows) ListTile(title: Text('${agent['name']}')),
+          Row(
+            children: [
+              if (_page > 0) TextButton(onPressed: () {
+                _page--;
+                unawaited(_readRetained());
+              }, child: const Text('Previous')),
+              if ((_page + 1) * _pageSize < retained.count) TextButton(onPressed: () {
+                _page++;
+                unawaited(_readRetained());
+              }, child: const Text('Next')),
+            ],
+          ),
+        ],
+      );
+    }
     if (_loading && _agents.isEmpty) return const PageLoading();
+    if (_unavailable) {
+      return EmptyState(icon: Icons.cloud_off, title: 'Could not load agents',
+          action: TextButton(onPressed: _fetch, child: const Text('Retry')));
+    }
     if (_agents.isEmpty) {
       return EmptyState(
         icon: Icons.people_outline,

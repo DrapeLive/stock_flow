@@ -112,6 +112,18 @@ public static class LocalTallyDiscovery
         return new(result.Company, result.Guid, endpoint);
     }
 
+    [SupportedOSPlatform("windows")]
+    public static async Task<string> VerifyInitialCompanyDirectoryAsync(LocalTallyCompany company, string directory, CancellationToken ct)
+    {
+        var endpoint = new Uri(company.Endpoint);
+        RequireProviderOwner(endpoint);
+        using var http = XmlTallyDataSource.LocalReadOnlyClient(company.Endpoint);
+        var identity = await new XmlTallyDataSource(http).ObserveInitialMasterCompanyAsync(company.Endpoint, company.Name, ct);
+        if (identity.Guid != company.Id || identity.Company != company.Name)
+            throw new InvalidOperationException("Open the enrolled Tally company before selecting its data folder.");
+        return TallyRuntimeDirectory.ReadConfiguredCompany(endpoint, identity.CompanyNumber, directory).DataDirectory;
+    }
+
     public static string? FindHeldEndpoint(IEnumerable<string> endpoints, string? preferred)
     {
         var held = Prioritize(endpoints, preferred).Where(XmlTallyDataSource.IsProviderHeld)

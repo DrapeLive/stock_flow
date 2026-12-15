@@ -4,25 +4,35 @@ library;
 
 import '../../core/utils/piece_counts.dart';
 import '../../models/models.dart';
+import 'local_order_draft.dart';
 
-/// In-memory handle for the draft currently being built. The web app stores
-/// the order id in `localStorage` (`orderKey`); mobile passes the customer id
-/// in the route and keeps the draft id here. Drafts are short-lived and
-/// resuming one is out of scope, so no persistence is needed.
+/// Active draft shared by the existing cart, scanner and item picker.
 class OrderDraftSession {
   OrderDraftSession._();
 
   static int? orderId;
   static int? customerId;
+  static LocalOrderDraft? local;
+
+  static LocalOrderDraft? localFor(int customer) =>
+      customer == customerId ? local : null;
+
+  static void startLocal(LocalOrderDraft draft) {
+    orderId = null;
+    customerId = draft.customer.id;
+    local = draft;
+  }
 
   static void start({required int orderId, required int customerId}) {
     OrderDraftSession.orderId = orderId;
     OrderDraftSession.customerId = customerId;
+    local = null;
   }
 
   static void clear() {
     orderId = null;
     customerId = null;
+    local = null;
   }
 }
 
@@ -33,10 +43,8 @@ List<String> availableSizeRanges(
   List<String> orderGroups,
 ) {
   if (variant == null || itemType == null) return const [];
-  final variantSizes = variant.sizes
-      .map((s) => s.sizeRange)
-      .where((s) => s.isNotEmpty)
-      .toSet();
+  final variantSizes =
+      variant.sizes.map((s) => s.sizeRange).where((s) => s.isNotEmpty).toSet();
   if (variantSizes.isEmpty) return const [];
 
   if (itemType == 'gents') {

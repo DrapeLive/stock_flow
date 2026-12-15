@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../data/repositories.dart';
+import '../items/catalogue_sync.dart';
 import 'tally_customer_mapping_screen.dart';
 import 'tally_financial_panel.dart';
 import 'tally_sync_control.dart';
@@ -48,6 +49,7 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
   bool _ledgerLoading = false;
   String _ledgerSearch = '';
   Timer? _ledgerRefresh;
+  Timer? _retainedExpiry;
   bool _checkingLedgerPublication = false;
   String? _ledgerPublication;
 
@@ -57,6 +59,9 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
     _tabController = TabController(length: 8, vsync: this);
     _tabController.addListener(_watchLedgerPublications);
     ApiClient.commercialReadRevision.addListener(_scopeChanged);
+    CatalogueSync.ledgerGroups.directoryRevision.addListener(_loadGroups);
+    CatalogueSync.ledgerMasters.directoryRevision
+        .addListener(_onLedgerProjection);
     _loadConnections();
     _loadAllTabs();
   }
@@ -64,7 +69,11 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
   @override
   void dispose() {
     ApiClient.commercialReadRevision.removeListener(_scopeChanged);
+    CatalogueSync.ledgerGroups.directoryRevision.removeListener(_loadGroups);
+    CatalogueSync.ledgerMasters.directoryRevision
+        .removeListener(_onLedgerProjection);
     _ledgerRefresh?.cancel();
+    _retainedExpiry?.cancel();
     _tabController.dispose();
     _searchController.dispose();
     super.dispose();
@@ -92,6 +101,12 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
     }
     _ledgerRefresh ??= Timer.periodic(
         const Duration(seconds: 15), (_) => _checkLedgerPublication());
+  }
+
+  void _onLedgerProjection() {
+    if (!_loading && _ledgerPage == 1) {
+      unawaited(_loadLedgers(retainOnFailure: true));
+    }
   }
 
   Future<void> _checkLedgerPublication() async {
@@ -150,6 +165,16 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
     });
     final connectionId = _selectedConnection > 0 ? _selectedConnection : null;
     final errors = <String>[];
+    String? networkError;
+    void loadError(String label, Object error) {
+      final problem = ApiClient.mapError(error);
+      if (problem.isNetwork) {
+        networkError ??= problem.message;
+      } else {
+        errors.add('$label: ${problem.message}');
+      }
+    }
+
     Future<void> load(
       String label,
       Future<Map<String, dynamic>> Function() fetch,
@@ -159,7 +184,7 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
         final data = await fetch();
         if (current()) store(data);
       } catch (e) {
-        errors.add('$label: ${ApiClient.mapError(e).message}');
+        loadError(label, e);
       }
     }
 
@@ -169,19 +194,23 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
           (data) => _overviewData = data),
       load(
           'Groups',
-          () => repos.tally.groups(connectionId: connectionId, pageSize: 500),
+          () => repos.tally.groups(
+              connectionId: connectionId, pageSize: 500, preferRetained: true),
           (data) => _groupsData = data),
       (() async {
         try {
           final agents = await repos.tally.agents();
           if (current()) _agents = agents;
         } catch (e) {
-          errors.add('Agents: ${ApiClient.mapError(e).message}');
+          loadError('Agents', e);
         }
       })(),
       load(
           'Ledgers',
-          () => repos.tally.ledgers(connectionId: connectionId, pageSize: _pageSize),
+          () => repos.tally.ledgers(
+              connectionId: connectionId,
+              pageSize: _pageSize,
+              preferRetained: true),
           (data) => _ledgersData = data),
       load(
           'Sync history',
@@ -205,8 +234,38 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
     ]);
     if (!current()) return;
     setState(() {
-      _error = errors.isEmpty ? null : errors.join('\n');
+      final retained = [_groupsData, _ledgersData, _vouchersData]
+          .any((data) => data.containsKey('_retained_until'));
+      _error = errors.isNotEmpty
+          ? errors.join('\n')
+          : retained
+              ? null
+              : networkError;
       _loading = false;
+    });
+    _watchRetainedExpiry();
+  }
+
+  void _watchRetainedExpiry() {
+    _retainedExpiry?.cancel();
+    final expiries = [_groupsData, _ledgersData, _vouchersData]
+        .map((data) => data['_retained_until'])
+        .whereType<int>()
+        .toList()
+      ..sort();
+    if (expiries.isEmpty) return;
+    final delay = expiries.first - DateTime.now().millisecondsSinceEpoch;
+    _retainedExpiry = Timer(Duration(milliseconds: delay < 0 ? 0 : delay), () {
+      if (!mounted) return;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      bool expired(Map<String, dynamic> data) =>
+          (data['_retained_until'] as int? ?? now + 1) <= now;
+      setState(() {
+        if (expired(_groupsData)) _groupsData = {};
+        if (expired(_ledgersData)) _ledgersData = {};
+        if (expired(_vouchersData)) _vouchersData = {};
+      });
+      _watchRetainedExpiry();
     });
   }
 
@@ -218,11 +277,13 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
         connectionId: _selectedConnection > 0 ? _selectedConnection : null,
         search: query.isEmpty ? null : query,
         pageSize: _pageSize,
+        preferRetained: true,
       );
       if (!mounted || revision != _loadRevision) return;
       setState(() {
         _groupsData = res;
       });
+      _watchRetainedExpiry();
     } catch (e) {
       if (!mounted || revision != _loadRevision) return;
       setState(() {
@@ -233,11 +294,13 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
 
   Future<bool> _loadLedgers(
       {bool append = false, bool retainOnFailure = false}) async {
-    if (append && (_ledgerLoading || _ledgersData['next'] == null)) return false;
+    if (append && (_ledgerLoading || _ledgersData['next'] == null))
+      return false;
     final revision = _loadRevision;
     final request = ++_ledgerRequest;
     final page = append ? _ledgerPage + 1 : 1;
-    bool current() => mounted && revision == _loadRevision && request == _ledgerRequest;
+    bool current() =>
+        mounted && revision == _loadRevision && request == _ledgerRequest;
     setState(() {
       _ledgerLoading = true;
       if (!append && !retainOnFailure) {
@@ -254,6 +317,7 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
         mapped: _ledgerMapped,
         groupId: _selectedGroup,
         agentId: _selectedAgent,
+        preferRetained: true,
       );
       if (!current()) return false;
       setState(() {
@@ -268,6 +332,7 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
               }
             : res;
       });
+      _watchRetainedExpiry();
       return true;
     } catch (e) {
       if (current() && !retainOnFailure) {
@@ -322,6 +387,7 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
   }
 
   void _clearFilteredData() {
+    _retainedExpiry?.cancel();
     _searchController.clear();
     _selectedGroup = null;
     _selectedAgent = null;
@@ -552,41 +618,42 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
           child: _ledgerLoading && results.isEmpty
               ? const Center(child: CircularProgressIndicator())
               : results.isEmpty
-              ? const Center(child: Text('No ledgers found'))
-              : ListView.separated(
-                  itemCount: results.length,
-                  separatorBuilder: (c, i) => const Divider(height: 1),
-                  itemBuilder: (c, i) {
-                    final l = results[i] as Map<String, dynamic>;
-                    final customer = l['customer_name'] as String?;
-                    return ListTile(
-                      onTap: () => context.push(
-                        '/admin/tally/ledger',
-                        extra: {
-                          'ledger': l,
-                          'outstanding': _outstandingForLedger(l['id']),
-                        },
-                      ),
-                      leading:
-                          Icon(Icons.account_tree, color: Colors.green[900]),
-                      title: Text(l['name']?.toString() ?? '',
-                          style: const TextStyle(fontWeight: FontWeight.w500)),
-                      subtitle: Text(
-                          'Group: ${l['group_path'] ?? ''} ${customer != null ? '→ Customer: $customer' : ''}',
-                          style: const TextStyle(
-                              fontSize: 12, color: Colors.grey)),
-                      trailing: Icon(
-                        l['is_customer'] == true
-                            ? Icons.check_circle
-                            : Icons.circle,
-                        color: l['is_customer'] == true
-                            ? Colors.green
-                            : Colors.grey,
-                        size: 20,
-                      ),
-                    );
-                  },
-                ),
+                  ? const Center(child: Text('No ledgers found'))
+                  : ListView.separated(
+                      itemCount: results.length,
+                      separatorBuilder: (c, i) => const Divider(height: 1),
+                      itemBuilder: (c, i) {
+                        final l = results[i] as Map<String, dynamic>;
+                        final customer = l['customer_name'] as String?;
+                        return ListTile(
+                          onTap: () => context.push(
+                            '/admin/tally/ledger',
+                            extra: {
+                              'ledger': l,
+                              'outstanding': _outstandingForLedger(l['id']),
+                            },
+                          ),
+                          leading: Icon(Icons.account_tree,
+                              color: Colors.green[900]),
+                          title: Text(l['name']?.toString() ?? '',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w500)),
+                          subtitle: Text(
+                              'Group: ${l['group_path'] ?? ''} ${customer != null ? '→ Customer: $customer' : ''}',
+                              style: const TextStyle(
+                                  fontSize: 12, color: Colors.grey)),
+                          trailing: Icon(
+                            l['is_customer'] == true
+                                ? Icons.check_circle
+                                : Icons.circle,
+                            color: l['is_customer'] == true
+                                ? Colors.green
+                                : Colors.grey,
+                            size: 20,
+                          ),
+                        );
+                      },
+                    ),
         ),
         if (count > 0)
           OverflowBar(
@@ -596,7 +663,8 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
               Text('${results.length} of $count ledgers'),
               if (_ledgersData['next'] != null)
                 TextButton(
-                  onPressed: _ledgerLoading ? null : () => _loadLedgers(append: true),
+                  onPressed:
+                      _ledgerLoading ? null : () => _loadLedgers(append: true),
                   child: Text(_ledgerLoading ? 'Loading…' : 'Load more'),
                 ),
             ],
@@ -750,19 +818,23 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
   Widget _buildOverview() {
     final cards = <TallyMetricCard>[
       TallyMetricCard(
-          label: 'Total groups', value: '${_overviewData['group_count'] ?? 0}'),
+          label: 'Total groups',
+          value:
+              '${_overviewData['group_count'] ?? _groupsData['count'] ?? '—'}'),
       TallyMetricCard(
           label: 'Total ledgers',
-          value: '${_overviewData['ledger_count'] ?? 0}'),
+          value:
+              '${_overviewData['ledger_count'] ?? _ledgersData['count'] ?? '—'}'),
       TallyMetricCard(
           label: 'Linked customers',
-          value: '${_overviewData['linked_customer_count'] ?? 0}'),
+          value: '${_overviewData['linked_customer_count'] ?? '—'}'),
       TallyMetricCard(
           label: 'Unmatched ledgers',
-          value: '${_overviewData['unmatched_customer_count'] ?? 0}'),
+          value: '${_overviewData['unmatched_customer_count'] ?? '—'}'),
       TallyMetricCard(
           label: 'Total vouchers',
-          value: '${_overviewData['voucher_count'] ?? 0}'),
+          value:
+              '${_overviewData['voucher_count'] ?? _vouchersData['count'] ?? '—'}'),
       TallyMetricCard(
           label: 'Outstanding', value: _financialRollup(_overviewData)),
     ];

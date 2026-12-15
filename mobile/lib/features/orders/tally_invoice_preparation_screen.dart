@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/api/api_client.dart';
 import '../../data/repositories.dart';
 import '../tally/tally_ui.dart';
 import '../tally/tally_invoice_setup_screen.dart';
+import '../tally/tally_sync_status_screen.dart';
 import 'tally_invoice_display.dart';
 
 class TallyInvoicePreparationScreen extends StatefulWidget {
@@ -34,7 +38,11 @@ class _TallyInvoicePreparationScreenState
   bool _loading = true;
   bool _checking = false;
   bool _preparing = false;
+  bool _updatingQuantities = false;
   int _refresh = 0;
+  Timer? _quantityRefresh;
+  final _quantityEdits = <int, int>{};
+  final _quantityFields = <int, TextEditingController>{};
 
   Map get _options => _preview?['options'] as Map? ?? const {};
   List<Map> get _vouchers => _rows(_options['voucher_types'])
@@ -50,10 +58,34 @@ class _TallyInvoicePreparationScreenState
   static List<Map> _rows(Object? value) =>
       (value as List? ?? const []).whereType<Map>().toList();
 
+  List<Map> get _invoiceableItems => _rows(_preview?['invoiceable_items']);
+
+  int _pieces(Map row) =>
+      _quantityEdits[row['order_item_id']] ?? row['quantity_pieces'] as int;
+
+  int _linePaise(Map row) =>
+      (num.parse('${row['item_price']}') * 100).round() * _pieces(row);
+
+  Map<String, int>? get _requestedQuantities => _quantityEdits.isEmpty
+      ? null
+      : {
+          for (final row in _invoiceableItems)
+            '${row['order_item_id']}': _pieces(row)
+        };
+
   @override
   void initState() {
     super.initState();
     _fetch(initial: true);
+  }
+
+  @override
+  void dispose() {
+    _quantityRefresh?.cancel();
+    for (final controller in _quantityFields.values) {
+      controller.dispose();
+    }
+    super.dispose();
   }
 
   bool _current(int refresh) => mounted && refresh == _refresh;
@@ -68,10 +100,16 @@ class _TallyInvoicePreparationScreenState
     if (matches.length == 1) _ledger = matches.single['id'] as int;
   }
 
-  Future<void> _fetch({bool initial = false, bool verify = true}) async {
+  Future<void> _fetch(
+      {bool initial = false,
+      bool verify = true,
+      bool quantityOnly = false,
+      bool resetQuantities = false}) async {
+    _quantityRefresh?.cancel();
     final refresh = ++_refresh;
     setState(() {
-      _loading = true;
+      if (resetQuantities) _quantityEdits.clear();
+      _loading = !quantityOnly;
       _checking = false;
       _error = null;
       if (verify) {
@@ -89,6 +127,7 @@ class _TallyInvoicePreparationScreenState
         salesLedgerId: _ledger,
         voucherTypeId: _voucher,
         voucherClass: _voucherClass,
+        quantities: _requestedQuantities,
       );
       if (!_current(refresh)) return;
       if (result['invoice_id'] case final int invoiceId) {
@@ -98,6 +137,14 @@ class _TallyInvoicePreparationScreenState
       setState(() {
         _preview = result;
         _loading = false;
+        _updatingQuantities = false;
+        for (final row in _invoiceableItems) {
+          final controller = _quantityFields[row['order_item_id']];
+          if (controller != null &&
+              !_quantityEdits.containsKey(row['order_item_id'])) {
+            controller.text = '${_pieces(row)}';
+          }
+        }
         if (initial) {
           _ledger = (_options['saved_ledger'] as Map?)?['id'] as int? ??
               _options['default_ledger_id'] as int?;
@@ -120,6 +167,8 @@ class _TallyInvoicePreparationScreenState
           (_ledger != null || _voucher != null)) {
         await _fetch();
       } else if (verify &&
+          result['ready'] != true &&
+          result['connection_hold'] == null &&
           (result['class_check'] as Map?)?['can_refresh'] == true) {
         await _verify(refresh);
       }
@@ -182,8 +231,11 @@ class _TallyInvoicePreparationScreenState
 
   Future<void> _prepare() async {
     final digest = _preview?['preview_digest'];
-    if (_preparing || digest is! String || _ledger == null || _voucher == null)
-      return;
+    if (_preparing ||
+        _updatingQuantities ||
+        digest is! String ||
+        _ledger == null ||
+        _voucher == null) return;
     setState(() => _preparing = true);
     try {
       final invoice = await repos.order.prepareDispatchedInvoice(
@@ -193,16 +245,111 @@ class _TallyInvoicePreparationScreenState
         voucherClass: _voucherClass,
         previewDigest: digest,
         workspace: widget.workspace,
+        quantities: _requestedQuantities,
       );
       if (mounted) Navigator.pop(context, invoice);
     } catch (error) {
       if (!mounted) return;
-      final message = ApiClient.mapError(error).message;
-      await _fetch(verify: false);
-      if (mounted) setState(() => _error = message);
+      final failure = ApiClient.mapError(error);
+      if (failure.isNetwork || (failure.statusCode ?? 0) >= 500) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Could not confirm preparation. Retry the same invoice.')));
+      } else {
+        await _fetch(verify: false, resetQuantities: failure.statusCode == 409);
+        if (mounted && _preview?['ready'] == true && _error == null) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(failure.message)));
+        } else if (mounted) {
+          setState(() => _error = failure.message);
+        }
+      }
     } finally {
       if (mounted) setState(() => _preparing = false);
     }
+  }
+
+  void _changeQuantity(int id, int quantity) {
+    _quantityRefresh?.cancel();
+    ++_refresh;
+    setState(() {
+      _quantityEdits[id] = quantity;
+      _updatingQuantities = true;
+      _error = null;
+    });
+    _quantityRefresh = Timer(const Duration(milliseconds: 200),
+        () => _fetch(verify: false, quantityOnly: true));
+  }
+
+  Widget _quantityEditor(Map line) {
+    final id = line['order_item_id'] as int;
+    final maximum = line['remaining_quantity'] as int;
+    final quantity = line['quantity_pieces'] as int;
+    final enabled = !_preparing && !_loading && !_checking;
+    final controller = _quantityFields.putIfAbsent(
+        id, () => TextEditingController(text: '$quantity'));
+    void step(int change) {
+      final updated = quantity + change;
+      controller.text = '$updated';
+      _changeQuantity(id, updated);
+    }
+
+    Widget button(int stepBy, IconData icon, String label) => IconButton(
+          tooltip: '$label quantity for ${line['description']}',
+          style: IconButton.styleFrom(
+            fixedSize: const Size(28, 42),
+            minimumSize: Size.zero,
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            foregroundColor: Theme.of(context).colorScheme.primary,
+          ),
+          iconSize: 18,
+          icon: Icon(icon),
+          onPressed:
+              enabled && quantity + stepBy >= 0 && quantity + stepBy <= maximum
+                  ? () => step(stepBy)
+                  : null,
+        );
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 3),
+      decoration: BoxDecoration(
+        border: Border.all(color: Theme.of(context).dividerColor),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(children: [
+        button(-1, Icons.remove, 'Decrease'),
+        Expanded(
+            child: Semantics(
+          label: 'Quantity for ${line['description']}, up to $maximum pieces',
+          child: TextField(
+            key: ValueKey('invoice-quantity-$id'),
+            controller: controller,
+            enabled: enabled,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
+            textAlign: TextAlign.center,
+            decoration: const InputDecoration(
+                isDense: true,
+                filled: false,
+                contentPadding: EdgeInsets.zero,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                border: InputBorder.none),
+            inputFormatters: [
+              TextInputFormatter.withFunction((old, next) {
+                final entered = int.tryParse(next.text, radix: 10);
+                return next.text.isEmpty ||
+                        entered != null && entered >= 0 && entered <= maximum
+                    ? next
+                    : old;
+              }),
+            ],
+            onChanged: (text) => _changeQuantity(id, int.tryParse(text) ?? 0),
+          ),
+        )),
+        button(1, Icons.add, 'Increase'),
+      ]),
+    );
   }
 
   Future<void> _openSetup() async {
@@ -210,6 +357,13 @@ class _TallyInvoicePreparationScreenState
       builder: (_) => const TallyInvoiceSetupScreen(),
     ));
     if (mounted) await _fetch(initial: true);
+  }
+
+  Future<void> _openConnectionStatus() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => const TallySyncStatusScreen(),
+    ));
+    if (mounted) await _fetch(verify: false);
   }
 
   Widget _selector<T>(String label, T? value, List<Map> entries, String key,
@@ -263,9 +417,17 @@ class _TallyInvoicePreparationScreenState
     final accounting = data?['invoice_format'] == 'ACCOUNTING';
     final managed = _options['company_sales_rules'] == true;
     final check = data?['class_check'] as Map?;
+    final connectionHold = data?['connection_hold'];
+    final editable = _invoiceableItems.isNotEmpty;
+    final selectedSubtotal = editable
+        ? _invoiceableItems.fold<int>(
+                0, (total, row) => total + _linePaise(row)) /
+            100
+        : null;
     final available = data?['ready'] == true &&
         !_loading &&
         !_checking &&
+        !_updatingQuantities &&
         !_preparing &&
         _error == null;
     final selectionNeeded = _ledger == null ||
@@ -295,10 +457,13 @@ class _TallyInvoicePreparationScreenState
         PopupMenuButton<bool>(
           tooltip: 'Invoice actions',
           enabled: !_preparing && !_checking && !_loading,
-          onSelected: (setup) => setup ? _openSetup() : _fetch(initial: true),
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: false, child: Text('Refresh invoice')),
-            PopupMenuItem(value: true, child: Text('Open Invoice Setup')),
+          onSelected: (secondary) => !secondary
+              ? _fetch(initial: true, resetQuantities: true)
+              : connectionHold == null ? _openSetup() : _openConnectionStatus(),
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: false, child: Text('Refresh invoice')),
+            PopupMenuItem(value: true, child: Text(connectionHold == null
+                ? 'Open Invoice Setup' : 'View Connection Status')),
           ],
         )
       ],
@@ -385,6 +550,15 @@ class _TallyInvoicePreparationScreenState
                   ],
                 ])),
                 const SizedBox(height: 8),
+                if (connectionHold != null && !_loading)
+                  _section('Tally connection', [
+                    Text(connectionHold == 'PAUSED'
+                        ? data['ready'] == true
+                            ? 'Tally synchronization is paused. You can prepare and save this invoice. Resume the connection before syncing it to Tally.'
+                            : 'Tally synchronization is paused. Resume the connection before syncing an invoice to Tally.'
+                        : 'The Windows connector is offline. Reconnect it before syncing to Tally.'),
+                    TextButton(onPressed: _openConnectionStatus, child: const Text('View Connection Status')),
+                  ]),
                 if (_checking)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 8),
@@ -392,10 +566,12 @@ class _TallyInvoicePreparationScreenState
                   )
                 else if (!_loading &&
                     (_error != null || data['ready'] != true) &&
-                    (issue != null || selectionNeeded)) ...[
+                    (issue != null || selectionNeeded) &&
+                    (connectionHold == null || _error != null || selectionNeeded ||
+                        check?['status'] == 'CONFLICT')) ...[
                   _section('Action needed', [
                     Text(issue ?? 'Select the Sales ledger and voucher type.'),
-                    if (!_customerLedgerConflict &&
+                    if (!_customerLedgerConflict && (connectionHold == null || check?['status'] == 'CONFLICT') &&
                         (managed ||
                             selectionNeeded ||
                             check?['status'] == 'CONFLICT'))
@@ -408,39 +584,64 @@ class _TallyInvoicePreparationScreenState
                 ],
                 if (!_loading) ...[
                   _section(
-                      calculation == null ? 'Shipped items' : 'Invoice items', [
-                    InvoiceItemsTable(preview: true, lines: [
-                      if (calculation == null)
-                        for (final line in _rows(data['shipment_items']))
-                          {
-                            'description': line['item_name'],
-                            'rate': line['item_price'],
-                            'quantity_pieces': (line['quantity'] as int) *
-                                (line['piece_count'] as int),
-                            'unit': 'pcs'
-                          }
-                      else
-                        for (final line in _rows(calculation['lines']))
-                          {
-                            ...line,
-                            'description': accounting
-                                ? line['sales_ledger']
-                                : line['tally_stock_item_name']
-                          },
-                    ]),
-                  ]),
+                      editable || calculation == null
+                          ? 'Shipped items'
+                          : 'Invoice items',
+                      [
+                        InvoiceItemsTable(
+                            preview: true,
+                            quantityEditor: editable ? _quantityEditor : null,
+                            lines: [
+                              if (editable)
+                                for (final line in _invoiceableItems)
+                                  {
+                                    ...line,
+                                    'description': line['item_name'],
+                                    'rate': line['item_price'],
+                                    'quantity_pieces': _pieces(line),
+                                    'amount': _linePaise(line) / 100,
+                                  }
+                              else if (calculation == null)
+                                for (final line
+                                    in _rows(data['shipment_items']))
+                                  {
+                                    'description': line['item_name'],
+                                    'rate': line['item_price'],
+                                    'quantity_pieces':
+                                        (line['quantity'] as int) *
+                                            (line['piece_count'] as int),
+                                    'unit': 'pcs'
+                                  }
+                              else
+                                for (final line in _rows(calculation['lines']))
+                                  {
+                                    ...line,
+                                    'description': accounting
+                                        ? line['sales_ledger']
+                                        : line['tally_stock_item_name']
+                                  },
+                            ]),
+                      ]),
                   const SizedBox(height: 8),
                   TallyCard(
                       child: Column(children: [
-                    _amount(calculation == null ? 'Subtotal' : 'Taxable amount',
-                        calculation?['taxable'] ?? data['subtotal']),
+                    _amount(
+                        calculation == null ? 'Subtotal' : 'Taxable amount',
+                        (_updatingQuantities
+                                ? selectedSubtotal
+                                : calculation?['taxable']) ??
+                            selectedSubtotal ??
+                            data['subtotal']),
                     if (calculation != null) ...[
                       if (num.tryParse('${calculation['discount']}') != 0)
                         _amount('Discount', calculation['discount']),
                       const Divider(),
-                      _amount('GST', calculation['tax']),
+                      _amount('GST',
+                          _updatingQuantities ? null : calculation['tax']),
                       const Divider(),
-                      _amount('Grand total', calculation['total'], bold: true),
+                      _amount('Grand total',
+                          _updatingQuantities ? null : calculation['total'],
+                          bold: true),
                     ],
                   ])),
                   const SizedBox(height: 8),

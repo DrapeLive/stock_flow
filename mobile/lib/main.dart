@@ -8,12 +8,16 @@ import 'core/api/api_client.dart';
 import 'core/cache/app_cache.dart';
 import 'core/notifications/push_service.dart';
 import 'core/router/app_router.dart';
+import 'core/utils/perf.dart';
 import 'providers.dart';
 
 Future<void> main() async {
+  Perf.start('startup:orders');
   WidgetsFlutterBinding.ensureInitialized();
 
+  Perf.start('startup:storage');
   await AppCache.init();
+  Perf.end('startup:storage', 'local storage initialized');
   ApiClient.init();
 
   // Hoist a container so the static 401 hook can reach the session notifier.

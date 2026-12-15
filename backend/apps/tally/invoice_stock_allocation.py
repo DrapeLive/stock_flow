@@ -8,7 +8,7 @@ from django.db import IntegrityError, OperationalError, connections, transaction
 from rest_framework.exceptions import ValidationError
 
 from .invoice_setup_verification import PREPARED, _config_digest, _identity, _value, _xml, review_config_matches
-from .models import TallyInvoiceSyncJob, TallyManagementAudit
+from .models import TallyManagementAudit
 from .stock_mapping import master_record_id
 
 
@@ -68,7 +68,7 @@ def review(connection, scope, snapshot, evidence, reviewer):
 
 def revise_invoice(connection, context, scope, reviewer, data):
     from apps.orders.models import DispatchInvoice, DispatchInvoiceAudit
-    from .services import canonical_hash
+    from .services import canonical_hash, invoice_operation_jobs
 
     invoice_id, prior_digest = data.get("invoice"), data.get("replace_sha256")
     if (type(invoice_id) is not int or not isinstance(prior_digest, str)
@@ -79,7 +79,7 @@ def revise_invoice(connection, context, scope, reviewer, data):
     candidate = (invoice.audit_events.filter(action=PREPARED).order_by("-pk").values_list("details", flat=True)
                  .first()) if invoice else None
     if (not candidate or candidate["sha256"] != prior_digest or canonical_hash(candidate["snapshot"]) != prior_digest
-            or TallyInvoiceSyncJob.objects.filter(order_id=invoice.dispatch_order_id).exists()):
+            or invoice_operation_jobs(invoice).exists()):
         raise ValidationError("The draft or its original operation changed. Refresh the current invoice candidate.")
     snapshot = candidate["snapshot"]
     expected = {"connection_id": connection.pk, "workspace_revision": context.provenance, "source_epoch": scope["epoch"],
@@ -129,6 +129,36 @@ def _reference(packet, key, company, stock_name, voucher_type, voucher_class, *,
     if len(set(allocations)) != 1 or any(not 0 < len(value) <= 120 for value in allocations[0]):
         raise ValueError("The witness must explicitly identify one stock location, batch and tracking value.")
     return identity, allocations[0]
+
+
+def observed_invoice_layout(stock, evidence, expected):
+    """Use the enrolled provider's existing voucher and current godown as layout evidence."""
+    from datetime import datetime
+
+    if _value(stock, "ISBATCHWISEON") != "No":
+        return None
+    witness = _xml(evidence, "item_invoice_example", "VOUCHER")
+    company = expected["stock"]["id"].rsplit("-", 1)[0]
+    optional = _value(witness, "ISOPTIONAL")
+    if optional not in ("Yes", "No"):
+        raise ValueError("The source voucher state is unavailable.")
+    identity, allocation = _reference(evidence, "item_invoice_example", company, expected["stock"]["name"],
+                                      expected["voucher"]["name"], expected["voucher"]["class"], optional=optional)
+    day = datetime.strptime(_value(witness, "DATE"), "%Y%m%d").date()
+    master_id = int(_value(witness, "MASTERID"))
+    if not 0 < master_id < 2**31 or day.isoformat() > expected["date"]:
+        raise ValueError("The source voucher date or identity is outside the invoice layout scope.")
+    location = _xml(evidence, "example_stock_location", "GODOWN")
+    location_id = master_record_id(_value(location, "GUID"), company)
+    if not location_id:
+        raise ValueError("The source invoice does not identify a company-owned Tally stock location.")
+    _identity(location, {"id": location_id, "name": allocation[0]})
+    return {
+        "allocation": {**dict(zip(("godown", "batch", "tracking"), allocation)), "godown_identity": location_id,
+                       "stock_identity": expected["stock"]["id"]},
+        "reference": {"reference_voucher_guid": identity, "reference_master_id": master_id,
+                      "reference_voucher_date": day.isoformat()},
+    }
 
 
 def verify_allocation(packet, *, company, stock, voucher_type, voucher_class):

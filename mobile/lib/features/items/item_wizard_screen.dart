@@ -1,10 +1,11 @@
-﻿import 'dart:io';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/sync/sync_signals.dart';
 import '../../core/utils/price_input.dart';
 import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
@@ -28,7 +29,7 @@ class _ItemWizardScreenState extends ConsumerState<ItemWizardScreen> {
   WizardStep _step = WizardStep.common;
   String _editingId = '';
 
-String _name = '';
+  String _name = '';
   String _description = '';
   String _category = '';
   String _fabric = '';
@@ -46,8 +47,7 @@ String _name = '';
   /// True for an admin scoped to one business (gents/kids). They have no Type
   /// selector: their item type is fixed to their business.
   bool get _hasBusiness {
-    final business =
-        ref.read(sessionProvider.select((s) => s?.user.business));
+    final business = ref.read(sessionProvider.select((s) => s?.user.business));
     return business == 'kids' || business == 'gents';
   }
 
@@ -69,16 +69,23 @@ String _name = '';
     }
     _tempSeq = _randomId();
     _loadRanges();
-    _loadCategories();
+    _loadCategories(selectOnlyChoice: true);
+    SyncSignals.instance.categories.addListener(_loadCategories);
   }
 
-  Future<void> _loadCategories() async {
+  @override
+  void dispose() {
+    SyncSignals.instance.categories.removeListener(_loadCategories);
+    super.dispose();
+  }
+
+  Future<void> _loadCategories({bool selectOnlyChoice = false}) async {
     try {
       final categories = await repos.item.categories();
       if (!mounted) return;
       setState(() {
         _categories = categories;
-        if (_category.isEmpty && categories.length == 1) {
+        if (selectOnlyChoice && _category.isEmpty && categories.length == 1) {
           _category = categories.first.name;
         }
         _categoriesLoading = false;
@@ -88,8 +95,7 @@ String _name = '';
     }
   }
 
-  String _randomId() =>
-      DateTime.now().microsecondsSinceEpoch.toString();
+  String _randomId() => DateTime.now().microsecondsSinceEpoch.toString();
 
   List<String> _sizesFor(String type) =>
       _itemSizes[(type == 'kids' || type == 'gents') ? type : 'gents'] ??
@@ -98,8 +104,9 @@ String _name = '';
   Future<void> _loadRanges() async {
     try {
       final data = await repos.item.sizeRanges();
-      final byType = data['item_creation_sizes_by_type'] as Map<String, dynamic>? ??
-          const <String, dynamic>{};
+      final byType =
+          data['item_creation_sizes_by_type'] as Map<String, dynamic>? ??
+              const <String, dynamic>{};
       final sizes = <String, List<String>>{
         for (final e in byType.entries)
           e.key: List<String>.from(e.value as List? ?? const []),
@@ -196,7 +203,7 @@ String _name = '';
           displayOrder: v.displayOrder ?? '${i + 1}',
         ));
       }
-await repos.item.createMultipart(
+      await repos.item.createMultipart(
         name: _name,
         description: _description,
         price: parseItemPrice(_price.trim()) ?? 0,
@@ -207,13 +214,14 @@ await repos.item.createMultipart(
       );
       if (!mounted) return;
       AppToast.show(context, 'Item created successfully',
-          description: 'Item "_name" has been added to inventory'.replaceAll('_name', _name));
+          description: 'Item "_name" has been added to inventory'
+              .replaceAll('_name', _name));
       context.canPop() ? context.pop() : context.go('/admin/items');
     } catch (e) {
       if (mounted) {
         setState(() => _submitting = false);
         AppToast.show(context, 'Failed to create item',
-          description: '$e', isError: true);
+            description: '$e', isError: true);
       }
     }
   }
@@ -236,12 +244,10 @@ await repos.item.createMultipart(
       );
     }
 
-return Scaffold(
+    return Scaffold(
       backgroundColor: Colors.white,
       body: SafeArea(
-        child: _step == WizardStep.common
-            ? _commonStep()
-            : _listStep(),
+        child: _step == WizardStep.common ? _commonStep() : _listStep(),
       ),
     );
   }
@@ -254,20 +260,20 @@ return Scaffold(
         _wizardHeader(
             eyebrow: 'Step 1 of 2',
             title: 'Item Details',
-            onBack: () => context.canPop()
-                ? context.pop()
-                : context.go('/admin/items')),
+            onBack: () =>
+                context.canPop() ? context.pop() : context.go('/admin/items')),
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: Align(
             alignment: Alignment.centerLeft,
             child: Text(
               'These details are shared across all color variants you\'ll add next.',
-              style: TextStyle(fontSize: 13, color: Color(0xFF9CA3AF), height: 1.4),
+              style: TextStyle(
+                  fontSize: 13, color: Color(0xFF9CA3AF), height: 1.4),
             ),
           ),
         ),
-Expanded(
+        Expanded(
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -341,24 +347,32 @@ Expanded(
           border: Border.all(color: const Color(0xFFFDE68A)),
         ),
         child: Row(children: [
-          const Expanded(child: Text('No categories yet. Add one in Profile > Settings to label items (optional).', style: TextStyle(fontSize: 12))),
-          TextButton(onPressed: () => context.push('/admin/profile?tab=settings'), child: const Text('Settings')),
+          const Expanded(
+              child: Text(
+                  'No categories yet. Add one in Profile > Settings to label items (optional).',
+                  style: TextStyle(fontSize: 12))),
+          TextButton(
+              onPressed: () => context.push('/admin/profile?tab=settings'),
+              child: const Text('Settings')),
         ]),
       );
     }
     return DropdownButtonFormField<String?>(
       value: _categories.any((c) => c.name == _category) ? _category : null,
-      decoration: const InputDecoration(labelText: 'Category (optional)', border: OutlineInputBorder()),
+      decoration: const InputDecoration(
+          labelText: 'Category (optional)', border: OutlineInputBorder()),
       items: [
-        const DropdownMenuItem<String?>(value: null, child: Text('No category')),
+        const DropdownMenuItem<String?>(
+            value: null, child: Text('No category')),
         for (final category in _categories)
-          DropdownMenuItem<String?>(value: category.name, child: Text(category.name)),
+          DropdownMenuItem<String?>(
+              value: category.name, child: Text(category.name)),
       ],
       onChanged: (value) => setState(() => _category = value ?? ''),
     );
   }
 
-Widget _priceField() {
+  Widget _priceField() {
     return StockFlowTextField(
       label: 'Price *',
       hint: '0.00',
@@ -379,10 +393,7 @@ Widget _priceField() {
       children: [
         const _FieldLabel('Type *'),
         const SizedBox(height: 8),
-        if (!showSelect)
-          _staticType()
-        else
-          _typeSegmented(),
+        if (!showSelect) _staticType() else _typeSegmented(),
       ],
     );
   }
@@ -427,7 +438,9 @@ Widget _priceField() {
                       color: _type == t ? Colors.white : Colors.transparent,
                       borderRadius: BorderRadius.circular(10),
                       boxShadow: _type == t
-                          ? const [BoxShadow(color: Colors.black12, blurRadius: 3)]
+                          ? const [
+                              BoxShadow(color: Colors.black12, blurRadius: 3)
+                            ]
                           : null,
                     ),
                     child: Text(
@@ -483,8 +496,9 @@ Widget _priceField() {
                     isOnly: _variants.length == 1,
                     onEdit: () => _startEdit(_variants[i].tempId!),
                     onDelete: () => setState(() {
-                      _variants =
-                          _variants.where((v) => v.tempId != _variants[i].tempId).toList();
+                      _variants = _variants
+                          .where((v) => v.tempId != _variants[i].tempId)
+                          .toList();
                     }),
                   ),
               const SizedBox(height: 10),
@@ -494,8 +508,8 @@ Widget _priceField() {
                 child: Container(
                   height: 48,
                   decoration: BoxDecoration(
-                    border: Border.all(
-                        color: const Color(0xFFE5E7EB), width: 1.6),
+                    border:
+                        Border.all(color: const Color(0xFFE5E7EB), width: 1.6),
                     borderRadius: BorderRadius.circular(14),
                   ),
                   child: const Row(
@@ -533,7 +547,7 @@ Widget _wizardHeader({
   required String title,
   required VoidCallback onBack,
 }) {
-return Padding(
+  return Padding(
     padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
     child: Row(
       children: [
@@ -575,7 +589,9 @@ class _FieldLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(text,
         style: const TextStyle(
-            fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF4B5563)));
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF4B5563)));
   }
 }
 
@@ -642,7 +658,8 @@ class _CommonBadgeEdit extends StatelessWidget {
             borderRadius: BorderRadius.circular(999),
             child: const Padding(
               padding: EdgeInsets.all(8),
-              child: Icon(Icons.edit_outlined, size: 14, color: Color(0xFF9CA3AF)),
+              child:
+                  Icon(Icons.edit_outlined, size: 14, color: Color(0xFF9CA3AF)),
             ),
           ),
         ],
@@ -721,8 +738,10 @@ class _ColorCardTile extends StatelessWidget {
                     borderRadius: BorderRadius.circular(12),
                     child: Image.file(File(variant.imagePath!),
                         fit: BoxFit.cover,
-                        errorBuilder: (c, e, s) => const Icon(Icons.image_outlined,
-                            size: 18, color: Color(0xFFD1D5DB))),
+                        errorBuilder: (c, e, s) => const Icon(
+                            Icons.image_outlined,
+                            size: 18,
+                            color: Color(0xFFD1D5DB))),
                   )
                 : const Icon(Icons.image_outlined,
                     size: 18, color: Color(0xFFD1D5DB)),
@@ -748,12 +767,14 @@ class _ColorCardTile extends StatelessWidget {
           ),
           IconButton(
             onPressed: onEdit,
-            icon: const Icon(Icons.edit_outlined, size: 16, color: Color(0xFF9CA3AF)),
+            icon: const Icon(Icons.edit_outlined,
+                size: 16, color: Color(0xFF9CA3AF)),
           ),
           if (!isOnly)
             IconButton(
               onPressed: onDelete,
-              icon: const Icon(Icons.delete_outline, size: 16, color: Color(0xFFF87171)),
+              icon: const Icon(Icons.delete_outline,
+                  size: 16, color: Color(0xFFF87171)),
             ),
         ],
       ),

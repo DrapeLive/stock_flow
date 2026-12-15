@@ -2,12 +2,12 @@
 import { useAuth } from "@/context/AuthContext";
 import { agentApi } from "@/lib/api/agents";
 import { AssignedItem } from "@/types/agent";
-import { PageLoading } from "@/components/ui/Loading";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useCallback } from "react";
 import { ItemList } from "@/components/items";
 import { ItemType, UIItem } from "@/types/item";
 import { useBackButton } from "@/util/useBackButton";
+import { useCatalogue } from "@/lib/sync/useCatalogue";
 
 function normalizeAgentItem(item: AssignedItem): UIItem {
     return {
@@ -29,10 +29,11 @@ function normalizeAgentItem(item: AssignedItem): UIItem {
 
 export default function MyItemsPage() {
     const { user } = useAuth();
-    const [items, setItems] = useState<UIItem[]>([]);
-    const [loading, setLoading] = useState(true);
+    const catalogue = useCatalogue(user);
+    const [response, setResponse] = useState<{ owner: string; items: UIItem[] }>();
     const router = useRouter();
-    const [initialLoading, setInitialLoading] = useState(true);
+    const userId = user?.id;
+    const owner = user && `${user.brand_id}:${user.id}`;
 
     useBackButton({
         onBack: useCallback(() => {
@@ -40,30 +41,25 @@ export default function MyItemsPage() {
         }, [router]),
     });
 
-    const fetchData = useCallback(async () => {
-        if (!user?.id) return;
-
-        try {
-            const agent = await agentApi.getProfile(user.id);
-            setItems((agent.assigned_items || []).map(normalizeAgentItem));
-        } catch (error) {
-            console.error("Error fetching items:", error);
-        } finally {
-            setInitialLoading(false);
-        }
-    }, [user?.id]);
+    const useServer = !catalogue.enabled || Boolean(catalogue.fallback && !catalogue.data);
 
     useEffect(() => {
-        if (!user?.id) return;
+        if (!userId || !owner || !useServer) return;
+        let closed = false;
+        const fetchData = () => {
+            void agentApi.getProfile(userId).then((agent) => {
+                if (!closed) setResponse({ owner, items: (agent.assigned_items ?? []).map(normalizeAgentItem) });
+            }, () => { if (!closed) setResponse({ owner, items: [] }); });
+        };
         fetchData();
-        const handleFocus = () => fetchData();
-        window.addEventListener("focus", handleFocus);
+        window.addEventListener("focus", fetchData);
         const interval = setInterval(fetchData, 30000);
         return () => {
-            window.removeEventListener("focus", handleFocus);
+            closed = true;
+            window.removeEventListener("focus", fetchData);
             clearInterval(interval);
         };
-    }, [user?.id, fetchData]);
+    }, [userId, owner, useServer]);
 
     const handleOrder = useCallback(() => {
         router.push("/agent/order/new");
@@ -73,13 +69,15 @@ export default function MyItemsPage() {
         router.push("/agent/items/scanner");
     }, [router]);
 
-    if (initialLoading) return <PageLoading />;
-
     return (
         <ItemList
-            items={items}
-            loading={false}
+            items={catalogue.data?.items ?? (useServer && response?.owner === owner ? response?.items ?? [] : [])}
+            loading={catalogue.enabled ? !catalogue.data && catalogue.progress === null && !catalogue.error : response?.owner !== owner}
             context="agent"
+            onCatalogueQuery={catalogue.enabled ? catalogue.queryCatalogue : undefined}
+            hasMoreCatalogue={catalogue.data?.hasMore}
+            catalogueStatus={catalogue.progress !== null ? `Downloaded ${catalogue.progress} items` :
+                catalogue.error && `${catalogue.error}${catalogue.data ? ". Showing last synced stock." : ""}`}
             onOrder={handleOrder}
             onPriceCheck={handlePriceCheck}
         />

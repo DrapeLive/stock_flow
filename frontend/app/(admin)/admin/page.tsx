@@ -2,13 +2,14 @@
 
 import { useEffect, useState, Suspense, useMemo } from "react";
 import { useSearchParams } from "next/navigation";
+import { useAuth } from "@/context/AuthContext";
 import { agentApi } from "@/lib/api/agents";
 import { orderApi } from "@/lib/api/order";
 import FilterBar from "@/components/ui/FilterBar";
 import FilterToggle from "@/components/ui/FilterToggle";
 import SearchBar from "@/components/ui/SearchBar";
 import { OrderFilters } from "@/components/pages/admin/order_components/types";
-import { fetchViewedOrderIds, getViewedOrdersCount } from "@/lib/viewedOrders";
+import { getViewedOrdersCount, watchViewedOrderIds } from "@/lib/viewedOrders";
 import useSessionStorage from "@/hooks/useSessionStorage";
 import OrderList from "@/components/pages/admin/order_components/OrderList";
 import { PageLoading } from "@/components/ui/Loading";
@@ -22,6 +23,7 @@ interface SimpleAgent {
 
 function AdminHomePageContent() {
     const searchParams = useSearchParams();
+    const { isAuthenticated, user } = useAuth();
     const [currentPage, setCurrentPage] = useState(1);
 
     const [activeTab, setActiveTab] = useState<Tab>("Pending");
@@ -122,8 +124,9 @@ function AdminHomePageContent() {
     }, [allOrderIds, pendingOrderIds, packedOrderIds, viewedOrderIds]);
 
     useEffect(() => {
-        fetchViewedOrderIds().then(setViewedOrderIds).catch(console.error);
-    }, []);
+        setViewedOrderIds(new Set());
+        if (isAuthenticated) return watchViewedOrderIds(setViewedOrderIds);
+    }, [isAuthenticated, user?.id]);
 
     useEffect(() => {
         const customerId = searchParams.get("customer");

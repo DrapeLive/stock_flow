@@ -1,7 +1,13 @@
 "use client";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
+import { isAxiosError } from "axios";
 import { useParams, useRouter } from "next/navigation";
 import { orderApi } from "@/lib/api/order";
+import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
+import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
+import { useRetainedOrderDetail } from "@/lib/sync/useCatalogue";
+import { useAuth } from "@/context/AuthContext";
+import SavedOrderDetail from "@/components/order/SavedOrderDetail";
 import { OrderResponse } from "@/types/order";
 import OrderDetailHeader from "@/components/pages/agent/order/OrderDetailHeader";
 import OrderDetailItems from "@/components/pages/agent/order/OrderDetailItems";
@@ -11,15 +17,20 @@ import { toastSuccess, toastError } from "@/lib/toast";
 import { Trash2, Package, Pencil } from "lucide-react";
 import { useBackButton } from "@/util/useBackButton";
 import OrderSummary from "@/components/pages/order/OrderSummary";
-import { transportApi } from "@/lib/api/transport";
+import { useActiveTransports } from "@/lib/sync/useActiveTransports";
 
 export default function Page() {
   const params = useParams();
   const id = params.id as string;
+  const { user } = useAuth();
+  const { saved, load, forget, enabled, viewer, workspace: activeWorkspace } = useRetainedOrderDetail(user, Number(id));
   const router = useRouter();
 
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<OrderResponse>();
+  const request = useRef(0);
+  const loadedWorkspace = useRef<string | null>(null);
+  const loadedViewer = useRef<string | undefined>(undefined);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [startingEdit, setStartingEdit] = useState(false);
@@ -30,30 +41,54 @@ export default function Page() {
     }, [router]),
   });
 
-  const [transports, setTransports] = useState<
-    { value: string; label: string }[]
-  >([]);
+  const { options: transports } = useActiveTransports();
 
   const fetchData = useCallback(async () => {
+    const current = ++request.current;
+    const workspace = captureCommercialWorkspace();
     try {
-      const response = await orderApi.getOne(Number(id));
-      const transportData = await transportApi.getActive();
-      const formattedTransports = transportData.map((transport) => ({
-        value: transport.id.toString(),
-        label: transport.name,
-      }));
-      setTransports(formattedTransports);
-      setData(response);
+      const response = await load();
+      if (current === request.current && workspace === captureCommercialWorkspace()) {
+        loadedWorkspace.current = workspace;
+        loadedViewer.current = viewer;
+        setData(response);
+      }
     } catch (error) {
-      console.error("Error fetching data:", error);
+      if (current === request.current && (enabled || (isAxiosError(error) && [401, 403, 404, 409].includes(error.response?.status ?? 0)))) {
+        setData(undefined);
+      }
     } finally {
-      setLoading(false);
+      if (current === request.current) setLoading(false);
     }
-  }, [id]);
+  }, [enabled, load, viewer]);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    void fetchData();
+    const unsubscribe = subscribeSyncRefresh(
+      (event) => {
+        const applies = (event.entity === "order" && event.entity_id === id) ||
+          (event.entity === "customer" && ["invalidated", "deleted"].includes(event.action));
+        if (applies) forget();
+        return applies;
+      },
+      fetchData,
+      () => {
+        request.current++;
+        forget();
+        setData(undefined);
+      },
+    );
+    const online = () => { void fetchData(); };
+    const offline = () => { request.current++; setData(undefined); setLoading(false); };
+    window.addEventListener("online", online);
+    if (enabled) window.addEventListener("offline", offline);
+    return () => {
+      request.current++;
+      unsubscribe();
+      window.removeEventListener("online", online);
+      window.removeEventListener("offline", offline);
+    };
+  }, [id, enabled, fetchData, forget]);
 
   const handleViewInvoice = () => {
     localStorage.setItem("orderKey", id);
@@ -91,7 +126,10 @@ export default function Page() {
     }
   };
 
-  if (loading) return <h2 className="flex justify-center mt-10">Loading...</h2>;
+  const live = data?.id === Number(id) && loadedWorkspace.current === activeWorkspace && loadedViewer.current === viewer;
+  if (!live && saved) return <SavedOrderDetail record={saved} backHref="/agent" />;
+  if (!live && loading) return <h2 className="flex justify-center mt-10">Loading...</h2>;
+  if (!live) return <p role="status" className="p-4">Order details are unavailable. Reconnect to open the order.</p>;
 
   const isDeletable = data?.status === "PENDING";
   const showPackingStatus = data?.status === "PACKED";

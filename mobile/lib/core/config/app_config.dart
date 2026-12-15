@@ -8,12 +8,22 @@ class AppConfig {
   /// `--dart-define=API_BASE_URL=http://10.0.2.2:8000 ,http://10.207.34.10:8000 ` (its host loopback).
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://backendtest.xlapparals.in',
+    defaultValue: 'http://10.0.2.2:8000',
   );
 
   /// Media domain for warehouse images, e.g. `api.xlapparals.in`.
   /// When empty, media URLs are resolved against [baseUrl].
   static const String mediaDomain = String.fromEnvironment('MEDIA_DOMAIN');
+
+  static const bool localCatalogue = bool.fromEnvironment('LOCAL_CATALOGUE');
+  static const bool localDirectory =
+      localCatalogue && bool.fromEnvironment('LOCAL_DIRECTORY');
+  static const bool localOrders =
+      localDirectory && bool.fromEnvironment('LOCAL_ORDERS');
+  static const bool localFinancial =
+      localDirectory && bool.fromEnvironment('LOCAL_FINANCIAL');
+  static const bool rotatingSessions =
+      localCatalogue && bool.fromEnvironment('ROTATING_SESSIONS');
 
   /// Resolves an API-returned image path into a full URL.
   ///

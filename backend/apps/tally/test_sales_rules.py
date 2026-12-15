@@ -67,3 +67,20 @@ class SalesRulesTests(SimpleTestCase):
         payload.update(supply="INTERSTATE")
         serializer = RuleInput(data=payload)
         self.assertTrue(serializer.is_valid(), serializer.errors)
+
+    def test_uses_recorded_place_even_when_imported_ledger_has_no_mailing_state_code(self):
+        from .gst import validate_customer_gst
+
+        self.gst.side_effect = validate_customer_gst
+        self.customer.gst = "33ABCDE1234F1Z5"
+        self.customer.gst_registration_type = "Regular"
+        self.customer.state = self.customer.state_code = self.customer.place_of_supply_code = ""
+        self.customer.supply_classification = "DOMESTIC"
+        self.customer.place_of_supply = "Tamil Nadu"
+        self.assertEqual(resolve(self.connection, self.customer, DAY), self.interstate)
+        self.customer.place_of_supply_code = "32"
+        with self.assertRaisesMessage(ValidationError, "verified GST details"):
+            resolve(self.connection, self.customer, DAY)
+        self.customer.place_of_supply = self.customer.place_of_supply_code = ""
+        with self.assertRaisesMessage(ValidationError, "no place of supply"):
+            resolve(self.connection, self.customer, DAY)

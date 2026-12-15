@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback } from "react"; // ✅ added useCallback
+import { useState, useMemo, useCallback, useEffect } from "react";
 import { Plus, ShoppingBag, Search, QrCode, X } from "lucide-react";
 import { UIItem } from "@/types/item";
 import { UnpackedOrderItem } from "@/lib/api/order";
@@ -14,6 +14,7 @@ import {
     isVariantOutOfStock,
 } from "@/util/stockValidators";
 import { PageLoading } from "../ui/Loading";
+import type { CatalogueQuery } from "@/lib/sync/catalogueStore";
 
 export type StockTab = "in_stock" | "out_of_stock" | "ordered";
 
@@ -31,6 +32,9 @@ interface ItemListProps {
     title?: string;
     orderedItems?: UnpackedOrderItem[];
     onOrderItemClick?: (itemId: number) => void;
+    onCatalogueQuery?: (query: CatalogueQuery) => void;
+    hasMoreCatalogue?: boolean;
+    catalogueStatus?: string;
 }
 
 function filterItems(
@@ -94,6 +98,9 @@ export default function ItemList({
     title,
     orderedItems = [],
     onOrderItemClick,
+    onCatalogueQuery,
+    hasMoreCatalogue = false,
+    catalogueStatus,
 }: ItemListProps) {
     const [activeTab, setActiveTab] = useState<StockTab>(initialTab);
     const [searchQuery, setSearchQuery] = useState("");
@@ -101,6 +108,9 @@ export default function ItemList({
     const [expandedItems, setExpandedItems] = useState<Set<number>>(new Set());
     const [showQRScanner, setShowQRScanner] = useState(false);
     const [visibleCount, setVisibleCount] = useState(40);
+    useEffect(() => {
+        onCatalogueQuery?.({ search: activeTab === "ordered" ? "" : searchQuery, qr: qrFilter ?? "", limit: visibleCount + 40 });
+    }, [onCatalogueQuery, activeTab, searchQuery, qrFilter, visibleCount]);
 
     // ✅ memoized
     const toggleExpanded = useCallback((itemId: number) => {
@@ -171,16 +181,13 @@ export default function ItemList({
 
     const headerTitle =
         title || (context === "admin" ? "Inventory" : "My Items");
-    const headerSubtitle =
-        context === "admin" ? "Total Items" : "Available to Order";
+    const headerSubtitle = hasMoreCatalogue ? "Items loaded" : context === "admin" ? "Total Items" : "Available to Order";
 
     const hasActiveFilters = searchQuery || qrFilter;
 
     if (loading) {
         return <PageLoading />;
     }
-
-    console.log("Item :", items);
 
     return (
         <div>
@@ -235,6 +242,7 @@ export default function ItemList({
             </div>
 
             <div className="px-4 pb-4 space-y-3">
+                {catalogueStatus && <p role="status" className="text-sm text-gray-600">{catalogueStatus}</p>}
                 <div className="relative flex items-center gap-2">
                     <div className="relative flex-1">
                         <Search
@@ -286,7 +294,7 @@ export default function ItemList({
                                 : "text-gray-500 hover:text-gray-700"
                         }`}
                     >
-                        Stock In ({inStockCount})
+                        Stock In{!hasMoreCatalogue && ` (${inStockCount})`}
                     </button>
                     <button
                         onClick={() => setActiveTab("out_of_stock")}
@@ -296,7 +304,7 @@ export default function ItemList({
                                 : "text-gray-500 hover:text-gray-700"
                         }`}
                     >
-                        Stock Out ({outOfStockCount})
+                        Stock Out{!hasMoreCatalogue && ` (${outOfStockCount})`}
                     </button>
                     {context === "admin" && (
                         <button
@@ -340,7 +348,7 @@ export default function ItemList({
                             onItemClick={onOrderItemClick || (() => {})}
                         />
                     )
-                ) : filteredItems.length === 0 ? (
+                ) : filteredItems.length === 0 && !hasMoreCatalogue ? (
                     <div className="flex flex-col items-center justify-center py-16 text-gray-300">
                         <ShoppingBag size={48} className="mb-4" />
                         <h2 className="text-lg font-bold text-gray-400">
@@ -384,13 +392,12 @@ export default function ItemList({
                             />
                         ))}
 
-                        {visibleCount < filteredItems.length && (
+                        {(visibleCount < filteredItems.length || hasMoreCatalogue) && (
                             <button
                                 onClick={handleShowMore}
                                 className="w-full py-3 text-sm font-semibold text-primary border border-primary/20 rounded-xl bg-primary/5 hover:bg-primary/10 transition-colors"
                             >
-                                Show More ({filteredItems.length - visibleCount}{" "}
-                                remaining)
+                                {hasMoreCatalogue ? "Show more" : `Show More (${filteredItems.length - visibleCount} remaining)`}
                             </button>
                         )}
                     </>

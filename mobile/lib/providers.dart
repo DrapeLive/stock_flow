@@ -1,15 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/api/api_client.dart';
 import 'core/cache/app_cache.dart';
+import 'core/config/app_config.dart';
 import 'core/notifications/push_service.dart';
 import 'core/sync/ledger_mirror.dart';
 import 'core/sync/sync_client.dart';
+import 'core/utils/perf.dart';
 import 'data/repositories.dart';
 import 'features/items/item_sync_service.dart';
+import 'features/items/catalogue_sync.dart';
 import 'models/models.dart';
 
 /// Auth session. Persisted in the `session` Hive box (the JS-cookie
@@ -17,11 +21,58 @@ import 'models/models.dart';
 class SessionController extends Notifier<Session?> {
   @override
   Session? build() {
+    if (AppConfig.rotatingSessions) {
+      ApiClient.renewSession = _renewIfExpiring;
+    }
+    Perf.start('startup:session');
     _restore();
+    Perf.end('startup:session', 'session state restored');
     return _current;
   }
 
   Session? _current;
+  Future<void>? _renewal;
+
+  Future<void> _renewIfExpiring() async {
+    final pending = _renewal;
+    if (pending != null) return pending;
+    final current = _current;
+    if (current == null || current.refresh.isEmpty) return;
+    try {
+      final payload = base64Url.normalize(current.access.split('.')[1]);
+      final claims = jsonDecode(utf8.decode(base64Url.decode(payload))) as Map;
+      if (claims['session_expires'] == null ||
+          (claims['exp'] as int) * 1000 >
+              DateTime.now().millisecondsSinceEpoch + 30000) return;
+    } catch (_) {
+      return;
+    }
+    await (_renewal = _rotate(current).whenComplete(() => _renewal = null));
+  }
+
+  Future<void> _rotate(Session current) async {
+    try {
+      final pair = await repos.auth.renew(current.refresh);
+      if (!identical(_current, current)) return;
+      final updated = Session(
+          access: pair.access, refresh: pair.refresh, user: current.user);
+      _current = updated;
+      try {
+        await _persist(updated);
+      } catch (_) {
+        if (identical(_current, updated)) _current = current;
+        return;
+      }
+      if (identical(_current, updated) &&
+          ApiClient.replaceAccess(current.access, updated.access)) {
+        state = updated;
+      }
+    } on ApiException catch (error) {
+      if (error.statusCode == 401 && identical(_current, current)) {
+        ApiClient.onUnauthorized?.call();
+      }
+    }
+  }
 
   void _restore() {
     try {
@@ -42,6 +93,7 @@ class SessionController extends Notifier<Session?> {
         Future.microtask(refreshProfile);
         unawaited(PushService.instance.registerForUser());
         unawaited(SyncClient.instance.start());
+        _startCatalogue();
       }
     } catch (_) {
       _current = null;
@@ -50,13 +102,23 @@ class SessionController extends Notifier<Session?> {
 
   Future<void> login(String login, String password) async {
     final session = await repos.auth.login(login, password);
+    if (AppConfig.localCatalogue &&
+        _current?.user.id != session.user.id &&
+        _current != null) {
+      await _clearCatalogue();
+    }
+    final previous = (_current ?? state)?.access;
+    if (previous != null && previous != session.access) {
+      unawaited(ApiClient.revokeSession(previous));
+    }
+    await _persist(session);
     _current = session;
-    _persist(session);
     ApiClient.setToken(session.access);
     state = session;
     unawaited(PushService.instance.registerForUser());
     unawaited(refreshProfile());
     unawaited(SyncClient.instance.start());
+    _startCatalogue();
   }
 
   /// Fetches `/api/auth/profile/` and merges it into the session. The login
@@ -67,31 +129,42 @@ class SessionController extends Notifier<Session?> {
     if (current == null) return null;
     try {
       final profile = await repos.auth.profile();
+      if (!identical(_current ?? state, current)) return null;
       final updated = Session(
         access: current.access,
         refresh: current.refresh,
         user: profile,
       );
+      await _persist(updated);
+      if (!identical(_current ?? state, current)) return null;
       _current = updated;
-      _persist(updated);
       state = updated;
+      if (current.user.brandId != profile.brandId ||
+          current.user.role != profile.role ||
+          current.user.business != profile.business) {
+        _startCatalogue();
+      }
       return profile;
     } catch (_) {
       return null;
     }
   }
 
-  void _persist(Session session) {
-    AppCache.sessionPut('access', session.access);
-    AppCache.sessionPut('refresh', session.refresh);
-    AppCache.sessionPut('user', session.user.toJson());
-  }
+  Future<void> _persist(Session session) => AppCache.saveSession({
+        'access': session.access,
+        'refresh': session.refresh,
+        'user': session.user.toJson(),
+      });
 
   Future<void> logout() async {
+    final access = (_current ?? state)?.access;
     await SyncClient.instance.stop();
     await PushService.instance.unregisterForUser();
     _current = null;
     ApiClient.setToken(null);
+    state = null;
+    if (access != null) unawaited(ApiClient.revokeSession(access));
+    if (AppConfig.localCatalogue) await _clearCatalogue();
     try {
       await LedgerMirror.instance.clear();
     } catch (_) {
@@ -100,15 +173,40 @@ class SessionController extends Notifier<Session?> {
     await AppCache.clearAll();
     await AppCache.clearSync();
     await AppCache.imageCacheManager.emptyCache();
-    AppCache.clearSession();
-    AppCache.clearItemSync();
+    await AppCache.clearSession();
+    await AppCache.clearItemSync();
     ItemSyncService.instance.revision.value++;
-    state = null;
+  }
+
+  void _startCatalogue() {
+    if (!AppConfig.localCatalogue) return;
+    CatalogueSync.instance.onAuthorizationChanged =
+        () => unawaited(refreshProfile());
+    CatalogueSync.instance.onInvalidated =
+        () => ItemSyncService.instance.revision.value++;
+    ItemSyncService.instance.attach();
+    unawaited(ItemSyncService.instance.trigger(force: true));
+  }
+
+  Future<void> _clearCatalogue() async {
+    ItemSyncService.instance.detach();
+    CatalogueSync.instance.onAuthorizationChanged = null;
+    CatalogueSync.instance.onInvalidated = null;
+    try {
+      await Future.wait([
+        CatalogueSync.instance.clear(),
+        if (CatalogueSync.directoryEnabled) CatalogueSync.directory.clear(),
+      ]);
+    } catch (_) {
+      // An unavailable database cannot keep a signed-out session visible.
+    } finally {
+      ItemSyncService.instance.revision.value++;
+    }
   }
 
   Future<void> persistSession() async {
     final s = _current ?? state;
-    if (s != null) _persist(s);
+    if (s != null) await _persist(s);
   }
 }
 

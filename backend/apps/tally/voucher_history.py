@@ -7,8 +7,8 @@ from datetime import date
 from decimal import Decimal
 
 from django.db import connection
-from django.db.models import Exists, F, OuterRef, Q, Sum
-from django.db.models.functions import Lower
+from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, Sum, TextField, Value
+from django.db.models.functions import Cast, Lower
 from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -138,7 +138,7 @@ def stage_generic_vouchers(run, index, items):
         return _stage(run, index, versions, items)
 
 
-def _staged(run, *, load_relations=True):
+def _staged(run, *, load_relations=True, stream=False):
     from .services import SyncConflict
 
     indexes = set(run.voucher_batches.values_list("batch_index", flat=True))
@@ -148,8 +148,12 @@ def _staged(run, *, load_relations=True):
     rows = run.voucher_versions.order_by("pk")
     if load_relations:
         rows = rows.select_related("party_ledger", "customer")
-    versions = list(rows.iterator(chunk_size=500))
     records = run.voucher_batches.aggregate(count=Sum("record_count"))["count"] or 0
+    if stream:
+        if records != run.total_voucher_count or rows.count() != records:
+            raise SyncConflict("Voucher evidence does not match the declared capture. Start a fresh run.")
+        return rows
+    versions = list(rows.iterator(chunk_size=500))
     if len(versions) != run.total_voucher_count or records != len(versions):
         raise SyncConflict("Voucher evidence does not match the declared capture. Start a fresh run.")
     return versions
@@ -510,7 +514,7 @@ def publish_financial_vouchers(run, snapshot, capture):
             _invalid("ledger_attribution_unverified", "Bill ownership changed after staging.")
     if window and window["strategy"] != "FULL" and not versions and not bills:
         incremental.advance(run, window, current)
-        return {"voucher_count": 0, "bill_count": 0, "held_count": 0, "held_reasons": {}}
+        return {"voucher_count": 0, "bill_count": 0, "held_count": 0, "held_reasons": {}, "outstanding_affected": []}
     previous_bills = TallyBillOutstanding.objects.filter(
         snapshot__connection_id=run.connection_id, snapshot__sync_run__workspace_revision=run.workspace_revision,
         snapshot__status__in=("COMPLETE", "SUPERSEDED"), snapshot__reconciliation__financial_capture__capture_type=HISTORY,
@@ -606,6 +610,13 @@ def publish_financial_vouchers(run, snapshot, capture):
     _validate_allocations(eligible, bills, {} if full else prior,
                           changed_targets={row.external_id for row in versions} if window and not full else ())
     projection_batch = ([], defaultdict(list), timezone.now()) if window else None
+    affected = set()
+    if window and not full:
+        from .ledger_outstandings import voucher_dependencies
+
+        for version in eligible:
+            old = prior.get(version.external_id)
+            affected.update(voucher_dependencies(old.evidence if old else {}, version.evidence))
     for version in versions:
         data = version.evidence
         voucher = targets.get(version.external_id)
@@ -638,7 +649,15 @@ def publish_financial_vouchers(run, snapshot, capture):
     if window:
         incremental.advance(run, window, current)
     return {"voucher_count": len(versions), "bill_count": capture["bill_count"], "held_count": sum(held_reasons.values()),
-            "held_reasons": dict(held_reasons)}
+            "held_reasons": dict(held_reasons), **({"outstanding_affected": sorted(affected)} if window and not full else {})}
+
+
+def movement_evidence_for_report():
+    """Project movement evidence without shipping the retained invoice document."""
+    if connection.vendor != "postgresql":
+        return F("evidence")
+    return Func(F("evidence"), Cast(Value("invoice"), TextField()), template="(%(expressions)s)",
+                arg_joiner=" - ", output_field=JSONField())
 
 
 def voucher_versions(company, *, held=False, retained=False, published=None, authorized_ledgers=None):

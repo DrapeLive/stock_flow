@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AccountingPreferences, MasterChoice } from "@/app/(admin)/admin/tally/AccountingPreferences";
 
@@ -15,8 +15,9 @@ it("saves imported company settings through the existing scoped setup endpoint",
   render(<AccountingPreferences workspace={fixture.workspace} book={{ id: 12, name: "Fixture books",
     accounting_config: { invoice_representation: "INVENTORY", invoice_stock_master_id: 51, sales_ledger_id: 92 } }}
     onSaved={() => {}} />);
-  await waitFor(() => expect(screen.getAllByRole("option", { name: "Imported master" }).length).toBeGreaterThan(0));
-  fireEvent.change(screen.getByLabelText("GST registration"), { target: { value: "27" } });
+  const registration = screen.getByLabelText("GST registration");
+  await within(registration).findByRole("option", { name: "Imported master" }, { timeout: 5000 });
+  fireEvent.change(registration, { target: { value: "27" } });
   fireEvent.click(screen.getByRole("button", { name: "Save accounting preferences" }));
   expect(await screen.findByText("Accounting preferences saved.")).toBeTruthy();
   expect(fixture.patch).toHaveBeenCalledWith("/api/tally/connections/12/", expect.objectContaining({

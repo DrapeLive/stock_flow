@@ -3,11 +3,14 @@ import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/sync/sync_client.dart';
 import '../../data/repositories.dart';
 import '../../shared/widgets.dart';
+import 'tally_connector_setup_screen.dart';
+import 'tally_financial_archive.dart';
 import 'tally_ui.dart';
 
 const tallyWorkspacesPath = '/admin/profile/tally/workspaces';
@@ -348,6 +351,8 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     final initialMigration = preview['initial_migration'] == true;
     final workspace = preview['workspace'] as Map?;
     final initialSync = preview['initial_sync'] as Map?;
+    final fleet = preview['fleet'] as Map?;
+    final coverage = destination['financial_coverage'] as Map?;
     final suggestions =
         (preview['accounting_suggestions'] as Map?)?['matches'] as List? ??
             const [];
@@ -357,6 +362,10 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
         children: [
           TallySectionTitle('Switch to $name'),
           TallyDetailRow('Current workspace', '${source['name']}'),
+          if (tallyFinancialYear(source) case final String period)
+            TallyDetailRow('Current financial year', period),
+          if (tallyFinancialYear(destination) case final String period)
+            TallyDetailRow('Destination financial year', period),
           TallyDetailRow('Customers to archive', '${archive['customers']}'),
           TallyDetailRow('Orders to archive', '${archive['orders']}'),
           TallyDetailRow('Open orders and drafts', '${archive['open_orders']}'),
@@ -371,6 +380,32 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
                 'Pending Tally invoices', '${archive['pending_invoices']}'),
           TallyDetailRow(
               'Customers in $name', '${preview['destination_customers']}'),
+          if (preview['destination_suppliers'] != null)
+            TallyDetailRow(
+                'Suppliers in $name', '${preview['destination_suppliers']}'),
+          if (preview['pending_sync'] != null)
+            TallyDetailRow('Pending synchronization requests',
+                '${preview['pending_sync']}'),
+          if (coverage != null)
+            TallyDetailRow('Verified financial coverage',
+                '${coverage['from']} to ${coverage['to']}'),
+          if (preview['invoice_configuration'] case final String state)
+            TallyDetailRow(
+                'Invoice configuration',
+                state == 'VERIFIED'
+                    ? 'Verified setup'
+                    : 'Review Invoice Setup'),
+          if (fleet != null) ...[
+            TallyDetailRow(
+                'Outgoing connector fleet',
+                switch (fleet['state']) {
+                  'DRAINED' => 'Drained',
+                  'DRAIN_BLOCKED' => 'Waiting for drain',
+                  _ => 'Active',
+                }),
+            for (final guidance in (fleet['guidance'] as List? ?? const []))
+              Text('$guidance'),
+          ],
           if (initialSync?['status'] == 'CLAIMED')
             TallyDetailRow('Importing masters',
                 "${initialSync?['received_batches']} of ${initialSync?['expected_batches']} batches"),
@@ -378,6 +413,9 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
             Text(tallyText(initialSync?['error'],
                 'Open the connector and retry the initial synchronization.')),
           const Text('Items, stock and agents are shared across workspaces.'),
+          if (tallyCompany)
+            const Text(
+                'Review customer group assignments in the destination company.'),
           if (suggestions.isNotEmpty) ...[
             const SizedBox(height: 12),
             const TallySectionTitle('Accounting setup suggestions'),
@@ -435,8 +473,16 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
 
   String _workspaceStatus(Map row) => switch (row['status']) {
         'ACTIVE' => 'Active workspace',
-        'ARCHIVED' => 'Inactive · archived',
-        _ => 'Inactive · preparing',
+        'ARCHIVED' => 'Historical',
+        _ => switch (
+              (_reviews[row['id']]?['initial_sync'] as Map?)?['status']) {
+            'FAILED' => 'Requires attention',
+            'CLAIMED' || 'QUEUED' => 'Synchronizing',
+            'COMPLETED'
+                when _reviews[row['id']]?['activation_approved'] == true =>
+              'Ready to activate',
+            _ => 'Preparing',
+          },
       };
 
   String _verification(Map review) => review['activation_approved'] == true
@@ -450,6 +496,13 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
                   : 'Verification required';
 
   String _syncReadiness(Map review, bool active) {
+    if (review['sync_pause'] != null) {
+      return switch (review['sync_pause']) {
+        'RETIREMENT' => 'Paused for company switch',
+        'CREDENTIAL_REPLACEMENT' => 'Paused for connector setup',
+        _ => 'Paused for maintenance',
+      };
+    }
     final initial = review['initial_sync'] as Map?;
     switch (initial?['status']) {
       case 'FAILED':
@@ -492,7 +545,9 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
       return 'Contact your reviewer for activation approval.';
     }
     if (initial == null) {
-      return 'Open the Windows connector and run the initial sync.';
+      return review['initial_automatic'] == true
+          ? 'Keep the Windows connector and this company open. Initial sync starts automatically.'
+          : 'Open the Windows connector and run the initial sync.';
     }
     return null;
   }
@@ -506,6 +561,8 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
         _workspaces['switch_enabled'] != false &&
         review?['activation_approved'] == true;
     final masters = review?['masters'] as Map?;
+    final initial = review?['initial_sync'] as Map?;
+    final coverage = review?['financial_coverage'] as Map?;
     final action = review == null ? null : _requiredAction(review);
     final lastSync =
         DateTime.tryParse('${review?['last_successful_sync'] ?? ''}')
@@ -521,6 +578,20 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
             trailing: selected ? null : const Icon(Icons.chevron_right),
             onTap: selected || _busy ? null : () => _load(destination: id),
           ),
+          if (tallyFinancialYear(row) case final String period)
+            TallyDetailRow('Financial year', period),
+          if (row['source_kind'] == 'IN_YEAR_SPLIT')
+            TallyDetailRow('In-year cutover', '${row['books_from']}'),
+          if (selected && row['status'] == 'ARCHIVED' && row['mode'] == 'TALLY')
+            if (_scope(_workspaces['workspace'] as Map?)
+                case final String scope)
+              ExpansionTile(
+                title: const Text('Historical records'),
+                children: [
+                  TallyFinancialArchive(
+                      key: ValueKey(scope), workspace: scope, datasetId: id)
+                ],
+              ),
           if (row['mode'] == 'TALLY') ...[
             TallyDetailRow(
                 'Connection',
@@ -536,6 +607,11 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
                 review == null
                     ? 'Status unavailable'
                     : _syncReadiness(review, active)),
+            if (coverage != null)
+              TallyDetailRow('Verified financial coverage',
+                  '${coverage['from']} to ${coverage['to']}'),
+            if (selected && initial?['status'] == 'CLAIMED')
+              _buildInitialProgress(initial!),
             TallyDetailRow(
                 'Last successful sync',
                 lastSync == null
@@ -550,6 +626,8 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
                 'Ledgers', '${masters?['ledgers'] ?? 'Unavailable'}'),
             TallyDetailRow(active ? 'Linked customers' : 'Customer ledgers',
                 '${masters?[active ? 'customers' : 'customer_ledgers'] ?? 'Unavailable'}'),
+            if (masters?['suppliers'] != null)
+              TallyDetailRow('Suppliers', '${masters?['suppliers']}'),
             if (_workspaces['onboarding_enabled'] != true)
               const Text(
                   'Company verification is unavailable on this backend. Contact your administrator.'),
@@ -566,6 +644,40 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
             ),
         ],
       ),
+    );
+  }
+
+  Widget _buildInitialProgress(Map initial) {
+    const labels = {
+      'ledger_groups': 'Ledger groups',
+      'ledgers': 'Ledgers',
+      'stock_groups': 'Stock groups',
+      'stock_masters': 'Stock items',
+      'units': 'Units',
+      'voucher_types': 'Voucher types',
+      'gst_registrations': 'GST registrations',
+    };
+    final components = initial['components'] as Map? ?? const {};
+    final received = initial['received_batches'] as int? ?? 0;
+    final expected = initial['expected_batches'] as int? ?? 0;
+    final current = labels[initial['current_component']];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (current != null) Text('Processing $current'),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: LinearProgressIndicator(
+            value: expected > 0 ? (received / expected).clamp(0.0, 1.0) : null,
+          ),
+        ),
+        for (final entry in components.entries)
+          if (entry.value is Map && labels[entry.key] != null)
+            TallyDetailRow(
+                labels[entry.key]!,
+                '${entry.value['processed']} of ${entry.value['expected']} records'
+                '${entry.value['staged'] == true ? ' ready to publish' : ''}'),
+      ],
     );
   }
 
@@ -608,11 +720,21 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     final canSwitch = _workspaces['switch_enabled'] != false;
     final preview = _preview;
     final selected = _selectedId;
-    final visibleRows = selected == null
-        ? datasets
-        : datasets.where((row) => row['id'] == selected);
+    final companies = datasets.where((row) => row['mode'] == 'TALLY').toList()
+      ..sort((left, right) => (right['status'] == 'ACTIVE' ? 1 : 0)
+          .compareTo(left['status'] == 'ACTIVE' ? 1 : 0));
+    final archives = datasets.where((row) => row['mode'] != 'TALLY');
     return TallyPage(
-      title: selected == null ? 'Company workspaces' : 'Company review',
+      title: selected == null ? 'Switch Company' : 'Company review',
+      leading: BackButton(onPressed: () {
+        if (selected != null) {
+          _load();
+        } else if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go('/admin/profile/tally');
+        }
+      }),
       actions: [
         IconButton(
           tooltip: 'Refresh',
@@ -644,24 +766,87 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
                 title: Text('Existing StockFlow data'),
                 subtitle: Text('Active workspace'),
               ),
-            for (final row in visibleRows)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: _buildCompanyStatus(row, selected: selected != null),
+            if (selected != null)
+              for (final row in datasets.where((row) => row['id'] == selected))
+                _buildCompanyStatus(row, selected: true)
+            else ...[
+              const Text('Select your active Tally company',
+                  style: TextStyle(fontSize: 16)),
+              const SizedBox(height: 14),
+              if (companies.isNotEmpty)
+                TallyCard(
+                    padding: const EdgeInsets.all(6),
+                    child: Column(children: [
+                      for (final (index, row) in companies.indexed) ...[
+                        if (index > 0)
+                          const Divider(height: 12, indent: 12, endIndent: 12),
+                        TallyHubRow(
+                          icon: Icons.apartment_outlined,
+                          title: tallyText(row['name'], 'Tally company'),
+                          subtitle: tallyFinancialYear(row),
+                          tinted: row['status'] == 'ACTIVE',
+                          trailing: row['status'] == 'ACTIVE'
+                              ? const TallyStatusPill('Active')
+                              : Row(mainAxisSize: MainAxisSize.min, children: [
+                                  Text(canSwitch &&
+                                          _reviews[row['id']]
+                                                  ?['activation_approved'] ==
+                                              true
+                                      ? 'Switch'
+                                      : 'Review'),
+                                  const Icon(Icons.chevron_right),
+                                ]),
+                          onTap: _busy
+                              ? null
+                              : () => _load(destination: row['id'] as int),
+                        ),
+                      ],
+                    ])),
+              const SizedBox(height: 14),
+              TallyCard(
+                  padding: EdgeInsets.zero,
+                  child: TallyHubRow(
+                    icon: Icons.add,
+                    title: 'Connect another company',
+                    subtitle: 'Add or pair a new Tally company',
+                    onTap: () async {
+                      await context.push(tallyConnectorSetupPath);
+                      if (mounted) await _load();
+                    },
+                  )),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 14),
+                child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline),
+                      SizedBox(width: 10),
+                      Expanded(
+                          child: Text(
+                              'Company-specific customers, mappings and invoice settings change when you switch.')),
+                    ]),
               ),
+              if (archives.isNotEmpty)
+                ExpansionTile(
+                    title: const Text('StockFlow workspaces'),
+                    children: [
+                      for (final archive in archives)
+                        ListTile(
+                          title: Text(tallyText(
+                              archive['name'], 'StockFlow workspace')),
+                          subtitle: Text(_workspaceStatus(archive)),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: _busy
+                              ? null
+                              : () => _load(destination: archive['id'] as int),
+                        ),
+                    ]),
+            ],
             if (!canSwitch)
               const ListTile(
                 title: Text('Switching is unavailable on this backend.'),
                 subtitle: Text(
                     'Contact your administrator to enable workspace switching.'),
-              ),
-            if (canSwitch &&
-                !_busy &&
-                datasets.where((row) => row['mode'] == 'TALLY').length == 1)
-              const ListTile(
-                title: Text('One Tally company is connected'),
-                subtitle: Text(
-                    'Connect and verify another Tally company before switching to it.'),
               ),
             if (!_busy &&
                 _error == null &&

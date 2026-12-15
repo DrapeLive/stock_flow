@@ -44,12 +44,15 @@ class CustomerSerializer(serializers.ModelSerializer):
     def get_outstanding(self, obj):
         if not self._has_owned_ledger(obj):
             return None
-        from apps.tally.services import current_snapshots
-        company = obj.company or obj.agent.user.brand
-        line = obj.tally_ledger.outstanding_lines.filter(
-            company=company, snapshot__in=current_snapshots(company),
-            snapshot__connection_id=obj.tally_ledger.connection_id,
-        ).order_by("-snapshot__snapshot_at").first()
+        if hasattr(obj.tally_ledger, "snapshot_outstanding"):
+            line = next(iter(obj.tally_ledger.snapshot_outstanding), None)
+        else:
+            from apps.tally.services import current_snapshots
+            company = obj.company or obj.agent.user.brand
+            line = obj.tally_ledger.outstanding_lines.filter(
+                company=company, snapshot__in=current_snapshots(company),
+                snapshot__connection_id=obj.tally_ledger.connection_id,
+            ).order_by("-snapshot__snapshot_at", "-pk").first()
         return {"receivable": str(line.receivable_amount), "credit": str(line.credit_amount)} if line else None
 
     def get_fields(self):
@@ -91,9 +94,13 @@ class CustomerSerializer(serializers.ModelSerializer):
         return obj.agent.user.username if obj.agent_id else None
 
     def get_total_orders(self, obj):
+        if hasattr(obj, "snapshot_order_count"):
+            return obj.snapshot_order_count
         return Order.objects.filter(customer=obj, dataset_id=obj.dataset_id).exclude(status="DRAFT").count()
 
     def get_has_business_orders(self, obj):
+        if hasattr(obj, "snapshot_has_business_orders"):
+            return obj.snapshot_has_business_orders
         request = self.context.get('request')
         biz = admin_business(getattr(request, 'user', None))
         if not biz:

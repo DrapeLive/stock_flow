@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
 import StockFlowSelect from "@/components/ui/custom/stockFlowSelect";
 import { customerApi } from "@/lib/api/customer";
-import { transportApi } from "@/lib/api/transport";
+import { useActiveTransports } from "@/lib/sync/useActiveTransports";
 import { toastSuccess, toastError } from "@/lib/toast";
 import { CustomerCreateRequest } from "@/types/customer";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -28,10 +28,7 @@ export default function NewCustomerPage() {
   const [agent, setAgent] = useState<AgentResponse | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [transports, setTransports] = useState<
-    { value: string; label: string }[]
-  >([]);
-  const [loadingTransports, setLoadingTransports] = useState(true);
+  const { options: transports, loading: loadingTransports } = useActiveTransports();
 
   const { user } = useAuth();
   const router = useRouter();
@@ -48,20 +45,6 @@ export default function NewCustomerPage() {
   };
 
   useEffect(() => {
-    const fetchTransports = async () => {
-      setLoadingTransports(true);
-      try {
-        const response = await transportApi.getActive();
-        setTransports(
-          response.map((t) => ({ value: t.id.toString(), label: t.name })),
-        );
-      } catch (error) {
-        console.error("Error fetching transports:", error);
-      } finally {
-        setLoadingTransports(false);
-      }
-    };
-    fetchTransports();
 
     agentApi.getProfile(user!.id).then((data) => setAgent(data));
   }, [user]);

@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using System.Net.Http;
 using StockFlowTallyAgent.Core.Interfaces;
@@ -17,7 +18,9 @@ public partial class DashboardView : UserControl
     private readonly TallyInvoiceSyncService _invoices;
     private readonly ConnectorSetup _setup;
     private bool _refreshing;
-    internal event Action? HistoryRequested;
+    private (string Backend, string? Company, Guid? Generation)? _displayedScope;
+    internal event Action<bool>? HistoryRequested;
+    internal event Action? ScheduleRequested;
 
     public DashboardView(ISettingsRepository settings, IFileLogger logger, TallySyncService sync, ConnectorSetup setup,
         TallyInvoiceSyncService invoices)
@@ -35,6 +38,7 @@ public partial class DashboardView : UserControl
     internal bool IsSyncInProgress => _syncRunning;
     private CancellationTokenSource? _syncCancellation;
     private bool _publicationConfirmed;
+    private bool _verifyExistingInvoice;
 
     private void CancelSync_Click(object sender, RoutedEventArgs e)
     {
@@ -82,7 +86,15 @@ public partial class DashboardView : UserControl
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RefreshAsync();
-    private void History_Click(object sender, RoutedEventArgs e) => HistoryRequested?.Invoke();
+    private void History_Click(object sender, RoutedEventArgs e) => HistoryRequested?.Invoke(false);
+    private void LastSync_Click(object sender, RoutedEventArgs e) => HistoryRequested?.Invoke(true);
+    private void Schedule_Click(object sender, RoutedEventArgs e) => ScheduleRequested?.Invoke();
+
+    private void MetricsGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged && sender is UniformGrid metrics)
+            metrics.Columns = e.NewSize.Width >= 670 ? 4 : 2;
+    }
 
     private async void OptionalSales_Click(object sender, RoutedEventArgs e)
     {
@@ -91,7 +103,7 @@ public partial class DashboardView : UserControl
         OptionalSalesButton.IsEnabled = false;
         SyncNowButton.IsEnabled = false;
         StatusText.Text = "Checking the approved Optional Sales invoice…";
-        try { StatusText.Text = await _invoices.SendApprovedOptionalAsync(recoverHeld: true); }
+        try { StatusText.Text = await _invoices.SendApprovedOptionalAsync(recoverHeld: _verifyExistingInvoice); }
         catch (Exception error)
         {
             _logger.Info($"Optional Sales unavailable ({error.GetType().Name}).");
@@ -218,9 +230,21 @@ public partial class DashboardView : UserControl
             EvidenceText.Text = "Current synchronization evidence unavailable.";
             OptionalSalesButton.Visibility = Visibility.Collapsed;
             var settings = await _settings.GetAsync();
+            var scope = (settings.BackendUrl, settings.PairedCompanyIdentifier ?? settings.TallyCompanyIdentifier,
+                settings.SuccessorRuntime?.Epoch);
+            if (!_syncRunning && _displayedScope is { } previous && previous != scope)
+            {
+                _publicationConfirmed = false;
+                FinishProgress("Waiting for a sync");
+                SetState("Checking setup…");
+                StatusText.Text = string.Empty;
+            }
+            _displayedScope = scope;
             if (settings.PreparationOnly && settings.FleetInstallation is not null && App.BackendOrigin is { } enrolledOrigin)
                 settings = await _setup.ReadWorkspaceAsync(enrolledOrigin, CancellationToken.None);
             var target = FirstNonEmpty(settings.Dsn, settings.ConnectionString);
+            LedgerCountText.Text = "—";
+            AutoSyncText.Text = settings.AutoSyncEnabled ? $"Every {settings.AutoSyncIntervalMinutes:N0} min" : "Off";
 
             DsnText.Text = string.IsNullOrWhiteSpace(target)
                 ? "No Tally connection configured."
@@ -229,11 +253,11 @@ public partial class DashboardView : UserControl
                 ? "Never tested."
                 : $"Last tested: {settings.LastTestedAt.Value.ToLocalTime():g}";
             CompanyText.Text = string.IsNullOrWhiteSpace(settings.CompanyName)
-                ? string.Empty
-                : $"Company: {settings.CompanyName}";
+                ? "Select in Setup"
+                : settings.CompanyName;
             LastSyncText.Text = settings.LastSyncAt is null
-                ? "Last sync: never"
-                : $"Last sync: {settings.LastSyncAt.Value.ToLocalTime():g}";
+                ? "—"
+                : $"{settings.LastSyncAt.Value.ToLocalTime():dd MMM yyyy, h:mm tt}";
             RegistrationText.Text = string.IsNullOrWhiteSpace(settings.AuthToken)
                 ? "Agent: not registered"
                 : "Agent: registered";
@@ -249,10 +273,13 @@ public partial class DashboardView : UserControl
                 SyncNowButton.IsEnabled = false;
                 RegistrationText.Text = "Checking XL Apparals…";
                 var pinned = await _setup.ReadWorkspaceAsync(origin, CancellationToken.None);
+                settings = pinned;
                 RegistrationText.Text = $"XL Apparals connected · {pinned.BusinessName ?? "approved workspace"}";
                 SyncNowButton.Content = pinned.FleetPause is not null ? "Acknowledge pause"
                     : pinned.MasterProfile == "TALLY_XML_CUSTOMERS_V1" ? "Sync customers" : "Sync now";
                 OptionalSalesButton.Visibility = pinned.InstalledOptionalSales ? Visibility.Visible : Visibility.Collapsed;
+                _verifyExistingInvoice = _invoices.HasHeldInstalledInvoiceReceipt(pinned);
+                OptionalSalesButton.Content = _verifyExistingInvoice ? "Verify existing invoice" : "Send approved Optional Sales";
                 OptionalSalesButton.IsEnabled = !_syncRunning;
                 DsnText.Text = "Checking the approved Tally company…";
                 var verified = _syncRunning || TallySyncService.IsProviderHeld(pinned)
@@ -264,8 +291,7 @@ public partial class DashboardView : UserControl
                 SyncReadinessText.Text = !pinned.OperationalCompany
                     ? "Open Tally Integration to review the active company."
                     : SyncNowButton.IsEnabled || _syncRunning ? string.Empty : DsnText.Text;
-                LastSyncText.Text = "";
-                if (verified is not null) CompanyText.Text = $"Company: {verified.Name}";
+                CompanyText.Text = verified?.Name ?? pinned.RegisteredCompanyName ?? CompanyText.Text;
             }
 #if STOCKFLOW_ACTUAL_MASTER_BUILD
             else
@@ -290,21 +316,51 @@ public partial class DashboardView : UserControl
             }
 #endif
 
-            var logs = await _settings.GetLogsAsync(5);
-            ActivityText.Text = logs.Count == 0
-                ? "No sync activity yet."
-                : string.Join(Environment.NewLine, logs.Select(log =>
-                    $"{log.Timestamp.ToLocalTime():g} - {log.Action} - {(log.Success ? "Success" : "Failed")} - {log.Message}"));
+            var logs = await _settings.GetLogsAsync(3);
+            ActivityText.Text = logs.Count == 0 ? "No sync activity logged on this device yet." : string.Empty;
+            RecentActivity.ItemsSource = logs.Select(log => new
+            {
+                Action = $"{log.Action} {(log.Success ? "completed" : "failed")}",
+                Timestamp = log.Timestamp.ToLocalTime(),
+                log.Success,
+                log.Message,
+            }).ToArray();
+            var sync = await _sync.ReadSyncOverviewAsync(settings);
+            if (sync.Evidence.Length > 0) EvidenceText.Text = string.Join(Environment.NewLine, sync.Evidence);
+            if (sync.LedgerCount is { } ledgers) LedgerCountText.Text = ledgers.ToString("N0");
+            if (sync.LastSync is { } stamp)
+            {
+                LastSyncText.Text = $"{stamp.ToLocalTime():dd MMM yyyy, h:mm tt}";
+                if (logs.Count == 0)
+                {
+                    ActivityText.Text = string.Empty;
+                    RecentActivity.ItemsSource = new[]
+                    {
+                        new { Action = "Master sync completed", Timestamp = stamp.LocalDateTime, Success = true, Message = "Publication verified by XL Apparals." }
+                    };
+                }
+                if (!_syncRunning && ProgressStageText.Text == "Waiting for a sync")
+                {
+                    ProgressStageText.Text = "Last master sync completed";
+                    SyncProgressBar.Value = 100;
+                }
+            }
 
             if (!_syncRunning && !settings.PreparationOnly)
             {
                 var lastSync = logs.FirstOrDefault(log => log.Action == "Sync");
-                if (_publicationConfirmed)
+                if (settings.FleetPause is not null)
+                    SetState("Paused");
+                else if (sync.RequestState is "RUNNING" or "QUEUED")
+                    SetState(sync.RequestState == "RUNNING" ? "Syncing" : "Queued");
+                else if (_publicationConfirmed)
                     SetState("Completed");
-                else if (lastSync is null)
-                    SetState(settings.PreparationOnly ? "Awaiting activation" : string.IsNullOrEmpty(settings.AuthToken) ? "Setup needed" : "Ready");
+                else if (sync.LastSync is not null && string.IsNullOrWhiteSpace(SyncReadinessText.Text))
+                    SetState("Completed");
+                else if (lastSync is null || !string.IsNullOrWhiteSpace(SyncReadinessText.Text))
+                    SetState(string.IsNullOrEmpty(settings.AuthToken) ? "Setup needed" : "Ready");
                 else
-                    SetState(lastSync.Success ? "Completed (last sync)" : "Failed (see history)");
+                    SetState(lastSync.Success ? "Completed" : "Failed");
                 if (TallySyncService.IsProviderHeld(settings))
                 {
                     SetState("Provider busy or unverified");
@@ -313,8 +369,6 @@ public partial class DashboardView : UserControl
                     SyncNowButton.IsEnabled = false;
                 }
             }
-            var evidence = await _sync.ReadSyncStatusAsync(settings);
-            if (evidence.Length > 0) EvidenceText.Text = string.Join(Environment.NewLine, evidence);
         }
         catch (HttpRequestException ex)
         {

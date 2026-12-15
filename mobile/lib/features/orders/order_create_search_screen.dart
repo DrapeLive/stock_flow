@@ -7,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../shared/widgets.dart';
+import 'order_flow_utils.dart';
 
 /// Step 3 (alt) - find an item by name instead of scanning a QR.
 /// Mirrors the "search by name" fallback offered to admin order creation.
@@ -27,6 +28,7 @@ class _OrderCreateSearchScreenState
   String _query = '';
   bool _loading = true;
   String? _error;
+  int _read = 0;
 
   @override
   void initState() {
@@ -35,20 +37,24 @@ class _OrderCreateSearchScreenState
   }
 
   Future<void> _load() async {
+    final read = ++_read;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final entries = await repos.item.stockList();
-      if (!mounted) return;
+      final local = OrderDraftSession.localFor(widget.customerId);
+      final entries = local == null
+          ? await repos.item.stockList()
+          : await local.products(search: _query);
+      if (!mounted || read != _read) return;
       setState(() {
         _entries = entries;
         _filtered = _applyQuery(entries, _query);
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || read != _read) return;
       setState(() {
         _loading = false;
         _error = ApiClient.mapError(e).message;
@@ -65,13 +71,17 @@ class _OrderCreateSearchScreenState
     ];
   }
 
-  void _onQueryChanged(String value) => setState(() {
-        _query = value;
-        _filtered = _applyQuery(_entries, value);
-      });
+  void _onQueryChanged(String value) {
+    _query = value;
+    if (OrderDraftSession.localFor(widget.customerId) != null) {
+      _load();
+    } else {
+      setState(() => _filtered = _applyQuery(_entries, value));
+    }
+  }
 
-  void _openItem(ItemStockEntry entry) => context.push(
-      '/admin/order/new/${widget.customerId}/pick/${entry.id}');
+  void _openItem(ItemStockEntry entry) =>
+      context.push('/admin/order/new/${widget.customerId}/pick/${entry.id}');
 
   void _backToOrder() {
     if (context.canPop()) {
@@ -142,7 +152,8 @@ class _OrderCreateSearchScreenState
         decoration: InputDecoration(
           hintText: 'Search items by name...',
           hintStyle: const TextStyle(fontSize: 13, color: Color(0xFF9CA3AF)),
-          prefixIcon: const Icon(Icons.search, size: 20, color: Color(0xFF9CA3AF)),
+          prefixIcon:
+              const Icon(Icons.search, size: 20, color: Color(0xFF9CA3AF)),
           filled: true,
           fillColor: Colors.white,
           contentPadding:
@@ -157,7 +168,8 @@ class _OrderCreateSearchScreenState
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
-            borderSide: BorderSide(color: AppColors.primary.withValues(alpha: 0.6)),
+            borderSide:
+                BorderSide(color: AppColors.primary.withValues(alpha: 0.6)),
           ),
         ),
       ),
@@ -292,7 +304,8 @@ class _OrderCreateSearchScreenState
                 ),
               ),
               const SizedBox(width: 8),
-              const Icon(Icons.chevron_right, size: 20, color: Color(0xFF9CA3AF)),
+              const Icon(Icons.chevron_right,
+                  size: 20, color: Color(0xFF9CA3AF)),
             ],
           ),
         ),

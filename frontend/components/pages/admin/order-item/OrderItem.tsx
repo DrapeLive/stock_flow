@@ -29,6 +29,8 @@ type Props = {
   isDispatching?: boolean;
   onPackedChange?: () => void;
   onDeleteItem?: (itemId: number) => void;
+  removeDraftItem?: (itemId: number) => Promise<void>;
+  editDraftItem?: (item: OrderItemType) => void;
   status?: string;
   outOfStockItemIds?: number[];
 };
@@ -42,6 +44,8 @@ const OrderItem: React.FC<Props> = ({
   isDispatching,
   onPackedChange,
   onDeleteItem,
+  removeDraftItem,
+  editDraftItem,
   status,
   outOfStockItemIds = [],
 }) => {
@@ -143,10 +147,11 @@ const OrderItem: React.FC<Props> = ({
   };
 
   const onDelete = async (itemId: number, orderId?: number) => {
-    if (!orderId) return;
+    if (!orderId && !removeDraftItem) return;
     try {
       setLoading(true);
-      await orderApi.deleteItem(orderId, itemId);
+      if (removeDraftItem) await removeDraftItem(itemId);
+      else if (orderId) await orderApi.deleteItem(orderId, itemId);
       setOrderItems((prev) => prev?.filter((item) => item.id !== itemId));
       if (onDeleteItem) onDeleteItem(itemId);
     } catch (err) {
@@ -298,7 +303,7 @@ const OrderItem: React.FC<Props> = ({
               isPacked={isFullyPacked}
               isOutOfStock={outOfStockItemIds.includes(item.id)}
               onDelete={(deleteItemID) => onDelete(deleteItemID, orderId)}
-              onEdit={isEditable ? handleEditItem : undefined}
+              onEdit={isEditable ? editDraftItem ?? handleEditItem : undefined}
               onTogglePacked={(id, packed) => {
                 void packed;
                 togglePacked(id, item.packed_quantity ?? 0, totalPieces);

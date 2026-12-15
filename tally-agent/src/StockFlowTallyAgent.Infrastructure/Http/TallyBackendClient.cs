@@ -80,7 +80,7 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         string operation,
         bool idempotent,
         CancellationToken ct,
-        bool pacedCheckpointRead = false)
+        bool honorThrottle = false)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -103,7 +103,7 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
                 continue;
             }
 
-            if (pacedCheckpointRead && attempt < MaxSendAttempts && response.StatusCode == HttpStatusCode.TooManyRequests
+            if (honorThrottle && attempt < MaxSendAttempts && response.StatusCode == HttpStatusCode.TooManyRequests
                 && response.Headers.RetryAfter?.Delta is { } delay && delay >= TimeSpan.Zero && delay <= TimeSpan.FromMinutes(1))
             {
                 response.Dispose();
@@ -130,12 +130,13 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
     private static TimeSpan Backoff(int attempt)
         => TimeSpan.FromMilliseconds(250 * Math.Pow(2, attempt - 1) + Random.Shared.Next(0, 120));
 
-    public async Task<ConnectionSettings> PinWorkspaceAsync(ConnectionSettings settings, CancellationToken ct = default)
+    public async Task<ConnectionSettings> PinWorkspaceAsync(ConnectionSettings settings, CancellationToken ct = default,
+        bool refresh = false)
     {
-        if (settings.CommercialWorkspace is not null)
+        if (settings.CommercialWorkspace is not null && !refresh)
             return settings;
         using var response = await GetAsync(settings, Url(settings, "/api/tally/connector/workspace/"), ct, preferAgent: true);
-        if (response.StatusCode == HttpStatusCode.NotFound)
+        if (response.StatusCode == HttpStatusCode.NotFound && !refresh)
             return settings;
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
@@ -145,7 +146,10 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
             throw new InvalidOperationException("The backend did not identify the authorized workspace.");
         var intervals = body.TryGetProperty("poll_intervals", out var configured)
             ? configured.Deserialize<Dictionary<string, int?>>(Json) : null;
-        var pinned = settings.WithCommercialWorkspace($"{company}:{workspace}", intervals);
+        var key = $"{company}:{workspace}";
+        if (settings.CommercialWorkspace is { } existing && existing != key)
+            throw new InvalidDataException("The XL Apparals workspace changed during the operation.");
+        var pinned = settings.WithCommercialWorkspace(key, intervals);
         if (Guid.TryParse(settings.PairedCompanyIdentifier, out _) && body.TryGetProperty("connector_id", out var connector))
         {
             if (!Guid.TryParse(connector.GetString(), out var registered) || registered == Guid.Empty
@@ -172,14 +176,18 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         pinned.ApprovedXmlMaster = pinned.ManagedFleet && body.TryGetProperty("approved_xml_master", out var approved)
             && approved.ValueKind == JsonValueKind.True;
         pinned.MasterProfile = body.TryGetProperty("master_profile", out var profile) ? profile.GetString() : null;
-        if (body.TryGetProperty("queued_customer_refresh", out var refresh)
-            && refresh.GetProperty("data_directory").GetString() is { Length: > 0 } directory
-            && refresh.GetProperty("provider_version").GetString() is { Length: > 0 } version)
+        pinned.QueuedCustomerRefresh = null;
+        if (body.TryGetProperty("queued_customer_refresh", out var queued)
+            && queued.GetProperty("data_directory").GetString() is { Length: > 0 } directory
+            && queued.GetProperty("provider_version").GetString() is { Length: > 0 } version)
             pinned.QueuedCustomerRefresh = new(directory, version);
+        pinned.ManualDesktopRefresh = null;
         if (body.TryGetProperty("manual_desktop_refresh", out var manual)
             && manual.GetProperty("data_directory").GetString() is { Length: > 0 } manualDirectory
             && manual.GetProperty("provider_version").GetString() is { Length: > 0 } manualVersion)
             pinned.ManualDesktopRefresh = new(manualDirectory, manualVersion);
+        pinned.ScheduledMasterRefreshDue = pinned.ApprovedXmlMaster && pinned.ManualDesktopRefresh is not null
+            && body.TryGetProperty("scheduled_master_refresh_due", out var due) && due.ValueKind == JsonValueKind.True;
         pinned.InstalledOptionalSales = pinned.ManagedFleet && body.TryGetProperty("installed_optional_sales", out var optional)
             && optional.ValueKind == JsonValueKind.True;
         pinned.InstalledOptionalRequested = pinned.InstalledOptionalSales
@@ -192,6 +200,8 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
             && interruptedObservation.ValueKind == JsonValueKind.True;
         pinned.InvoiceSetupCheckRequested = pinned.ManagedFleet
             && body.TryGetProperty("invoice_setup_check_requested", out var setup) && setup.ValueKind == JsonValueKind.True;
+        pinned.InvoiceSetupCheckWaiting = pinned.InvoiceSetupCheckRequested || pinned.ManagedFleet
+            && body.TryGetProperty("invoice_setup_check_waiting", out var waiting) && waiting.ValueKind == JsonValueKind.True;
         pinned.FleetPause = body.TryGetProperty("fleet_pause", out var pause) ? pause.GetString() : null;
         return pinned;
     }
@@ -287,14 +297,24 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         }
     }
 
-    internal async Task<string[]> ReadSyncStatusAsync(ConnectionSettings settings, CancellationToken ct)
+    internal async Task<(string[] Evidence, int? LedgerCount, DateTimeOffset? LastSync, string? RequestState)>
+        ReadSyncOverviewAsync(ConnectionSettings settings, CancellationToken ct)
     {
         var scoped = await PinWorkspaceAsync(settings, ct);
-        if (scoped.CommercialWorkspace is null) return [];
+        if (scoped.CommercialWorkspace is null) return ([], null, null, null);
         using var response = await GetAsync(scoped, Url(scoped, "/api/tally/connector/workspace/?sync_status=true"), ct, preferAgent: true);
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
-        return body.TryGetProperty("synchronization_status", out var lines) ? lines.Deserialize<string[]>() ?? [] : [];
+        var evidence = body.TryGetProperty("synchronization_status", out var lines) ? lines.Deserialize<string[]>() ?? [] : [];
+        if (!body.TryGetProperty("sync_summary", out var summary) || summary.ValueKind != JsonValueKind.Object)
+            return (evidence, null, null, null);
+        return (evidence,
+            summary.TryGetProperty("ledger_count", out var count) && count.ValueKind == JsonValueKind.Number
+                && count.TryGetInt32(out var ledgers) && ledgers >= 0 ? ledgers : null,
+            summary.TryGetProperty("last_sync", out var stamp) && stamp.ValueKind == JsonValueKind.String
+                && stamp.TryGetDateTimeOffset(out var sync) ? sync : null,
+            summary.TryGetProperty("request_state", out var state) && state.ValueKind == JsonValueKind.String
+                ? state.GetString() : null);
     }
 
     internal async Task<JsonElement> FleetAsync(ConnectionSettings settings, object body, CancellationToken ct)
@@ -372,8 +392,8 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
             status = success ? "COMPLETED" : "FAILED",
             error_message = string.IsNullOrEmpty(error) ? "" : "Connector operation unsuccessful.",
             tally_company_identifier = settings.TallyCompanyIdentifier ?? "",
-            failure = error is "identity_mismatch" or "provider_unavailable" or "reference_changed" ? error : null,
-            provider_finished = error is "identity_mismatch" or "provider_unavailable" or "reference_changed",
+            failure = error is "identity_mismatch" or "provider_unavailable" or "reference_changed" or "verification_pending" ? error : null,
+            provider_finished = error is "identity_mismatch" or "provider_unavailable" or "reference_changed" or "verification_pending",
         };
         using var response = await SendWithRetryAsync(
             token => PostJsonAsync(settings, Url(settings, $"/api/tally/connector/sync-requests/{requestId}/report/"), body, token, preferAgent: IsManaged(settings)),
@@ -464,6 +484,13 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         };
         if (snapshot.TryGetProperty("bill_wise", out var explicitBillWise))
             invoice.PartyBillWise = explicitBillWise.GetBoolean();
+        if (snapshot.TryGetProperty("bill_allocation_policy", out var billPolicy))
+        {
+            if (billPolicy.GetString() != "TALLY" || !snapshot.TryGetProperty("bill_allocations", out var allocations)
+                || allocations.ValueKind != JsonValueKind.Array || allocations.GetArrayLength() != 0)
+                throw new InvalidOperationException("The Tally-managed invoice must not supply a bill allocation.");
+            invoice.TallyManagesBillAllocations = true;
+        }
         if (snapshot.TryGetProperty("accounting_config", out var config))
         {
             invoice.VoucherClass = config.TryGetProperty("voucher_class", out var voucherClass) ? voucherClass.GetString() ?? "" : "";
@@ -1243,12 +1270,13 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         gstr1_periodicity = r.Gstr1Periodicity,
     };
 
-    internal async Task<JsonElement> SendCaptureAsync(ConnectionSettings settings, string path, object body, CancellationToken ct)
+    internal async Task<JsonElement> SendCaptureAsync(ConnectionSettings settings, string path, object body, CancellationToken ct,
+        bool honorThrottle = false)
     {
         using var response = await SendWithRetryAsync(
             token => PostJsonAsync(settings, Url(settings, path), body, token, preferAgent: true),
             "verified synthetic synchronization", idempotent: true, ct,
-            pacedCheckpointRead: path == "/api/tally/sync/master-checkpoints/");
+            honorThrottle: honorThrottle || path == "/api/tally/sync/master-checkpoints/");
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
     }
@@ -1355,7 +1383,7 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         {
             request.Headers.Add("X-Tally-Installation", installation);
             request.Headers.Add("X-Tally-Installation-Key", fleetSecret);
-            request.Headers.Add("X-Tally-Optional-Contract", "2");
+            request.Headers.Add("X-Tally-Optional-Contract", "3");
         }
         if (settings?.ProviderWindow is { } window)
             request.Headers.Add("X-Tally-Provider-Window", window);

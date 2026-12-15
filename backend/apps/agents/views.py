@@ -17,6 +17,7 @@ from apps.accounts.permissions import (
 from apps.items.models import ItemVariant
 from apps.notification.utils import notify_user_safely
 from apps.orders.models import Order
+from apps.sync.events import defer_publication_changes, record_change
 from apps.business.commercial_views import CommercialWriteMixin
 from apps.business.datasets import operating_context
 from apps.tally.customer_workflow import company_customers
@@ -57,13 +58,17 @@ class AgentViewSet(CommercialWriteMixin, ModelViewSet):
         user = self.request.user
 
         if user.role == "ADMIN":
-            return Agent.objects.filter(user__brand=admin_company(self.request), is_active=True).order_by("-id")
+            return Agent.objects.filter(user__brand=admin_company(self.request), is_active=True, user__is_active=True).order_by("-id")
 
         return Agent.objects.filter(user=user, is_active=True).order_by('-id')
 
     @transaction.atomic
     def perform_create(self, serializer):
         serializer.save(brand=admin_company(self.request))
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        serializer.save()
 
     @action(detail=True, methods=["get"])
     def delete_info(self, request, pk=None):
@@ -118,8 +123,15 @@ class AgentViewSet(CommercialWriteMixin, ModelViewSet):
             )
             if target_agent.pk == agent.pk or agent.customers.exclude(pk__in=customers).exists():
                 return Response({"error": "Customer ownership or Tally assignment requires review."}, status=409)
-            customers.update(agent=target_agent, company=company)
-            agent.hard_delete()
+            with defer_publication_changes(company.pk):
+                transferred = list(customers.values_list("pk", "dataset_id"))
+                customers.update(agent=target_agent, company=company)
+                for customer_id, dataset_id in transferred:
+                    record_change(company.pk, "customer", customer_id, "invalidated", f"agent:{agent.pk}",
+                                  dataset_id=dataset_id)
+                    record_change(company.pk, "customer", customer_id, "updated", f"agent:{target_agent.pk}",
+                                  dataset_id=dataset_id)
+                agent.hard_delete()
             return Response(status=status.HTTP_204_NO_CONTENT)
 
         agent.soft_delete()

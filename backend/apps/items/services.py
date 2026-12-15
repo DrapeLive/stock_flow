@@ -7,12 +7,13 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q, Sum
+from django.db.models import F, Q, Sum
 from django.utils import timezone
 
 from apps.orders.models import OrderItem
+from apps.sync.events import record_change
 
-from .models import Item, ItemVariantSize
+from .models import Item, ItemVariant, ItemVariantSize
 
 logger = logging.getLogger(__name__)
 
@@ -31,16 +32,30 @@ def touch_catalog(item):
     """
     if item is None or item.pk is None:
         return
-    from django.utils import timezone
-
-    from apps.sync.events import record_change
-
-    from .models import Item
-
     Item.objects.filter(pk=item.pk).update(catalog_updated_at=timezone.now())
     # ``.update()`` bypasses post_save; record the catalog bump explicitly so
     # the durable change log also sees bulk/delete-driven catalog edits.
     record_change(item.brand_id or 0, "item", item.pk, "updated")
+
+
+def update_stock_status(item):
+    total = ItemVariantSize.objects.filter(item_variant__item=item).aggregate(total=Sum("stock"))["total"] or 0
+    if (total == 0) == bool(item.out_of_stock_since):
+        return False
+    item.out_of_stock_since = None if total else timezone.now()
+    item.save(update_fields=["out_of_stock_since"])
+    return True
+
+
+@transaction.atomic
+def adjust_variant_stock(variant_id, sizes, quantity):
+    if not quantity or not ItemVariantSize.objects.filter(item_variant_id=variant_id, size__in=sizes).update(
+        stock=F("stock") + quantity, stock_updated_at=timezone.now(),
+    ):
+        return
+    item = ItemVariant.objects.select_related("item").get(pk=variant_id).item
+    if not update_stock_status(item):
+        record_change(item.brand_id or 0, "item_variant", variant_id, "updated")
 
 
 def delete_item_keep_history(item):

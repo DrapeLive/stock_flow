@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { api } from "@/lib/api/axios";
 import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commercialWorkspace";
+import { syncClient } from "@/lib/sync/syncClient";
 import { toastError } from "@/lib/toast";
 
 type Invoice = {
@@ -23,10 +25,16 @@ type Invoice = {
     status: string;
     can_prepare: boolean;
     can_send_optional?: boolean;
+    can_request_optional?: boolean;
+    reviewed_draft?: string;
+    connection_message?: string;
     prepared: boolean;
     optional_execution_approved?: boolean;
     optional_verified: boolean;
     tally_voucher_number: string;
+    current_tally_voucher?: { state: string; number: string; date: string; totals?: { total?: string };
+      item_lines?: Array<{ tally_stock_item_name: string; quantity_pieces: string; unit: string; rate: string; amount: string }>;
+    } | null;
     error_message: string;
   };
 };
@@ -35,31 +43,38 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
   const [invoice, setInvoice] = useState<Invoice>();
   const [busy, setBusy] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
+  const latestRefresh = useRef(0);
   const [workspace] = useState(captureCommercialWorkspace);
   const endpoint = `/api/orders/invoices/${invoiceId}/`;
   const refresh = useCallback(async (signal?: AbortSignal) => {
+    const current = ++latestRefresh.current;
     try {
       const { data } = await api.get<Invoice>(endpoint, { ...commercialRequest(workspace), signal });
-      if (!signal?.aborted && workspace === captureCommercialWorkspace()) {
+      if (current === latestRefresh.current && !signal?.aborted && workspace === captureCommercialWorkspace()) {
         setInvoice(data);
         setUnavailable(false);
       }
     } catch {
-      if (!signal?.aborted) setUnavailable(true);
+      if (current === latestRefresh.current && !signal?.aborted) setUnavailable(true);
     }
   }, [endpoint, workspace]);
 
   useEffect(() => {
     const controller = new AbortController();
+    const invalidate = syncClient.subscribe((event) => {
+      if (event.entity === "financial" || (event.entity === "invoice" && event.entity_id === String(invoiceId))) {
+        void refresh(controller.signal);
+      }
+    });
     queueMicrotask(() => {
       if (!controller.signal.aborted) void refresh(controller.signal);
     });
-    return () => controller.abort();
-  }, [refresh]);
+    return () => { invalidate(); controller.abort(); };
+  }, [invoiceId, refresh]);
 
   const mapping = invoice?.tally_mapping;
   const active = !!mapping && (mapping.optional_execution_approved ||
-    ["QUEUED", "CLAIMED", "PROCESSING"].includes(mapping.status));
+    ["CHECKING_INVOICE", "QUEUED", "CLAIMED", "PROCESSING"].includes(mapping.status));
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
@@ -68,15 +83,17 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
   }, [active, refresh]);
 
   async function submit(approve: boolean) {
-    if (busy || workspace !== captureCommercialWorkspace()) return;
-    const execute = !approve && mapping?.can_send_optional === true;
+    if (busy || workspace !== captureCommercialWorkspace() || (!approve && mapping?.connection_message)) return;
+    const execute = !approve && (mapping?.can_send_optional || mapping?.can_request_optional);
     if (execute && !window.confirm(
       `Send Optional invoice ${invoice?.invoice_number} for ₹${invoice?.total}${invoice?.tally_invoice_date ? ` dated ${invoice.tally_invoice_date}` : ""} to Tally?`
     )) return;
     setBusy(true);
     try {
       if (approve) await api.post(endpoint, {}, commercialRequest(workspace));
-      else await api.post("/api/tally/invoice-sync/", { invoice: invoiceId, ...(execute && { execute }) }, commercialRequest(workspace));
+      else await api.post("/api/tally/invoice-sync/", { invoice: invoiceId,
+        ...(execute && { execute: true, ...(mapping?.reviewed_draft && { reviewed_draft: mapping.reviewed_draft }) }),
+      }, commercialRequest(workspace));
       await refresh();
     } catch (error) {
       toastError(error);
@@ -89,7 +106,9 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
   if (unavailable) return <button type="button" onClick={() => void refresh()}>Reload dispatch invoice</button>;
   if (!invoice || invoice.operating_mode !== "TALLY" || !mapping) return null;
   const itemInvoice = mapping.invoice_representation === "INVENTORY";
-  const status = mapping.optional_verified ? `Optional Sales verified in Tally${mapping.tally_voucher_number ? ` · ${mapping.tally_voucher_number}` : ""}`
+  const current = mapping.current_tally_voucher;
+  const status = current ? `Current in Tally · ${current.state.toLowerCase()}`
+    : mapping.optional_verified ? `Optional Sales verified in Tally${mapping.tally_voucher_number ? ` · ${mapping.tally_voucher_number}` : ""}`
     : mapping.status === "NEEDS_REVIEW" ? "Check the original voucher in Tally before taking further action."
       : mapping.optional_execution_approved ? "Ready to send from the Windows connector."
         : mapping.status === "QUEUED" ? "Waiting for the Windows connector."
@@ -98,7 +117,7 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
 
   return <section className="my-4 space-y-3 rounded-lg border border-gray-200 p-4" aria-label="Tally invoice review">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="font-semibold">Optional Sales · {invoice.invoice_number}</h2>
+      <h2 className="font-semibold">Sales Invoice · {current?.number || mapping.tally_voucher_number || invoice.invoice_number}</h2>
       <button type="button" className="rounded border px-3 py-1 text-sm" onClick={() => void refresh()}>Refresh</button>
     </div>
     <p className="text-sm">{invoice.customer_name} · {mapping.ledger_name ?? "Customer ledger required"}</p>
@@ -120,12 +139,22 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
       </tfoot>
     </table>
     <p role="status" className="text-sm">{status}</p>
-    {mapping.error_message && <p className="text-sm text-red-700">{mapping.error_message}</p>}
+    {current?.totals?.total != null && <p className="text-sm">Current Tally total ₹{current.totals.total}</p>}
+    {!!current?.item_lines?.length && <details>
+      <summary className="cursor-pointer">Current Tally items</summary>
+      <ul>{current.item_lines.map((item, index) => <li key={index}>
+        {item.tally_stock_item_name} · {item.quantity_pieces} {item.unit} × ₹{item.rate} · ₹{item.amount}
+      </li>)}</ul>
+    </details>}
+    {mapping.connection_message && !mapping.optional_verified ? <div role="status">
+      <p>{mapping.connection_message}</p>
+      <Link className="underline" href="/admin/tally#connection-status">View Connection Status</Link>
+    </div> : mapping.error_message && <p className="text-sm text-red-700">{mapping.error_message}</p>}
     {invoice.review_status === "AWAITING_REVIEW" && !mapping.prepared && <button type="button" disabled={busy || !mapping.ledger_name}
       className="rounded border px-3 py-2 text-sm" onClick={() => void submit(true)}>Approve invoice</button>}
-    {(mapping.can_send_optional || mapping.can_prepare) && <button type="button" disabled={busy}
+    {!mapping.connection_message && (mapping.can_send_optional || mapping.can_request_optional || mapping.can_prepare) && <button type="button" disabled={busy}
       className="rounded border px-3 py-2 text-sm" onClick={() => void submit(false)}>
-      {mapping.can_send_optional ? "Send Optional Invoice to Tally" : "Prepare Optional Sales"}
+      {mapping.can_send_optional || mapping.can_request_optional ? "Send Optional Invoice to Tally" : "Prepare Optional Sales"}
     </button>}
   </section>;
 }

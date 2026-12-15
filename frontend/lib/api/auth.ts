@@ -1,8 +1,22 @@
 import { LoginRequest, LoginResponse, UserProfile } from "@/types/auth";
 import { api } from "./axios";
+import { browserSessions, clearBrowserCsrf, coordinateBrowserSession, sessionIdentity } from "./browserSession";
 
 export const authApi = {
   async login(data: LoginRequest): Promise<LoginResponse> {
+    if (browserSessions) {
+      return coordinateBrowserSession(async () => {
+        clearBrowserCsrf();
+        try {
+          const res = await api.post<LoginResponse>("/api/auth/login/", { ...data, session_mode: "browser" });
+          const browserSession = sessionIdentity();
+          if (!browserSession) throw new Error("Secure browser session storage is unavailable.");
+          return { ...res.data, browserSession };
+        } finally {
+          clearBrowserCsrf();
+        }
+      });
+    }
     const res = await api.post<LoginResponse>("/api/auth/login/", data);
 
     return res.data;

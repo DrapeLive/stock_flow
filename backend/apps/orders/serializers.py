@@ -88,10 +88,11 @@ class OrderItemSerializer(serializers.ModelSerializer):
             "size",
             "size_display",
             "quantity",
+            "stock_reserved",
             "packed_quantity",
             "piece_count",
         ]
-        read_only_fields = ("order", "item_name", "item_price", "variant_image", "size")
+        read_only_fields = ("order", "item_name", "item_price", "variant_image", "size", "stock_reserved")
 
     def validate(self, attrs):
         instance = self.instance
@@ -190,18 +191,21 @@ class OrderSerializer(serializers.ModelSerializer):
         # A split order represents the remainder of the original customer
         # order. Expose the root order date even for older split rows whose
         # stored created_at was set to the split time.
+        created_at = self.original_created_at(instance)
+        if created_at != instance.created_at:
+            data["created_at"] = self.fields["created_at"].to_representation(created_at)
+        return data
+
+    @staticmethod
+    def original_created_at(instance):
         root = instance
         seen_ids = {root.pk}
         while root.split_from_id:
+            if root.split_from_id in seen_ids:
+                return instance.created_at
             root = root.split_from
-            if root.pk in seen_ids:
-                break
             seen_ids.add(root.pk)
-        if root.pk != instance.pk:
-            data["created_at"] = self.fields["created_at"].to_representation(
-                root.created_at
-            )
-        return data
+        return root.created_at
 
     def get_total_sets(self, obj):
         return sum(i.quantity for i in obj.items.all())
@@ -313,6 +317,22 @@ class AddOrderItemSerializer(serializers.Serializer):
         attrs["item_price"] = variant.item.price
 
         return attrs
+
+
+class LocalOrderLineSerializer(serializers.Serializer):
+    qr_code = serializers.UUIDField()
+    size_group = serializers.CharField(max_length=50)
+    quantity = serializers.IntegerField(min_value=1, max_value=100000)
+    expected_price = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0)
+
+
+class LocalOrderSubmissionSerializer(serializers.Serializer):
+    operation = serializers.UUIDField()
+    customer = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
+    items = LocalOrderLineSerializer(many=True, allow_empty=False, max_length=50)
+    expected_delivery_date = serializers.DateField(required=False, allow_null=True)
+    preferred_transport = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    notes = serializers.CharField(required=False, allow_null=True, allow_blank=True, max_length=200)
 
 
 class UnpackedOrderItemSerializer(serializers.Serializer):
@@ -565,19 +585,23 @@ class DispatchInvoiceSerializer(serializers.ModelSerializer):
             return None
         from apps.tally.services import (
             _optional_invoice_policy, canonical_hash, installed_optional_job, installed_optional_runtime, invoice_validation_errors,
-            can_review_unsent_optional_bill_wise, SUPERSEDED_BEFORE_SEND,
+            can_retry_unsent_live_invoice, can_review_unsent_optional_bill_wise, SUPERSEDED_BEFORE_SEND,
         )
         from apps.tally.invoice_reconciliation import managed_invoice_intent
+        from apps.tally.actual_financial import current_invoice_voucher
         from apps.tally.invoice_setup_verification import EXECUTION_REQUIRED, checking_queued_invoice, shipment_execution_message
-        from apps.tally.optional_execution_authority import SEND_ATTENTION, latest_send_request, ready as execution_ready
+        from apps.tally.optional_execution_authority import SEND_ATTENTION, latest_send_request, ready as execution_ready, runtime
+        from apps.tally.fleet import invoice_connection_hold
         from apps.business.datasets import operating_context
         job = obj.tally_sync_jobs.filter(
             connection__in=self._connections(obj), company_id=F("connection__company_id"),
         ).exclude(SUPERSEDED_BEFORE_SEND).select_related("connection", "ledger").order_by("-created_at").first()
         ledger = self._ledger(obj)
+        connection_hold, connection_message = invoice_connection_hold(ledger.connection) if ledger else (None, None)
         preview = self._preview(obj)
-        controlled = (preview.get("preparation_only") and ledger
-                      and execution_ready(obj, ledger.connection, operating_context(ledger.company_id)))
+        controlled = (preview.get("preparation_only") and ledger and execution_ready(
+            obj, ledger.connection, operating_context(ledger.company_id), for_display=not job,
+        ))
         errors = ([EXECUTION_REQUIRED] if preview.get("preparation_only") and not controlled else
                   ["dispatch_evidence_config_changed"] if preview.get("dispatch_setup_changed") else
                   invoice_validation_errors(preview) if ledger else ["customer_ledger_mapping"])
@@ -591,14 +615,21 @@ class DispatchInvoiceSerializer(serializers.ModelSerializer):
         optional_verified = bool(job and job.status == "OPTIONAL_PENDING" and job.verified_at
                                  and job.reconciliation_details.get("verified"))
         observation = None
+        current_voucher = None
         if job:
             observation = job.reconciliation_details.get("review_observation") or job.reconciliation_details.get("last_observation")
+            current_voucher = current_invoice_voucher(job)
         approval = obj.approved_tally_snapshot or {}
         can_release_review = bool(controlled and obj.review_status == "AWAITING_REVIEW")
         draft_digest = canonical_hash(preview) if preview.get("preparation_only") and ledger else None
         waiting = latest_send_request(obj, draft_digest) if draft_digest and not job else None
+        if waiting and waiting.action == SEND_ATTENTION and can_release_review:
+            waiting = None
         attention = bool(waiting and waiting.action == SEND_ATTENTION)
+        checking = bool(waiting and not attention and waiting.details.get("setup_check"))
+        standard_sync = bool(draft_digest and preview.get("sales_rule") and runtime(ledger.connection))
         stopped_before_send = bool(job and can_review_unsent_optional_bill_wise(job))
+        can_retry_unsent = bool(job and can_retry_unsent_live_invoice(job))
         can_prepare = bool(not errors and ledger and approval.get("approval_sha256")
                            and approval.get("operation") == "OPTIONAL_SALES"
                            and _optional_invoice_policy(ledger.connection, invoice=obj))
@@ -612,27 +643,36 @@ class DispatchInvoiceSerializer(serializers.ModelSerializer):
             "invoice_representation": self._preview(obj).get("invoice_representation"),
             "job_id": job.pk if job else None,
             "tally_voucher_number": job.tally_voucher_number if verified or optional_verified else "",
+            "current_tally_voucher": current_voucher,
             "tally_voucher_date": str(job.tally_voucher_date) if (verified or optional_verified) and job.tally_voucher_date else "",
             "retry_safe": bool(job and job.status == "FAILED" and job.error_code == "VALIDATION_FAILED"),
-            "status": ("CHECKING_INVOICE" if checking_queued_invoice(job) else job.status) if job else
+            "status": "READY" if can_retry_unsent else
+                       ("CHECKING_INVOICE" if checking_queued_invoice(job) else job.status) if job else
                        "NEEDS_ATTENTION" if attention else
+                       "CHECKING_INVOICE" if checking else
+                       "READY" if not connection_hold and (standard_sync or can_release_review) else
                        "WAITING_COMPANY_SETUP" if waiting else "NOT_QUEUED",
             "reconciliation_status": job.reconciliation_status if job else "",
             "error_message": waiting.details["message"] if attention else
+            "" if not job and standard_sync else
             shipment_execution_message(preview) if waiting and preview.get("bill_wise") is True else
             "Your invoice is saved. Sync will continue when this Tally setup is enabled." if waiting else
+            "Tally received no invoice. Tap Sync to Tally to retry this invoice." if can_retry_unsent else
             "The connector stopped before sending. Confirm the bill reference required by this customer ledger."
             if stopped_before_send else job.error_message if job else
             shipment_execution_message(preview) if preview.get("preparation_only") and not controlled else (
                 "" if preview.get("dispatch_setup_changed") else ", ".join(errors)
             ),
             "validation_errors": errors,
+            "connection_hold": connection_hold,
+            "connection_message": connection_message,
             "eligible": not errors and obj.review_status == "APPROVED",
-            "can_prepare": not job and can_prepare,
-            "can_send_optional": bool((can_prepare or can_release_review) and installed_optional_runtime(ledger.connection)
-                                      and (not job or job.status == "VALIDATION_ONLY" and not job.attempt_count)),
+            "can_prepare": not connection_hold and not job and can_prepare,
+            "can_send_optional": not connection_hold and (can_retry_unsent or bool((can_prepare or can_release_review) and installed_optional_runtime(ledger.connection)
+                                      and (not job or job.status == "VALIDATION_ONLY" and not job.attempt_count))),
             "reviewed_draft": draft_digest,
-            "can_request_optional": bool(draft_digest and not job and (not waiting or attention)),
+            "can_request_optional": bool(not connection_hold and draft_digest and not job and not checking and
+                                         (not waiting or attention or standard_sync)),
             "prepared": bool(preview.get("preparation_only") and not controlled or
                              (job and job.status == "VALIDATION_ONLY" and job.invoice_snapshot.get("approval_sha256"))),
             "optional_execution_approved": bool(job and job.status == "VALIDATION_ONLY" and not job.attempt_count

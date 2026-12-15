@@ -76,6 +76,8 @@ public sealed class FleetWorker(TallyBackendClient backend, ISettingsRepository 
         try
         {
             var result = await work(current);
+            if (XmlTallyDataSource.IsProviderHeld(TallySyncService.ResolveXmlUrl(current)))
+                return XmlTallyDataSource.ProviderHeldMessage;
             await CloseAsync(current, ct);
             return result;
         }
@@ -87,9 +89,51 @@ public sealed class FleetWorker(TallyBackendClient backend, ISettingsRepository 
         // An uncertain provider outcome retains the original server window.
     }
 
-    internal Task<JsonElement> CloseAsync(ConnectionSettings current, CancellationToken ct)
-        => backend.FleetAsync(current, new { action = "close", window = current.ProviderWindow, completion = Summary(current) }, ct);
+    internal Task<JsonElement> CloseAsync(ConnectionSettings current, CancellationToken ct, bool unassignedOnly = false)
+        => backend.FleetAsync(current, new { action = "close", window = current.ProviderWindow,
+            unassigned_only = unassignedOnly, completion = Summary(current) }, ct);
 
-    private Task<JsonElement> RecoverCaptureAsync(ConnectionSettings current, string action, CancellationToken ct)
-        => backend.FleetAsync(current, new { action, completion = Summary(current) }, ct);
+    // The caller holds the installation worker lock throughout identity verification and close.
+    internal async Task RecoverWindowAsync(ConnectionSettings current, JsonElement recovery,
+        bool healthCheck, bool unassignedOnly, CancellationToken ct)
+    {
+        if (unassignedOnly && (Journal.OpenLedgerAttempt(SqliteSettingsRepository.LedgerScope(current)) is not null
+            || Journal.OpenLedgerAttempt(SqliteSettingsRepository.InvoiceScope(current)) is not null))
+            throw new InvalidOperationException("Resolve the protected accounting journal before resuming synchronization.");
+        var endpoint = TallySyncService.ResolveXmlUrl(current)!;
+        if (!Guid.TryParse(current.PairedCompanyIdentifier, out var paired) || paired == Guid.Empty
+            || !Guid.TryParse(current.TallyCompanyIdentifier, out var company) || paired != company
+            || string.IsNullOrWhiteSpace(current.CompanyName))
+            throw new InvalidOperationException("Confirm the enrolled Tally company before resuming the provider.");
+        var directory = recovery.GetProperty("data_directory").GetString()!;
+        var version = recovery.GetProperty("provider_version").GetString()!;
+        TallyRuntimeDirectory.Verify(new Uri(endpoint), directory, version);
+        using var http = XmlTallyDataSource.LocalReadOnlyClient(endpoint);
+        var source = new XmlTallyDataSource(http);
+        if (current.SuccessorRuntime is { } successor)
+            await source.ObserveSuccessorAsync(endpoint, current.CompanyName, company, successor, ct, healthCheck);
+        else
+            await source.RequireExactCompanyAsync(endpoint, current.CompanyName, company, ct, healthCheck);
+        TallyRuntimeDirectory.Verify(new Uri(endpoint), directory, version);
+        var closing = current.WithCommercialWorkspace(current.CommercialWorkspace!);
+        closing.ProviderWindow = recovery.GetProperty("window").GetString();
+        await CloseAsync(closing, ct, unassignedOnly);
+    }
+
+    private async Task RecoverCaptureAsync(ConnectionSettings current, string action, CancellationToken ct)
+    {
+        try
+        {
+            await backend.FleetAsync(current, new { action, completion = Summary(current) }, ct);
+        }
+        catch (HttpRequestException ex) when (action == "recover_actual_master"
+            && ex.StatusCode == System.Net.HttpStatusCode.Conflict)
+        {
+            var status = await backend.FleetAsync(current, new { action = "status" }, ct);
+            if (!status.TryGetProperty("unassigned_provider_window", out var window)
+                || XmlTallyDataSource.IsProviderHeld(TallySyncService.ResolveXmlUrl(current)))
+                throw;
+            await RecoverWindowAsync(current, window, healthCheck: false, unassignedOnly: true, ct);
+        }
+    }
 }

@@ -9,11 +9,12 @@ namespace StockFlowTallyAgent.Infrastructure.Http;
 internal sealed record TallyAlterKey(long Marker, string Identity);
 internal sealed record VoucherAlterRecord(TallyAlterKey Key, long MasterId, DateTime Date, string DetailSha256);
 internal sealed record VoucherAlterWindow(string CompanyName, Guid Company, Guid Epoch, DateTime From, DateTime To,
-    long Lower, long Upper, TallyAlterKey? After, IReadOnlyList<VoucherAlterRecord> Expected, TallyAlterKey? Through = null);
-internal sealed record VoucherCensusRow(TallyAlterKey Key, long MasterId, DateTime Date, bool Cancelled, bool Optional);
+    long Lower, long Upper, TallyAlterKey? After, IReadOnlyList<VoucherAlterRecord> Expected, TallyAlterKey? Through = null, string? VoucherType = null);
+internal sealed record VoucherCensusRow(TallyAlterKey Key, long MasterId, DateTime Date, bool Cancelled, bool Optional, string? VoucherType = null);
 internal sealed record VoucherCensus(Guid Company, Guid Epoch, long Upper,
     IReadOnlyList<VoucherCensusRow> Candidate, IReadOnlyList<VoucherCensusRow> IndependentCompanyWide);
-internal sealed record VoucherCoverageObservation(Guid Company, Guid Epoch, long Upper, IReadOnlyList<VoucherCensusRow> Rows);
+internal sealed record VoucherCoverageObservation(Guid Company, Guid Epoch, long Upper, IReadOnlyList<VoucherCensusRow> Rows,
+    IReadOnlyList<string>? VoucherTypes = null);
 internal sealed record HybridVoucherCapture(VoucherCoverageObservation Opening, IReadOnlyList<Voucher> Changes,
     IReadOnlyList<VoucherCensusRow> RetirementCandidates);
 
@@ -28,7 +29,6 @@ public partial class XmlTallyDataSource
         var headers = await ReadVoucherAlterHeadersAsync(endpoint, request, ct);
         if (headers.Length != window.Expected.Count)
             throw new InvalidDataException("The voucher window differs from the independent record count.");
-        var expected = new Dictionary<long, (string Id, long Alter, DateTime Date)>();
         for (var index = 0; index < headers.Length; index++)
         {
             var node = headers[index];
@@ -36,17 +36,15 @@ public partial class XmlTallyDataSource
             if (!string.Equals(node.Element("GUID")?.Value.Trim(), record.Key.Identity, StringComparison.OrdinalIgnoreCase)
                 || !long.TryParse(node.Element("ALTERID")?.Value, out var marker) || marker != record.Key.Marker
                 || !long.TryParse(node.Element("MASTERID")?.Value, out var master) || master != record.MasterId
-                || ParseTallyDate(node.Element("DATE")?.Value) != record.Date)
+                || ParseTallyDate(node.Element("DATE")?.Value) != record.Date
+                || (window.VoucherType is not null && node.Element("VOUCHERTYPENAME")?.Value != window.VoucherType))
                 throw new InvalidDataException("Voucher headers conflict with the frozen order, identity or revision.");
-            expected.Add(master, (record.Key.Identity, marker, record.Date));
         }
-        var vouchers = await ReadWholeVouchersAsync(endpoint, window.From, window.To, window.CompanyName,
-            expected, ct, progress, strictWhole: true);
-        for (var index = 0; index < vouchers.Count; index++)
+        var vouchers = new List<Voucher>(window.Expected.Count);
+        foreach (var record in window.Expected)
         {
-            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(vouchers[index].RawXml)));
-            if (!string.Equals(hash, window.Expected[index].DetailSha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Whole voucher detail differs from evidence for the same revision.");
+            vouchers.Add(await ReadReviewedVoucherAsync(endpoint, window.CompanyName, window.Company, record, ct));
+            progress?.Report(new("Reading changed vouchers from Tally", vouchers.Count, window.Expected.Count));
         }
         var closingHeaders = await ReadVoucherAlterHeadersAsync(endpoint, request, ct);
         if (!headers.SequenceEqual(closingHeaders, XNode.EqualityComparer))
@@ -55,17 +53,30 @@ public partial class XmlTallyDataSource
         return vouchers;
     }
 
+    private async Task<Voucher> ReadReviewedVoucherAsync(string endpoint, string companyName, Guid company,
+        VoucherAlterRecord record, CancellationToken ct)
+    {
+        var voucher = await ReadVoucherObjectAsync(endpoint, record.MasterId, companyName,
+            company.ToString("D"), ct, strictWhole: true);
+        if (voucher.AlterId != record.Key.Marker || voucher.Date != record.Date
+            || !string.Equals(voucher.ExternalId, record.Key.Identity, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Voucher identity, revision or date changed during the direct detail read.");
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(voucher.RawXml)));
+        if (!string.Equals(hash, record.DetailSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Whole voucher detail differs from evidence for the same revision.");
+        return voucher;
+    }
+
     private async Task<XElement[]> ReadVoucherAlterHeadersAsync(string endpoint, string request, CancellationToken ct)
     {
-        await Task.Delay(VoucherPagePacingMs(), ct);
-        var reply = await PostXmlAsync(endpoint, request, ct);
+        var reply = await PostXmlAsync(endpoint, request, ct, diagnosticOperation: "voucher-headers");
         var collection = reply.Root?.Element("BODY")?.Element("DATA")?.Elements("COLLECTION").SingleOrDefault();
         if (reply.Root?.Element("HEADER")?.Element("STATUS")?.Value.Trim() != "1" || collection is null)
             throw new InvalidDataException("The voucher window returned no acknowledged collection.");
         return collection.Descendants("VOUCHER").ToArray();
     }
 
-    private static int VoucherPagePacingMs() =>
+    internal static int VoucherPagePacingMs() =>
         int.TryParse(Environment.GetEnvironmentVariable("STOCKFLOW_TALLY_XML_PACE_MS"), out var configured)
             ? Math.Clamp(configured, 100, 5000) : 250;
 
@@ -73,7 +84,7 @@ public partial class XmlTallyDataSource
     internal async Task<HybridVoucherCapture> ReadHybridVoucherWindowAsync(string endpoint, string companyName,
         DateTime from, DateTime to, VoucherCensus committed,
         Func<CancellationToken, Task<VoucherCoverageObservation>> observeCoverage,
-        IReadOnlyDictionary<string, string> changedDetailHashes, CancellationToken ct, int pageSize = 500)
+        IReadOnlyDictionary<string, string>? changedDetailHashes, CancellationToken ct, int pageSize = 500)
     {
         if (pageSize is < 1 or > 500 || committed.Company == Guid.Empty || committed.Epoch == Guid.Empty
             || committed.Upper < 0 || string.IsNullOrWhiteSpace(companyName) || from == DateTime.MinValue || from.Date > to.Date)
@@ -85,25 +96,59 @@ public partial class XmlTallyDataSource
         var first = await ReadCensusAsync(opening);
         var candidates = ReconcileVoucherRetirementCandidates(committed, first, first);
         var changes = new List<Voucher>();
-        if (candidates.Count == 0)
+        if (candidates.Count == 0 && changedDetailHashes is null)
         {
-            var rows = first.Candidate.Where(row => row.Key.Marker > committed.Upper).Select(row =>
+            if (opening.VoucherTypes is null)
+                throw new InvalidDataException("Automatic voucher verification requires the complete typed census.");
+            var prior = committed.Candidate.ToDictionary(row => row.Key.Identity, StringComparer.Ordinal);
+            var changed = first.Candidate.Where(row => !prior.TryGetValue(row.Key.Identity, out var old) || old != row);
+            var days = first.Candidate.ToLookup(row => row.Date);
+            foreach (var day in changed.GroupBy(row => row.Date))
+            {
+                var reference = await ReadDayBookAsync(endpoint, companyName, day.Key, days[day.Key].ToArray(), ct);
+                foreach (var row in day)
+                {
+                    var detail = await ReadVoucherObjectAsync(endpoint, row.MasterId, companyName,
+                        committed.Company.ToString("D"), ct, strictWhole: true);
+                    VerifyDayBookVoucher(reference[row.MasterId], XElement.Parse(detail.RawXml));
+                    changes.Add(detail);
+                }
+            }
+        }
+        else if (candidates.Count == 0 && changedDetailHashes is not null)
+        {
+            var prior = committed.Candidate.ToDictionary(row => row.Key.Identity, StringComparer.Ordinal);
+            var rows = first.Candidate.Where(row => !prior.TryGetValue(row.Key.Identity, out var retained)
+                || retained.Key != row.Key || changedDetailHashes.ContainsKey(row.Key.Identity)).Select(row =>
                 new VoucherAlterRecord(row.Key, row.MasterId, row.Date,
                     changedDetailHashes.TryGetValue(row.Key.Identity, out var digest) ? digest
                         : throw new InvalidDataException("A changed voucher lacks independently supplied detail evidence."))).ToArray();
             if (rows.Length != changedDetailHashes.Count)
                 throw new InvalidDataException("The independent detail manifest contains an unexpected voucher identity.");
-            TallyAlterKey? after = null;
-            foreach (var slice in rows.Chunk(pageSize))
+            foreach (var row in rows.Where(row => row.Key.Marker <= committed.Upper))
+                changes.Add(await ReadReviewedVoucherAsync(endpoint, companyName, committed.Company, row, ct));
+            var censusByIdentity = first.Candidate.ToDictionary(row => row.Key.Identity, StringComparer.OrdinalIgnoreCase);
+            foreach (var partition in rows.Where(row => row.Key.Marker > committed.Upper)
+                .GroupBy(row => censusByIdentity[row.Key.Identity].VoucherType))
             {
-                var window = new VoucherAlterWindow(companyName, committed.Company, committed.Epoch, from.Date, to.Date,
-                    committed.Upper, opening.Upper, after, slice, slice[^1].Key);
-                changes.AddRange(await ReadVoucherAlterWindowAsync(endpoint, window, ct));
-                after = slice[^1].Key;
+                TallyAlterKey? after = null;
+                foreach (var slice in partition.Chunk(pageSize))
+                {
+                    var window = new VoucherAlterWindow(companyName, committed.Company, committed.Epoch, from.Date, to.Date,
+                        committed.Upper, opening.Upper, after, slice, slice[^1].Key, partition.Key);
+                    changes.AddRange(await ReadVoucherAlterWindowAsync(endpoint, window, ct));
+                    after = slice[^1].Key;
+                }
             }
+            if (changes.Any(voucher => !censusByIdentity.TryGetValue(voucher.ExternalId, out var header)
+                || voucher.IsOptional != header.Optional || voucher.IsCancelled != header.Cancelled
+                || (header.VoucherType is not null && voucher.VoucherType != header.VoucherType)))
+                throw new InvalidDataException("Whole voucher status differs from the independently verified census.");
         }
         var closing = await observeCoverage(ct);
-        if (closing.Company != opening.Company || closing.Epoch != opening.Epoch || closing.Upper != opening.Upper)
+        if (closing.Company != opening.Company || closing.Epoch != opening.Epoch || closing.Upper != opening.Upper
+            || (opening.VoucherTypes is null) != (closing.VoucherTypes is null)
+            || (opening.VoucherTypes is not null && !opening.VoucherTypes.ToHashSet(StringComparer.Ordinal).SetEquals(closing.VoucherTypes!)))
             throw new InvalidDataException("Accounting source or upper anchor moved during extraction.");
         var last = await ReadCensusAsync(closing);
         candidates = ReconcileVoucherRetirementCandidates(committed, first, last);
@@ -118,27 +163,39 @@ public partial class XmlTallyDataSource
             if (ordered.Any(row => row.Date < from.Date || row.Date > to.Date))
                 throw new InvalidDataException("The independent census contains vouchers outside the approved dates.");
             var checkedRows = new List<VoucherCensusRow>(ordered.Length);
-            TallyAlterKey? after = null;
-            foreach (var expected in ordered.Chunk(pageSize))
+            var partitions = reference.VoucherTypes;
+            if (partitions is not null && (partitions.Count == 0
+                || partitions.Distinct(StringComparer.OrdinalIgnoreCase).Count() != partitions.Count
+                || ordered.Any(row => row.VoucherType is null || !partitions.Contains(row.VoucherType, StringComparer.Ordinal))))
+                throw new InvalidDataException("Independent voucher types do not cover the observed census.");
+            if (partitions is null && ordered.Any(row => row.VoucherType is not null))
+                throw new InvalidDataException("Typed voucher observations require the complete voucher type catalog.");
+            var byType = ordered.ToLookup(row => row.VoucherType);
+            foreach (var type in partitions?.Cast<string?>() ?? new string?[] { null })
             {
-                var actual = await PageAsync(after, pageSize);
-                if (!actual.SequenceEqual(expected))
-                    throw new InvalidDataException("The paged voucher census differs from the independent coverage.");
-                checkedRows.AddRange(actual);
-                after = actual[^1].Key;
+                TallyAlterKey? after = null;
+                foreach (var expected in byType[type].Chunk(pageSize))
+                {
+                    var actual = await PageAsync(type, after, pageSize, type is null ? null : expected[^1].Key);
+                    if (!actual.SequenceEqual(expected))
+                        throw new InvalidDataException("The paged voucher census differs from the independent coverage.");
+                    checkedRows.AddRange(actual);
+                    after = actual[^1].Key;
+                }
+                if ((await PageAsync(type, after, 1, null)).Length != 0)
+                    throw new InvalidDataException("The independently verified voucher census has an unexpected tail.");
             }
-            if ((await PageAsync(after, 1)).Length != 0)
-                throw new InvalidDataException("The independently verified voucher census has an unexpected tail.");
             return new(reference.Company, reference.Epoch, reference.Upper, checkedRows, reference.Rows);
 
-            async Task<VoucherCensusRow[]> PageAsync(TallyAlterKey? afterKey, int max)
+            async Task<VoucherCensusRow[]> PageAsync(string? type, TallyAlterKey? afterKey, int max, TallyAlterKey? through)
             {
-                var request = BoundAlterCollection(VoucherMetadata(companyName, from, to), 0, reference.Upper, afterKey, max);
+                var request = BoundAlterCollection(VoucherMetadata(companyName, from, to, type), 0, reference.Upper, afterKey, max, through);
                 return (await ReadVoucherAlterHeadersAsync(endpoint, request, ct)).Select(row =>
                     new VoucherCensusRow(new((long?)row.Element("ALTERID") ?? -1,
                         row.Element("GUID")?.Value.Trim().ToLowerInvariant() ?? ""),
                         (long?)row.Element("MASTERID") ?? -1, ParseTallyDate(row.Element("DATE")?.Value),
-                        ReadFlag(row, "ISCANCELLED"), ReadFlag(row, "ISOPTIONAL"))).ToArray();
+                        ReadFlag(row, "ISCANCELLED"), ReadFlag(row, "ISOPTIONAL"),
+                        type is null ? null : row.Element("VOUCHERTYPENAME")?.Value)).ToArray();
             }
         }
     }
@@ -191,7 +248,8 @@ public partial class XmlTallyDataSource
             || candidate.Select(row => row.Key.Identity).Distinct(StringComparer.Ordinal).Count() != candidate.Length
             || candidate.Select(row => row.MasterId).Distinct().Count() != candidate.Length
             || candidate.Any(row => !InsideWindow(row.Key, census.Company, 0, census.Upper)
-                || row.MasterId <= 0 || row.Date == DateTime.MinValue || row.Date != row.Date.Date))
+                || row.MasterId is <= 0 or > uint.MaxValue || !row.Key.Identity.EndsWith($"-{row.MasterId:x8}", StringComparison.Ordinal)
+                || row.Date == DateTime.MinValue || row.Date != row.Date.Date))
             throw new InvalidDataException("Voucher census disagrees with independent company-wide identities.");
         return candidate;
     }
@@ -221,31 +279,45 @@ public partial class XmlTallyDataSource
         }
 
         // Fetch one extra row so truncation cannot look like an exact reference match.
-        return BoundAlterCollection(VoucherMetadata(window.CompanyName, window.From, window.To),
+        return BoundAlterCollection(VoucherMetadata(window.CompanyName, window.From, window.To, window.VoucherType),
             window.Lower, window.Upper, window.After, window.Expected.Count + 1, window.Through);
     }
 
-    private static string VoucherMetadata(string companyName, DateTime from, DateTime to) => BuildCollectionRequest(
-        "StockFlowVouchers", "Voucher", companyName,
-        [("SVFROMDATE", from.ToString("yyyyMMdd", CultureInfo.InvariantCulture)),
-         ("SVTODATE", to.ToString("yyyyMMdd", CultureInfo.InvariantCulture))],
-        "GUID", "MasterID", "AlterID", "Date", "IsOptional", "IsCancelled");
+    private static string VoucherMetadata(string companyName, DateTime from, DateTime to, string? voucherType = null)
+    {
+        var request = BuildCollectionRequest("StockFlowVouchers", voucherType is null ? "Voucher" : "Vouchers : VoucherType", companyName,
+            [("SVFROMDATE", from.ToString("yyyyMMdd", CultureInfo.InvariantCulture)),
+             ("SVTODATE", to.ToString("yyyyMMdd", CultureInfo.InvariantCulture))],
+            "GUID", "MasterID", "AlterID", "Date", "IsOptional", "IsCancelled");
+        if (voucherType is null)
+            return request;
+        if (string.IsNullOrWhiteSpace(voucherType) || voucherType.Length > 256
+            || voucherType.Any(c => char.IsControl(c) || c is '"' or '\\'))
+            throw new InvalidDataException("The native voucher type cannot be represented in a child collection.");
+        var document = XDocument.Parse(request);
+        document.Descendants("COLLECTION").Single().Add(new XElement("CHILDOF", $"\"{voucherType}\""),
+            new XElement("NATIVEMETHOD", "VoucherTypeName"));
+        return document.ToString(SaveOptions.DisableFormatting);
+    }
 
     internal static string BuildMasterAlterWindowRequest(string component, string companyName, Guid company, Guid epoch,
-        long lower, long upper, TallyAlterKey? after = null)
+        long lower, long upper, TallyAlterKey? after = null, int limit = 500)
     {
         if (!MasterObjectTypes.TryGetValue(component, out var type) || string.IsNullOrWhiteSpace(companyName)
             || company == Guid.Empty || epoch == Guid.Empty || lower < 0 || upper < lower
+            || limit is < 1 or > 500
             || (after is not null && !InsideWindow(after, company, lower, upper)))
             throw new InvalidDataException("A bounded master slice requires its exact component, company, epoch and range.");
         return BoundAlterCollection(BuildCollectionRequest("StockFlowMasterAlterKeys", type, companyName, "GUID", "AlterID"),
-            lower, upper, after);
+            lower, upper, after, limit);
     }
 
-    private static string BoundAlterCollection(string collection, long lower, long upper, TallyAlterKey? after, int? max = null,
+    private static string BoundAlterCollection(string collection, long lower, long? upper, TallyAlterKey? after, int? max = null,
         TallyAlterKey? through = null)
     {
-        var filter = FormattableString.Invariant($"$AlterID > {lower} AND $AlterID <= {upper}");
+        var filter = FormattableString.Invariant($"$AlterID > {lower}");
+        if (upper is not null)
+            filter += FormattableString.Invariant($" AND $AlterID <= {upper.Value}");
         if (after is not null)
             filter += FormattableString.Invariant(
                 $" AND ($AlterID > {after.Marker} OR ($AlterID = {after.Marker} AND $GUID > \"{after.Identity}\"))");

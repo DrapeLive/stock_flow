@@ -169,6 +169,62 @@ public class XmlStabilityTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LedgerOutstandingsOnlyReleasesTheProviderAfterACompleteResponse(bool truncated)
+    {
+        var company = Guid.NewGuid();
+        var day = new DateOnly(2026, 12, 12);
+        var guid = $"{company:D}-00000001";
+        const string malformed = "<ENVELOPE><BILLFIXED>Unexpected & data";
+        var identity = Company.Replace("company-guid", company.ToString("D"));
+        var handler = new Handler((body, _) => Task.FromResult(
+            body.Contains("<ID>Ledger Outstandings</ID>") ? malformed : body.Contains("<ID>StockFlowOutstandingLedgerKeys</ID>")
+                ? $"<RESPONSE><LEDGER NAME=\"Buyer\"><GUID>{guid}</GUID><MASTERID>1</MASTERID><ALTERID>3</ALTERID></LEDGER></RESPONSE>"
+                : identity), xml =>
+        {
+            var content = new StringContent(xml, Encoding.UTF8, "text/xml");
+            if (xml == malformed && truncated) content.Headers.ContentLength = Encoding.UTF8.GetByteCount(xml) + 1;
+            return content;
+        });
+        var source = new XmlTallyDataSource(new HttpClient(handler));
+        Task Read() => source.ReadLedgerOutstandingsAsync(Url, "Acme", company, "Buyer", guid, day, day, default);
+        if (truncated)
+        {
+            await Assert.ThrowsAsync<IOException>(Read);
+            Assert.True(XmlTallyDataSource.IsProviderHeld(Url));
+        }
+        else
+        {
+            await Assert.ThrowsAsync<UnsupportedLedgerOutstandingReportException>(Read);
+            Assert.False(XmlTallyDataSource.IsProviderHeld(Url));
+            Assert.Equal("Acme", (await source.GetCompanyAsync(Url))!.Name);
+        }
+    }
+
+    [Fact]
+    public async Task LedgerOutstandingsSkipsAnUnsupportedIdentityReplyWithoutHoldingTheCompany()
+    {
+        var company = Guid.NewGuid();
+        var guid = $"{company:D}-00000001";
+        var companyReply = Company.Replace("company-guid", company.ToString("D"));
+        var requests = new List<string>();
+        var handler = new Handler((body, _) =>
+        {
+            requests.Add(body);
+            return Task.FromResult(body.Contains("<ID>StockFlowOutstandingLedgerKeys</ID>")
+                ? "<ERROR>Unsupported ledger response</ERROR>" : companyReply);
+        });
+        var source = new XmlTallyDataSource(new HttpClient(handler));
+        var day = new DateOnly(2026, 12, 13);
+        await Assert.ThrowsAsync<UnsupportedLedgerOutstandingReportException>(() =>
+            source.ReadLedgerOutstandingsAsync(Url, "Acme", company, "Buyer", guid, day, day, default));
+        Assert.DoesNotContain(requests, body => body.Contains("<ID>Ledger Outstandings</ID>"));
+        Assert.False(XmlTallyDataSource.IsProviderHeld(Url));
+        Assert.Equal("Acme", (await source.GetCompanyAsync(Url))!.Name);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task EnforcesBothDeclaredAndStreamedByteLimits(bool declaredOversize)

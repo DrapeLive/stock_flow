@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -18,6 +19,32 @@ namespace StockFlowTallyAgent.Tests;
 
 public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
 {
+    [Fact]
+    public async Task LiveSetupBuildsTheOptionalItemInvoiceWithoutLegacyStockDeductionConsent()
+    {
+        using var fixture = await Fixture.Create();
+        var snapshot = JsonNode.Parse(fixture.Snapshot.GetRawText())!.AsObject();
+        snapshot["execution_setup_check"] = 45;
+        snapshot["operation_profile"] = 45;
+        snapshot["expected_stock_effect"] = "NONE";
+        snapshot["stock_allocation"] = JsonNode.Parse("""{"godown":"Test Depot","batch":"Test Batch","tracking":"Not Applicable"}""");
+        snapshot["installed_gst_item_invoice"] = JsonNode.Parse("""{"godown":"Test Depot","batch":"Test Batch","tracking":"Not Applicable","bill_wise":false,"recurring_opt_in":true}""");
+        snapshot["approval_facts"]!["stock_effect_authorization"] = JsonNode.Parse("""{"id":45,"authority":"OPTIONAL_LIVE_SETUP"}""");
+        var scope = fixture.Backend.Claim.Scope with { ProviderWindow = Guid.NewGuid().ToString() };
+        var settings = new ConnectionSettings { CompanyName = "Example & Sons", TallyCompanyIdentifier = scope.CompanyGuid };
+        OutboundInvoice Parse(OptionalInvoiceScope current) => TallyInvoiceSyncService.ApprovedRehearsalInvoice(
+            JsonSerializer.SerializeToElement(snapshot), current, settings);
+        var invoice = Parse(scope);
+        Assert.False(invoice.TallyStockDeductionAllowed);
+        Assert.True(invoice.TallyOptionalStockVerified);
+        var builder = new TallySalesVoucherXmlBuilder();
+        Assert.Contains("<ISOPTIONAL>Yes</ISOPTIONAL>", builder.BuildOptionalCreate(invoice, settings.CompanyName));
+        Assert.Throws<InvalidOperationException>(() =>
+            builder.BuildOptionalCreate(Parse(scope with { ProviderWindow = null }), settings.CompanyName));
+        snapshot["operation_profile"] = 46;
+        Assert.Throws<InvalidOperationException>(() => builder.BuildOptionalCreate(Parse(scope), settings.CompanyName));
+    }
+
     [Fact]
     public async Task RoutineOptionalImpactRequiresExactStockAndLedgerBalanceObservations()
     {
@@ -118,6 +145,44 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
         aggregate.SetElementValue("AMOUNT", "2000.00");
         actual.Add(new XElement(aggregate));
         Assert.Throws<InvalidOperationException>(() => XmlTallyDataSource.VerifyInstalledItemLedgers(actual, expected));
+        actual.Elements("ALLLEDGERENTRIES.LIST").Last().Remove();
+
+        var providerBill = XElement.Parse("""
+            <BILLALLOCATIONS.LIST><NAME/><BILLCREDITPERIOD/><BILLTYPE>On Account</BILLTYPE>
+              <TDSDEDUCTEEISSPECIALRATE>No</TDSDEDUCTEEISSPECIALRATE><TDSDEDUCTEESPECIALRATE>0</TDSDEDUCTEESPECIALRATE>
+              <AMOUNT>-2100.00</AMOUNT>
+            </BILLALLOCATIONS.LIST>
+            """);
+        var party = actual.Elements("LEDGERENTRIES.LIST").First();
+        var mirror = actual.Elements("ALLLEDGERENTRIES.LIST").First();
+        void SetBill()
+        {
+            actual.Descendants("BILLALLOCATIONS.LIST").Remove();
+            party.Add(new XElement(providerBill));
+            mirror.Add(new XElement(providerBill));
+        }
+        SetBill();
+        Assert.Throws<InvalidOperationException>(() => XmlTallyDataSource.VerifyInstalledItemLedgers(actual, expected));
+        Assert.Equal("-2100.00", XmlTallyDataSource.VerifyInstalledItemLedgers(actual, expected, allowProviderOnAccount: true));
+        mirror.Element("BILLALLOCATIONS.LIST")!.SetElementValue("BILLCREDITPERIOD", "30 Days");
+        Assert.Throws<InvalidOperationException>(() =>
+            XmlTallyDataSource.VerifyInstalledItemLedgers(actual, expected, allowProviderOnAccount: true));
+        providerBill.SetElementValue("AMOUNT", "-1000");
+        SetBill();
+        Assert.Throws<InvalidOperationException>(() =>
+            XmlTallyDataSource.VerifyInstalledItemLedgers(actual, expected, allowProviderOnAccount: true));
+        providerBill.SetElementValue("AMOUNT", "-2100");
+        providerBill.SetElementValue("NAME", "Accountant reference");
+        providerBill.SetElementValue("BILLTYPE", "Agst Ref");
+        SetBill();
+        Assert.Throws<InvalidOperationException>(() =>
+            XmlTallyDataSource.VerifyInstalledItemLedgers(actual, expected, allowProviderOnAccount: true));
+        Assert.Throws<InvalidOperationException>(() =>
+            XmlTallyDataSource.VerifyInstalledItemLedgers(actual, expected, allowAccountantNewRefs: true));
+        providerBill.SetElementValue("BILLTYPE", "New Ref");
+        providerBill.SetElementValue("BILLCREDITPERIOD", "30 Days");
+        SetBill();
+        Assert.Null(XmlTallyDataSource.VerifyInstalledItemLedgers(actual, expected, allowAccountantNewRefs: true));
     }
 
     [Fact]
@@ -443,19 +508,28 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public async Task FrozenInvoiceBillWiseChoiceControlsTheXml(bool billWise, bool expectsBillReference)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    public async Task FrozenInvoiceBillWiseChoiceControlsTheXml(bool billWise, bool tallyOwned, bool expectsBillReference)
     {
         using var fixture = await Fixture.Create();
         var snapshot = System.Text.Json.Nodes.JsonNode.Parse(fixture.Snapshot.GetRawText())!.AsObject();
         snapshot["bill_wise"] = billWise;
         snapshot.Remove("installed_gst_item_invoice");
+        if (tallyOwned)
+        {
+            snapshot["bill_allocation_policy"] = "TALLY";
+            snapshot["bill_allocations"] = new System.Text.Json.Nodes.JsonArray();
+        }
         var invoice = TallyBackendClient.ParseOutboundInvoice(JsonSerializer.SerializeToElement(new
             { invoice_snapshot = snapshot, sync_intent = "OPTIONAL" }))!;
         invoice.TallyStockDeductionAllowed = true;
         var xml = new TallySalesVoucherXmlBuilder().BuildOptionalCreate(invoice, invoice.TallyCompanyName);
-        Assert.Equal(expectsBillReference, XDocument.Parse(xml).Descendants("BILLALLOCATIONS.LIST").Any());
+        var voucher = XDocument.Parse(xml).Descendants("VOUCHER").Single();
+        Assert.Equal(expectsBillReference, voucher.Descendants("BILLALLOCATIONS.LIST").Any());
+        Assert.Equal(invoice.ExternalReference, voucher.Element("REFERENCE")?.Value);
     }
 
     [Fact]
@@ -470,7 +544,7 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task InstalledBillReferenceReviewRequiresExactCurrentPartyGstDetails()
+    public async Task InstalledPartyPreflightChecksGstAndOnlyRequiresCreditTermsForLegacyAllocations()
     {
         var company = Guid.NewGuid();
         var party = $"{company:D}-0000001a";
@@ -478,9 +552,11 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
         var invoice = new OutboundInvoice {
             LedgerName = "Test Customer", PartyBillWise = false, InvoiceDate = "2026-12-08",
             CustomerGstin = gstin, GstRegistrationType = "Regular", PlaceOfSupply = "Tamil Nadu",
+            ExternalReference = "stockflow-invoice-903",
         };
         var profile = new { recurring_opt_in = true, source_epoch = "epoch-1" };
         var approved = JsonSerializer.SerializeToElement(new {
+            invoice_id = 903,
             installed_gst_item_invoice = profile,
             approval_facts = new {
                 installed_gst_item_invoice = profile, ledger_guid = party,
@@ -501,6 +577,25 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
         Assert.True(review.Proof.BillWise);
         Assert.Equal("epoch-1", review.Proof.SourceEpoch);
         Assert.Matches("^[a-f0-9]{64}$", review.Proof.ProviderSha256);
+        var terms = new XElement("BILLCREDITPERIOD", "30 Days");
+        response.Descendants("LEDGER").Single().Add(terms);
+        var credit = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, Exchange, default, native: true));
+        Assert.Contains("verified due-date support", credit.Message);
+        invoice.TallyManagesBillAllocations = true;
+        Task<XDocument> ManagedExchange(string request, CancellationToken ct)
+        {
+            if (request.Contains("StockFlowLedgers", StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain("BillCreditPeriod", request, StringComparison.Ordinal);
+                Assert.DoesNotContain("IsBillWiseOn", request, StringComparison.Ordinal);
+                return Task.FromResult(response);
+            }
+            Assert.Contains(invoice.ExternalReference, request, StringComparison.Ordinal);
+            return Task.FromResult(XDocument.Parse("<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION/></DATA></BODY></ENVELOPE>"));
+        }
+        await XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, ManagedExchange, default,
+            native: true, reuseSetup: true);
         var conflictingState = new XElement("STATE", "Kerala");
         response.Descendants("LEDGSTREGDETAILS.LIST").Single().Add(conflictingState);
         var conflict = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -510,6 +605,139 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
         response.Descendants("PLACEOFSUPPLY").Single().Value = "Kerala";
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, Exchange, default, native: true));
+    }
+
+    [Fact]
+    public async Task ReusedSetupReducesRequestsAcrossThreeOptionalInvoiceRoundTrips()
+    {
+        var company = Guid.NewGuid();
+        var elapsed = new long[2, 3];
+        var counts = new int[2, 3];
+        foreach (var reuse in new[] { false, true })
+        {
+            var mode = reuse ? 1 : 0;
+            for (var customer = 1; customer <= 3; customer++)
+            {
+                var phase = 0;
+                var watch = Stopwatch.StartNew();
+                var party = $"{company:D}-{customer:x8}";
+                var sales = $"{company:D}-00001001";
+                var type = $"{company:D}-00001002";
+                var item = $"{company:D}-00001003";
+                var depot = $"{company:D}-00001004";
+                var invoice = new OutboundInvoice { TallyCompanyName = "Fixture", LedgerName = $"Customer {customer}",
+                    VoucherType = "Sales", ExternalReference = $"stockflow-invoice-{customer}", InvoiceDate = "2026-12-12",
+                    InvoiceRepresentation = "INVENTORY", CustomerGstin = "32ABCDE1234F1Z5", GstRegistrationType = "Regular",
+                    PlaceOfSupply = "Kerala", Godown = "Main", BatchName = "Primary Batch", TrackingNumber = "Not Applicable",
+                    PartyBillWise = false, VoucherMode = "INVENTORY", SyncIntent = "OPTIONAL", SalesLedger = "Sales",
+                    TallyOptionalStockVerified = true, Total = 105, Lines = [new() { QuantityPieces = 1, Rate = 100,
+                        Amount = 100, Unit = "Nos", Hsn = "62052000", StockItemName = "Shirt", SalesLedger = "Sales" }],
+                    TaxAllocations = [new() { Ledger = "CGST", Rate = 2.5m, Amount = 2.5m }, new() { Ledger = "SGST", Rate = 2.5m, Amount = 2.5m }] };
+                var allocation = new { godown = invoice.Godown, batch = invoice.BatchName, tracking = invoice.TrackingNumber,
+                    godown_identity = depot, stock_identity = item, recurring_opt_in = true };
+                var approved = JsonSerializer.SerializeToElement(new { invoice_id = customer, stock_allocation = allocation,
+                    installed_gst_item_invoice = allocation, operation_profile = 1, subtotal = "100.00", tax = "5.00",
+                    discount = "0.00", total = "105.00", tax_allocations = invoice.TaxAllocations.Select(tax => new
+                        { ledger = tax.Ledger, amount = tax.Amount.ToString(CultureInfo.InvariantCulture), rate = "2.50" }),
+                    approval_facts = new { ledger_guid = party,
+                        ledgers = new[] { new { name = invoice.LedgerName, guid = party }, new { name = "Sales", guid = sales },
+                            new { name = "CGST", guid = $"{company:D}-00001005" }, new { name = "SGST", guid = $"{company:D}-00001006" } },
+                        voucher = new { guid = type, numbering_method = "Automatic", inventory = true } },
+                    grouped_lines = new[] { new { tally_stock_item_name = "Shirt", verified_tally_stock_identity = item,
+                        unit = "Nos", hsn = "62052000", cgst_rate = "2.5", sgst_rate = "2.5", igst_rate = "5",
+                        cess_rate = "0", state_cess_rate = "0", quantity_pieces = 1, rate = "100.00", amount = "100.00",
+                        gst_rate = "5.00", sales_ledger = "Sales" } } });
+                XElement Master(string tag, string name, string id, params object[] fields) =>
+                    new(tag, new XAttribute("NAME", name), new XElement("GUID", id), fields);
+                var customerRow = Master("LEDGER", invoice.LedgerName, party, new XElement("ISBILLWISEON", "No"),
+                    new XElement("COUNTRYNAME", "India"), new XElement("LEDGSTREGDETAILS.LIST",
+                        new XElement("APPLICABLEFROM", "20260401"), new XElement("GSTREGISTRATIONTYPE", "Regular"),
+                        new XElement("GSTIN", invoice.CustomerGstin), new XElement("PLACEOFSUPPLY", "Kerala")));
+                var rates = new[] { ("CGST", "2.5"), ("SGST/UTGST", "2.5"), ("IGST", "5"), ("Cess", "0"), ("State Cess", "0") }
+                    .Select(rate => new XElement("RATEDETAILS.LIST", new XElement("GSTRATEDUTYHEAD", rate.Item1),
+                        new XElement("GSTRATE", rate.Item2), new XElement("GSTRATEPERUNIT", "0"),
+                        new XElement("GSTRATEVALUATIONTYPE", rate.Item1 == "Cess" ? "Not Applicable" : "Based on Value")));
+                var stock = Master("STOCKITEM", "Shirt", item, new XElement("BASEUNITS", "Nos"), new XElement("GSTHSNCODE", "62052000"),
+                    new XElement("ISBATCHWISEON", "No"), new XElement("CLOSINGBALANCE", "100 Nos"),
+                    new XElement("GSTDETAILS.LIST", new XElement("APPLICABLEFROM", "20260401"),
+                        new XElement("SRCOFGSTDETAILS", "Specify Details Here"), new XElement("TAXABILITY", "Taxable"),
+                        new XElement("STATEWISEDETAILS.LIST", new XElement("STATENAME", "Any"), rates)));
+                var duplicate = false;
+                var created = false;
+                var ledgers = approved.GetProperty("approval_facts").GetProperty("ledgers").EnumerateArray()
+                    .Select(row => row.GetProperty("guid").GetString() == party ? customerRow : Master("LEDGER", row.GetProperty("name").GetString()!,
+                        row.GetProperty("guid").GetString()!)).ToArray();
+                foreach (var ledger in ledgers) ledger.Add(new XElement("OPENINGBALANCE", "0"), new XElement("CLOSINGBALANCE", "0"));
+                var xml = new TallySalesVoucherXmlBuilder().BuildOptionalCreate(invoice, invoice.TallyCompanyName);
+                var readback = XDocument.Parse(xml).Descendants("VOUCHER").Single();
+                readback.Add(new XElement("MASTERID", 73), new XElement("GUID", $"{company:D}-00000049"),
+                    new XElement("VOUCHERNUMBER", "TEST-73"), new XElement("ISDELETED", "No"), new XElement("ISCANCELLED", "No"));
+                readback.Element("ALLINVENTORYENTRIES.LIST")!.Add(rates);
+                async Task CountRequests(int count, CancellationToken ct = default)
+                {
+                    for (var index = 0; index < count; index++) await Task.Delay(12, ct);
+                    counts[mode, phase] += count;
+                }
+                async Task<XDocument> Exchange(string request, CancellationToken ct)
+                {
+                    var document = XDocument.Parse(request);
+                    var requests = XmlTallyDataSource.RequiresInvoiceCompanyFence(document, reuse) ? 3 : 1;
+                    await CountRequests(requests, ct);
+                    if (request == xml)
+                    {
+                        Assert.False(created);
+                        created = true;
+                        return XDocument.Parse("<RESPONSE><CREATED>1</CREATED><ALTERED>0</ALTERED><DELETED>0</DELETED>"
+                            + "<LASTVCHID>73</LASTVCHID><LASTMID>0</LASTMID><COMBINED>0</COMBINED><IGNORED>0</IGNORED>"
+                            + "<ERRORS>0</ERRORS><CANCELLED>0</CANCELLED><EXCEPTIONS>0</EXCEPTIONS></RESPONSE>");
+                    }
+                    var name = document.Descendants("COLLECTION").Single().Attribute("NAME")!.Value;
+                    XElement[] rows = name switch
+                    {
+                        "StockFlowInvoiceGodown" => [Master("GODOWN", "Main", depot)],
+                        "StockFlowLedgers" => reuse ? [customerRow] : ledgers,
+                        "StockFlowVoucherTypes" => [Master("VOUCHERTYPE", "Sales", type,
+                            new XElement("NUMBERINGMETHOD", "Automatic"), new XElement("ISINVENTORYVOUCHER", "Yes"))],
+                        "StockFlowInvoiceStock" or "StockFlowInvoiceClosing" or "StockFlowInvoiceStockIdentities" => [stock],
+                        "StockFlowOptionalLedgerBalances" => ledgers,
+                        "StockFlowVouchers" => duplicate ? [new XElement("VOUCHER")] : created ? [readback] : [],
+                        _ => throw new InvalidOperationException(name),
+                    };
+                    return new XDocument(new XElement("RESPONSE", new XElement("COLLECTION", rows)));
+                }
+                Task Preflight() => XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company,
+                    Exchange, default, native: true, reuseSetup: reuse);
+                if (reuse) await CountRequests(1); // Initial sole-company check.
+                await Preflight();
+                var before = await XmlTallyDataSource.ReadOptionalImpactAsync(invoice, approved, company, Exchange, default,
+                    checkItemSettings: reuse);
+                elapsed[mode, phase++] += watch.ElapsedMilliseconds;
+                watch.Restart();
+                var receipt = await XmlTallyDataSource.RehearseOptionalImportAsync(invoice, xml, company, Exchange, default, native: true);
+                elapsed[mode, phase++] += watch.ElapsedMilliseconds;
+                watch.Restart();
+                var confirmed = await XmlTallyDataSource.ReadRehearsedOptionalInvoiceAsync(invoice, approved, xml, company,
+                    receipt.MasterId, Exchange, default, native: true, verifyIdentitiesWithImpact: reuse);
+                Assert.Equal("TEST-73", confirmed.VoucherNumber);
+                Assert.True(confirmed.Optional);
+                Assert.Equal(before, await XmlTallyDataSource.ReadOptionalImpactAsync(invoice, approved, company, Exchange, default));
+                if (reuse) await CountRequests(1); // Final exact-company check.
+                elapsed[mode, phase] += watch.ElapsedMilliseconds;
+                if (reuse && customer == 3)
+                {
+                    var measured = counts[mode, phase];
+                    duplicate = true;
+                    await Assert.ThrowsAsync<InvalidOperationException>(Preflight);
+                    counts[mode, phase] = measured;
+                }
+            }
+        }
+        Assert.Equal(new[] { 63, 9, 45, 15, 9, 12 }, counts.Cast<int>());
+        for (var phase = 0; phase < 3; phase++)
+            output.WriteLine($"Three customers, simulated 12 ms per request, phase {phase}: " +
+                $"{counts[0, phase]} → {counts[1, phase]} requests, {elapsed[0, phase]} → {elapsed[1, phase]} ms.");
+        Assert.True(XmlTallyDataSource.RequiresInvoiceCompanyFence(
+            XDocument.Parse("<ENVELOPE><HEADER><TALLYREQUEST>Import</TALLYREQUEST></HEADER></ENVELOPE>"), bracketedExport: true));
     }
 
     [Theory]

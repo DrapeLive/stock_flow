@@ -1,12 +1,13 @@
 "use client";
 
-import { Order, OrderStatus } from "@/types/order";
+import { OrderStatus } from "@/types/order";
+import type { OrderCardData } from "./orderCardData";
 import { useRouter } from "next/navigation";
 import StockflowAvatar from "../ui/custom/stockflowAvatar";
 import { markOrderAsViewed } from "@/lib/viewedOrders";
 
 interface OrderCardProps {
-  order: Order;
+  order: OrderCardData;
   onClick?: () => void;
   viewed?: boolean;
 }
@@ -52,7 +53,7 @@ export default function OrderCard({
 
   const totalSets = order.total_sets || 0;
   const totalPieces = order.total_pieces || 0;
-  const unpackedCount =
+  const unpackedCount = order.unpacked_lines ??
     order.items?.filter((item) => (item.packed_quantity ?? 0) === 0).length ?? 0;
 
   const formatDate = (dateStr: string) => {
@@ -148,9 +149,8 @@ export default function OrderCard({
 
         <div className="text-right">
           <span className="text-sm font-black text-primary">
-            ₹
-            {order.items
-              ?.reduce(
+            {order.items ? `₹${order.items
+              .reduce(
                 (sum, item) =>
                   sum +
                   (Number(item.item_price) || 0) *
@@ -158,7 +158,7 @@ export default function OrderCard({
                     (item.piece_count || 1),
                 0,
               )
-              .toLocaleString("en-IN")}
+              .toLocaleString("en-IN")}` : "—"}
           </span>
         </div>
       </div>

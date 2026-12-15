@@ -3,7 +3,94 @@ self.addEventListener("install", () => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(Promise.all([
+    self.clients.claim(),
+    offlineCatalogue ? Promise.resolve() : caches.delete(catalogueShellCache),
+  ]));
+});
+
+const offlineOrders = self.location?.search === "?catalogue=1&directory=1&orders=1";
+const offlineDirectory = offlineOrders || self.location?.search === "?catalogue=1&directory=1";
+const offlineCatalogue = offlineDirectory || self.location?.search === "?catalogue=1";
+const catalogueShellCache = "stockflow-catalogue-shell-v1";
+const isOrderDetail = (pathname) => /^\/(admin|agent)\/order\/status\/[1-9]\d*\/?$/.test(pathname);
+
+async function saveOrderShell(cache, url, response) {
+  if (response.headers.get("X-StockFlow-Offline-Shell") !== "order-detail") return;
+  await cache.put(url, response);
+  const keys = (await cache.keys()).filter((key) => isOrderDetail(new URL(key.url).pathname));
+  await Promise.all(keys.slice(0, Math.max(0, keys.length - 50)).map((key) => cache.delete(key)));
+}
+
+function catalogueAsset(url) {
+  return url.origin === self.location.origin && url.pathname.startsWith("/_next/static/") &&
+    /\.(js|css|woff2)$/.test(url.pathname) &&
+    [...url.searchParams].every(([key, value]) => /^(v|dpl)$/.test(key) && /^[\w.-]{1,80}$/.test(value));
+}
+
+if (offlineCatalogue) self.addEventListener("message", (event) => {
+  if (offlineOrders && event.data?.type === "retained-order-shell" && typeof event.data.path === "string") {
+    const url = new URL(event.data.path, self.location.origin);
+    if (url.origin !== self.location.origin || url.search || !isOrderDetail(url.pathname)) return;
+    event.waitUntil((async () => {
+      const cache = await caches.open(catalogueShellCache);
+      if (await cache.match(url.href)) return;
+      const response = await fetch(url.href, { headers: { Accept: "text/html" }, credentials: "same-origin" });
+      if (response.ok && !response.redirected) await saveOrderShell(cache, url.href, response);
+    })().catch(() => {}));
+    return;
+  }
+  if (event.data?.type !== "catalogue-assets" || !Array.isArray(event.data.urls)) return;
+  event.waitUntil((async () => {
+    const cache = await caches.open(catalogueShellCache);
+    const urls = event.data.urls.slice(0, 100).map((value) => URL.canParse(value) ? new URL(value) : null);
+    await Promise.allSettled(urls.filter((url) => url && catalogueAsset(url)).map(async (url) => {
+      if (await cache.match(url.href)) return;
+      const response = await fetch(url.href);
+      if (response.ok && !response.redirected) await cache.put(url.href, response);
+    }));
+  })().catch(() => {}));
+});
+
+if (offlineCatalogue) self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin) return;
+
+  const shell = request.mode === "navigate" && !url.search && (
+    ["/admin/items", "/agent/items"].includes(url.pathname) ? "catalogue" :
+      offlineDirectory && ["/admin/order/new", "/agent/order/new"].includes(url.pathname) ? "customer-picker" :
+        offlineOrders && ["/admin", "/agent", "/agent/history"].includes(url.pathname) ? "order-list" :
+          offlineOrders && isOrderDetail(url.pathname) ? "order-detail" : false
+  );
+  const asset = catalogueAsset(url);
+  if (!shell && !asset) return;
+
+  event.respondWith((async () => {
+    if (asset) {
+      const cached = await caches.match(request, { cacheName: catalogueShellCache }).catch(() => undefined);
+      if (cached) return cached;
+    }
+    try {
+      const response = await fetch(request);
+      if (response.ok && !response.redirected && (!shell || response.headers.get("X-StockFlow-Offline-Shell") === shell)) {
+        try {
+          const cache = await caches.open(catalogueShellCache);
+          if (shell === "order-detail") await saveOrderShell(cache, url.href, response.clone());
+          else await cache.put(request, response.clone());
+          const keys = (await cache.keys()).filter((key) => key.url.includes("/_next/static/"));
+          await Promise.all(keys.slice(0, Math.max(0, keys.length - 150)).map((key) => cache.delete(key)));
+        } catch {
+          // Browser storage limits never prevent a live navigation.
+        }
+      }
+      return response;
+    } catch (error) {
+      const cached = await caches.match(request, { cacheName: catalogueShellCache });
+      if (!cached) throw error;
+      return cached;
+    }
+  })());
 });
 
 function targetForPush(data) {

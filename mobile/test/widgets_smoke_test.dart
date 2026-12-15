@@ -190,6 +190,35 @@ void main() {
       expect(find.text('XL Fashions'), findsWidgets);
     });
 
+    testWidgets('OrderStatusScreen coalesces overlapping refresh signals',
+        (tester) async {
+      useTallSurface(tester);
+      seedAdminSession();
+      var requests = 0;
+      dioAdapter.onGet('/api/orders/1/', (server) {
+        server.replyCallback(200, (_) {
+          requests++;
+          return orderJson();
+        }, delay: const Duration(milliseconds: 300));
+      });
+      mockGet('/api/transports/active/', body: [transportJson()]);
+
+      await pumpScreen(tester, const OrderStatusScreen(orderId: 1), container);
+      SyncSignals.instance.orderDetails.value = {1};
+      SyncSignals.instance.orderDetails.value = {};
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+      expect(requests, 1);
+      expect(find.text('Order #1'), findsOneWidget);
+
+      SyncSignals.instance.orderDetails.value = {1};
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+      expect(requests, 2);
+    });
+
     testWidgets('CustomerDetailScreen loads customer + orders', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
@@ -225,7 +254,7 @@ void main() {
           query: const {'customer': 3, 'page': 1, 'page_size': 50});
 
       await pumpScreen(
-          tester, const CustomerDetailScreen(customerId: 3), container);
+          tester, const CustomerDetailScreen(customerId: 3, profileOnly: true), container);
       await settle(tester);
 
       expect(find.text('Customer Profile'), findsOneWidget);

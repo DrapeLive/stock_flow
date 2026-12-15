@@ -30,6 +30,9 @@ public class VoucherLedgerEntry
 
 public class BillAllocation
 {
+    public string BillId { get; set; } = string.Empty;
+    public DateOnly? BillDate { get; set; }
+    public DateOnly? DueDate { get; set; }
     public string BillName { get; set; } = string.Empty;
     public string BillType { get; set; } = string.Empty;
     public decimal? Amount { get; set; }

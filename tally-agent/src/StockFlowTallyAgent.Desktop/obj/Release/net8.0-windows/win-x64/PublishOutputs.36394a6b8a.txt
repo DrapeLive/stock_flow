@@ -1,0 +1,4 @@
+D:\dev-cache\stockflow-development-builds\phase13-bill-wise-optional\connector\StockFlowTallyAgent.Desktop.pdb
+D:\dev-cache\stockflow-development-builds\phase13-bill-wise-optional\connector\StockFlowTallyAgent.Core.pdb
+D:\dev-cache\stockflow-development-builds\phase13-bill-wise-optional\connector\StockFlowTallyAgent.Infrastructure.pdb
+D:\dev-cache\stockflow-development-builds\phase13-bill-wise-optional\connector\StockFlowTallyAgent.Desktop.exe

@@ -26,6 +26,12 @@ ACTUAL_CUSTOMERS = "TALLY_XML_CUSTOMERS_V1"
 ACTUAL_CATALOG = "TALLY_XML_CUSTOMER_CATALOG_V1"
 ACTUAL_SETUP = "TALLY_XML_INVOICE_SETUP_V1"
 ACTUAL_LEDGER_ADDITIONS = "TALLY_XML_LEDGER_ADDITIONS_V1"
+LEDGER_REFERENCE_CHANGED = "Existing Tally ledgers or groups changed. Refresh the verified master reference before publishing."
+NAMED_LEDGER_FIELDS = {
+    "name", "group_external_id", "mobile", "phone", "email", "address",
+    "state", "gstin", "gst_registration_type", "bill_credit_period",
+}
+MAX_NAMED_LEDGER_READS = 20
 CATALOG_PROFILES = (ACTUAL_CATALOG, ACTUAL_SETUP)
 SEALED_PARTIAL_ACTUAL = (ACTUAL_CUSTOMERS, *CATALOG_PROFILES)
 PARTIAL_ACTUAL = (*SEALED_PARTIAL_ACTUAL, ACTUAL_LEDGER_ADDITIONS)
@@ -205,6 +211,7 @@ def require_actual_database(*, database_anchor_only=False):
 
 def require_actual(connection, actor):
     from . import company_onboarding
+    from .automatic_onboarding import INSTALLED
 
     approved = company_onboarding.active_scope(connection) if company_onboarding.enabled() else require_actual_database()
     _require_registered(connection, actor)
@@ -212,16 +219,23 @@ def require_actual(connection, actor):
             or actor.pk != approved["agent"] or str(connection.dataset_observed_guid) != approved["company_guid"]
             or operating_context(connection.company_id).provenance != approved["workspace_revision"]):
         raise PermissionDenied("Actual master baseline is outside its approved company and generation.")
+    if approved.get("automatic_contract") == INSTALLED:
+        return approved
     qualified = settings.TALLY_CUSTOMER_CENSUS_QUALIFICATIONS.get(approved.get("provider_version")) or {}
-    if (isinstance(qualified, dict) and approved.get("onboarding_decision") and approved.get("profile") == ACTUAL_CUSTOMERS
+    if (isinstance(qualified, dict) and approved.get("onboarding_decision") and approved.get("profile") in SEALED_PARTIAL_ACTUAL
             and qualified.get("edition") == approved.get("provider_edition")
             and fullmatch(r"[0-9a-f]{64}", str(qualified.get("evidence_digest", "")))):
         checkpoints = _rows(connection.pk, approved["workspace_revision"]).filter(
             component__in=("ledger_groups", "ledgers"), recovery_reason="", source__epoch=approved["epoch"],
-            source__company_guid=approved["company_guid"], source__version__in=(ACTUAL_CUSTOMERS, ACTUAL_LEDGER_ADDITIONS),
+            source__company_guid=approved["company_guid"], source__version__in=PARTIAL_ACTUAL,
         )
         if checkpoints.count() == 2:
-            return {**approved, "routine_ledger_additions": True, "customer_statistics": True}
+            fields = qualified.get("named_ledger_fields", [])
+            if (not isinstance(fields, list) or any(not isinstance(field, str) or field not in NAMED_LEDGER_FIELDS
+                                                    for field in fields)):
+                fields = []
+            return {**approved, "routine_ledger_additions": True, "customer_statistics": True,
+                    "named_ledger_fields": sorted(set(fields))}
     return approved
 
 
@@ -230,11 +244,15 @@ def admission(contract):
 
 
 def actual_scope(approved):
+    from .automatic_onboarding import INSTALLED
+
     return {**{key: approved[key] for key in ("endpoint", "company", "company_guid", "epoch", "components")},
             "profile": approved.get("profile", ACTUAL),
             "routine_ledger_additions": actual_profile_allowed(approved, ACTUAL_LEDGER_ADDITIONS),
             "customer_statistics": approved.get("customer_statistics", False),
+            "named_ledger_fields": approved.get("named_ledger_fields", []),
             "observe_voucher_classes": approved.get("profile") == ACTUAL_SETUP,
+            "installed_initial": approved.get("automatic_contract") == INSTALLED,
             "refresh_invoice_catalog": approved.get("profile") == ACTUAL_SETUP,
             **({"provider_runtime": {key: approved[key] for key in ("data_directory", "provider_version")}}
                if approved.get("onboarding_decision") else {})}
@@ -359,21 +377,29 @@ def _hash(value):
 
 
 def capture_contract(connection, actor, data):
+    from .automatic_onboarding import INSTALLED, verified_catalog
+    from .routine_financial import MAX_EVIDENCE_AGE
+
     raw = data[MASTER]
     requested = raw.get("profile")
     actual = isinstance(requested, str) and requested in ACTUAL_COMPONENTS
     routine = requested == ACTUAL_LEDGER_ADDITIONS
     approved = require_profile(connection, actor, ADMISSION if actual else "synthetic_master")
+    installed = actual and approved.get("automatic_contract") == INSTALLED and requested == ACTUAL_SETUP
+    catalog_proof = verified_catalog(raw.get("provider_census")) if installed else None
     statistics = routine and approved.get("customer_statistics") is True
+    named_fields = approved.get("named_ledger_fields", []) if statistics else []
     if actual and not actual_profile_allowed(approved, requested):
         raise PermissionDenied("The requested XML publication profile was not approved.")
     profile = {"version": requested, "transport": "XML", "normalization": 1,
                "verification": "ADDITIVE_CENSUS" if routine else "INDEPENDENT_REFERENCE", "identity": "GUID"} if actual else PROFILE
-    if (set(raw) != {"company_guid", "profile", "epoch", "window", "components"}
+    fields = {"company_guid", "profile", "epoch", "window", "components"} | ({"provider_census"} if installed else set())
+    if (set(raw) != fields
             or raw["profile"] != profile["version"] or _identity(raw["company_guid"]) != str(connection.dataset_observed_guid)
             or "financial_capture" in data or data["total_ledger_count"] or data["expected_voucher_batches"]
             or data["total_voucher_count"] or not data.get("sync_id") or not data.get("sync_request_id")
-            or data["source_snapshot_at"] > timezone.now()):
+            or data["source_snapshot_at"] > timezone.now()
+            or (installed and timezone.now() - data["source_snapshot_at"] > MAX_EVIDENCE_AGE)):
         raise ValidationError("Invalid isolated master capture scope.")
     coverage = raw["components"]
     if not isinstance(coverage, dict) or not coverage or coverage.keys() - COMPONENTS.keys():
@@ -383,9 +409,10 @@ def capture_contract(connection, actor, data):
         if not isinstance(spec, dict):
             raise ValidationError("Invalid master component window.")
         strategy = spec.get("strategy")
+        fingerprint_ledgers = bool(named_fields and component == "ledgers" and strategy == "FINGERPRINT")
         if strategy not in ("FULL", "NATIVE", "FINGERPRINT"):
             raise ValidationError("Unknown master synchronization strategy.")
-        if actual and (strategy != "FULL" or spec.get("upper") != 0):
+        if actual and (strategy != "FULL" and not fingerprint_ledgers or spec.get("upper") != 0):
             raise ValidationError("The installed XML profile only accepts independently verified full extracts.")
         fields = {"strategy", "previous", "lower", "upper", "pages", "records", "digest"}
         if (routine and component == "ledgers") or (statistics and component == "ledger_groups"):
@@ -393,7 +420,7 @@ def capture_contract(connection, actor, data):
             _digest(spec.get("census_digest"))
         if statistics:
             fields.add("statistics_count")
-            if _int(spec.get("statistics_count"), 500_000) != spec.get("records"):
+            if _int(spec.get("statistics_count"), 500_000) != spec.get("coverage_count" if fingerprint_ledgers else "records"):
                 raise ValidationError("Tally Statistics and master terminal coverage disagree.")
         if strategy == "FINGERPRINT":
             fields |= {"coverage_digest", "coverage_count"}
@@ -413,7 +440,10 @@ def capture_contract(connection, actor, data):
     if routine and approved.get("profile") == ACTUAL_SETUP:
         complete = (complete or windows.keys() == (required | {"voucher_types"})
                     or windows.keys() == ACTUAL_COMPONENTS[ACTUAL_SETUP])
-    if any(spec["strategy"] == "FULL" for spec in windows.values()) and (
+    selective_ledgers = bool(named_fields and windows.get("ledgers", {}).get("strategy") == "FINGERPRINT")
+    if selective_ledgers and windows.keys() != ACTUAL_COMPONENTS[ACTUAL_LEDGER_ADDITIONS]:
+        raise ValidationError("The verified ledger refresh requires its complete group dependency census.")
+    if any(spec["strategy"] == "FULL" for spec in windows.values()) and not selective_ledgers and (
         not complete
         or any(spec["strategy"] != "FULL" for spec in windows.values())
     ):
@@ -421,7 +451,7 @@ def capture_contract(connection, actor, data):
     if sum(spec["pages"] for spec in windows.values()) != data["expected_batches"]:
         raise ValidationError("Master page count differs from the run manifest.")
     if actual and (raw["epoch"] != approved["epoch"] or (not routine and windows.keys() != approved["components"].keys())
-                   or any(spec["records"] != approved["components"][key]["count"]
+                   or any(spec["records"] != (catalog_proof or approved["components"])[key]["count"]
                           for key, spec in windows.items() if not (routine and key == "ledgers"))):
         raise ValidationError("Master capture does not match the independently approved scope and counts.")
     contract = {"window": _identity(raw["window"]), "source": {
@@ -429,6 +459,10 @@ def capture_contract(connection, actor, data):
     }, "components": windows}
     if actual:
         contract["reference_digest"] = _hash(approved["components"])
+        if catalog_proof:
+            contract["provider_census"] = catalog_proof
+        if selective_ledgers:
+            contract["named_ledger_fields"] = named_fields
     elif (registry := getattr(settings, "TALLY_SYNTHETIC_MASTER_REFERENCE", {})):
         from .automatic_onboarding import signed_reference
 
@@ -475,6 +509,11 @@ def _check_previous(run, contract, checkpoints):
         if spec["strategy"] == "FULL":
             if current and current.source == contract["source"] and spec["upper"] < current.cursor:
                 raise SyncConflict("A regressed source boundary requires verified reset evidence.")
+            continue
+        if (component == "ledgers" and contract.get("named_ledger_fields") and current
+                and not current.recovery_reason and current.source.get("version") in PARTIAL_ACTUAL
+                and all(current.source.get(key) == contract["source"].get(key)
+                        for key in ("epoch", "company_guid", "normalization")) and current.cursor == spec["lower"] == 0):
             continue
         if (not current or current.recovery_reason or current.source != contract["source"]
                 or current.cursor != spec["lower"]):
@@ -550,7 +589,7 @@ def voucher_class_evidence(packets):
 
 def _page(run, packet):
     contract = run.snapshot.reconciliation[MASTER]
-    if (not isinstance(packet, dict) or set(packet) - {"voucher_classes"} != {
+    if (not isinstance(packet, dict) or set(packet) - {"voucher_classes", "ledger_observations"} != {
         "window", "component", "page", "lower", "upper", "terminal", "records",
     } or packet["window"] != contract["window"] or not isinstance(packet["component"], str)):
         raise ValidationError("Master page does not match the frozen window.")
@@ -567,6 +606,13 @@ def _page(run, packet):
             or len(json.dumps(packet, ensure_ascii=False).encode("utf-8")) > MAX_BYTES):
         raise ValidationError("Master page exceeds the bounded record or response contract.")
     validate_voucher_class_page(packet, allowed=contract["source"]["version"] in (ACTUAL_SETUP, ACTUAL_LEDGER_ADDITIONS))
+    if "ledger_observations" in packet:
+        observed = packet["ledger_observations"]
+        identities = {entry.get("identity") for entry in records if isinstance(entry, dict)
+                      and isinstance(entry.get("identity"), str)}
+        if (component != "ledgers" or not contract.get("named_ledger_fields") or not isinstance(observed, dict)
+                or len(observed) > MAX_NAMED_LEDGER_READS or observed.keys() - identities):
+            raise ValidationError("Named ledger evidence must belong to this approved ledger page.")
     offset = sum(contract["components"][key]["pages"] for key in COMPONENTS
                  if key in contract["components"] and list(COMPONENTS).index(key) < list(COMPONENTS).index(component))
     return offset + page
@@ -664,6 +710,10 @@ def _component_result(component, spec, packets, old, company_guid, catalog_field
                                  "decimal_places": data.get("decimal_places", 0)}
             if catalog_fields and component == "units":
                 records[identity]["formal_name"] = data["formal_name"]
+            if component == "ledgers" and "bill_wise" in data:
+                records[identity]["bill_wise"] = data["bill_wise"]
+            if component == "ledgers" and marker:
+                records[identity]["revision"] = marker
             if company_guid and component == "ledgers" and data["group_external_id"] == "":
                 if data["is_customer"]:
                     raise ValidationError("An explicit root ledger cannot be classified as a party.")
@@ -743,23 +793,68 @@ def _projection_ids(run, component, identities, company_guid):
     return ids
 
 
+def _verify_ledger_edits(run, contract, packets, previous, identities, groups, company_guid):
+    allowed = set(contract.get("named_ledger_fields", ()))
+    observations = {key: proof for packet in packets for key, proof in packet.get("ledger_observations", {}).items()}
+    if not allowed or observations.keys() != identities:
+        return None
+    projection = _projection_ids(run, "ledgers", identities, company_guid)
+    ledgers = TallyLedger.objects.filter(connection=run.connection, pk__in=[pk for _, pk in projection.values()]).in_bulk()
+    contacts = {}
+    for entry in (row for packet in packets for row in packet["records"] if row["identity"] in identities):
+        identity, candidate = entry["identity"], entry["data"]
+        proof = observations[identity]
+        if not isinstance(proof, dict) or proof.keys() != {"master_id", "alter_id", "fields"}:
+            return None
+        master, marker, fields = proof["master_id"], proof["alter_id"], proof["fields"]
+        if (type(master) is not int or not 0 < master <= 0xffffffff or f"{master:08x}" != identity[-8:]
+                or type(marker) is not int or not previous[identity].get("named_revision", 0) < marker < 2**53
+                or not isinstance(fields, dict) or not fields or fields.keys() - allowed
+                or any(not isinstance(value, str) for value in fields.values()) or identity not in projection):
+            return None
+        ledger = ledgers.get(projection[identity][1])
+        if ledger is None:
+            return None
+        original = candidate.copy()
+        for field, value in fields.items():
+            if field == "group_external_id":
+                if groups.get(candidate.get(field), {}).get("name") != value:
+                    return None
+                original[field] = previous[identity]["parent"] or ""
+                original["is_customer"] = ledger.is_customer
+            else:
+                if candidate.get(field) != value:
+                    return None
+                original[field] = getattr(ledger, field)
+        if _hash(original) != previous[identity]["transport"]:
+            return None
+        prior = {"contact": (ledger.mobile or ledger.phone)[:20], "email": ledger.email}
+        for field in ("state", "gst_registration_type"):
+            if field in fields and original[field] != candidate[field]:
+                prior[field] = original[field]
+        contacts[identity] = (ledger.pk, prior, marker)
+    return contacts if contacts.keys() == identities else None
+
+
 def finalize_master(run, snapshot, actor):
+    from apps.sync.events import record_change
     from .customer_workflow import publish_customers
     from .incidents import enqueue_work
     from .services import (
-        SyncConflict, refresh_accounting_config_state, upload_ledgers, upsert_groups, upsert_gst_registrations,
+        SyncConflict, fail_sync, refresh_accounting_config_state, upload_ledgers, upsert_groups, upsert_gst_registrations,
         upsert_stock_groups, upsert_stock_masters, upsert_units, upsert_voucher_types,
     )
 
     _scope(run, actor)
-    if run.status == "COMPLETED":
+    if run.status == "COMPLETED" or (run.status == "FAILED" and run.errors == [LEDGER_REFERENCE_CHANGED]):
         return run
     if run.status != "RUNNING":
         raise SyncConflict("This master run cannot publish.")
     contract = snapshot.reconciliation[MASTER]
     approved = require_actual(run.connection, actor) if admission(contract) == ADMISSION else None
     if approved and (contract["source"]["epoch"] != approved["epoch"]
-                     or contract["reference_digest"] != _hash(approved["components"])):
+                     or contract["reference_digest"] != _hash(approved["components"])
+                     or (contract.get("named_ledger_fields") and contract["named_ledger_fields"] != approved.get("named_ledger_fields"))):
         raise ValidationError("The independent master reference changed after this run started.")
     checkpoints = {row.component: row for row in _rows(run.connection_id, run.workspace_revision).select_related(
         "baseline", "publication")}
@@ -772,6 +867,9 @@ def finalize_master(run, snapshot, actor):
         packets[receipt.master_page["component"]].append(receipt.master_page)
     records = {key: checkpoints[key].evidence["records"] if key in checkpoints else {} for key in COMPONENTS}
     profile = contract["source"]["version"]
+    from .automatic_onboarding import INSTALLED, STATISTICS
+
+    rich_catalog = approved and approved.get("automatic_contract") == INSTALLED
     catalog = profile in CATALOG_PROFILES
     partial = profile in PARTIAL_ACTUAL
     routine = profile == ACTUAL_LEDGER_ADDITIONS
@@ -784,31 +882,58 @@ def finalize_master(run, snapshot, actor):
     ):
         raise ValidationError("Routine ledger import requires the existing verified company baseline.")
     changes = {}
+    prior_fields = {}
+    counts = {"records_added": 0, "records_updated": 0}
     for component, spec in contract["components"].items():
         old_records = records[component]
         if approved:
-            reference = approved["components"].get(component, {})
+            verified = contract.get("provider_census")
+            reference = (verified or approved["components"]).get(component, {})
             entries = [entry for packet in packets[component] for entry in packet["records"]]
             if any(not isinstance(entry, dict) or entry.get("operation") != "UPSERT" for entry in entries):
                 raise ValidationError("Actual master publication accepts explicit upserts only.")
-            if routine and (component == "ledgers" or approved.get("customer_statistics") and component == "ledger_groups"):
+            if routine and spec["strategy"] == "FULL" and (component == "ledgers" or approved.get("customer_statistics") and component == "ledger_groups"):
                 identities = sorted(_master_identity(entry.get("identity"), company_guid) for entry in entries)
                 if _hash(identities) != spec["census_digest"]:
                     raise ValidationError("Master details do not match the separately observed identity census.")
             if (not routine or component != "ledgers") and (
                     len(entries) != reference.get("count") or _hash(entries) != reference.get("digest")):
                 raise ValidationError("Master detail differs from the independently approved census.")
+            if verified and component in STATISTICS and (
+                    _hash([entry["identity"] for entry in entries]) != reference["census_sha256"]):
+                raise ValidationError("Master identities differ from the observed provider census.")
         records[component], changes[component] = _component_result(
             component, spec, packets[component], old_records, company_guid,
-            CATALOG_FIELDS.get(component) if catalog or routine else None)
+            CATALOG_FIELDS.get(component) if (catalog or routine) and not rich_catalog else None)
+        if contract.get("provider_census"):
+            changes[component] = {key: row for key, row in changes[component].items()
+                                  if old_records.get(key, {}).get("transport") != records[component][key]["transport"]}
         if (proof := contract.get("independent_census", {}).get(component)) is not None:
             fingerprints = {key: row["transport"] for key, row in records[component].items()}
             if proof != {"count": len(fingerprints), "digest": _hash(fingerprints)}:
                 raise ValidationError("Published master census differs from the independent reference.")
         if routine:
-            if any(row != records[component].get(identity) for identity, row in old_records.items()):
-                raise ValidationError("Existing ledger or group details changed and require separate review.")
-            changes[component] = {key: row for key, row in changes[component].items() if key not in old_records}
+            edits = {key for key, old in old_records.items() if old["transport"] != records[component].get(key, {}).get("transport")}
+            if spec["strategy"] == "FINGERPRINT" and _hash(sorted(records[component])) != spec["census_digest"]:
+                raise ValidationError("Master details do not match the separately observed identity census.")
+            if edits:
+                proofs = (_verify_ledger_edits(run, contract, packets[component], old_records, edits,
+                                               records["ledger_groups"], company_guid) if component == "ledgers" else None)
+                if proofs is None:
+                    return fail_sync(run, [LEDGER_REFERENCE_CHANGED], actor=actor, mark_connection_failed=False)
+                for key, (pk, original, marker) in proofs.items():
+                    records[component][key]["named_revision"] = marker
+                    prior_fields[pk] = original
+            for key in (old_records.keys() & records[component].keys()) - edits:
+                if "named_revision" in old_records[key]:
+                    records[component][key]["named_revision"] = old_records[key]["named_revision"]
+            changes[component] = {key: row for key, row in changes[component].items() if key not in old_records or key in edits}
+        for identity in changes[component]:
+            before = old_records.get(identity)
+            if before is None:
+                counts["records_added"] += 1
+            elif before["hash"] != records[component][identity]["hash"]:
+                counts["records_updated"] += 1
     usable = _dependencies(records, company_guid, catalog=catalog or routine)
     if approved and any(usable[key] != records[key].keys() for key in contract["components"]):
         raise ValidationError("The approved master detail contains an unresolved dependency.")
@@ -819,8 +944,13 @@ def finalize_master(run, snapshot, actor):
              for key, row in checkpoints.items()}
     affected_ledgers = {}
     changed_groups = set(changes.get("ledger_groups", {})) | (prior.get("ledger_groups", set()) ^ usable["ledger_groups"])
+    supplier_candidates = TallyLedger.objects.filter(
+        company_id=run.company_id, connection_id=run.connection_id, party_type="SUPPLIER",
+    )
+    previous_suppliers = set(supplier_candidates.values_list("pk", flat=True)) if "ledgers" in contract["components"] or changed_groups else set()
     for component in COMPONENTS:
-        if (catalog or routine) and component in CATALOG_FIELDS and not (profile == ACTUAL_SETUP and component == "units"):
+        if ((catalog or routine) and not rich_catalog
+                and component in CATALOG_FIELDS and not (profile == ACTUAL_SETUP and component == "units")):
             continue  # Descriptive evidence stays outside the accounting and inventory master tables.
         changed = changes.get(component, {})
         if component == "ledgers":
@@ -871,7 +1001,8 @@ def finalize_master(run, snapshot, actor):
     # This is master evidence, never an independently verified balance snapshot.
     snapshot.status = "SUPERSEDED"
     snapshot.completed_at = run.completed_at
-    snapshot.reconciliation = {**snapshot.reconciliation, "master_baseline": full and not partial}
+    snapshot.reconciliation = {**snapshot.reconciliation, "master_baseline": full and not partial,
+                               "master_change_counts": counts}
     snapshot.save(update_fields=["status", "completed_at", "reconciliation"])
     for component, items in records.items():
         spec = contract["components"].get(component)
@@ -902,9 +1033,36 @@ def finalize_master(run, snapshot, actor):
                       "cursor": spec["upper"], "evidence": evidence, "digest": _hash(evidence), "recovery_reason": ""},
         )
     if affected_ledgers:
-        publish_customers(run, ledger_ids=affected_ledgers.values())
-    if not partial:
-        run.connection.status = "CONNECTED"
+        publish_customers(run, ledger_ids=affected_ledgers.values(), prior_fields=prior_fields)
+    changed_ledger_keys = set(changes.get("ledgers", {})) | missing
+    previous_ledgers = checkpoints["ledgers"].evidence.get("records", {}) if "ledgers" in checkpoints else {}
+    related_groups = {entry.get(key, {}).get("parent") for key in changed_ledger_keys
+                      for entry in (previous_ledgers, records["ledgers"])}
+    for component, topic, identities in (
+        ("ledger_groups", "ledger_group", changed_groups | (related_groups - {None, ""})),
+        ("ledgers", "ledger_master", changed_ledger_keys),
+    ):
+        ids = {pk for _, pk in _projection_ids(run, component, identities, company_guid).values()}
+        if component == "ledgers":
+            ids.update(affected_ledgers.values())
+        if ids:
+            # Large committed publications already require a fresh client snapshot.
+            for pk in sorted(ids) if len(ids) <= 200 else (0,):
+                record_change(run.company_id, topic, pk, "invalidated", "administrators", dataset_id=run.connection.dataset_id)
+            record_change(run.company_id, topic, 0, "invalidated", dataset_id=run.connection.dataset_id)
+    if "ledgers" in contract["components"] or changed_groups:
+        changed_ids = set(affected_ledgers.values())
+        if missing and previous_suppliers:
+            changed_ids.update(pk for _, pk in _projection_ids(run, "ledgers", missing, company_guid).values())
+        changed_suppliers = previous_suppliers & changed_ids
+        changed_suppliers.update(supplier_candidates.filter(pk__in=changed_ids).values_list("pk", flat=True))
+        for supplier_id in sorted(changed_suppliers):
+            record_change(run.company_id, "supplier", supplier_id, "updated", "administrators",
+                          dataset_id=run.connection.dataset_id)
+    run.connection.status = "CONNECTED"
+    if partial:
+        run.connection.save(update_fields=["status", "updated_at"])
+    else:
         run.connection.last_successful_sync_at = run.completed_at
         run.connection.last_error = ""
         run.connection.save(update_fields=["status", "last_successful_sync_at", "last_error", "updated_at"])

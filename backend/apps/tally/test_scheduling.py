@@ -23,6 +23,12 @@ from .test_activation import ActivationFixture
 
 
 class SchedulePolicyTests(SimpleTestCase):
+    def test_named_ledger_verification_resumes_at_the_normal_interval(self):
+        completed = timezone.now()
+        due = scheduling.next_due(360, completed, completed=completed, failure="verification_pending", attempt=25)
+        self.assertEqual(due, (completed + timedelta(seconds=360), None))
+        self.assertEqual(scheduling.next_due(None, completed, completed=completed, failure="verification_pending"), (None, None))
+
     def test_prepared_count_only_checkpoint_has_full_capture_diagnostics(self):
         from .master_sync import ACTUAL_SETUP, MASTER, checkpoint_diagnostics
 
@@ -276,6 +282,23 @@ class SchedulingTests(ActivationFixture):
                 self.assertEqual(reset["retry_count"], 0)
         print("PHASE10A_RETRY " + json.dumps({"attempts": records, "unknown_accounting_outcome": unknown.data["scheduling"],
             "persistence_failure": rolled_back.status_code, "reset": reset}, default=str), flush=True)
+
+    def test_administrator_can_change_approved_interval_without_granting_accounting_authority(self):
+        url = f"/api/tally/connections/{self.first.pk}/schedule/"
+        api = self.admin_api()
+        workspace = headers(self.brand)
+        with override_settings(TALLY_SCHEDULE_INTERVALS={self.scope_key(): {"master": 300}}):
+            initial = api.get(url, **workspace)
+            self.assertEqual(initial.status_code, 200, initial.data)
+            self.assertEqual(initial.data["minimums"], {"master": 300})
+            rejected = api.patch(url, {"intervals": {"voucher_history": 300}}, format="json", **workspace)
+            self.assertEqual(rejected.status_code, 400, rejected.data)
+            updated = api.patch(url, {"intervals": {"master": None}}, format="json", **workspace)
+            self.assertEqual(updated.status_code, 200, updated.data)
+            self.assertIsNone(self.claim().data["request"])
+            restored = api.patch(url, {"intervals": {"master": 900}}, format="json", **workspace)
+            self.assertEqual(restored.status_code, 200, restored.data)
+            self.assertEqual(self.claim().data["scheduling"]["effective_interval_seconds"], 900)
 
     def test_populated_schedule_migration_preserves_legacy_authority(self):
         previous = [("tally", "0047_voucher_capture_versions")]

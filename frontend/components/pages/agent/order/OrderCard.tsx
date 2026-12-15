@@ -1,5 +1,5 @@
 "use client";
-import { OrderAllResponse } from "@/types/order";
+import type { OrderCardData } from "@/components/order/orderCardData";
 import StatusBadge from "@/components/ui/custom/StatusBadge";
 import { User } from "lucide-react";
 import { getColorFromId } from "@/util/getColorFromId";
@@ -7,7 +7,7 @@ import { markOrderAsViewed } from "@/lib/viewedOrders";
 import StockflowAvatar from "@/components/ui/custom/stockflowAvatar";
 
 interface OrderCardProps {
-  order: OrderAllResponse[number];
+  order: OrderCardData;
   onClick: () => void;
 }
 
@@ -20,7 +20,7 @@ const formatDate = (dateStr: string) => {
 };
 
 export default function OrderCard({ order, onClick }: OrderCardProps) {
-  if (order.items.length === 0) return null;
+  if (order.items?.length === 0) return null;
 
   const viewed = true; // Temporary removal
 
@@ -31,13 +31,13 @@ export default function OrderCard({ order, onClick }: OrderCardProps) {
 
   const totalSets =
     order.total_sets ||
-    order.items.reduce((sum, item) => sum + item.quantity, 0);
+    (order.items?.reduce((sum, item) => sum + item.quantity, 0) ?? 0);
   const totalPieces =
     order.total_pieces ||
-    order.items.reduce(
+    (order.items?.reduce(
       (sum, item) => sum + item.quantity * (item.piece_count || 1),
       0,
-    );
+    ) ?? 0);
 
   return (
     <div
@@ -87,9 +87,8 @@ export default function OrderCard({ order, onClick }: OrderCardProps) {
 
         <div className="text-right">
           <span className="text-sm font-black text-primary">
-            ₹
-            {order.items
-              ?.reduce(
+            {order.items ? `₹${order.items
+              .reduce(
                 (sum, item) =>
                   sum +
                   (Number(item.item_price) || 0) *
@@ -97,7 +96,7 @@ export default function OrderCard({ order, onClick }: OrderCardProps) {
                     (item.piece_count || 1),
                 0,
               )
-              .toLocaleString("en-IN")}
+              .toLocaleString("en-IN")}` : "—"}
           </span>
         </div>
       </div>

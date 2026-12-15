@@ -27,6 +27,109 @@ public class AtomicMasterWorkerTests
         FleetSecret = "fixture-key",
     };
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(20)]
+    [InlineData(21)]
+    [InlineData(121)]
+    public void ChangedLedgerProofsResumeByFingerprintAndRevisionWithBoundedPages(int count)
+    {
+        var keys = Enumerable.Range(1, count).Select(i => $"{Company:D}-{i:x8}").ToArray();
+        var rows = keys.Select(identity => JsonSerializer.SerializeToElement(new
+        {
+            identity, marker = 0, operation = "UPSERT", data = new { external_id = identity, name = "Renamed" },
+        })).ToArray();
+        var edits = rows.ToDictionary(row => row.GetProperty("identity").GetString()!,
+            row => MasterCaptureSync.Hash(row.GetProperty("data")));
+        var revisions = keys.Select((identity, i) => (identity, revision: new LedgerRevision((uint)i + 1, 9)))
+            .ToDictionary(row => row.identity, row => row.revision);
+        var proofs = revisions.ToDictionary(pair => pair.Key, pair => new CachedLedgerObservation(edits[pair.Key],
+            new(pair.Value.MasterId, pair.Value.AlterId, new() { ["name"] = "Renamed" })));
+        var directory = Path.Combine(Path.GetTempPath(), "StockFlowLedgerVerificationTests", Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(directory, "agent.db");
+        try
+        {
+            var repository = new SqliteSettingsRepository(path, Mock.Of<IFileLogger>());
+            repository.SaveLedgerVerificationProgress("scope", proofs.Take(20).ToDictionary());
+            var restored = new SqliteSettingsRepository(path, Mock.Of<IFileLogger>());
+            var cached = restored.ReadLedgerVerificationProgress("scope");
+            Assert.Empty(restored.ReadLedgerVerificationProgress("different-scope"));
+            Assert.Equal(Math.Min(count, 20), MasterCaptureSync.CurrentLedgerVerification(edits, revisions, cached).Count);
+            revisions[keys[0]] = revisions[keys[0]] with { AlterId = 10 };
+            Assert.DoesNotContain(keys[0], MasterCaptureSync.CurrentLedgerVerification(edits, revisions, cached));
+            revisions[keys[0]] = revisions[keys[0]] with { AlterId = 9 };
+            edits[keys[0]] = new string('0', 64);
+            Assert.DoesNotContain(keys[0], MasterCaptureSync.CurrentLedgerVerification(edits, revisions, cached));
+
+            var window = new MasterSourceWindow(Company, Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow,
+                new Dictionary<string, MasterSourceComponent>
+                {
+                    ["ledgers"] = new("FINGERPRINT", 0, 0, rows.Length,
+                        MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(rows)), [new(0, true, rows)]),
+                }, LedgerObservations: proofs.ToDictionary(pair => pair.Key, pair => pair.Value.Evidence));
+            var (_, pages) = MasterCaptureSync.Prepare(window, JsonSerializer.SerializeToElement(new { }), actualFull: true);
+            Assert.Equal((count + 19) / 20, pages.Count);
+            Assert.Equal(count, pages.Sum(page => page.GetProperty("ledger_observations").EnumerateObject().Count()));
+            Assert.All(pages, page => Assert.InRange(page.GetProperty("records").GetArrayLength(), 1, 20));
+            Assert.True(pages[^1].GetProperty("terminal").GetBoolean());
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public async Task DueScheduleRequiresApprovedProfileAndRuntime(bool approved, bool runtime, bool expected)
+    {
+        var transport = new Transport((_, _) => Task.FromResult(Reply(JsonSerializer.Serialize(new
+        {
+            company_id = 8,
+            workspace = "dataset:3@9",
+            managed_fleet = true,
+            approved_xml_master = approved,
+            scheduled_master_refresh_due = true,
+            manual_desktop_refresh = runtime ? new { data_directory = "fixture", provider_version = "fixture" } : null,
+        }, new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }))));
+        var backend = new TallyBackendClient(new HttpClient(transport), NullLogger<TallyBackendClient>.Instance);
+
+        Assert.Equal(expected, (await backend.PinWorkspaceAsync(Settings())).ScheduledMasterRefreshDue);
+    }
+
+    [Fact]
+    public async Task RefreshingPinnedWorkspaceSeesInvoiceReadyWithoutTheNextPoll()
+    {
+        var workspace = "dataset:3@9";
+        var setupPending = true;
+        var requests = 0;
+        var transport = new Transport((_, _) =>
+        {
+            requests++;
+            return Task.FromResult(Reply(JsonSerializer.Serialize(new
+            {
+                company_id = 8, workspace, managed_fleet = true, installed_optional_sales = true,
+                invoice_setup_check_requested = setupPending, installed_optional_requested = !setupPending,
+            })));
+        });
+        var backend = new TallyBackendClient(new HttpClient(transport), NullLogger<TallyBackendClient>.Instance);
+        var pinned = await backend.PinWorkspaceAsync(Settings());
+        Assert.True(pinned.InvoiceSetupCheckRequested);
+        setupPending = false;
+        Assert.Same(pinned, await backend.PinWorkspaceAsync(pinned));
+        Assert.Equal(1, requests);
+
+        var refreshed = await backend.PinWorkspaceAsync(pinned, refresh: true);
+        Assert.False(refreshed.InvoiceSetupCheckRequested);
+        Assert.True(refreshed.InstalledOptionalRequested);
+        Assert.Equal(2, requests);
+        workspace = "dataset:4@10";
+        await Assert.ThrowsAsync<InvalidDataException>(() => backend.PinWorkspaceAsync(pinned, refresh: true));
+    }
+
     [Fact]
     public async Task RegularApprovedXmlWorkerPublishesToDisposablePostgres()
     {
@@ -200,6 +303,34 @@ public class AtomicMasterWorkerTests
                 : new[] { "actual_master_scope", "claim", "start_master", "checkpoints", "start", "stage", "stage", "finalize", "report" }, actions);
         }
         provider.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, true)]
+    [InlineData(HttpStatusCode.BadRequest, false)]
+    public async Task OnlyAcknowledgedMasterHoldIsTerminal(HttpStatusCode finalizeStatus, bool acknowledged)
+    {
+        using var transport = new Transport(async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/start/"))
+            {
+                using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+                return Reply(JsonSerializer.Serialize(new { sync_id = payload.RootElement.GetProperty("sync_id").GetGuid() }));
+            }
+            Assert.EndsWith("/finalize/", request.RequestUri.AbsolutePath);
+            return new HttpResponseMessage(finalizeStatus) { Content = new StringContent("""{"status":"FAILED"}""") };
+        });
+        using var http = new HttpClient(transport);
+        var backend = new TallyBackendClient(http, NullLogger<TallyBackendClient>.Instance);
+        var capture = new MasterSourceWindow(Company, Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow,
+            new Dictionary<string, MasterSourceComponent>());
+        Task Publish() => MasterCaptureSync.PublishWindowAsync(backend, Settings(), capture, new(), new(),
+            "TALLY_XML_LEDGER_ADDITIONS_V1", CancellationToken.None);
+
+        if (acknowledged)
+            await Assert.ThrowsAsync<MasterPublicationHeldException>(Publish);
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(Publish);
     }
 
     private sealed class Transport(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler

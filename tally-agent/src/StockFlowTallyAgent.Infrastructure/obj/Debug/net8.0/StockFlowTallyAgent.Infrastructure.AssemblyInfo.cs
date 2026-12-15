@@ -15,7 +15,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("StockFlowTallyAgent.Infrastructure")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+0eb4a19aae98271aab8a8eca4c52cdb1c3860dd0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+4766d78c095b172ed7a31a3a4bf9e8234cc52800")]
 [assembly: System.Reflection.AssemblyProductAttribute("StockFlowTallyAgent.Infrastructure")]
 [assembly: System.Reflection.AssemblyTitleAttribute("StockFlowTallyAgent.Infrastructure")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

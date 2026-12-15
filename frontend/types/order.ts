@@ -46,6 +46,7 @@ export interface OrderItem {
   variant_image?: string | null;
   size?: string;
   quantity: number;
+  stock_reserved?: boolean;
   original_quantity?: number;
   packed_quantity?: number;
   piece_count?: number;
@@ -79,6 +80,7 @@ export interface Order {
   }[];
   has_partial_dispatch_remainder?: boolean;
   dispatch_invoice_id?: number | null;
+  dispatch_invoices?: { id: number; invoice_number: string }[];
   can_prepare_dispatched_invoice?: boolean;
 }
 

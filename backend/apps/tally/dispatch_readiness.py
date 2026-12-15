@@ -603,8 +603,8 @@ def _eligible_dispatch_sales_ledger(row, run, connection, sales_checkpoints):
 
 def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness=None, dispatched_at=None,
                                   invoice_created_at=None, sales_ledger_id=None, voucher_type_id=None, voucher_class=None,
-                                  apply_sales_rules=False):
-    """Evaluate exact {order_item_id: dispatched sets} against current local evidence.
+                                  apply_sales_rules=False, quantities_in_pieces=False):
+    """Evaluate selected dispatched sets or invoice pieces against current local evidence.
 
     The caller authorizes the order before invoking this check. Phase 6B must
     run it again at the mutation boundary.
@@ -692,7 +692,7 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         from .sales_rules import resolve, scoped_config, selection
 
         try:
-            sales_rule = resolve(connection, customer, timezone.localdate(dispatched_at or now), context=context)
+            sales_rule = resolve(connection, customer, timezone.localdate(invoice_created_at or now), context=context)
             if any(selected is not None and selected != expected for selected, expected in
                    zip((sales_ledger_id, voucher_type_id, voucher_class), selection(sales_rule))):
                 raise ValidationError("Use the Sales rule selected for this shipment.")
@@ -795,16 +795,19 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         block("invalid_dispatch_quantities", "Select order items by integer ID and specify packed sets.")
         return result
     items = {item.pk: item for item in order.items.filter(pk__in=selected_sets)}
+    packed = {}
+    for pk, item in items.items():
+        size = get_piece_count(item.size_group, item.item_type or "gents")
+        sets = min(item.quantity, item.packed_quantity // size)
+        packed[pk] = sets * size if quantities_in_pieces else sets
     if not selected_sets or items.keys() != selected_sets.keys() or any(
-        type(sets) is not int or not 0 < sets <= min(
-            items[pk].quantity,
-            items[pk].packed_quantity // get_piece_count(items[pk].size_group, items[pk].item_type or "gents"),
-        )
-        for pk, sets in selected_sets.items()
+        type(quantity) is not int or not 0 < quantity <= packed[pk] for pk, quantity in selected_sets.items()
     ):
-        block("invalid_dispatch_quantities", "Select valid order lines and only fully packed sets.")
+        block("invalid_dispatch_quantities", "Select quantities within the shipped pieces." if quantities_in_pieces
+              else "Select valid order lines and only fully packed sets.")
         return result
-    lines, subtotal = dispatch_invoice_items((items[pk], selected_sets[pk]) for pk in sorted(items))
+    lines, subtotal = dispatch_invoice_items(((items[pk], selected_sets[pk]) for pk in sorted(items)),
+                                             quantities_in_pieces=quantities_in_pieces)
     if pilot and not recurring:
         price_groups = {}
         for line in lines:
@@ -1025,7 +1028,14 @@ def _check_accounting(connection, config, run, result, block, evidence, *, audit
         block("accounting_config_unverified", "The current accounting configuration has not been verified.")
     evidence("accounting_config", audited_at)
 
-    ledgers = TallyLedger.objects.filter(company_id=company_id, connection=connection).select_related("parent_group")
+    tax_ledgers = config.get("tax_ledgers") or []
+    if config.get("invoice_tax_mode") == "NO_GST_TEST" and no_gst_invoice_test_allowed(connection):
+        tax_ledgers = []
+    sales_id = config.get("sales_ledger_id")
+    ledger_ids = {sales_id, *(tax.get("ledger_id") for tax in tax_ledgers)} - {None}
+    ledgers = TallyLedger.objects.filter(
+        company_id=company_id, connection=connection,
+    ).select_related("parent_group").in_bulk(ledger_ids)
 
     def current_ledger(ledger, expected_name, eligible):
         if not (ledger and ledger.name == expected_name
@@ -1036,7 +1046,7 @@ def _check_accounting(connection, config, run, result, block, evidence, *, audit
                      ledger_id=ledger.pk)
         return True
 
-    sales = ledgers.filter(pk=config.get("sales_ledger_id")).first()
+    sales = ledgers.get(sales_id)
     sales_observed = _sales_ledger_observed_at(sales, run, connection, sales_checkpoints or {})
     if sales:
         sales_observed = _pilot_observed_at(pilot, sales.external_id, sales_observed)
@@ -1055,9 +1065,6 @@ def _check_accounting(connection, config, run, result, block, evidence, *, audit
     elif verified_master_baseline(run) or not run:
         evidence("master_sync", voucher_observed, voucher_type_id=voucher.pk)
 
-    tax_ledgers = config.get("tax_ledgers") or []
-    if config.get("invoice_tax_mode") == "NO_GST_TEST" and no_gst_invoice_test_allowed(connection):
-        tax_ledgers = []
     for tax in tax_ledgers:
         try:
             if not Decimal(str(tax["rate"])).is_finite():
@@ -1065,7 +1072,7 @@ def _check_accounting(connection, config, run, result, block, evidence, *, audit
         except (ValueError, ArithmeticError):
             block("accounting_config_invalid", "A configured tax rate is invalid.")
             continue
-        imported = ledgers.filter(pk=tax.get("ledger_id")).first()
+        imported = ledgers.get(tax.get("ledger_id"))
         verified_tax = current_ledger(imported, tax.get("ledger"), tax_ledger_classification)
         if (not verified_tax and pilot and imported and imported.name == tax.get("ledger")
                 and tax_ledger_classification(imported)):

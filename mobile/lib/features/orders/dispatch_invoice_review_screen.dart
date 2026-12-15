@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/sync/sync_client.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../core/utils/tally_invoice_status.dart';
 import '../../data/repositories.dart';
 import '../../shared/widgets.dart';
@@ -22,7 +23,8 @@ class DispatchInvoiceReviewScreen extends ConsumerStatefulWidget {
 }
 
 class _DispatchInvoiceReviewScreenState
-    extends ConsumerState<DispatchInvoiceReviewScreen> {
+    extends ConsumerState<DispatchInvoiceReviewScreen>
+    with WidgetsBindingObserver {
   Map<String, dynamic>? _invoice;
   Map<String, dynamic>? _readiness;
   bool _loading = true;
@@ -37,13 +39,30 @@ class _DispatchInvoiceReviewScreenState
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    SyncSignals.instance.financial.addListener(_onFinancialChange);
     _load();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    SyncSignals.instance.financial.removeListener(_onFinancialChange);
     _poll?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _onFinancialChange();
+  }
+
+  void _onFinancialChange() {
+    final mapping = _invoice?['tally_mapping'] as Map?;
+    if (_poll != null ||
+        mapping?['status'] == 'NEEDS_REVIEW' ||
+        mapping?['optional_verified'] == true ||
+        mapping?['current_tally_voucher'] != null) unawaited(_load());
   }
 
   Future<bool> _load() async {
@@ -237,7 +256,9 @@ class _DispatchInvoiceReviewScreenState
                     ? 'Invoice queued for the Windows connector.'
                     : job['status'] == 'WAITING_COMPANY_SETUP'
                         ? 'Sync request saved. Waiting for company setup.'
-                        : 'Tally sync request recorded.'
+                        : job['status'] == 'CHECKING_INVOICE'
+                            ? 'Sync request saved. The connector will check the invoice in Tally.'
+                            : 'Tally sync request recorded.'
                 : preparing
                     ? 'Optional Sales prepared. Tally writes are held.'
                     : 'Invoice validation requested.');
@@ -342,6 +363,7 @@ class _DispatchInvoiceReviewScreenState
     final status = invoice['review_status']?.toString() ?? 'AWAITING_REVIEW';
     final mapping = invoice['tally_mapping'] as Map<String, dynamic>?;
     final syncStatus = mapping?['status']?.toString() ?? 'NOT_QUEUED';
+    final currentTally = mapping?['current_tally_voucher'] as Map?;
     final lines = (invoice['grouped_lines'] as List<dynamic>? ?? const [])
         .whereType<Map>()
         .toList();
@@ -394,7 +416,7 @@ class _DispatchInvoiceReviewScreenState
       footer: switch ((awaitingReview, canSync, syncStatus)) {
         (_, _, _) when _checkingSendStatus =>
           const Text('Checking invoice send status…'),
-        (_, _, 'WAITING_COMPANY_SETUP') =>
+        (_, false, 'WAITING_COMPANY_SETUP') =>
           const Text('Waiting for company setup.'),
         (_, _, 'CHECKING_INVOICE') =>
           const Text('Checking invoice details in Tally…'),
@@ -542,17 +564,35 @@ class _DispatchInvoiceReviewScreenState
                 if (tallyIntegrated) ...[
                   const Divider(height: 22),
                   Text(
-                      '${mapping?['optional_verified'] == true ? 'Tally Optional voucher number' : 'Tally invoice number'}: ${tallyInvoiceNumberLabel(mapping?['tally_voucher_number'])}',
+                      '${currentTally == null && mapping?['optional_verified'] == true ? 'Tally Optional voucher number' : 'Tally invoice number'}: ${tallyInvoiceNumberLabel(currentTally?['number'] ?? mapping?['tally_voucher_number'])}',
                       textAlign: TextAlign.center),
                 ],
               ])),
           const SizedBox(height: 12),
           if (tallyIntegrated) ...[
-            Text(
-                'Tally sync: ${reviewUnsent ? 'Stopped before sending' : tallyInvoiceSendingHeld(mapping) ? 'Sending on hold' : tallyInvoiceStatus(syncStatus, reconciliation: mapping?['reconciliation_status']?.toString(), review: status)}'),
-            if (tallyVoucherObservationLabel(mapping?['observation'])
-                case final label?)
-              Text(label),
+            Text(currentTally != null
+                ? 'Current in Tally: ${currentTally['state'].toString().toLowerCase()}'
+                : 'Tally sync: ${reviewUnsent ? 'Stopped before sending' : tallyInvoiceSendingHeld(mapping) ? 'Sending on hold' : tallyInvoiceStatus(syncStatus, reconciliation: mapping?['reconciliation_status']?.toString(), review: status)}'),
+            if (currentTally?['totals'] case final Map totals
+                when totals['total'] != null)
+              Text('Current Tally total ${invoiceMoney(totals['total'])}'),
+            if (currentTally?['item_lines'] case final List lines
+                when lines.isNotEmpty)
+              ExpansionTile(
+                title: const Text('Current Tally items'),
+                children: [
+                  for (final line in lines.whereType<Map>())
+                    ListTile(
+                      title: Text('${line['tally_stock_item_name']}'),
+                      subtitle: Text(
+                          '${line['quantity_pieces']} ${line['unit']} × ${invoiceMoney(line['rate'])}'),
+                      trailing: Text(invoiceMoney(line['amount'])),
+                    ),
+                ],
+              ),
+            if (currentTally == null &&
+                tallyVoucherObservationLabel(mapping?['observation']) != null)
+              Text(tallyVoucherObservationLabel(mapping?['observation'])!),
             if (mapping?['observation'] case final Map observation) ...[
               if (observation['number_verified'] == false &&
                   observation['observed_number']?.toString().isNotEmpty == true)
@@ -566,6 +606,7 @@ class _DispatchInvoiceReviewScreenState
               const Text(
                   'External outcome unknown. Review the original attempt.'),
             if (mapping?['optional_verified'] == true &&
+                currentTally == null &&
                 mapping?['observation'] == null)
               const Text(
                   'Optional voucher verified. Awaiting accountant regularization in Tally.'),
@@ -613,10 +654,23 @@ class _DispatchInvoiceReviewScreenState
             ),
           ],
           if (_error != null) TallyErrorBox(_error!),
-          if (mapping?['error_message'] case final String message
+          if (mapping?['connection_message'] case final String message
+              when message.isNotEmpty &&
+                  mapping?['optional_verified'] != true) ...[
+            Text(message),
+            TextButton(
+              onPressed: () async {
+                await context.push('/admin/profile/tally/status');
+                if (mounted) await _load();
+              },
+              child: const Text('View Connection Status'),
+            ),
+          ] else if (mapping?['error_message'] case final String message
               when message.isNotEmpty)
             TallyErrorBox(message),
-          if (awaitingReview && !canSendOptional) ...[
+          if (awaitingReview &&
+              !canSendOptional &&
+              mapping?['connection_hold'] == null) ...[
             if (_readinessLoading) const LinearProgressIndicator(),
             if (blocking.isNotEmpty) ...[
               TallyCard(

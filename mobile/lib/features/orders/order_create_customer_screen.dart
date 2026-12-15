@@ -1,16 +1,20 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/perf.dart';
 import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../providers.dart';
 import '../../shared/widgets.dart';
+import '../items/catalogue_sync.dart';
+import 'local_order_draft.dart';
 import 'order_flow_utils.dart';
 
 /// Step 1 - pick the customer to create a draft order for. Mirrors
@@ -27,11 +31,14 @@ class OrderCreateCustomerScreen extends ConsumerStatefulWidget {
 
 class _OrderCreateCustomerScreenState
     extends ConsumerState<OrderCreateCustomerScreen> {
+  final _firstContent = FirstContentTiming();
   static const int _pageSize = 20;
   final _workspace = ApiClient.pinWorkspace(ApiClient.workspace);
 
   final _searchController = TextEditingController();
   Timer? _debounce;
+  Timer? _leaseTimer;
+  int _loadRequest = 0;
 
   List<Customer> _customers = const [];
   Customer? _preset;
@@ -43,9 +50,14 @@ class _OrderCreateCustomerScreenState
   bool _creating = false;
   String? _error;
 
-@override
+  @override
   void initState() {
     super.initState();
+    if (CatalogueSync.directoryEnabled) {
+      CatalogueSync.directory.directoryRevision.addListener(_directoryUpdated);
+      SyncSignals.instance.customers.addListener(_directoryUpdated);
+      CatalogueSync.directory.refreshDirectory();
+    }
     Perf.start('ocust');
     _load();
     final presetId = widget.presetCustomerId;
@@ -55,6 +67,9 @@ class _OrderCreateCustomerScreenState
   @override
   void dispose() {
     _debounce?.cancel();
+    _leaseTimer?.cancel();
+    CatalogueSync.directory.directoryRevision.removeListener(_directoryUpdated);
+    SyncSignals.instance.customers.removeListener(_directoryUpdated);
     _searchController.dispose();
     super.dispose();
   }
@@ -66,22 +81,47 @@ class _OrderCreateCustomerScreenState
     } catch (_) {}
   }
 
-  Future<void> _load({bool append = false}) async {
+  void _directoryUpdated() {
+    _page = 1;
+    setState(() {
+      _customers = const [];
+      _preset = null;
+    });
+    unawaited(_load(quiet: true));
+  }
+
+  Future<void> _load({bool append = false, bool quiet = false}) async {
+    final request = ++_loadRequest;
+    final workspace = ApiClient.workspace;
     if (append) {
       setState(() => _loadingMore = true);
     } else {
       setState(() {
-        _loading = true;
+        if (!quiet) _loading = true;
         _error = null;
       });
     }
     try {
-      final page = await repos.customer.list(
+      final selected = await repos.customer.selection(
         page: _page,
         pageSize: _pageSize,
         search: _search,
       );
-if (!mounted) return;
+      if (!mounted ||
+          request != _loadRequest ||
+          workspace != ApiClient.workspace) {
+        return;
+      }
+      _leaseTimer?.cancel();
+      if (selected.expiresAt case final int expiresAt) {
+        final remaining = expiresAt - DateTime.now().millisecondsSinceEpoch;
+        _leaseTimer =
+            Timer(Duration(milliseconds: remaining > 0 ? remaining : 0), () {
+          setState(() => _customers = const []);
+          _directoryUpdated();
+        });
+      }
+      final page = selected.page;
       setState(() {
         _customers = append ? [..._customers, ...page.results] : page.results;
         _total = page.count;
@@ -90,7 +130,11 @@ if (!mounted) return;
       });
       Perf.end('ocust', 'TTC');
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted ||
+          request != _loadRequest ||
+          workspace != ApiClient.workspace) {
+        return;
+      }
       setState(() {
         _error = e.toString().replaceFirst('Exception: ', '');
         _loading = false;
@@ -114,8 +158,19 @@ if (!mounted) return;
     if (_creating) return;
     setState(() => _creating = true);
     try {
-      final order =
-          await repos.order.create(customer: customer.id, agent: customer.agent, workspace: _workspace);
+      final local = await LocalOrderDraft.open(customer);
+      if (!mounted) return;
+      if (local != null) {
+        OrderDraftSession.startLocal(local);
+        context.pushReplacement('/admin/order/new/${customer.id}');
+        return;
+      }
+      if (CatalogueSync.ordersEnabled &&
+          ref.read(connectivityProvider).valueOrNull == false) {
+        throw Exception('Reconnect to refresh access to this customer.');
+      }
+      final order = await repos.order.create(
+          customer: customer.id, agent: customer.agent, workspace: _workspace);
       OrderDraftSession.start(orderId: order.id, customerId: customer.id);
       if (mounted) context.pushReplacement('/admin/order/new/${customer.id}');
     } catch (e) {
@@ -137,13 +192,18 @@ if (!mounted) return;
 
   @override
   Widget build(BuildContext context) {
+    if (!_loading &&
+        _error == null &&
+        (_customers.isNotEmpty || _preset != null)) {
+      _firstContent.submit('customer-picker', context);
+    }
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         _goBack();
       },
-child: Scaffold(
+      child: Scaffold(
         backgroundColor: const Color(0xFFF9FAFB),
         body: Column(
           children: [
@@ -358,8 +418,7 @@ child: Scaffold(
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right,
-                size: 18, color: Color(0xFFD1D5DB)),
+            const Icon(Icons.chevron_right, size: 18, color: Color(0xFFD1D5DB)),
           ],
         ),
       ),

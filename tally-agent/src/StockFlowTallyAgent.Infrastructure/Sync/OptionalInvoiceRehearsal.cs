@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -93,6 +94,7 @@ public sealed partial class TallyInvoiceSyncService
             using var payload = JsonDocument.Parse(claim.ApprovedPayload);
             var approved = payload.RootElement;
             var invoice = ApprovedRehearsalInvoice(approved, scope, settings);
+            var xmlStarted = Stopwatch.GetTimestamp();
             var xml = _voucherBuilder.BuildOptionalCreate(invoice, invoice.TallyCompanyName);
             if (approved.TryGetProperty("wire_sha256", out var expectedWire))
             {
@@ -100,34 +102,62 @@ public sealed partial class TallyInvoiceSyncService
                 if (!string.Equals(Convert.ToHexString(wire), expectedWire.GetString(), StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("The generated Tally XML differs from the exact execution approval.");
             }
+            if (installed is not null)
+                _logger.Info($"Optional Sales job {scope.JobId} XML generation and digest: {Stopwatch.GetElapsedTime(xmlStarted).TotalMilliseconds:F1} ms.");
             using var http = installed is null ? null : XmlTallyDataSource.LocalOptionalInvoiceClient(installed.Endpoint!, () => xml);
             var source = http is null ? null : new XmlTallyDataSource(http) { QualificationLog = _logger };
+            var reuseSetup = source is not null && invoice.TallyOptionalStockVerified
+                && approved.GetProperty("grouped_lines").EnumerateArray().All(line =>
+                    line.GetProperty("verified_tally_stock_identity").GetString() ==
+                    approved.GetProperty("stock_allocation").GetProperty("stock_identity").GetString());
+            var phases = Stopwatch.StartNew();
+            void RecordPhase(string name)
+            {
+                if (installed is not null)
+                    _logger.Info($"Optional Sales job {scope.JobId} {name}: {phases.ElapsedMilliseconds} ms (reused setup: {reuseSetup}).");
+                phases.Restart();
+            }
             var exchange = source is null ? _mockedExchange! : (request, token) =>
                 source.ExchangeInstalledOptionalAsync(installed!.Endpoint!, installed.Directory!, installed.Version!,
-                    invoice.TallyCompanyName, company, request, token);
-            await XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, exchange, ct, installed is not null);
+                    invoice.TallyCompanyName, company, request, token, bracketedExport: reuseSetup);
+            if (reuseSetup)
+            {
+                TallyRuntimeDirectory.Verify(new Uri(installed!.Endpoint!), installed.Directory!, installed.Version!);
+                await source!.RequireInstalledOptionalCompanyAsync(installed!.Endpoint!, invoice.TallyCompanyName, company, ct);
+            }
+            await XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, exchange, ct, installed is not null,
+                reuseSetup: reuseSetup);
             var stockBefore = XmlTallyDataSource.UsesVerifiedGstProfile(approved, installed is not null)
-                ? await XmlTallyDataSource.ReadOptionalImpactAsync(invoice, approved, company, exchange, ct)
+                ? await XmlTallyDataSource.ReadOptionalImpactAsync(invoice, approved, company, exchange, ct, checkItemSettings: reuseSetup)
                 : null;
+            RecordPhase("preflight");
             attempt = MoveInvoice(journal, attempt, attempt with {
                 Stage = LedgerStage.Preflight, InvoiceStockBefore = stockBefore,
             });
             RequireLease();
             if (!await backend.RecheckAsync(settings, scope, ct))
                 throw new InvalidOperationException("The original invoice claim is no longer authorized.");
+            RecordPhase("claim recheck");
             ct.ThrowIfCancellationRequested();
             RequireLease();
             attempt = MoveInvoice(journal, attempt, attempt with { Stage = LedgerStage.PossibleSend, MayHaveSent = true });
             var receipt = await XmlTallyDataSource.RehearseOptionalImportAsync(invoice, xml, company, exchange, ct, installed is not null);
+            RecordPhase("import and receipt");
             attempt = MoveInvoice(journal, attempt, attempt with {
                 Stage = LedgerStage.Receipt, MasterId = receipt.MasterId,
                 InvoiceReceiptJson = JsonSerializer.Serialize(receipt, RehearsalJson),
             });
             var readback = await XmlTallyDataSource.ReadRehearsedOptionalInvoiceAsync(invoice, approved,
-                xml, company, receipt.MasterId, exchange, ct, installed is not null);
+                xml, company, receipt.MasterId, exchange, ct, installed is not null, verifyIdentitiesWithImpact: reuseSetup);
             if (stockBefore is not null && stockBefore !=
                 await XmlTallyDataSource.ReadOptionalImpactAsync(invoice, approved, company, exchange, ct))
                 throw new InvalidOperationException("The Optional invoice changed stock or posted balances. Check the original voucher.");
+            if (reuseSetup)
+            {
+                await source!.RequireExactCompanyAsync(installed!.Endpoint!, invoice.TallyCompanyName, company, ct);
+                TallyRuntimeDirectory.Verify(new Uri(installed!.Endpoint!), installed.Directory!, installed.Version!);
+            }
+            RecordPhase("readback and impact check");
             var report = JsonSerializer.Serialize(new { scope, status = "OPTIONAL_PENDING", receipt, readback,
                 impact_sha256 = ImpactDigest(approved, stockBefore) }, RehearsalJson);
             attempt = MoveInvoice(journal, attempt, attempt with {
@@ -160,7 +190,11 @@ public sealed partial class TallyInvoiceSyncService
             if (installed is not null)
                 _logger.Info($"Optional Sales job {scope.JobId} held at {attempt.Stage} ({error.GetType().Name}).");
         }
+        var acknowledging = installed is not null && attempt.Stage == LedgerStage.Verified;
+        var reportStarted = Stopwatch.GetTimestamp();
         await ReportOptionalAsync(journal, settings, attempt, backend, ct);
+        if (acknowledging)
+            _logger.Info($"Optional Sales job {scope.JobId} acknowledgment and journal commit: {Stopwatch.GetElapsedTime(reportStarted).TotalMilliseconds:F1} ms.");
         return true;
     }
 
@@ -209,7 +243,7 @@ public sealed partial class TallyInvoiceSyncService
         return company;
     }
 
-    private static OutboundInvoice ApprovedRehearsalInvoice(JsonElement approved, OptionalInvoiceScope scope, ConnectionSettings settings)
+    internal static OutboundInvoice ApprovedRehearsalInvoice(JsonElement approved, OptionalInvoiceScope scope, ConnectionSettings settings)
     {
         if (approved.GetProperty("operation").GetString() != "OPTIONAL_SALES"
             || approved.GetProperty("sync_intent").GetString() != "OPTIONAL"
@@ -235,7 +269,17 @@ public sealed partial class TallyInvoiceSyncService
         {
             var authorization = approved.GetProperty("approval_facts").GetProperty("stock_effect_authorization");
             invoice.TallyStockDeductionAllowed = authorization.ValueKind == JsonValueKind.Object &&
-                authorization.GetProperty("risk_acknowledged").GetBoolean() && authorization.GetProperty("id").GetInt64() > 0;
+                authorization.TryGetProperty("risk_acknowledged", out var risk) && risk.ValueKind == JsonValueKind.True &&
+                authorization.TryGetProperty("id", out var legacyId) && legacyId.TryGetInt64(out var legacyCheck) && legacyCheck > 0;
+            invoice.TallyOptionalStockVerified = scope.ProviderWindow is { Length: > 0 }
+                && approved.TryGetProperty("execution_setup_check", out var setup) && setup.TryGetInt64(out var check) && check > 0
+                && approved.TryGetProperty("operation_profile", out var profile) && profile.TryGetInt64(out var profileCheck) && profileCheck == check
+                && approved.TryGetProperty("expected_stock_effect", out var effect) && effect.GetString() == "NONE"
+                && authorization.ValueKind == JsonValueKind.Object
+                && authorization.TryGetProperty("authority", out var source) && source.GetString() == "OPTIONAL_LIVE_SETUP"
+                && authorization.TryGetProperty("id", out var liveId) && liveId.TryGetInt64(out var liveCheck) && liveCheck == check
+                && approved.TryGetProperty("stock_allocation", out var allocation) && allocation.ValueKind == JsonValueKind.Object
+                && XmlTallyDataSource.UsesVerifiedGstProfile(approved, native: true);
         }
         return invoice;
     }

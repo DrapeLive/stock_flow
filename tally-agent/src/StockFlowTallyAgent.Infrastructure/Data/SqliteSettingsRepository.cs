@@ -41,6 +41,9 @@ public partial class SqliteSettingsRepository : ISettingsRepository
         cmd.Transaction = transaction;
         cmd.CommandText = """
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS ledger_verification_progress (
+                slot INTEGER PRIMARY KEY CHECK (slot = 1), evidence TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS sync_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp TEXT NOT NULL,
@@ -92,6 +95,22 @@ public partial class SqliteSettingsRepository : ISettingsRepository
         return settings;
     }
 
+    internal static async Task<ConnectionSettings> ReadVerifierProfileAsync(string path, CancellationToken ct)
+    {
+        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(path), Mode = SqliteOpenMode.ReadOnly, Pooling = false
+        }.ToString());
+        await connection.OpenAsync(ct);
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;";
+        await command.ExecuteNonQueryAsync(ct);
+        var (settings, requiresMigration) = await ReadAsync(connection, null, ct);
+        if (requiresMigration)
+            throw new InvalidDataException("Open the Windows connector to update this profile before running financial verification.");
+        return settings;
+    }
+
     private static async Task<(ConnectionSettings Settings, bool RequiresMigration)> ReadAsync(
         SqliteConnection conn, SqliteTransaction? transaction, CancellationToken ct, string prefix = "")
     {
@@ -99,7 +118,7 @@ public partial class SqliteSettingsRepository : ISettingsRepository
         cmd.Transaction = transaction;
         cmd.CommandText = """
             SELECT key, value FROM settings WHERE substr(key, 1, $size) = $prefix
-                AND ($size > 0 OR substr(key, 1, 8) <> 'company:');
+                AND ($size > 0 OR (substr(key, 1, 8) <> 'company:' AND key NOT GLOB 'initial-finance:*'));
             """;
         cmd.Parameters.AddWithValue("$size", prefix.Length);
         cmd.Parameters.AddWithValue("$prefix", prefix);

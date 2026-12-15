@@ -7,6 +7,7 @@ import { ArrowLeft, Tags } from "lucide-react";
 import { itemApi } from "@/lib/api/item";
 import { toastError, toastSuccess } from "@/lib/toast";
 import type { ItemCategory } from "@/types/item";
+import { useReferenceRefresh } from "@/lib/sync/useSyncEvents";
 
 export default function ItemCategoriesPage() {
   const router = useRouter();
@@ -17,6 +18,11 @@ export default function ItemCategoriesPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingName, setEditingName] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
+
+  useReferenceRefresh("item_category", async () => {
+    try { setCategories(await itemApi.getCategories()); }
+    catch { /* The current list remains usable during a transient failure. */ }
+  });
 
   useEffect(() => {
     let active = true;

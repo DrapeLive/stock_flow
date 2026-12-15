@@ -2,7 +2,6 @@ C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlow
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.deps.json
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.runtimeconfig.json
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.dll
-C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.pdb
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\Microsoft.Data.Sqlite.dll
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\Microsoft.Extensions.Configuration.dll
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\Microsoft.Extensions.Configuration.Abstractions.dll
@@ -46,8 +45,6 @@ C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlow
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\e_sqlite3.dll
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Core.dll
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Infrastructure.dll
-C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Core.pdb
-C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Infrastructure.pdb
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.csproj.AssemblyReference.cache
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\MainWindow.baml
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\Views\AboutView.baml
@@ -66,11 +63,14 @@ C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlow
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.AssemblyInfoInputs.cache
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.AssemblyInfo.cs
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.csproj.CoreCompileInputs.cache
-C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.sourcelink.json
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\StockFlo.80C40D1B.Up2Date
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.dll
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\refint\StockFlowTallyAgent.Desktop.dll
-C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.pdb
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.genruntimeconfig.cache
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\ref\StockFlowTallyAgent.Desktop.dll
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\App.baml
+C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.pdb
+C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Core.pdb
+C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\bin\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Infrastructure.pdb
+C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.sourcelink.json
+C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Desktop\obj\Release\net8.0-windows\win-x64\StockFlowTallyAgent.Desktop.pdb

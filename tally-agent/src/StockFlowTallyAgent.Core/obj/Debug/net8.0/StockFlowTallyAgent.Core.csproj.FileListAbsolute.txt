@@ -22,3 +22,9 @@ C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlow
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Core\obj\Debug\net8.0\refint\StockFlowTallyAgent.Core.dll
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Core\obj\Debug\net8.0\StockFlowTallyAgent.Core.pdb
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Core\obj\Debug\net8.0\ref\StockFlowTallyAgent.Core.dll
+D:\dev-cache\stockflow-development-builds\connector-installer\acceptance\ledger-report-publish\build\StockFlowTallyAgent.Core.deps.json
+D:\dev-cache\stockflow-development-builds\connector-installer\acceptance\ledger-report-publish\build\StockFlowTallyAgent.Core.dll
+D:\dev-cache\stockflow-development-builds\connector-installer\acceptance\ledger-report-publish\build\StockFlowTallyAgent.Core.pdb
+D:\dev-cache\stockflow-development-builds\phase13-bill-wise-optional\probe\bin\StockFlowTallyAgent.Core.deps.json
+D:\dev-cache\stockflow-development-builds\phase13-bill-wise-optional\probe\bin\StockFlowTallyAgent.Core.dll
+D:\dev-cache\stockflow-development-builds\phase13-bill-wise-optional\probe\bin\StockFlowTallyAgent.Core.pdb

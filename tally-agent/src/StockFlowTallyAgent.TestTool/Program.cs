@@ -16,6 +16,19 @@ class Program
 
     static async Task<int> Main(string[] args)
     {
+        if (args is [var mode, var config] && OperatingSystem.IsWindows()
+            && mode is "--live-financial-verifier" or "--provision-financial-verifier")
+        {
+            try { return await ProtectedFinancialVerifier.RunAsync(config, mode == "--provision-financial-verifier"); }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex is UnauthorizedAccessException ? ex.Message : $"Protected verifier failed ({ex.GetType().Name}).");
+                return 1;
+            }
+        }
+#if STOCKFLOW_VERIFIER_BUILD
+        return 2;
+#else
         if (args.FirstOrDefault() == "--identity-only")
             return await ObserveIdentityAsync(args);
         if (args.FirstOrDefault() == "--discover")
@@ -59,6 +72,7 @@ class Program
         var fromAlterId = args.Length > 3 && long.TryParse(args[3], out var a) ? a : 0;
         
         return await RunTest(url, companyName, limit, fromAlterId);
+#endif
     }
 
     static async Task<int> ObserveIdentityAsync(string[] args)

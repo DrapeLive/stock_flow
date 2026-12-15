@@ -1,10 +1,11 @@
-﻿import 'dart:io';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/price_input.dart';
 import '../../core/utils/text_symbols.dart';
@@ -73,9 +74,16 @@ class _ItemEditScreenState extends ConsumerState<ItemEditScreen> {
   @override
   void initState() {
     super.initState();
+    SyncSignals.instance.categories.addListener(_loadCategories);
     _localSeq = DateTime.now().microsecondsSinceEpoch.toString();
     _load();
     _loadCategories();
+  }
+
+  @override
+  void dispose() {
+    SyncSignals.instance.categories.removeListener(_loadCategories);
+    super.dispose();
   }
 
   Future<void> _loadCategories() async {
@@ -125,8 +133,9 @@ class _ItemEditScreenState extends ConsumerState<ItemEditScreen> {
       final group = _VariantGroup(
         backendId: v.id,
         imageUrl: v.image,
-        displayOrder:
-            (v.displayOrder == null || v.displayOrder!.isEmpty) ? '' : v.displayOrder!,
+        displayOrder: (v.displayOrder == null || v.displayOrder!.isEmpty)
+            ? ''
+            : v.displayOrder!,
         sizes: [
           for (final s in v.sizes)
             _EditableSize(
@@ -141,15 +150,14 @@ class _ItemEditScreenState extends ConsumerState<ItemEditScreen> {
     return groups;
   }
 
-bool get _isValid {
+  bool get _isValid {
     if (_name.trim().isEmpty || _groups.isEmpty) return false;
     final price = parseItemPrice(_price.trim());
     return price != null && price > 0;
   }
 
   bool get _isBusinessAdmin {
-    final business =
-        ref.read(sessionProvider.select((s) => s?.user.business));
+    final business = ref.read(sessionProvider.select((s) => s?.user.business));
     return business == 'kids' || business == 'gents';
   }
 
@@ -194,7 +202,9 @@ bool get _isValid {
             sizes: [
               for (final p in pairs)
                 _EditableSize(
-                    localId: '$_localSeq-${p.size}', size: p.size, stock: p.stock),
+                    localId: '$_localSeq-${p.size}',
+                    size: p.size,
+                    stock: p.stock),
             ],
           );
           setState(() {
@@ -246,8 +256,7 @@ bool get _isValid {
     setState(() => _saving = true);
     try {
       final groupedPayload = <Map<String, dynamic>>[];
-      final existingWithNewImage =
-          <({int variantId, String path})>[];
+      final existingWithNewImage = <({int variantId, String path})>[];
       for (final g in _groups) {
         final sizes = [
           for (final s in g.sizes) {'size': s.size, 'stock': s.stock},
@@ -281,7 +290,10 @@ bool get _isValid {
 
       // Upload images: existing variants (own id) + newly created variants
       // matched by position after excluding known existing ids.
-      final existingIds = {for (final g in _groups) if (!g.isNew) g.backendId};
+      final existingIds = {
+        for (final g in _groups)
+          if (!g.isNew) g.backendId
+      };
       final createdVariants = [
         for (final v in updated.variants)
           if (!existingIds.contains(v.id)) v,
@@ -344,7 +356,7 @@ bool get _isValid {
     } catch (e) {
       if (mounted) {
         AppToast.show(context, 'Failed to delete item',
-          description: '$e', isError: true);
+            description: '$e', isError: true);
       }
     }
   }
@@ -353,8 +365,8 @@ bool get _isValid {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.white,
-body: SafeArea(
-child: _loading
+      body: SafeArea(
+        child: _loading
             ? const PageLoading(label: 'Loading item$kEllipsis')
             : _loadError != null
                 ? EmptyState(
@@ -368,7 +380,7 @@ child: _loading
                         expand: false,
                       ),
                     ),
-)
+                  )
                 : Column(
                     children: [
                       _editHeader(),
@@ -403,9 +415,8 @@ child: _loading
         children: [
           InkWell(
             borderRadius: BorderRadius.circular(999),
-            onTap: () => context.canPop()
-            ? context.pop()
-            : context.go('/admin/items'),
+            onTap: () =>
+                context.canPop() ? context.pop() : context.go('/admin/items'),
             child: const Padding(
               padding: EdgeInsets.all(4),
               child: Icon(Icons.arrow_back, size: 24, color: Color(0xFF9CA3AF)),
@@ -430,7 +441,8 @@ child: _loading
           ),
           IconButton(
             onPressed: _handleDelete,
-            icon: const Icon(Icons.delete_outline, size: 20, color: Color(0xFFF87171)),
+            icon: const Icon(Icons.delete_outline,
+                size: 20, color: Color(0xFFF87171)),
           ),
         ],
       ),
@@ -450,7 +462,7 @@ child: _loading
             borderRadius: BorderRadius.circular(22),
           ),
           clipBehavior: Clip.antiAlias,
-child: image != null
+          child: image != null
               ? image.startsWith('http') || image.startsWith('/')
                   ? AppImage(image, previewEnabled: true)
                   : Image.file(File(image), fit: BoxFit.cover)
@@ -462,7 +474,9 @@ child: image != null
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-                fontSize: 19, fontWeight: FontWeight.w800, color: Color(0xFF111827))),
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF111827))),
       ],
     );
   }
@@ -478,7 +492,7 @@ child: image != null
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-const Text('ITEM DETAILS',
+          const Text('ITEM DETAILS',
               style: TextStyle(
                   fontSize: 10,
                   letterSpacing: 1.2,
@@ -507,13 +521,18 @@ const Text('ITEM DETAILS',
           const SizedBox(height: 12),
           DropdownButtonFormField<String?>(
             value: _category.isNotEmpty ? _category : null,
-            decoration: const InputDecoration(labelText: 'Category (optional)', border: OutlineInputBorder()),
+            decoration: const InputDecoration(
+                labelText: 'Category (optional)', border: OutlineInputBorder()),
             items: [
-              const DropdownMenuItem<String?>(value: null, child: Text('No category')),
-              if (_category.isNotEmpty && !_categories.any((c) => c.name == _category))
-                DropdownMenuItem<String?>(value: _category, child: Text(_category)),
+              const DropdownMenuItem<String?>(
+                  value: null, child: Text('No category')),
+              if (_category.isNotEmpty &&
+                  !_categories.any((c) => c.name == _category))
+                DropdownMenuItem<String?>(
+                    value: _category, child: Text(_category)),
               for (final category in _categories)
-                DropdownMenuItem<String?>(value: category.name, child: Text(category.name)),
+                DropdownMenuItem<String?>(
+                    value: category.name, child: Text(category.name)),
             ],
             onChanged: (value) => setState(() => _category = value ?? ''),
           ),
@@ -582,7 +601,7 @@ const Text('ITEM DETAILS',
     );
   }
 
-Widget _variantsSection() {
+  Widget _variantsSection() {
     final totalSizes = _groups.fold<int>(0, (s, g) => s + g.sizes.length);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -621,13 +640,11 @@ Widget _variantsSection() {
                 Icon(Icons.error_outline, size: 14, color: Color(0xFFD97706)),
                 SizedBox(width: 8),
                 Text('At least one variant is required.',
-                    style: TextStyle(
-                        fontSize: 12, color: Color(0xFFD97706))),
+                    style: TextStyle(fontSize: 12, color: Color(0xFFD97706))),
               ],
             ),
           ),
-        for (final g in _groups)
-          _variantGroupCard(g),
+        for (final g in _groups) _variantGroupCard(g),
         const SizedBox(height: 10),
         InkWell(
           borderRadius: BorderRadius.circular(14),
@@ -658,8 +675,9 @@ Widget _variantsSection() {
 
   Widget _variantGroupCard(_VariantGroup g) {
     final isOpen = _open.contains(g.backendId);
-    final label =
-        g.displayOrder.trim().isEmpty ? '${_groups.indexOf(g) + 1}' : g.displayOrder.trim();
+    final label = g.displayOrder.trim().isEmpty
+        ? '${_groups.indexOf(g) + 1}'
+        : g.displayOrder.trim();
     final currentImage = g.newImagePath ?? g.imageUrl;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -698,7 +716,7 @@ Widget _variantsSection() {
                             size: 16, color: Color(0xFFD1D5DB)),
                   ),
                 ),
-const SizedBox(width: 6),
+                const SizedBox(width: 6),
                 Expanded(
                   child: InkWell(
                     onTap: () => setState(() {
@@ -716,7 +734,8 @@ const SizedBox(width: 6),
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
                                 color: Color(0xFF111827))),
-                        Text('${g.sizes.length} size${g.sizes.length != 1 ? 's' : ''}',
+                        Text(
+                            '${g.sizes.length} size${g.sizes.length != 1 ? 's' : ''}',
                             style: const TextStyle(
                                 fontSize: 12, color: Color(0xFF9CA3AF))),
                       ],
@@ -775,24 +794,24 @@ const SizedBox(width: 6),
                     ),
                     child: Row(
                       children: [
-const Text('Display Order',
+                        const Text('Display Order',
                             style: TextStyle(
                                 fontSize: 11, color: Color(0xFF9CA3AF))),
                         const SizedBox(width: 10),
-SizedBox(
+                        SizedBox(
                           width: 96,
                           height: 32,
                           child: StockFlowTextField(
-                              initialText: g.displayOrder,
-                              keyboardType: TextInputType.number,
-                              hint: '0',
-                              fillColor: Colors.white,
-                              contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 10),
-                              borderRadius: 8,
-                              onChanged: (v) =>
-                                  _updateDisplayOrder(g.backendId, v),
-                            ),
+                            initialText: g.displayOrder,
+                            keyboardType: TextInputType.number,
+                            hint: '0',
+                            fillColor: Colors.white,
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 10),
+                            borderRadius: 8,
+                            onChanged: (v) =>
+                                _updateDisplayOrder(g.backendId, v),
+                          ),
                         ),
                       ],
                     ),
@@ -824,7 +843,7 @@ SizedBox(
                                 style: TextStyle(
                                     fontSize: 12, color: Color(0xFF9CA3AF))),
                           ),
-SizedBox(
+                          SizedBox(
                             width: 76,
                             child: StockFlowTextField(
                               initialText: '${s.stock}',
@@ -858,7 +877,9 @@ class _EditLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(text,
         style: const TextStyle(
-            fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF4B5563)));
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF4B5563)));
   }
 }
 

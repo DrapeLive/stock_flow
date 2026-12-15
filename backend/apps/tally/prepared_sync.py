@@ -1,4 +1,4 @@
-"""Read-only master import for the verified restored test company."""
+"""Read-only master import for an authorized standby company."""
 
 import json
 from datetime import timedelta
@@ -6,6 +6,7 @@ from secrets import compare_digest
 from uuid import uuid4
 
 from django.conf import settings
+from django.core import signing
 from django.db import connection as database
 from django.db.models import F
 from django.utils import timezone
@@ -24,10 +25,11 @@ from .master_sync import (
 )
 from .models import (
     TallyCompanyConnection, TallyGstRegistration, TallyLedger, TallyLedgerGroup, TallyMasterCheckpoint, TallyOutstandingSnapshot,
-    TallySyncRequest, TallySyncRun, TallyUnitOfMeasure, TallyVoucherType,
+    TallyStockGroup, TallyStockMaster, TallySyncRequest, TallySyncRun, TallyUnitOfMeasure, TallyVoucherType,
 )
 from .permissions import IsTallyAgent
-from .services import upload_ledgers, upsert_groups, upsert_gst_registrations, upsert_units, upsert_voucher_types
+from .services import (upload_ledgers, upsert_groups, upsert_gst_registrations, upsert_stock_groups,
+                       upsert_stock_masters, upsert_units, upsert_voucher_types)
 
 
 KIND = "PREPARED_CUSTOMER_MASTERS"
@@ -135,13 +137,40 @@ class PreparedMasterConnectorView(APIView):
         if not isinstance(request.data, dict):
             raise ValidationError("Expected a prepared master request.")
         action = request.data.get("action")
-        if action in ("status", "claim"):
-            from .automatic_onboarding import advance
+        from .automatic_onboarding import INSTALLED, advance, initial_request, seal_initial_capture
 
+        if action in ("status", "claim"):
             advance(request, agent)
+            technical = agent.connection
+            preparation = company_onboarding.preparation(technical) if agent.is_preparation_only else None
+            if preparation and preparation.details["scope"].get("automatic_contract") == INSTALLED:
+                context = operating_context(agent.company.pk)
+                approved = company_onboarding.activation_scope(context.brand_id, technical.dataset_id, context.revision + 2)
+                if approved:
+                    from .workspace_switch import activate_empty_initial
+
+                    self.require_installation(technical, request, owner=approved["manual_customer_refresh"]["installation"])
+                    activate_empty_initial(technical, preparation.actor_id, context.revision)
+                    if company_onboarding.active_scope(technical):
+                        return Response({"enabled": True, "active": True, "request": None})
+        if action == "initial_evidence":
+            with commercial_operation(agent.company.pk) as context:
+                technical = company_onboarding._technical(agent.company.pk, agent.connection.dataset_id)
+                current = initial_request(technical, request, context) if technical and technical.agent.pk == agent.pk else None
+                if not current:
+                    raise PermissionDenied("Use the current authorized installation for first master synchronization.")
+                actor, details = seal_initial_capture(technical, current, request.data)
+            company_onboarding.record_decision(agent.company.pk, technical.pk, actor, company_onboarding.PREPARE, details)
+            return Response({"accepted": True})
         with commercial_operation(agent.company.pk) as context:
             approved = prepared_scope(agent.company.pk, agent.connection_id)
             if not approved or approved[1]["agent"] != agent.pk:
+                if action in ("status", "claim"):
+                    technical = company_onboarding._technical(agent.company.pk, agent.connection.dataset_id)
+                    current = initial_request(technical, request, context) if technical and technical.agent.pk == agent.pk else None
+                    if current:
+                        return Response({"enabled": True, "initial_automatic": True,
+                            "request": None, "initial_probe": {**current[3], "challenge": signing.dumps(current[3], salt=INSTALLED)}})
                 if (action == "fail" and agent.is_preparation_only and company_onboarding.governed(agent.connection_id)):
                     technical = agent.connection
                     self.require_installation(technical, request)
@@ -158,7 +187,8 @@ class PreparedMasterConnectorView(APIView):
             if not technical.connector_last_seen_at or technical.connector_last_seen_at < now - timedelta(seconds=30):
                 TallyCompanyConnection.objects.filter(pk=technical.pk).update(connector_last_seen_at=now)
             if action == "status":
-                return Response({"enabled": True, "automatic": bool(scope.get("automatic_contract"))})
+                return Response({"enabled": True, "automatic": bool(scope.get("automatic_contract")),
+                                 "initial_automatic": bool(scope.get("preparation_decision"))})
             if action == "claim":
                 expired = expire_prepared_claim(technical)
                 queue = requests_for(technical)
@@ -166,7 +196,7 @@ class PreparedMasterConnectorView(APIView):
                     return Response({"request": None})
                 if request.data.get("manual") is True:
                     queue_prepared(technical)
-                elif scope.get("automatic_contract") and not queue.filter(status="QUEUED").exists():
+                elif scope.get("preparation_decision") and not queue.filter(status="QUEUED").exists():
                     attempts = queue.filter(
                         sync_run__snapshot__reconciliation__master_capture__preparation_decision=scope["preparation_decision"],
                     )
@@ -194,6 +224,7 @@ class PreparedMasterConnectorView(APIView):
                         "components": {key: {"records": part["count"]} for key, part in scope["components"].items()}},
                         "preparation_only": True})
                 return Response({"request": job.pk, "claim": job.claimed_by, "profile": profile,
+                    "installed_initial": scope.get("automatic_contract") == INSTALLED,
                     "observe_voucher_classes": profile == ACTUAL_SETUP, **{
                     key: scope[key] for key in ("company_guid", "epoch", "components", "endpoint", "data_directory", "provider_version")
                 }})
@@ -278,8 +309,11 @@ class PreparedMasterConnectorView(APIView):
 
     @staticmethod
     def complete(job, agent, scope):
+        from .automatic_onboarding import INSTALLED, STATISTICS
+
         run = job.sync_run
         invoice_setup = scope.get("profile") == ACTUAL_SETUP
+        installed = scope.get("automatic_contract") == INSTALLED
         capture, changes = {"stock_groups": {}, "units": {}, "stock_masters": {}}, {}
         pages = [batch.master_page for batch in run.batches.order_by("batch_index")]
         if not pages or len({page["window"] for page in pages}) != 1:
@@ -289,10 +323,14 @@ class PreparedMasterConnectorView(APIView):
             entries = [entry for page in component_pages for entry in page["records"]]
             if len(entries) != terminal["count"] or _hash(entries) != terminal["digest"]:
                 raise ValidationError("Tally master detail differs from the approved reference.")
+            if installed and component in STATISTICS:
+                identities = [entry.get("identity") for entry in entries]
+                if _hash(identities) != scope["installed_master_census"][component]:
+                    raise ValidationError("The master upload differs from the independently counted identity census.")
             spec = {"pages": len(component_pages), "records": len(entries), "digest": _hash(component_pages),
                     "strategy": "FULL", "lower": 0, "upper": 0}
             capture[component], changes[component] = _component_result(component, spec, component_pages, {},
-                run.connection.dataset_observed_guid, CATALOG_FIELDS.get(component) if invoice_setup else None)
+                run.connection.dataset_observed_guid, CATALOG_FIELDS.get(component) if invoice_setup and not installed else None)
         usable = _dependencies(capture, run.connection.dataset_observed_guid, catalog=invoice_setup)
         if any(usable[key] != set(changes[key]) for key in changes):
             raise ValidationError("A master record lacks a verified dependency.")
@@ -303,6 +341,10 @@ class PreparedMasterConnectorView(APIView):
             upsert_units(run, changes["units"].values())
             upsert_voucher_types(run, changes["voucher_types"].values())
             models.extend(((TallyUnitOfMeasure, "units"), (TallyVoucherType, "voucher_types")))
+        if installed:
+            upsert_stock_groups(run, changes["stock_groups"].values(), staged_master=True)
+            upsert_stock_masters(run, list(changes["stock_masters"].values()), staged_master=True)
+            models.extend(((TallyStockGroup, "stock_groups"), (TallyStockMaster, "stock_masters")))
         if "gst_registrations" in changes:
             upsert_gst_registrations(run, changes["gst_registrations"].values())
             models.append((TallyGstRegistration, "gst_registrations"))

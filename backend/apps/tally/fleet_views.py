@@ -3,7 +3,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import company_onboarding, fleet
+from apps.business.datasets import commercial_operation
+
+from . import company_onboarding, fleet, ledger_outstandings
 from .authentication import TallyAgentAuthentication
 from .models import TallyAgent, TallyCompanyConnection, TallyFleetState
 from .operating_scope import AccountingAdminWriteMixin, AccountingConnectorWriteMixin, operational_connections
@@ -71,6 +73,11 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
     permission_classes = [IsTallyAgent]
     fleet_exempt = True
 
+    def commercial_scope(self, request):
+        if request.data.get("action") in (ledger_outstandings.PLAN, ledger_outstandings.SUBMIT):
+            return commercial_operation(self.commercial_brand(request), lane="accounting")
+        return super().commercial_scope(request)
+
     def post(self, request):
         connection = operational_connections(request.auth.company.pk).filter(pk=request.auth.connection_id).first()
         governed = bool(connection and company_onboarding.governed(connection.pk))
@@ -81,9 +88,12 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
             raise NotFound("This connection has no active fleet inventory.")
         from .invoice_setup_verification import ACTIONS, SLOT, connector_action
         from .optional_execution_authority import ACTIONS as OPTIONAL_ACTIONS, refresh_queued
+        from . import routine_financial
 
         action = request.data.get("action")
-        if governed and (not isinstance(action, str) or action not in ACTIONS | OPTIONAL_ACTIONS | {
+        if action in (ledger_outstandings.PLAN, ledger_outstandings.SUBMIT):
+            state = TallyFleetState.objects.select_for_update().get(pk=state.pk)
+        if governed and (not isinstance(action, str) or action not in ACTIONS | OPTIONAL_ACTIONS | routine_financial.LIVE_ACTIONS | {
             "status", "open", "close", "ack", "recover_published", "actual_master_scope",
             "start_master", "recover_actual_master", "queue_actual_master",
         }):
@@ -114,6 +124,9 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
         if isinstance(action, str) and action in ledger_voucher_sync.ACTIONS:
             return Response(ledger_voucher_sync.connector_action(state, owner, request),
                             headers={"Cache-Control": "private, no-store"})
+        if isinstance(action, str) and action in routine_financial.LIVE_ACTIONS:
+            return Response(routine_financial.connector_action(state, owner, request),
+                            headers={"Cache-Control": "private, no-store"})
         if action == "queue_actual_master":
             from .master_sync import PARTIAL_ACTUAL, require_actual
             from .scheduling import active_provider_work, claimed_work, request_rows
@@ -141,13 +154,30 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
                                   scheduling={"origin": "manual", "requested_installation": owner})
             return Response({"request": row.pk}, headers={"Cache-Control": "private, no-store"})
         if action == "status":
+            from .financial_baseline_review import routine_authority
             from .models import TallyInvoiceSyncJob
             from .services import installed_optional_profile, installed_optional_runtime
             from .invoice_setup_verification import verification_runtime
 
             result = {**fleet.status(state), "publication_recovery_available": bool(fleet.published_window(state, owner))}
+            if governed:
+                active = company_onboarding.active_scope(connection)
+                if active and active["manual_customer_refresh"]["installation"] == owner:
+                    key = routine_financial.registered_key(state, owner, active)
+                    grant = routine_authority(connection, active)
+                    result["financial_verifier_key"] = key
+                    result["financial_verifier"] = (
+                        ("authorized" if routine_financial._checkpoint(connection, active) else "baseline_required")
+                        if key and grant and key == grant.details["verifier_public_key"]
+                        else "review_pending" if key else "registration_required")
             profile = installed_optional_profile(connection) or {}
             window = state.installations[owner].get("window")
+            if governed and window and set(window) == {"id", "opened_at"}:
+                approved = company_onboarding.active_scope(connection) or {}
+                runtime_scope = approved.get("manual_customer_refresh") or {}
+                if runtime_scope.get("installation") == owner:
+                    result["unassigned_provider_window"] = {"window": window["id"],
+                        **{key: runtime_scope[key] for key in ("data_directory", "provider_version")}}
             runtime = installed_optional_runtime(connection)
             check_runtime = verification_runtime(connection)
             if check_runtime and check_runtime["installation"] == owner and window and window.get(SLOT):
@@ -188,7 +218,7 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
             profile = installed_optional_profile(connection)
             runtime = installed_optional_runtime(connection)
             contract = request.headers.get("X-Tally-Optional-Contract")
-            if runtime and runtime.get("controlled_review") and contract not in {"1", "2"}:
+            if runtime and runtime.get("controlled_review") and contract not in {"1", "2", "3"}:
                 raise PermissionDenied("Update the Windows connector to use the reviewed Optional invoice contract.")
             target = runtime or profile or {}
             job_id = profile.get("job_id") if profile else None
@@ -228,15 +258,14 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
             if runtime:
                 job_id = window.get("optional_invoice")
                 if job_id is None and action == "claim_optional_invoice":
-                    jobs = installed_optional_requests(connection, state.workspace_revision).filter(status="QUEUED", attempt_count=0)
-                    if contract != "2":
-                        jobs = jobs.exclude(invoice_snapshot__has_key="operation_profile")
+                    jobs = installed_optional_requests(connection, state.workspace_revision, contract=contract).filter(
+                        status="QUEUED", attempt_count=0)
                     job_id = jobs.order_by("test_import_confirmed_at", "pk").values_list("pk", flat=True).first()
-                    if (job_id is None and contract == "2" and not window.get(SLOT) and not claimed_work(connection)
+                    if (job_id is None and contract in {"2", "3"} and not window.get(SLOT) and not claimed_work(connection)
                             and not any(item.get("window") for key, item in state.installations.items() if key != owner)):
                         from .optional_execution_authority import release_send_request
 
-                        released = release_send_request(connection, self._commercial_locked)
+                        released = release_send_request(connection, self._commercial_locked, contract=contract)
                         job_id = released.pk if released else None
                     if job_id is None:
                         return Response({"claim": None}, headers={"Cache-Control": "private, no-store"})

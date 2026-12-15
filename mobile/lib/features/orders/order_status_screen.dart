@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/sync/sync_client.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/order_item_sort.dart';
@@ -12,10 +15,12 @@ import '../../core/utils/status_maps.dart';
 import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../providers.dart';
 import '../../shared/scan_beep.dart';
 import '../../core/api/api_client.dart';
 import '../../core/utils/tally_invoice_status.dart';
 import '../../shared/widgets.dart';
+import '../items/catalogue_sync.dart';
 import 'order_flow_utils.dart';
 import 'tally_invoice_preparation_screen.dart';
 
@@ -30,8 +35,12 @@ class OrderStatusScreen extends ConsumerStatefulWidget {
 }
 
 class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
+  final _firstContent = FirstContentTiming();
+  final _firstPacking = FirstContentTiming();
   _OrderTab _tab = _OrderTab.packing;
   Order? _order;
+  ({Map<String, dynamic> payload, int savedAt, int expiresAt})? _retained;
+  Timer? _retainedExpiry;
   bool _loading = true;
   bool _packingMode = false;
   bool _packingBusy = false;
@@ -39,6 +48,9 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   bool _dispatching = false;
   int? _remainingOrderId;
   final Set<int> _savingPacking = {};
+  bool _packingRefreshPending = false;
+  int _read = 0;
+  ({int read, (int, String?, int, int) scope})? _activeLoad;
   // Row order frozen at the start of a packing session (snapshot of the sorted
   // server list). Ticking boxes updates checkbox state but never reshuffles.
   List<OrderItem>? _packingItems;
@@ -47,7 +59,8 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   bool _logsExpanded = false;
   bool _logsLoading = false;
   List<OrderLog> _logs = const [];
-  List<Transport> _transports = const [];
+  final _transportOptions = ValueNotifier<List<Transport>>(const []);
+  List<Transport> get _transports => _transportOptions.value;
   int? _dispatchTransport;
   String _lrNumber = '';
   String? _error;
@@ -68,6 +81,60 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     Perf.start('ostatus');
     _load();
     _loadTransports();
+    SyncSignals.instance.transports.addListener(_refreshTransportOptions);
+    SyncSignals.instance.orderDetails.addListener(_onOrderChanged);
+    if (CatalogueSync.ordersEnabled) {
+      ApiClient.commercialReadRevision.addListener(_onScopeChanged);
+      ref.listenManual(connectivityProvider, (previous, next) {
+        if (previous?.valueOrNull == false && next.valueOrNull == true) {
+          _load(keepTab: true, coalesce: true);
+        } else if (previous?.valueOrNull == true &&
+            next.valueOrNull == false &&
+            _order != null) {
+          _onScopeChanged();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    SyncSignals.instance.orderDetails.removeListener(_onOrderChanged);
+    SyncSignals.instance.transports.removeListener(_refreshTransportOptions);
+    _transportOptions.dispose();
+    ApiClient.commercialReadRevision.removeListener(_onScopeChanged);
+    _retainedExpiry?.cancel();
+    super.dispose();
+  }
+
+  void _onScopeChanged() {
+    _read++;
+    _retainedExpiry?.cancel();
+    setState(() {
+      _retained = null;
+      _order = null;
+      _logs = const [];
+      _logsLoading = false;
+      _logsExpanded = false;
+      _invoiceSyncJob = null;
+      _packingMode = false;
+      _packingItems = null;
+      _loading = true;
+    });
+    if (!ApiClient.commercialRefreshPending && ApiClient.hasToken) _load();
+  }
+
+  void _onOrderChanged() {
+    final affected = SyncSignals.instance.orderDetails.value;
+    if (affected.isNotEmpty && !affected.contains(widget.orderId)) return;
+    if (ApiClient.commercialRefreshPending) {
+      _onScopeChanged();
+    } else if (_savingPacking.isNotEmpty) {
+      _packingRefreshPending = true;
+    } else {
+      if (_retained != null) setState(() => _retained = null);
+      _load(keepTab: true, showRetained: false, coalesce: true);
+    }
   }
 
   @override
@@ -76,6 +143,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     if (oldWidget.orderId != widget.orderId) {
       setState(() {
         _order = null;
+        _retained = null;
         _loading = true;
         _error = null;
         _tab = _OrderTab.packing;
@@ -88,12 +156,15 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     }
   }
 
-  Future<void> _loadTransports() async {
+  void _refreshTransportOptions() => _loadTransports(forceRefresh: true);
+
+  Future<void> _loadTransports({bool forceRefresh = false}) async {
     try {
-      final transports = await repos.transport.active();
+      final transports =
+          await repos.transport.active(forceRefresh: forceRefresh);
       if (mounted) {
+        _transportOptions.value = transports;
         setState(() {
-          _transports = transports;
           final pref = _order?.preferredTransport;
           if (_dispatchTransport == null &&
               pref != null &&
@@ -105,12 +176,65 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     } catch (_) {}
   }
 
-  Future<void> _load({bool keepTab = false}) async {
+  Future<void> _load({
+    bool keepTab = false,
+    bool showRetained = true,
+    bool coalesce = false,
+  }) async {
+    final scope = ApiClient.workspace;
+    final revision = ApiClient.commercialReadRevision.value;
+    final readScope = (
+      widget.orderId,
+      scope,
+      revision,
+      CatalogueSync.orders.orderDetailRevision,
+    );
+    final pending = _activeLoad;
+    if (coalesce && pending?.read == _read && pending?.scope == readScope) {
+      return;
+    }
+    final read = ++_read;
+    _activeLoad = (read: read, scope: readScope);
+    bool current() =>
+        mounted &&
+        read == _read &&
+        (scope == null || scope == ApiClient.workspace);
+    if (showRetained && _order == null && CatalogueSync.ordersEnabled) {
+      unawaited(() async {
+        try {
+          final saved =
+              await CatalogueSync.orders.readOrderDetail(widget.orderId);
+          if (!current() ||
+              _order != null ||
+              saved == null ||
+              revision != ApiClient.commercialReadRevision.value) {
+            return;
+          }
+          _retainedExpiry?.cancel();
+          setState(() => _retained = saved);
+          _retainedExpiry = Timer(
+            Duration(
+                milliseconds:
+                    saved.expiresAt - DateTime.now().millisecondsSinceEpoch),
+            () {
+              if (mounted && identical(_retained, saved))
+                setState(() => _retained = null);
+            },
+          );
+        } catch (_) {
+          // The live order can still load when local storage is unavailable.
+        }
+      }());
+    }
     try {
-      final order = await repos.order.getOne(widget.orderId);
-      if (mounted) {
+      final order =
+          await repos.order.getOne(widget.orderId, retainDetail: true);
+      if (current()) {
+        _retainedExpiry?.cancel();
         setState(() {
+          _retained = null;
           _order = order;
+          _error = null;
           if (!keepTab &&
               _tab == _OrderTab.packing &&
               (order.status == 'PACKED' || order.status == 'DISPATCHED')) {
@@ -126,20 +250,35 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         Perf.end('ostatus', 'TTC');
       }
     } catch (e) {
-      if (mounted) {
+      if (current()) {
+        final error = ApiClient.mapError(e);
         setState(() {
-          _error = e.toString();
+          if ([401, 403, 404, 409].contains(error.statusCode)) {
+            _read++;
+            _order = null;
+            _retained = null;
+          }
+          _error = error.message;
           _loading = false;
         });
       }
+    } finally {
+      if (_activeLoad?.read == read) _activeLoad = null;
     }
   }
 
   Future<void> _loadInvoiceSync(Order order) async {
     if (order.dispatchInvoiceId == null) return;
+    final revision = ApiClient.commercialReadRevision.value;
+    final read = _read;
+    bool current() =>
+        mounted &&
+        order.id == widget.orderId &&
+        read == _read &&
+        revision == ApiClient.commercialReadRevision.value;
     try {
       final invoice = await repos.invoice.getOne(order.dispatchInvoiceId!);
-      if (mounted && order.id == widget.orderId) {
+      if (current()) {
         setState(() => _invoiceSyncJob = {
               ...((invoice['tally_mapping'] as Map?)?.cast<String, dynamic>() ??
                   {}),
@@ -148,7 +287,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
             });
       }
     } catch (e) {
-      if (mounted) {
+      if (current()) {
         setState(() => _invoiceSyncJob = {
               'status': 'NEEDS_REVIEW',
               'error_message': ApiClient.mapError(e).message
@@ -158,12 +297,18 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   }
 
   Future<void> _loadLogs() async {
+    final id = widget.orderId;
+    final revision = ApiClient.commercialReadRevision.value;
+    bool current() =>
+        mounted &&
+        id == widget.orderId &&
+        revision == ApiClient.commercialReadRevision.value;
     setState(() => _logsLoading = true);
     try {
-      final logs = await repos.order.getLogs(widget.orderId);
-      if (mounted) setState(() => _logs = logs);
+      final logs = await repos.order.getLogs(id);
+      if (current()) setState(() => _logs = logs);
     } catch (_) {}
-    if (mounted) setState(() => _logsLoading = false);
+    if (current()) setState(() => _logsLoading = false);
   }
 
   void _togglePackingMode() async {
@@ -254,6 +399,10 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
       }
     } finally {
       if (mounted) setState(() => _savingPacking.remove(item.id));
+      if (mounted && _packingRefreshPending && _savingPacking.isEmpty) {
+        _packingRefreshPending = false;
+        _onOrderChanged();
+      }
     }
   }
 
@@ -345,65 +494,94 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
       }
 
       var transport = _dispatchTransport;
+      var transportLabel =
+          _transports.where((row) => row.id == transport).firstOrNull?.name;
       var lr = _lrNumber;
       if (!mounted || orderId != widget.orderId) return;
       final salesOptions =
           await repos.order.dispatchSalesLedgers(orderId, workspace);
       final salesLedgerRequired = salesOptions['required'] == true;
-      final stockFlowOnlyAvailable = salesOptions['stockflow_only_available'] == true;
-      final prepareAfterDispatch = salesLedgerRequired && stockFlowOnlyAvailable;
-      final dispatchRule = prepareAfterDispatch ? null : salesOptions['sales_rule'];
-      final partyLedger = prepareAfterDispatch ? null : salesOptions['party_ledger'];
+      final stockFlowOnlyAvailable =
+          salesOptions['stockflow_only_available'] == true;
+      final prepareAfterDispatch =
+          salesLedgerRequired && stockFlowOnlyAvailable;
+      final dispatchRule =
+          prepareAfterDispatch ? null : salesOptions['sales_rule'];
+      final partyLedger =
+          prepareAfterDispatch ? null : salesOptions['party_ledger'];
       final invoiceHold = salesOptions['invoice_hold_reason'] as String?;
       final savedLedger = salesOptions['saved_ledger'] as Map?;
       final salesLedgers = (salesOptions['ledgers'] as List).cast<Map>();
-      final voucherTypes = (salesOptions['voucher_types'] as List? ?? []).cast<Map>();
-      final voucherChoiceRequired = salesLedgerRequired && salesOptions.containsKey('voucher_types');
+      final voucherTypes =
+          (salesOptions['voucher_types'] as List? ?? []).cast<Map>();
+      final voucherChoiceRequired =
+          salesLedgerRequired && salesOptions.containsKey('voucher_types');
       final stockItem = salesOptions['stock_item'] as Map?;
-      var salesLedgerId = (savedLedger?['id'] ?? salesOptions['default_ledger_id']) as int?;
-      var voucherTypeId = ((salesOptions['saved_voucher_type'] as Map?)?['id'] ??
-          salesOptions['default_voucher_type_id']) as int?;
+      var salesLedgerId =
+          (savedLedger?['id'] ?? salesOptions['default_ledger_id']) as int?;
+      var voucherTypeId =
+          ((salesOptions['saved_voucher_type'] as Map?)?['id'] ??
+              salesOptions['default_voucher_type_id']) as int?;
       final classesReady = salesOptions['voucher_classes_ready'] == true;
       String? voucherClass;
       Map? selectedVoucherType() =>
           voucherTypes.where((type) => type['id'] == voucherTypeId).firstOrNull;
-      bool voucherTypeSelectable() => selectedVoucherType()?['selectable'] != false;
+      bool voucherTypeSelectable() =>
+          selectedVoucherType()?['selectable'] != false;
       List<Map> voucherClasses() =>
           (selectedVoucherType()?['classes'] as List? ?? []).cast<Map>();
-      List<Map> selectableClasses() =>
-          voucherClasses().where((entry) => entry['selectable'] != false).toList();
+      List<Map> selectableClasses() => voucherClasses()
+          .where((entry) => entry['selectable'] != false)
+          .toList();
       if (classesReady) {
-        final selectedLedger = salesLedgers
-            .where((row) => row['id'] == salesLedgerId)
-            .firstOrNull;
+        final selectedLedger =
+            salesLedgers.where((row) => row['id'] == salesLedgerId).firstOrNull;
         final matchingClasses = selectableClasses()
             .where((entry) => entry['sales_ledger'] == selectedLedger?['name'])
             .toList();
         final preferredClass = salesOptions['default_voucher_class'];
-        voucherClass = matchingClasses.any((entry) => entry['name'] == preferredClass)
-            ? preferredClass as String
-            : (matchingClasses.length == 1 ? matchingClasses.single['name'] as String : null);
+        voucherClass =
+            matchingClasses.any((entry) => entry['name'] == preferredClass)
+                ? preferredClass as String
+                : (matchingClasses.length == 1
+                    ? matchingClasses.single['name'] as String
+                    : null);
       }
       String? classSalesLedger() {
         for (final entry in voucherClasses()) {
-          if (entry['name'] == voucherClass) return entry['sales_ledger'] as String?;
+          if (entry['name'] == voucherClass)
+            return entry['sales_ledger'] as String?;
         }
         return null;
       }
-      bool classLedgerMatches() => voucherClass == null || salesLedgers.any(
-        (row) => row['id'] == salesLedgerId && row['name'] == classSalesLedger(),
-      );
+
+      bool classLedgerMatches() =>
+          voucherClass == null ||
+          salesLedgers.any(
+            (row) =>
+                row['id'] == salesLedgerId && row['name'] == classSalesLedger(),
+          );
       String? defaultsMessage;
       Map<String, dynamic>? verification;
       String? verificationError;
       var verifying = false;
-      final canVerify = !prepareAfterDispatch && salesOptions['can_verify_invoice_setup'] == true;
-      final verifyAutomatically = canVerify && salesOptions['can_prepare_verified_dispatch'] == true;
-      bool canPrepareWithDispatch() => !prepareAfterDispatch && (invoiceHold == null ||
-          (verifyAutomatically && verification?['status'] == 'VERIFIED'));
-      bool canCheckSelection() => canVerify && stockItem != null && !verifying &&
-          salesLedgerId != null && voucherTypeId != null && voucherClass != null &&
-          voucherTypeSelectable() && classLedgerMatches();
+      final canVerify = !prepareAfterDispatch &&
+          salesOptions['can_verify_invoice_setup'] == true;
+      final verifyAutomatically =
+          canVerify && salesOptions['can_prepare_verified_dispatch'] == true;
+      bool canPrepareWithDispatch() =>
+          !prepareAfterDispatch &&
+          (invoiceHold == null ||
+              (verifyAutomatically && verification?['status'] == 'VERIFIED'));
+      bool canCheckSelection() =>
+          canVerify &&
+          stockItem != null &&
+          !verifying &&
+          salesLedgerId != null &&
+          voucherTypeId != null &&
+          voucherClass != null &&
+          voucherTypeSelectable() &&
+          classLedgerMatches();
       void clearVerification() {
         verification = null;
         verificationError = null;
@@ -411,15 +589,20 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
 
       void selectVoucherClass(String? value) {
         voucherClass = value;
-        final matches = salesLedgers.where((row) => row['name'] == classSalesLedger());
+        final matches =
+            salesLedgers.where((row) => row['name'] == classSalesLedger());
         if (matches.length == 1) salesLedgerId = matches.single['id'] as int;
         defaultsMessage = null;
         clearVerification();
       }
 
-      Future<void> verifySelection(BuildContext dialog, StateSetter update) async {
-        bool stillCurrent() => mounted && dialog.mounted &&
-            workspace == ApiClient.workspace && orderId == widget.orderId;
+      Future<void> verifySelection(
+          BuildContext dialog, StateSetter update) async {
+        bool stillCurrent() =>
+            mounted &&
+            dialog.mounted &&
+            workspace == ApiClient.workspace &&
+            orderId == widget.orderId;
         if (!stillCurrent() || !canCheckSelection()) return;
         update(() {
           verifying = true;
@@ -427,19 +610,25 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         });
         try {
           var result = await repos.order.verifyTallyInvoiceSetup(
-            orderId, salesLedgerId!, voucherTypeId!, voucherClass!, workspace,
+            orderId,
+            salesLedgerId!,
+            voucherTypeId!,
+            voucherClass!,
+            workspace,
           );
           var checks = 0;
           while (stillCurrent()) {
             update(() => verification = result);
             if (!['QUEUED', 'READING'].contains(result['status'])) break;
             if (++checks == 30) {
-              update(() => verificationError = 'The check is still pending. Refresh its status.');
+              update(() => verificationError =
+                  'The check is still pending. Refresh its status.');
               break;
             }
             await Future<void>.delayed(const Duration(seconds: 2));
             if (!stillCurrent()) break;
-            result = await repos.order.tallyInvoiceSetupStatus(orderId, result['request'] as int, workspace);
+            result = await repos.order.tallyInvoiceSetupStatus(
+                orderId, result['request'] as int, workspace);
           }
         } catch (error) {
           verificationError = ApiClient.mapError(error).message;
@@ -451,7 +640,8 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
       String? verificationStatus() {
         if (verificationError != null) return verificationError;
         final result = verification;
-        if (result == null) return verifying ? 'Checking the selected Tally setup…' : null;
+        if (result == null)
+          return verifying ? 'Checking the selected Tally setup…' : null;
         switch (result['status']) {
           case 'VERIFIED':
             final taxes = (result['tax_ledgers'] as List).join(', ');
@@ -480,7 +670,10 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         context: context,
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setDialogState) {
-            if (verifyAutomatically && canCheckSelection() && verification == null && verificationError == null) {
+            if (verifyAutomatically &&
+                canCheckSelection() &&
+                verification == null &&
+                verificationError == null) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (verification == null && verificationError == null) {
                   verifySelection(ctx, setDialogState);
@@ -488,187 +681,241 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
               });
             }
             return AlertDialog(
-            title: Text(
-              dispatchType == 'partial'
-                  ? 'Dispatch Packed Items'
-                  : 'Dispatch Order',
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-            ),
-            content: SingleChildScrollView(
-                child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (invoiceHoldMessage() case final String hold) ...[
-                  Text(hold),
-                  const SizedBox(height: 12),
-                ],
-                if (dispatchRule case {'name': final String name})
-                  Text('Sales rule · $name'),
-                if (order != null)
-                  ...order.items
-                      .where((item) =>
-                          (item.packedQuantity ?? 0) >= (item.pieceCount ?? 1))
-                      .map((item) {
-                    final pieces = item.pieceCount ?? 1;
-                    final ready =
-                        ((item.packedQuantity ?? 0) ~/ pieces) * pieces;
-                    return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        dense: true,
-                        title: Text(item.displayNameWithColor),
-                        subtitle: Text(item.displaySizeGroup ?? ''),
-                        trailing: Text('$ready pcs'));
-                  }),
-                Text(
-                  dispatchType == 'partial'
-                      ? 'Packed quantities will be dispatched. Remaining items will stay pending.'
-                      : 'Unpacked items will be returned to the warehouse.',
-                  style: TextStyle(fontSize: 13, color: Color(0xFF6B7280)),
-                ),
-                const SizedBox(height: 16),
-                if (!prepareAfterDispatch && voucherChoiceRequired) ...[
-                  DropdownButtonFormField<int>(
-                    key: ValueKey(('voucher', voucherTypeId)),
-                    value: voucherTypeId,
-                    isExpanded: true,
-                    decoration: _fieldDecoration('Sales voucher type'),
-                    items: [
-                      for (final row in voucherTypes)
-                        DropdownMenuItem<int>(value: row['id'] as int,
-                            child: Text(row['selectable'] == false
-                                ? "${row['name']} (preview only)"
-                                : row['name'] as String, overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: savingDefaults || verifying ? null : (value) => setDialogState(() {
-                      voucherTypeId = value;
-                      final available = selectableClasses();
-                      selectVoucherClass(classesReady && available.length == 1
-                          ? available.single['name'] as String
-                          : null);
-                    }),
-                  ),
-                  if (!voucherTypeSelectable())
-                    const Text('This voucher type needs verification for the saved invoice format.'),
-                  if (voucherTypeId != null && (classesReady || voucherClasses().isNotEmpty)) ...[
+              title: Text(
+                dispatchType == 'partial'
+                    ? 'Dispatch Packed Items'
+                    : 'Dispatch Order',
+                style:
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+              content: SingleChildScrollView(
+                  child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (invoiceHoldMessage() case final String hold) ...[
+                    Text(hold),
                     const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      key: ValueKey((voucherTypeId, voucherClass)),
-                      value: voucherClass ?? '',
+                  ],
+                  if (dispatchRule case {'name': final String name})
+                    Text('Sales rule · $name'),
+                  if (order != null)
+                    ...order.items
+                        .where((item) =>
+                            (item.packedQuantity ?? 0) >=
+                            (item.pieceCount ?? 1))
+                        .map((item) {
+                      final pieces = item.pieceCount ?? 1;
+                      final ready =
+                          ((item.packedQuantity ?? 0) ~/ pieces) * pieces;
+                      return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: Text(item.displayNameWithColor),
+                          subtitle: Text(item.displaySizeGroup ?? ''),
+                          trailing: Text('$ready pcs'));
+                    }),
+                  Text(
+                    dispatchType == 'partial'
+                        ? 'Packed quantities will be dispatched. Remaining items will stay pending.'
+                        : 'Unpacked items will be returned to the warehouse.',
+                    style: TextStyle(fontSize: 13, color: Color(0xFF6B7280)),
+                  ),
+                  const SizedBox(height: 16),
+                  if (!prepareAfterDispatch && voucherChoiceRequired) ...[
+                    DropdownButtonFormField<int>(
+                      key: ValueKey(('voucher', voucherTypeId)),
+                      value: voucherTypeId,
                       isExpanded: true,
-                      decoration: _fieldDecoration('GST voucher class'),
+                      decoration: _fieldDecoration('Sales voucher type'),
                       items: [
-                        const DropdownMenuItem(value: '', child: Text('No class')),
-                        for (final entry in voucherClasses())
-                          DropdownMenuItem(
-                            value: entry['name'] as String,
-                            enabled: classesReady && voucherTypeSelectable() && entry['selectable'] != false,
-                            child: Text(
-                              entry['selectable'] == false
-                                  ? "${entry['name']} (verification pending)"
-                                  : entry['name'] as String,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
+                        for (final row in voucherTypes)
+                          DropdownMenuItem<int>(
+                              value: row['id'] as int,
+                              child: Text(
+                                  row['selectable'] == false
+                                      ? "${row['name']} (preview only)"
+                                      : row['name'] as String,
+                                  overflow: TextOverflow.ellipsis)),
                       ],
-                      onChanged: savingDefaults || verifying || voucherClasses().isEmpty
+                      onChanged: savingDefaults || verifying
                           ? null
                           : (value) => setDialogState(() {
-                                selectVoucherClass(value == '' ? null : value);
+                                voucherTypeId = value;
+                                final available = selectableClasses();
+                                selectVoucherClass(
+                                    classesReady && available.length == 1
+                                        ? available.single['name'] as String
+                                        : null);
                               }),
                     ),
-                    if (!classesReady)
-                      const Text('GST classes apply to GST Item Invoices.')
-                    else if (voucherClasses().isEmpty)
-                      const Text('No named GST classes reported for this voucher type.'),
-                    if (!classLedgerMatches())
-                      Text('Sales ledger for this class: ${classSalesLedger()}'),
+                    if (!voucherTypeSelectable())
+                      const Text(
+                          'This voucher type needs verification for the saved invoice format.'),
+                    if (voucherTypeId != null &&
+                        (classesReady || voucherClasses().isNotEmpty)) ...[
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        key: ValueKey((voucherTypeId, voucherClass)),
+                        value: voucherClass ?? '',
+                        isExpanded: true,
+                        decoration: _fieldDecoration('GST voucher class'),
+                        items: [
+                          const DropdownMenuItem(
+                              value: '', child: Text('No class')),
+                          for (final entry in voucherClasses())
+                            DropdownMenuItem(
+                              value: entry['name'] as String,
+                              enabled: classesReady &&
+                                  voucherTypeSelectable() &&
+                                  entry['selectable'] != false,
+                              child: Text(
+                                entry['selectable'] == false
+                                    ? "${entry['name']} (verification pending)"
+                                    : entry['name'] as String,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: savingDefaults ||
+                                verifying ||
+                                voucherClasses().isEmpty
+                            ? null
+                            : (value) => setDialogState(() {
+                                  selectVoucherClass(
+                                      value == '' ? null : value);
+                                }),
+                      ),
+                      if (!classesReady)
+                        const Text('GST classes apply to GST Item Invoices.')
+                      else if (voucherClasses().isEmpty)
+                        const Text(
+                            'No named GST classes reported for this voucher type.'),
+                      if (!classLedgerMatches())
+                        Text(
+                            'Sales ledger for this class: ${classSalesLedger()}'),
+                    ],
+                    const SizedBox(height: 12),
                   ],
-                  const SizedBox(height: 12),
-                ],
-                if (partyLedger case final String party)
-                  Text('Party account: $party'),
-                if (!prepareAfterDispatch && salesLedgerRequired) ...[
-                  if (savedLedger != null && salesLedgers.isEmpty)
-                    Text('Sales ledger: ${savedLedger['name']}')
-                  else
-                  DropdownButtonFormField<int>(
-                    key: ValueKey(salesLedgerId),
-                    value: salesLedgerId,
-                    isExpanded: true,
-                    decoration: _fieldDecoration('Sales ledger'),
-                    items: [
-                      for (final row in salesLedgers)
-                        DropdownMenuItem<int>(
-                          value: row['id'] as int,
-                          child: Text(row['name'] as String,
-                              overflow: TextOverflow.ellipsis),
-                        ),
-                    ],
-                    onChanged: savingDefaults || verifying ? null : (value) => setDialogState(() {
-                      salesLedgerId = value;
-                      defaultsMessage = null;
-                      clearVerification();
-                    }),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (!prepareAfterDispatch && voucherChoiceRequired) ...[
-                  TextButton(
-                    onPressed: savingDefaults || salesLedgerId == null || voucherTypeId == null ||
-                        !voucherTypeSelectable() || !classLedgerMatches() ? null : () async {
-                      if (workspace != ApiClient.workspace || orderId != widget.orderId) {
-                        setDialogState(() => defaultsMessage = 'The workspace or order changed. Open Dispatch again.');
-                        return;
-                      }
-                      setDialogState(() => savingDefaults = true);
-                      try {
-                        await repos.order.saveDispatchDefaults(orderId, salesLedgerId!, voucherTypeId!, workspace);
-                        defaultsMessage = 'Saved for this customer';
-                      } catch (e) {
-                        defaultsMessage = ApiClient.mapError(e).message;
-                      } finally {
-                        if (ctx.mounted) setDialogState(() => savingDefaults = false);
-                      }
-                    },
-                    child: Text(savingDefaults ? 'Saving…' : 'Save for this customer'),
-                  ),
-                  if (defaultsMessage != null) Text(defaultsMessage!),
-                ],
-                if (!prepareAfterDispatch && stockItem != null) ...[
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text('Invoice stock item: ${stockItem['name']}'
-                        '${stockItem['catalog_draft'] == true && verification?['status'] != 'VERIFIED' ? ' (catalog draft)' : ''}'),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                if (canVerify && stockItem != null) ...[
-                  if (!verifyAutomatically || verificationError != null ||
-                      (verification != null && !['VERIFIED', 'QUEUED', 'READING'].contains(verification!['status'])))
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.verified_outlined),
-                    label: Text(verifying ? 'Checking Tally…' : 'Verify in Tally'),
-                    onPressed: canCheckSelection() ? () => verifySelection(ctx, setDialogState) : null,
-                  ),
-                  if (verificationStatus() case final String status)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Text(status),
+                  if (partyLedger case final String party)
+                    Text('Party account: $party'),
+                  if (!prepareAfterDispatch && salesLedgerRequired) ...[
+                    if (savedLedger != null && salesLedgers.isEmpty)
+                      Text('Sales ledger: ${savedLedger['name']}')
+                    else
+                      DropdownButtonFormField<int>(
+                        key: ValueKey(salesLedgerId),
+                        value: salesLedgerId,
+                        isExpanded: true,
+                        decoration: _fieldDecoration('Sales ledger'),
+                        items: [
+                          for (final row in salesLedgers)
+                            DropdownMenuItem<int>(
+                              value: row['id'] as int,
+                              child: Text(row['name'] as String,
+                                  overflow: TextOverflow.ellipsis),
+                            ),
+                        ],
+                        onChanged: savingDefaults || verifying
+                            ? null
+                            : (value) => setDialogState(() {
+                                  salesLedgerId = value;
+                                  defaultsMessage = null;
+                                  clearVerification();
+                                }),
+                      ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (!prepareAfterDispatch && voucherChoiceRequired) ...[
+                    TextButton(
+                      onPressed: savingDefaults ||
+                              salesLedgerId == null ||
+                              voucherTypeId == null ||
+                              !voucherTypeSelectable() ||
+                              !classLedgerMatches()
+                          ? null
+                          : () async {
+                              if (workspace != ApiClient.workspace ||
+                                  orderId != widget.orderId) {
+                                setDialogState(() => defaultsMessage =
+                                    'The workspace or order changed. Open Dispatch again.');
+                                return;
+                              }
+                              setDialogState(() => savingDefaults = true);
+                              try {
+                                await repos.order.saveDispatchDefaults(orderId,
+                                    salesLedgerId!, voucherTypeId!, workspace);
+                                defaultsMessage = 'Saved for this customer';
+                              } catch (e) {
+                                defaultsMessage = ApiClient.mapError(e).message;
+                              } finally {
+                                if (ctx.mounted)
+                                  setDialogState(() => savingDefaults = false);
+                              }
+                            },
+                      child: Text(savingDefaults
+                          ? 'Saving…'
+                          : 'Save for this customer'),
                     ),
-                ],
-                  DropdownButtonFormField<int?>(
-                    value: transport,
-                    isExpanded: true,
-                    decoration: _fieldDecoration('Transport Company'),
-                    hint: const Text('Select Transport',
-                        style: TextStyle(fontSize: 13)),
-                    items: [
-                      const DropdownMenuItem<int?>(
-                          value: null, child: Text('Select Transport')),
-                      for (final t in _transports)
-                        DropdownMenuItem<int?>(value: t.id, child: Text(t.name)),
-                    ],
-                    onChanged: (v) => setDialogState(() => transport = v),
+                    if (defaultsMessage != null) Text(defaultsMessage!),
+                  ],
+                  if (!prepareAfterDispatch && stockItem != null) ...[
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('Invoice stock item: ${stockItem['name']}'
+                          '${stockItem['catalog_draft'] == true && verification?['status'] != 'VERIFIED' ? ' (catalog draft)' : ''}'),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (canVerify && stockItem != null) ...[
+                    if (!verifyAutomatically ||
+                        verificationError != null ||
+                        (verification != null &&
+                            !['VERIFIED', 'QUEUED', 'READING']
+                                .contains(verification!['status'])))
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.verified_outlined),
+                        label: Text(
+                            verifying ? 'Checking Tally…' : 'Verify in Tally'),
+                        onPressed: canCheckSelection()
+                            ? () => verifySelection(ctx, setDialogState)
+                            : null,
+                      ),
+                    if (verificationStatus() case final String status)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(status),
+                      ),
+                  ],
+                  ValueListenableBuilder<List<Transport>>(
+                    valueListenable: _transportOptions,
+                    builder: (_, options, __) => DropdownButtonFormField<int?>(
+                      value: transport,
+                      isExpanded: true,
+                      decoration: _fieldDecoration('Transport Company'),
+                      hint: const Text('Select Transport',
+                          style: TextStyle(fontSize: 13)),
+                      items: [
+                        const DropdownMenuItem<int?>(
+                            value: null, child: Text('Select Transport')),
+                        for (final choice in options)
+                          DropdownMenuItem<int?>(
+                              value: choice.id, child: Text(choice.name)),
+                        if (transport != null &&
+                            !options.any((choice) => choice.id == transport))
+                          DropdownMenuItem<int?>(
+                              value: transport,
+                              enabled: false,
+                              child:
+                                  Text(transportLabel ?? 'Selected transport')),
+                      ],
+                      onChanged: (value) => setDialogState(() {
+                        transport = value;
+                        transportLabel = options
+                            .where((choice) => choice.id == value)
+                            .firstOrNull
+                            ?.name;
+                      }),
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -676,46 +923,54 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                     decoration: _fieldDecoration('LR Number')
                         .copyWith(hintText: 'Enter LR number'),
                   ),
-                if (prepareAfterDispatch) ...[
-                  const SizedBox(height: 12),
-                  const Text('Prepare the Tally invoice after dispatch.'),
+                  if (prepareAfterDispatch) ...[
+                    const SizedBox(height: 12),
+                    const Text('Prepare the Tally invoice after dispatch.'),
+                  ],
                 ],
+              )),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel'),
+                ),
+                if (stockFlowOnlyAvailable && !canPrepareWithDispatch())
+                  FilledButton(
+                    onPressed:
+                        savingDefaults ? null : () => Navigator.pop(ctx, false),
+                    child: const Text('Dispatch'),
+                  )
+                else if (stockFlowOnlyAvailable)
+                  OutlinedButton(
+                    onPressed:
+                        savingDefaults ? null : () => Navigator.pop(ctx, false),
+                    child: const Text('Dispatch without invoice'),
+                  ),
+                if (canPrepareWithDispatch())
+                  FilledButton(
+                    onPressed: savingDefaults ||
+                            (salesLedgerRequired && salesLedgerId == null) ||
+                            (voucherChoiceRequired && voucherTypeId == null) ||
+                            !voucherTypeSelectable() ||
+                            !classLedgerMatches() ||
+                            (classesReady &&
+                                voucherClasses().isNotEmpty &&
+                                voucherClass == null)
+                        ? null
+                        : () => Navigator.pop(ctx, true),
+                    child: Text(salesLedgerRequired
+                        ? 'Dispatch and prepare invoice'
+                        : 'Dispatch'),
+                  ),
               ],
-            )),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              if (stockFlowOnlyAvailable && !canPrepareWithDispatch())
-                FilledButton(
-                  onPressed: savingDefaults ? null : () => Navigator.pop(ctx, false),
-                  child: const Text('Dispatch'),
-                )
-              else if (stockFlowOnlyAvailable)
-                OutlinedButton(
-                  onPressed: savingDefaults ? null : () => Navigator.pop(ctx, false),
-                  child: const Text('Dispatch without invoice'),
-                ),
-              if (canPrepareWithDispatch())
-                FilledButton(
-                  onPressed: savingDefaults || (salesLedgerRequired && salesLedgerId == null) ||
-                          (voucherChoiceRequired && voucherTypeId == null) || !voucherTypeSelectable() || !classLedgerMatches() ||
-                          (classesReady && voucherClasses().isNotEmpty && voucherClass == null)
-                      ? null
-                      : () => Navigator.pop(ctx, true),
-                  child: Text(salesLedgerRequired
-                      ? 'Dispatch and prepare invoice'
-                      : 'Dispatch'),
-                ),
-            ],
             );
           },
         ),
       );
       if (!mounted || syncInvoice == null) return;
       if (workspace != ApiClient.workspace || orderId != widget.orderId) {
-        AppToast.error(context, 'The workspace or order changed. Open Dispatch again.');
+        AppToast.error(
+            context, 'The workspace or order changed. Open Dispatch again.');
         return;
       }
       setState(() {
@@ -742,14 +997,15 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
             !syncInvoice
                 ? 'Order dispatched'
                 : dispatchType == 'partial'
-                ? 'Packed items dispatched; opening the remaining pending order'
-                : 'Order dispatched',
+                    ? 'Packed items dispatched; opening the remaining pending order'
+                    : 'Order dispatched',
           );
           _remainingOrderId = remainingOrderId;
           await _load(keepTab: true);
           if (mounted) {
             setState(() => _tab = _OrderTab.dispatching);
-            if (result['invoice_id'] case final int invoiceId when salesLedgerRequired) {
+            if (result['invoice_id'] case final int invoiceId
+                when salesLedgerRequired) {
               context.push('/admin/invoice/$invoiceId');
             } else if (!syncInvoice && prepareAfterDispatch) {
               _openTallyInvoicePreparation();
@@ -772,20 +1028,26 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     if (!mounted || orderId != widget.orderId) return;
     final workspace = ApiClient.workspace;
     if (workspace == null || ApiClient.commercialRefreshPending) {
-      AppToast.error(context, 'Refresh the workspace before preparing the invoice.');
+      AppToast.error(
+          context, 'Refresh the workspace before preparing the invoice.');
       return;
     }
     final invoiceId = await Navigator.of(context).push<int>(
       MaterialPageRoute(
         builder: (_) => TallyInvoicePreparationScreen(
-          orderId: orderId, workspace: workspace,
+          orderId: orderId,
+          workspace: workspace,
         ),
       ),
     );
-    if (!mounted || invoiceId == null || widget.orderId != orderId ||
+    if (!mounted ||
+        invoiceId == null ||
+        widget.orderId != orderId ||
         ApiClient.workspace != workspace) return;
     await _load(keepTab: true);
-    if (mounted && orderId == widget.orderId && ApiClient.workspace == workspace) {
+    if (mounted &&
+        orderId == widget.orderId &&
+        ApiClient.workspace == workspace) {
       context.push('/admin/invoice/$invoiceId');
     }
   }
@@ -862,15 +1124,13 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
 // Rows shown on the current tab. While in an active packing session the row
   // order is the snapshot taken when the session started (sorted from the saved
   // server state once); ticking checkboxes updates state, never positions.
-  List<OrderItem> _shownItems() {
-    final items = _order?.items ?? const <OrderItem>[];
+  List<OrderItem> _shownItems(List<OrderItem> items) {
     if (_packingMode && _tab == _OrderTab.packing && _packingItems != null) {
+      final current = {for (final item in items) item.id: item};
       return [
         for (final snapshot in _packingItems!)
-          items.firstWhere(
-            (i) => i.id == snapshot.id,
-            orElse: () => snapshot,
-          ),
+          if (current.remove(snapshot.id) case final item?) item,
+        ...current.values,
       ];
     }
     final packedItems = items.where(isOrderItemFullyPacked).toList();
@@ -880,7 +1140,8 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
+    final saved = _order == null ? _retained : null;
+    if (_loading && saved == null) {
       return Scaffold(
         backgroundColor: Colors.white,
         body: Center(
@@ -888,7 +1149,8 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         ),
       );
     }
-    final order = _order;
+    final order =
+        _order ?? (saved == null ? null : Order.fromJson(saved.payload));
     if (order == null) {
       return Scaffold(
         backgroundColor: Colors.white,
@@ -908,7 +1170,31 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         ),
       );
     }
-    final shownItems = _shownItems();
+    final shownItems = _shownItems(order.items);
+    _firstContent.submit('order-detail', context);
+    if (_tab == _OrderTab.packing && shownItems.isNotEmpty) {
+      _firstPacking.submit('packing', context);
+    }
+    final transports = saved == null
+        ? _transports
+        : [
+            if (order.preferredTransport != null &&
+                order.preferredTransportName != null)
+              Transport(
+                  id: order.preferredTransport!,
+                  name: order.preferredTransportName!),
+            if (order.transportCompany != null &&
+                order.transportCompanyName != null)
+              Transport(
+                  id: order.transportCompany!,
+                  name: order.transportCompanyName!),
+          ];
+    final savedLogs = saved == null
+        ? null
+        : (saved.payload['history'] as List?)
+            ?.map((log) =>
+                OrderLog.fromJson(Map<String, dynamic>.from(log as Map)))
+            .toList();
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -932,7 +1218,13 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                     _packingItems = null;
                   }),
                 ),
-                if (_isEditable || _isDeletable)
+                if (saved != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                        'Last synced order · ${formatDateTime(DateTime.fromMillisecondsSinceEpoch(saved.savedAt).toIso8601String())}. Reconnect to make changes.'),
+                  ),
+                if (saved == null && (_isEditable || _isDeletable))
                   Align(
                     alignment: Alignment.centerRight,
                     child: Padding(
@@ -956,7 +1248,9 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                       ),
                     ),
                   ),
-                _OrderSummaryCard(order: order, transports: _transports),
+                _OrderSummaryCard(order: order, transports: transports),
+                if (saved != null && order.dispatchInvoiceNumber != null)
+                  Text('Invoice ${order.dispatchInvoiceNumber}'),
                 Builder(builder: (context) {
                   final ordered = order.items.fold<int>(
                       0, (n, i) => n + i.quantity * (i.pieceCount ?? 1));
@@ -987,12 +1281,15 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                   status: order.status,
                   isPackingMode: _packingMode,
                   busy: _packingBusy,
-                  onTogglePackingMode: _togglePackingMode,
+                  onTogglePackingMode:
+                      saved == null ? _togglePackingMode : null,
                 ),
                 ...shownItems.map(
                   (item) => _OrderItemRowView(
                     item: item,
-                    isPacking: _packingMode && _tab == _OrderTab.packing,
+                    isPacking: saved == null &&
+                        _packingMode &&
+                        _tab == _OrderTab.packing,
                     onTogglePacked: () {
                       if (!_savingPacking.contains(item.id)) {
                         _togglePacked(item);
@@ -1002,11 +1299,11 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                 ),
                 _OrderLogsSection(
                   expanded: _logsExpanded,
-                  loading: _logsLoading,
-                  logs: _logs,
+                  loading: saved == null && _logsLoading,
+                  logs: saved == null ? _logs : savedLogs ?? const [],
                   onToggle: () {
                     setState(() => _logsExpanded = !_logsExpanded);
-                    if (!_logsExpanded) _loadLogs();
+                    if (saved == null && !_logsExpanded) _loadLogs();
                   },
                 ),
               ],
@@ -1014,7 +1311,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: _footer(order),
+      bottomNavigationBar: saved == null ? _footer(order) : null,
     );
   }
 
@@ -1043,10 +1340,15 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
       );
     } else if (_tab == _OrderTab.dispatching && order.status == 'DISPATCHED') {
       final standalone = _invoiceSyncJob?['operating_mode'] == 'STANDALONE';
-      final syncStatus = tallyInvoiceSendingHeld(_invoiceSyncJob) ? 'Sending on hold' : tallyInvoiceStatus(
-          _invoiceSyncJob?['status']?.toString(),
-          reconciliation: _invoiceSyncJob?['reconciliation_status']?.toString(),
-          review: _invoiceSyncJob?['review_status']?.toString());
+      final currentTally = _invoiceSyncJob?['current_tally_voucher'] as Map?;
+      final syncStatus = currentTally?['state'] is String
+          ? (currentTally!['state'] as String).toLowerCase()
+          : tallyInvoiceSendingHeld(_invoiceSyncJob)
+              ? 'Sending on hold'
+              : tallyInvoiceStatus(_invoiceSyncJob?['status']?.toString(),
+                  reconciliation:
+                      _invoiceSyncJob?['reconciliation_status']?.toString(),
+                  review: _invoiceSyncJob?['review_status']?.toString());
       content = Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1073,16 +1375,31 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                 '/admin/invoice/${order.dispatchInvoiceId}',
               ),
               icon: Icon(standalone ? Icons.receipt_long : Icons.sync),
-              label:
-                  const Text('View Invoice'),
+              label: const Text('View Invoice'),
             ),
-          ] else if (order.canPrepareDispatchedInvoice)
+          ],
+          if (order.dispatchInvoices.length > 1)
+            PopupMenuButton<int>(
+              tooltip: 'Earlier invoices',
+              onSelected: (id) => context.push('/admin/invoice/$id'),
+              itemBuilder: (_) => [
+                for (final invoice in order.dispatchInvoices)
+                  if (invoice.id != order.dispatchInvoiceId)
+                    PopupMenuItem(
+                        value: invoice.id, child: Text(invoice.number)),
+              ],
+              child: const Padding(
+                padding: EdgeInsets.all(8),
+                child: Text('Earlier invoices'),
+              ),
+            ),
+          if (order.canPrepareDispatchedInvoice)
             OutlinedButton.icon(
-              onPressed: _dispatching
-                  ? null
-                  : _openTallyInvoicePreparation,
+              onPressed: _dispatching ? null : _openTallyInvoicePreparation,
               icon: const Icon(Icons.receipt_long_outlined),
-              label: const Text('Prepare Tally Invoice'),
+              label: Text(order.dispatchInvoiceId == null
+                  ? 'Prepare Tally Invoice'
+                  : 'Prepare Remaining Invoice'),
             ),
         ],
       );
@@ -1684,7 +2001,7 @@ class _ItemsHeader extends StatelessWidget {
   final String? status;
   final bool isPackingMode;
   final bool busy;
-  final VoidCallback onTogglePackingMode;
+  final VoidCallback? onTogglePackingMode;
 
   @override
   Widget build(BuildContext context) {
@@ -1712,7 +2029,9 @@ class _ItemsHeader extends StatelessWidget {
               ],
             ),
           ),
-          if (activeTab == _OrderTab.packing && status != 'DISPATCHED')
+          if (onTogglePackingMode != null &&
+              activeTab == _OrderTab.packing &&
+              status != 'DISPATCHED')
             InkWell(
               borderRadius: BorderRadius.circular(10),
               onTap: busy ? null : onTogglePackingMode,

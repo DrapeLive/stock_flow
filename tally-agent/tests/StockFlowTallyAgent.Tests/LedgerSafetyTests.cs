@@ -32,9 +32,10 @@ public partial class LedgerSafetyTests
         var ledger = create.Descendants("LEDGER").Single();
         Assert.Equal("Create", ledger.Attribute("ACTION")!.Value);
         Assert.Null(ledger.Attribute("METHOD"));
-        Assert.Equal("Ledgers", create.Descendants("REPORTNAME").Single().Value);
+        Assert.Equal("All Masters", create.Descendants("REPORTNAME").Single().Value);
         Assert.Equal("Import Data", create.Descendants("TALLYREQUEST").Single().Value);
         Assert.Equal("Acme Traders", ledger.Element("NAME")!.Value);
+        Assert.Equal("Acme Traders", ledger.Attribute("NAME")!.Value);
         Assert.Equal("Sundry Debtors", ledger.Element("PARENT")!.Value);
         Assert.Equal("27AAPFU0939F1ZV", create.Descendants("GSTIN").Single().Value);
         var addressList = Assert.Single(ledger.Elements("ADDRESS.LIST"));

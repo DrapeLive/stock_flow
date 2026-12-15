@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/cache/app_cache.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
@@ -13,11 +14,14 @@ import '../../core/utils/order_packing.dart';
 import '../../core/utils/perf.dart';
 import '../../core/utils/status_maps.dart';
 import '../../data/repositories.dart';
+import '../../data/catalogue_database.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
 import '../../shared/admin_shell.dart';
 import '../../shared/widgets.dart';
+import '../orders/local_order_draft.dart';
 import '../orders/order_flow_utils.dart';
+import '../items/catalogue_sync.dart';
 
 enum AdminTab { all, pending, packed, dispatched, drafts }
 
@@ -83,6 +87,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   final Map<AdminTab, int> _pageByTab = {};
   List<Agent> _agents = const [];
   Set<int> _viewedIds = const {};
+  bool _hasOrderCounts = false;
   List<({int id, String status})> _allIds = const [];
   bool _showUnreadOnly = false;
   bool _showFilters = false;
@@ -106,6 +111,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   List<Order> _ownDrafts = const [];
   int _draftCount = 0;
   int _ownDraftCount = 0;
+  List<Order> _localDrafts = const [];
+  int _localDraftRead = 0;
+  Timer? _localDraftLease;
   bool _bannerDismissed = false;
 
   /// Draft ids with an accept/reject in flight, to disable their buttons.
@@ -127,6 +135,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   List<Order> _orders = const [];
   int _totalPages = 1;
   final int _pageSize = 50;
+  ({List<Order> rows, int savedAt, int expiresAt})? _retainedOrders;
+  int _retainedRead = 0;
+  String? _loadedOrderQuery;
+  Timer? _retainedExpiry;
+  Timer? _liveExpiry;
 
   @override
   void initState() {
@@ -160,9 +173,111 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     _loadCounts();
     _loadCustomers();
     _loadOrders();
-    _loadDrafts();
+    if (_tab != AdminTab.drafts) _loadDrafts();
     SyncSignals.instance.orders.addListener(_onOrdersChanged);
+    SyncSignals.instance.viewedOrders.addListener(_reloadViewedOrders);
     SyncSignals.instance.customers.addListener(_onCustomersChanged);
+    ApiClient.commercialReadRevision.addListener(_onRetainedScopeChanged);
+    if (CatalogueSync.ordersEnabled) {
+      CatalogueSync.orders.directoryRevision.addListener(_readRetainedOrders);
+      CatalogueSync.directory.directoryRevision.addListener(_readLocalDrafts);
+      LocalOrderDraft.revision.addListener(_readLocalDrafts);
+      _readRetainedOrders();
+      _readLocalDrafts();
+    }
+  }
+
+  void _onRetainedScopeChanged() {
+    final revision = ApiClient.commercialReadRevision.value;
+    _loadOrdersGen++;
+    _loadCountsGen++;
+    _loadDraftsGen++;
+    _retainedRead++;
+    _retainedExpiry?.cancel();
+    _liveExpiry?.cancel();
+    scheduleMicrotask(() {
+      if (!mounted || revision != ApiClient.commercialReadRevision.value)
+        return;
+      setState(() {
+        _retainedOrders = null;
+        _orders = [];
+        _loadedOrderQuery = null;
+        _allIds = const [];
+        _viewedIds = const {};
+        _hasOrderCounts = false;
+        _drafts = const [];
+        _ownDrafts = const [];
+        _draftCount = 0;
+        _ownDraftCount = 0;
+        _localDrafts = const [];
+        _loading = true;
+        _error = null;
+      });
+      _syncPulse();
+      if (ApiClient.hasToken && !ApiClient.commercialRefreshPending) {
+        if (CatalogueSync.ordersEnabled) {
+          _readRetainedOrders();
+          _readLocalDrafts();
+        }
+        _loadOrders();
+        _loadCounts();
+        if (_tab != AdminTab.drafts) _loadDrafts();
+      }
+    });
+  }
+
+  Future<void> _readRetainedOrders() async {
+    final read = ++_retainedRead;
+    final revision = ApiClient.commercialReadRevision.value;
+    try {
+      final retained = await CatalogueSync.orders.readOrders();
+      if (!mounted ||
+          read != _retainedRead ||
+          revision != ApiClient.commercialReadRevision.value) return;
+      _retainedExpiry?.cancel();
+      setState(() => _retainedOrders = retained == null
+          ? null
+          : (
+              rows: retained.rows.map(_retainedCard).toList(growable: false),
+              savedAt: retained.savedAt,
+              expiresAt: retained.expiresAt,
+            ));
+      if (retained != null) {
+        final remaining =
+            retained.expiresAt - DateTime.now().millisecondsSinceEpoch;
+        _retainedExpiry =
+            Timer(Duration(milliseconds: remaining > 0 ? remaining : 0), () {
+          if (mounted) setState(() => _retainedOrders = null);
+        });
+      }
+    } catch (_) {} // Keep the last authorized projection until its lease expires.
+  }
+
+  static Order _retainedCard(CatalogueRow row) => Order.fromJson({
+        ...row,
+        'customer_details': {'id': row['customer_id'], 'name': row['name']},
+        'agent_details': {'id': row['agent_id'], 'username': row['agent_name']},
+      });
+
+  Future<void> _readLocalDrafts() async {
+    final generation = ++_localDraftRead;
+    final scope = ApiClient.commercialReadRevision.value;
+    try {
+      final drafts = await LocalOrderDraft.summaries();
+      if (!mounted ||
+          generation != _localDraftRead ||
+          scope != ApiClient.commercialReadRevision.value) return;
+      _localDraftLease?.cancel();
+      if (drafts.expiresAt case final int expiry) {
+        final delay = expiry - DateTime.now().millisecondsSinceEpoch;
+        _localDraftLease = Timer(
+            Duration(milliseconds: delay > 0 ? delay : 0), _readLocalDrafts);
+      }
+      setState(() => _localDrafts = drafts.orders);
+    } catch (_) {
+      if (mounted && generation == _localDraftRead)
+        setState(() => _localDrafts = const []);
+    }
   }
 
   /// A local write or a realtime sync event touched orders: reload just the
@@ -180,7 +295,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   @override
   void dispose() {
     SyncSignals.instance.orders.removeListener(_onOrdersChanged);
+    SyncSignals.instance.viewedOrders.removeListener(_reloadViewedOrders);
     SyncSignals.instance.customers.removeListener(_onCustomersChanged);
+    CatalogueSync.orders.directoryRevision.removeListener(_readRetainedOrders);
+    CatalogueSync.directory.directoryRevision.removeListener(_readLocalDrafts);
+    LocalOrderDraft.revision.removeListener(_readLocalDrafts);
+    _localDraftLease?.cancel();
+    ApiClient.commercialReadRevision.removeListener(_onRetainedScopeChanged);
+    _retainedExpiry?.cancel();
+    _liveExpiry?.cancel();
     _searchDebounce?.cancel();
     _pulse.dispose();
     super.dispose();
@@ -247,11 +370,28 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         setState(() {
           _viewedIds = viewed.toSet();
           _allIds = allIds;
+          _hasOrderCounts = true;
         });
         Perf.end('dash:counts', 'TTC');
         _syncPulse();
       }
     } catch (_) {}
+  }
+
+  Future<void> _reloadViewedOrders() async {
+    final revision = ApiClient.commercialReadRevision.value;
+    final counts = _loadCountsGen;
+    try {
+      final ids = await repos.order.getViewedIds();
+      if (mounted &&
+          ApiClient.commercialReadRevision.value == revision &&
+          counts == _loadCountsGen) {
+        setState(() => _viewedIds = ids.toSet());
+        _syncPulse();
+      }
+    } catch (_) {
+      // Keep the visible unread state when connectivity is interrupted.
+    }
   }
 
   int _unreadCountFor(AdminTab tab) {
@@ -268,7 +408,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   int _countFor(AdminTab tab) {
     // The abandoned-drafts count comes from its own endpoint (server-side
     // 30-minute window + non-empty filter), not the order-ids snapshot.
-    if (tab == AdminTab.drafts) return _draftCount + _ownDraftCount;
+    if (tab == AdminTab.drafts)
+      return _draftCount + _ownDraftCount + _localDrafts.length;
+    if (!_hasOrderCounts && !_hasLiveOrderPage && !_showUnreadOnly) {
+      final retained = _retainedOrders;
+      if (retained != null) {
+        final status = orderStatusForTab(tab);
+        return retained.rows
+            .where((row) =>
+                row.status != 'DRAFT' &&
+                (status == null || row.status == status))
+            .length;
+      }
+    }
     return orderCountForTab(
       _allIds,
       tab,
@@ -279,22 +431,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   String? get _statusParam => orderStatusForTab(_tab);
 
-  Future<bool> _loadOrders({bool force = false}) async {
-    // Drafts are loaded separately because they combine admin-owned drafts
-    // with the dedicated recent-agent-drafts endpoint.
-    if (_tab == AdminTab.drafts) {
-      await _loadDrafts();
-      return _error == null;
-    }
-    final gen = ++_loadOrdersGen;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    final page = _pageByTab[_tab] ?? 1;
-    try {
-      final res = await repos.order.getAll(OrderFilters(
-        page: page,
+  OrderFilters get _orderQuery => OrderFilters(
+        page: _pageByTab[_tab] ?? 1,
         pageSize: _pageSize,
         search: _debouncedSearch,
         statuses: [_statusParam].whereType<String>().toList(),
@@ -302,27 +440,99 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         toDate: _to.isEmpty ? null : _to,
         agent: _agentFilter,
         customer: _customerFilter,
-      ), forceRefresh: force);
-      if (mounted && gen == _loadOrdersGen) {
+      );
+
+  Future<bool> _loadOrders({bool force = false}) async {
+    final gen = ++_loadOrdersGen;
+    // Drafts are loaded separately because they combine admin-owned drafts
+    // with the dedicated recent-agent-drafts endpoint.
+    if (_tab == AdminTab.drafts) {
+      await _loadDrafts();
+      return _error == null;
+    }
+    final revision = ApiClient.commercialReadRevision.value;
+    final query = _orderQuery;
+    final key = query.cacheKey();
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final res = await repos.order.getAll(query, forceRefresh: force);
+      if (mounted &&
+          gen == _loadOrdersGen &&
+          revision == ApiClient.commercialReadRevision.value) {
         setState(() {
           _orders = res.results.where((o) => o.status != 'DRAFT').toList();
+          _loadedOrderQuery = key;
           _totalPages = (res.count / _pageSize).ceil();
           if (_totalPages < 1) _totalPages = 1;
           _loading = false;
         });
+        _expireLivePage();
         Perf.end('dash:orders', 'TTC');
         _syncPulse();
         return true;
       }
     } catch (e) {
-      if (mounted && gen == _loadOrdersGen) {
+      if (mounted &&
+          gen == _loadOrdersGen &&
+          revision == ApiClient.commercialReadRevision.value) {
         setState(() {
+          if (!ApiClient.mapError(e).isNetwork) {
+            _orders = const [];
+            _loadedOrderQuery = null;
+            _retainedOrders = null;
+          }
           _error = e.toString();
           _loading = false;
         });
       }
     }
     return false;
+  }
+
+  bool get _hasLiveOrderPage => _loadedOrderQuery == _orderQuery.cacheKey();
+
+  void _expireLivePage() {
+    _liveExpiry?.cancel();
+    if (!CatalogueSync.ordersEnabled) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final session = CatalogueSync.sessionExpiry();
+    final lease = const Duration(minutes: 15).inMilliseconds;
+    final delay = session > now ? (session - now).clamp(0, lease) : 0;
+    _liveExpiry = Timer(Duration(milliseconds: delay), () {
+      if (!mounted) return;
+      setState(() {
+        _orders = const [];
+        _loadedOrderQuery = null;
+      });
+      _syncPulse();
+      if (delay > 0 &&
+          ApiClient.hasToken &&
+          !ApiClient.commercialRefreshPending &&
+          _tab != AdminTab.drafts) _loadOrders();
+    });
+  }
+
+  List<Order> get _savedOrderRows {
+    final retained = _retainedOrders;
+    if (retained == null ||
+        _hasLiveOrderPage ||
+        _tab == AdminTab.drafts ||
+        (_pageByTab[_tab] ?? 1) != 1 ||
+        _showUnreadOnly ||
+        _debouncedSearch.isNotEmpty ||
+        _from.isNotEmpty ||
+        _to.isNotEmpty ||
+        _agentFilter != null ||
+        _customerFilter != null) return const [];
+    return retained.rows
+        .where((row) =>
+            row.status != 'DRAFT' &&
+            (_statusParam == null || _statusParam == row.status))
+        .take(_pageSize)
+        .toList();
   }
 
   /// Loads recent agent drafts and the admin's own drafts. Runs on startup and
@@ -362,19 +572,34 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           _ownDrafts = loadedOwnDrafts.results;
           _ownDraftCount = loadedOwnDrafts.count;
         }
-        if (loadedAgentDrafts == null &&
-            loadedOwnDrafts == null &&
-            _tab == AdminTab.drafts) {
-          _error = loadError.toString();
-        } else {
-          _error = null;
+        if (_tab == AdminTab.drafts) {
+          _error = loadedAgentDrafts == null && loadedOwnDrafts == null
+              ? loadError.toString()
+              : null;
+          _loading = false;
         }
-        if (_tab == AdminTab.drafts) _loading = false;
       });
     }
   }
 
-  void _continueDraft(Order draft) {
+  Future<void> _continueDraft(Order draft) async {
+    if (draft.id < 0) {
+      final customer =
+          await CatalogueSync.directory.retainedCustomer(draft.customer.id);
+      final local = customer == null
+          ? null
+          : await LocalOrderDraft.open(
+              CustomerRepo.fromSelection(customer.row));
+      if (!mounted) return;
+      if (local == null) {
+        AppToast.error(
+            context, 'Reconnect to refresh access to this customer.');
+        return;
+      }
+      OrderDraftSession.startLocal(local);
+      context.push('/admin/order/new/${draft.customer.id}');
+      return;
+    }
     OrderDraftSession.start(
       orderId: draft.id,
       customerId: draft.customer.id,
@@ -453,6 +678,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     setState(() => _tab = tab);
     _saveTab();
     _loadOrders();
+    if (CatalogueSync.ordersEnabled && tab == AdminTab.drafts)
+      _readLocalDrafts();
   }
 
   void _onSearchChanged(String v) {
@@ -592,12 +819,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   @override
   Widget build(BuildContext context) {
     final unread = _countFor(_tab);
-    final filteredOrders = _showUnreadOnly
-        ? _orders
-            .where(
-                (o) => o.status != 'DISPATCHED' && !_viewedIds.contains(o.id))
-            .toList()
-        : _orders;
+    final savedRows = _savedOrderRows;
+    final live = _hasLiveOrderPage ? _orders : const <Order>[];
+    final filteredOrders = savedRows.isNotEmpty
+        ? savedRows
+        : _showUnreadOnly
+            ? live
+                .where((o) =>
+                    o.status != 'DISPATCHED' && !_viewedIds.contains(o.id))
+                .toList()
+            : live;
     final activeTabName = switch (_tab) {
       AdminTab.all => 'All',
       AdminTab.pending => 'Pending',
@@ -606,11 +837,30 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       AdminTab.drafts => 'Drafts',
     };
     final isDrafts = _tab == AdminTab.drafts;
+    if (Perf.isRunning('startup:orders') &&
+        !isDrafts &&
+        filteredOrders.isNotEmpty) {
+      final workspace = ApiClient.commercialReadRevision.value;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            workspace == ApiClient.commercialReadRevision.value &&
+            ModalRoute.of(context)?.isCurrent != false) {
+          Perf.end('startup:orders', 'first populated Orders frame submitted');
+        }
+      });
+    }
     final bottomPad = 62 + MediaQuery.of(context).padding.bottom + 16;
 
     return AdminScaffold(
       activePath: '/admin',
       title: 'Orders',
+      titleTrailing: CatalogueSync.ordersEnabled
+          ? IconButton(
+              tooltip: 'Create order',
+              onPressed: () => context.push('/admin/order/new'),
+              icon: const Icon(Icons.add),
+            )
+          : null,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -696,16 +946,22 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               child: _filterPanel(),
             ),
           const SizedBox(height: 4),
-          if (_loading && (isDrafts ? _drafts : _orders).isNotEmpty)
+          if (_loading && isDrafts && _drafts.isNotEmpty)
             const LinearProgressIndicator(minHeight: 2),
+          if (savedRows.isNotEmpty && _error != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Text(
+                  'Last synced orders · ${DateFormat.yMMMd().add_jm().format(DateTime.fromMillisecondsSinceEpoch(_retainedOrders!.savedAt))}'),
+            ),
           Expanded(
             child: isDrafts
                 ? _draftsBody(bottomPad)
-                : _loading && _orders.isEmpty
+                : (_loading && filteredOrders.isEmpty
                     ? PageLoading(
                         label:
                             'Loading ${activeTabName.toLowerCase()} orders...')
-                    : _error != null && _orders.isEmpty
+                    : _error != null && filteredOrders.isEmpty
                         ? SingleChildScrollView(
                             child: EmptyState(
                               icon: Icons.cloud_off,
@@ -740,9 +996,27 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                           },
                               )
                             : RefreshIndicator(
-                                onRefresh: () async =>
-                                    _loadOrders(force: true),
+                                onRefresh: () async => _loadOrders(force: true),
                                 child: ListView.builder(
+                                  key: PageStorageKey((
+                                    'orders',
+                                    ApiClient.commercialReadRevision.value,
+                                    _tab,
+                                    _pageByTab[_tab] ?? 1,
+                                    _debouncedSearch,
+                                    _from,
+                                    _to,
+                                    _agentFilter,
+                                    _customerFilter,
+                                    _showUnreadOnly
+                                  )),
+                                  findChildIndexCallback: (key) {
+                                    if (key is! ValueKey<int>) return null;
+                                    final id = key.value;
+                                    final index = filteredOrders
+                                        .indexWhere((order) => order.id == id);
+                                    return index == -1 ? null : index;
+                                  },
                                   padding:
                                       EdgeInsets.fromLTRB(8, 8, 8, bottomPad),
                                   physics:
@@ -752,7 +1026,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     if (i == filteredOrders.length) {
                                       return _PaginationBar(
                                         currentPage: _pageByTab[_tab] ?? 1,
-                                        totalPages: _totalPages,
+                                        totalPages:
+                                            _hasLiveOrderPage ? _totalPages : 1,
                                         onPage: (p) {
                                           setState(() => _pageByTab[_tab] = p);
                                           _loadOrders();
@@ -761,15 +1036,17 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     }
                                     final o = filteredOrders[i];
                                     return Padding(
+                                      key: ValueKey(o.id),
                                       padding:
                                           const EdgeInsets.only(bottom: 12),
                                       child: _OrderCardView(
                                         order: o,
+                                        retained: savedRows.isNotEmpty,
                                         viewed: o.status == 'DISPATCHED' ||
                                             _viewedIds.contains(o.id),
                                         pulse: _pulse,
                                         onTap: () async {
-                                          _markViewed(o);
+                                          if (savedRows.isEmpty) _markViewed(o);
                                           await context.push(
                                               '/admin/order/status/${o.id}');
                                           // Refresh so pack/dispatch changes
@@ -783,7 +1060,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     );
                                   },
                                 ),
-                              ),
+                              )),
           ),
         ],
       ),
@@ -796,6 +1073,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final drafts = <({Order order, bool isOwnDraft})>[
       for (final draft in _drafts) (order: draft, isOwnDraft: false),
       for (final draft in _ownDrafts) (order: draft, isOwnDraft: true),
+      for (final draft in _localDrafts) (order: draft, isOwnDraft: true),
     ]..sort((a, b) => a.order.createdAt.compareTo(b.order.createdAt));
     if (_loading && drafts.isEmpty) {
       return const PageLoading(label: 'Loading draft orders...');
@@ -835,6 +1113,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: _DraftCardView(
+              key: ValueKey(draft.id),
               order: draft,
               isOwnDraft: entry.isOwnDraft,
               busy: _actingDrafts.contains(draft.id),
@@ -1567,27 +1846,13 @@ class _OrderCardView extends StatelessWidget {
       {required this.order,
       required this.viewed,
       required this.pulse,
-      required this.onTap});
+      required this.onTap,
+      this.retained = false});
+  final bool retained;
   final Order order;
   final bool viewed;
   final AnimationController pulse;
   final VoidCallback onTap;
-
-  void _showFullCustomerName(BuildContext context) {
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Customer name'),
-        content: Text(order.customer.name),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -1608,7 +1873,7 @@ class _OrderCardView extends StatelessWidget {
                   sum + (num.tryParse(bundle.totalPrice ?? '') ?? 0),
             )
         : currentOrderValue;
-    final unpackedCount = unpackedLineCount(order);
+    final unpackedCount = order.cardUnpackedLines ?? unpackedLineCount(order);
 
     return Material(
       color: viewed ? Colors.white : AppColors.unreadTint,
@@ -1654,19 +1919,16 @@ class _OrderCardView extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              GestureDetector(
-                                onTap: () => _showFullCustomerName(context),
-                                child: Text(
-                                  order.customer.name,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: viewed
-                                        ? const Color(0xFF374151)
-                                        : const Color(0xFF111827),
-                                  ),
+                              Text(
+                                order.customer.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: viewed
+                                      ? const Color(0xFF374151)
+                                      : const Color(0xFF111827),
                                 ),
                               ),
                               Row(
@@ -1818,7 +2080,9 @@ class _OrderCardView extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      formatInrInt(value),
+                      retained && order.cardValue == null
+                          ? '—'
+                          : formatInrInt(order.cardValue ?? value),
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w900,
@@ -1863,6 +2127,7 @@ String? draftRemainingLabel(String? expiresAt, {DateTime? now}) {
 
 class _DraftCardView extends StatefulWidget {
   const _DraftCardView({
+    super.key,
     required this.order,
     required this.isOwnDraft,
     required this.busy,
@@ -1976,7 +2241,9 @@ class _DraftCardViewState extends State<_DraftCardView> {
                       const StatusBadge(OrderStatus.draft),
                       const SizedBox(height: 4),
                       Text(
-                        'ID #${order.id}',
+                        order.id < 0
+                            ? 'Saved on this device'
+                            : 'ID #${order.id}',
                         style: const TextStyle(
                           fontSize: 11,
                           color: Color(0xFF4B5563),

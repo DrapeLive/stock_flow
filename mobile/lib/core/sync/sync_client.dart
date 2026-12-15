@@ -3,19 +3,23 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
 
 import '../api/api_client.dart';
+import '../../features/items/catalogue_sync.dart';
 import '../../features/items/item_sync_service.dart';
 import '../cache/app_cache.dart';
 import '../config/app_config.dart';
 import 'sync_event.dart';
+import 'ledger_mirror.dart';
 import 'sync_signals.dart';
 import 'sync_store.dart';
 
 /// Realtime delta transport. Disabled unless built with
 /// `--dart-define=REALTIME_SYNC=true`.
-class SyncClient {
+class SyncClient with WidgetsBindingObserver {
   SyncClient._();
 
   static final SyncClient instance = SyncClient._();
@@ -30,8 +34,10 @@ class SyncClient {
   Timer? _reconnect;
   Timer? _itemFlush;
   Timer? _catchUpTimer;
-  int? _catchUpFrom;
-  Future<void> _queue = Future.value();
+  Timer? _fallback;
+  StreamSubscription<List<ConnectivityResult>>? _connectivity;
+  Future<void>? _catchUpWork;
+  int _pendingTail = 0;
   bool _running = false;
   bool _connecting = false;
   int _attempt = 0;
@@ -49,26 +55,67 @@ class SyncClient {
     }
     if (_running) return;
     _running = true;
+    WidgetsBinding.instance.addObserver(this);
+    _connectivity = Connectivity().onConnectivityChanged.listen((networks) {
+      if (networks.any((network) => network != ConnectivityResult.none)) {
+        _wake();
+      }
+    });
+    _fallback = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (_socket == null &&
+          _workspace != null &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        unawaited(_catchUp());
+      }
+      if (_workspace != null &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        // Check the projection even when a committed publication hint was lost.
+        for (final projection in CatalogueSync.tallyProjections) {
+          unawaited(projection.refreshIfDue());
+        }
+      }
+    });
     await _connect();
   }
 
   Future<void> stop() async {
     _running = false;
+    WidgetsBinding.instance.removeObserver(this);
     _generation++;
     _workspaceConfirmation = null;
     _workspace = null;
     _company = null;
     _reconnect?.cancel();
+    _fallback?.cancel();
+    unawaited(_connectivity?.cancel());
     _itemFlush?.cancel();
     _catchUpTimer?.cancel();
     _catchUpTimer = null;
+    _pendingTail = 0;
     final socket = _socket;
     _socket = null;
     await socket?.close();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _wake();
+  }
+
+  void _wake() {
+    if (!_running) return;
+    if (_socket == null) {
+      _reconnect?.cancel();
+      unawaited(_connect());
+    }
+    if (_workspace != null) {
+      unawaited(_catchUp());
+      _refreshTallyProjections();
+    }
+  }
+
   Future<void> _connect() async {
-    if (!_running || _connecting) return;
+    if (!_running || _connecting || _socket != null) return;
     _connecting = true;
     final generation = _generation;
     try {
@@ -95,10 +142,9 @@ class SyncClient {
         onError: (_) => _onDisconnect(socket),
         cancelOnError: true,
       );
-      await _catchUp();
     } on DioException catch (e) {
       if (e.response?.statusCode == 503) {
-        _running = false;
+        await stop();
       } else {
         _scheduleReconnect();
       }
@@ -109,12 +155,18 @@ class SyncClient {
     }
   }
 
+  void _refreshTallyProjections() {
+    for (final projection in CatalogueSync.tallyProjections) {
+      unawaited(projection.refreshDirectory());
+    }
+  }
+
   Uri _socketUrl(String ticket) {
     final base = Uri.parse(AppConfig.baseUrl);
     return base.replace(
       scheme: base.scheme == 'https' ? 'wss' : 'ws',
       path: '/ws/v1/sync/',
-      queryParameters: {'ticket': ticket},
+      queryParameters: {'ticket': ticket, 'mode': 'hint'},
       fragment: '',
     );
   }
@@ -139,7 +191,12 @@ class SyncClient {
 
   void _onMessage(dynamic raw) {
     if (raw is! String) return;
-    final decoded = jsonDecode(raw);
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } on FormatException {
+      return;
+    }
     if (decoded is! Map) return;
     final json = decoded.cast<String, dynamic>();
     switch (json['type']) {
@@ -148,10 +205,13 @@ class SyncClient {
         break;
       case 'ping':
         _send({'type': 'pong'});
+        _requestCatchUp(json['cursor']);
+        break;
+      case 'sync.hint':
+        _requestCatchUp(json['cursor']);
         break;
       case 'sync.event':
-        final event = SyncEvent.tryParse(json);
-        if (event != null) _enqueue(event);
+        _requestCatchUp(json['cursor'] ?? json['sequence']);
         break;
     }
   }
@@ -179,11 +239,15 @@ class SyncClient {
     if (_store.workspace == key && !_store.refreshing) {
       ApiClient.setWorkspace(key);
       AppCache.commercialWorkspaceConfirmed = true;
+      CatalogueSync.directory.refreshDirectory();
+      CatalogueSync.orders.refreshDirectory();
+      _refreshTallyProjections();
       return;
     }
     ApiClient.commercialRefreshPending = true;
-    await _queue;
-    _catchUpFrom = null;
+    await _catchUpWork;
+    if (generation != _generation) return;
+    _pendingTail = 0;
     await _resync();
   }
 
@@ -212,7 +276,7 @@ class SyncClient {
     await _store.beginRefresh();
     await stop();
     final generation = _generation;
-    await _queue;
+    await _catchUpWork;
     final state =
         await ApiClient.dio.get<Map<String, dynamic>>('/api/sync/state/');
     final workspace = state.data?['workspace'];
@@ -246,6 +310,9 @@ class SyncClient {
       if (generation != _generation) return;
       await _store.setWorkspace(key);
       if (generation == _generation) ApiClient.setWorkspace(key);
+      CatalogueSync.directory.refreshDirectory();
+      CatalogueSync.orders.refreshDirectory();
+      _refreshTallyProjections();
     } catch (_) {
       // Existing rows stay quarantined until a workspace can be verified.
     }
@@ -257,56 +324,103 @@ class SyncClient {
     } catch (_) {}
   }
 
-  void _enqueue(SyncEvent event) {
+  Future<void> _apply(
+      SyncEvent event, void Function(ValueNotifier<int>) notify) async {
+    if (_store.hasSeen(event.eventId)) return;
     final generation = _generation;
     final workspace = _workspace;
-    _queue = _queue.then((_) async {
-      if (generation == _generation &&
-          workspace == _workspace &&
-          !_store.refreshing) {
-        await _apply(event);
-      }
-    }).catchError((_) {});
-  }
-
-  Future<void> _apply(SyncEvent event) async {
-    if (_store.hasSeen(event.eventId)) return;
-    final previous = _store.cursor;
-    final gap = previous > 0 && event.sequence > previous + 1;
-    await _store.markSeen(event.eventId, sequence: event.sequence);
 
     if (event.touchesItems) {
       _scheduleItemSync();
     } else if (event.entity == 'customer' && event.entityId != null) {
-      await _refresh(
-        entity: 'customer',
-        id: event.entityId!,
-        removal: event.isRemoval,
-        cacheNamespaces: const ['customers', 'customer'],
-      );
-      SyncSignals.instance.customers.value++;
+      if (LedgerMirror.enabled && event.isRemoval) {
+        await LedgerMirror.instance.clear();
+        await CatalogueSync.finance.invalidateCustomerFinance(event.entityId!);
+        notify(SyncSignals.instance.financial);
+        if (CatalogueSync.isAgent) {
+          await CatalogueSync.ledgerMasters.invalidateMasterEntitlement();
+          await CatalogueSync.ledgerGroups.invalidateMasterEntitlement();
+        }
+      }
+      if (CatalogueSync.ordersEnabled && event.isRemoval) {
+        await CatalogueSync.orders.invalidateOrderDetail();
+        SyncSignals.instance.orderDetails.value = {};
+      }
+      if (CatalogueSync.directoryEnabled) {
+        CatalogueSync.directory.refreshDirectory();
+      } else {
+        await _refresh(
+          entity: 'customer',
+          id: event.entityId!,
+          removal: event.isRemoval,
+          cacheNamespaces: const ['customers', 'customer'],
+        );
+      }
+      notify(SyncSignals.instance.customers);
+      unawaited(CatalogueSync.finance.refreshDirectory());
+      if (CatalogueSync.isAgent) {
+        unawaited(CatalogueSync.ledgerMasters.refreshDirectory());
+        unawaited(CatalogueSync.ledgerGroups.refreshDirectory());
+      }
     } else if (event.entity == 'order' && event.entityId != null) {
-      await _refresh(
-        entity: 'order',
-        id: event.entityId!,
-        removal: event.isRemoval,
-        cacheNamespaces: const [
+      if (CatalogueSync.ordersEnabled) {
+        await CatalogueSync.orders.invalidateOrderDetail(event.entityId);
+        for (final namespace in const [
           'orders',
           'order',
           'unpacked',
           'dash',
           'dash-v4'
-        ],
-      );
-      SyncSignals.instance.orders.value++;
+        ]) {
+          await AppCache.invalidate(namespace);
+        }
+      } else {
+        await _refresh(
+          entity: 'order',
+          id: event.entityId!,
+          removal: event.isRemoval,
+          cacheNamespaces: const [
+            'orders',
+            'order',
+            'unpacked',
+            'dash',
+            'dash-v4'
+          ],
+        );
+      }
+      notify(SyncSignals.instance.orders);
     } else if (event.entity == 'agent') {
       await AppCache.invalidate('agents');
-      SyncSignals.instance.agents.value++;
+      notify(SyncSignals.instance.agents);
+    } else if (event.entity == 'order_read') {
+      notify(SyncSignals.instance.viewedOrders);
     } else if (event.entity == 'financial') {
-      SyncSignals.instance.financial.value++;
+      notify(SyncSignals.instance.financial);
+      unawaited(CatalogueSync.finance.refreshDirectory());
+      if (event.entityId == 0)
+        unawaited(CatalogueSync.supplierFinance.refreshDirectory());
+    } else if (event.entity == 'supplier') {
+      unawaited(CatalogueSync.supplierFinance.refreshDirectory());
+    } else if (event.entity == 'voucher_summary') {
+      unawaited(CatalogueSync.voucherSummaries.refreshDirectory());
+    } else if (event.entity == 'ledger_master') {
+      unawaited(CatalogueSync.ledgerMasters.refreshDirectory());
+    } else if (event.entity == 'ledger_group') {
+      unawaited(CatalogueSync.ledgerGroups.refreshDirectory());
+    } else if (event.entity == 'tally_status' || event.entity == 'invoice') {
+      notify(SyncSignals.instance.tallyStatus);
+    } else if (event.entity == 'tally_configuration') {
+      notify(SyncSignals.instance.tallyConfiguration);
+    } else if (event.entity == 'transport') {
+      await AppCache.invalidate('transports');
+      notify(SyncSignals.instance.transports);
+    } else if (event.entity == 'item_category') {
+      notify(SyncSignals.instance.categories);
     }
 
-    if (gap) _scheduleCatchUp(previous);
+    if (generation == _generation && workspace == _workspace) {
+      await _store.markSeen(event.eventId);
+    }
   }
 
   Future<void> _refresh({
@@ -335,20 +449,58 @@ class SyncClient {
           !_store.refreshing) {
         await _store.save(entity, id, data);
       }
-    } catch (_) {
-      // The next successful list/get refills the mirror.
+    } on DioException catch (error) {
+      if (generation != _generation || workspace != _workspace) return;
+      if (error.response?.statusCode == 403 ||
+          error.response?.statusCode == 404) {
+        await _store.remove(entity, id);
+        return;
+      }
+      rethrow;
     }
   }
 
   Future<void> _catchUp() async {
-    if (!_running || _catchUpTimer != null) return;
-    _catchUpTimer = Timer(const Duration(milliseconds: 50), () {});
-    final from = _catchUpFrom;
+    if (!_running || _store.refreshing) return;
+    final current = _catchUpWork;
+    if (current != null) return current;
+    final requestedTail = _pendingTail;
+    _pendingTail = 0;
+    final work = _fetchChanges();
+    _catchUpWork = work;
+    try {
+      await work;
+    } finally {
+      if (identical(_catchUpWork, work)) _catchUpWork = null;
+      if (_pendingTail > requestedTail) _requestCatchUp(_pendingTail);
+    }
+  }
+
+  Future<void> _fetchChanges() async {
     final generation = _generation;
     final expectedWorkspace = _workspace;
-    _catchUpFrom = null;
+    final notifications = <ValueNotifier<int>>{};
+    final orderDetails = <int>{};
+    final catalogue = <SyncEvent>[];
+    void notifyPage() {
+      if (generation != _generation || expectedWorkspace != _workspace) return;
+      for (final signal in notifications) {
+        signal.value++;
+      }
+      notifications.clear();
+      if (orderDetails.isNotEmpty) {
+        CatalogueSync.orders.refreshDirectory();
+        SyncSignals.instance.orderDetails.value = Set.of(orderDetails);
+        orderDetails.clear();
+      }
+      if (catalogue.isNotEmpty) {
+        SyncSignals.instance.catalogue.value = List.of(catalogue);
+        catalogue.clear();
+      }
+    }
+
     try {
-      var cursor = from ?? _store.cursor;
+      var cursor = _store.cursor;
       for (var page = 0; page < 50; page++) {
         final res = await ApiClient.dio.get<Map<String, dynamic>>(
           '/api/sync/changes/',
@@ -370,41 +522,54 @@ class SyncClient {
         }
         final changes = data['changes'];
         if (changes is List) {
+          final latest = <String, SyncEvent>{};
           for (final raw in changes) {
             if (raw is! Map) continue;
             final event = SyncEvent.tryParse(raw.cast<String, dynamic>());
-            if (event != null && !_store.refreshing) await _apply(event);
+            if (event != null)
+              latest['${event.entity}:${event.entityId}'] = event;
+          }
+          for (final event in latest.values) {
+            if (generation != _generation || expectedWorkspace != _workspace)
+              return;
+            if (_store.refreshing || _store.hasSeen(event.eventId)) continue;
+            await _apply(event, notifications.add);
+            if (event.entity == 'order' && event.entityId != null) {
+              orderDetails.add(event.entityId!);
+            }
+            if (event.touchesItems) catalogue.add(event);
           }
         }
-        cursor = (data['next_cursor'] as num?)?.toInt() ?? cursor;
+        if (generation != _generation || expectedWorkspace != _workspace) {
+          return;
+        }
+        final next = (data['next_cursor'] as num?)?.toInt() ?? cursor;
+        if (data['has_more'] == true && next <= cursor) return;
+        cursor = next;
         await _store.setCursor(cursor);
+        notifyPage();
         if (data['has_more'] != true) return;
       }
     } catch (_) {
       // Reconnect or the next lifecycle event retries the catch-up.
     } finally {
-      if (generation == _generation) {
-        _catchUpTimer?.cancel();
-        _catchUpTimer = null;
-      }
+      notifyPage();
     }
   }
 
-  void _scheduleCatchUp([int? from]) {
-    if (!_running) return;
-    if (from != null) {
-      _catchUpFrom = _catchUpFrom == null ? from : min(_catchUpFrom!, from);
-    }
-    _catchUpTimer?.cancel();
-    _catchUpTimer = Timer(const Duration(seconds: 2), () {
+  void _requestCatchUp(Object? tail) {
+    if (!_running || tail is! int || tail <= _store.cursor) return;
+    _pendingTail = max(_pendingTail, tail);
+    if (_catchUpWork != null || _catchUpTimer != null) return;
+    _catchUpTimer = Timer(const Duration(milliseconds: 75), () {
       _catchUpTimer = null;
       unawaited(_catchUp());
     });
   }
 
   void _scheduleItemSync() {
-    _itemFlush?.cancel();
-    _itemFlush = Timer(const Duration(milliseconds: 400), () {
+    if (_itemFlush?.isActive == true) return;
+    _itemFlush = Timer(const Duration(milliseconds: 100), () {
       unawaited(ItemSyncService.instance.trigger(force: true));
     });
   }
@@ -419,6 +584,7 @@ class SyncClient {
     await AppCache.invalidateCommercial();
     SyncSignals.instance.customers.value++;
     SyncSignals.instance.orders.value++;
+    SyncSignals.instance.orderDetails.value = {};
     if (refreshItems) await ItemSyncService.instance.trigger(force: true);
     final state =
         await ApiClient.dio.get<Map<String, dynamic>>('/api/sync/state/');
@@ -429,8 +595,12 @@ class SyncClient {
       throw StateError('Commercial workspace changed.');
     }
     final cursor = (state.data?['cursor'] as num?)?.toInt();
-    await _pullSnapshot('customers', generation, workspace);
-    await _pullSnapshot('orders', generation, workspace);
+    if (!CatalogueSync.directoryEnabled) {
+      await _pullSnapshot('customers', generation, workspace);
+    }
+    if (!CatalogueSync.ordersEnabled) {
+      await _pullSnapshot('orders', generation, workspace);
+    }
     if (generation != _generation || workspace != _workspace) {
       throw StateError('Commercial workspace changed.');
     }
@@ -439,6 +609,16 @@ class SyncClient {
     await _store.setWorkspace(key);
     ApiClient.setWorkspace(key);
     ApiClient.commercialRefreshPending = false;
+    CatalogueSync.directory.refreshDirectory();
+    CatalogueSync.orders.refreshDirectory();
+    _refreshTallyProjections();
+    await AppCache.invalidate('transports');
+    SyncSignals.instance.transports.value++;
+    SyncSignals.instance.categories.value++;
+    SyncSignals.instance.tallyStatus.value++;
+    SyncSignals.instance.tallyConfiguration.value++;
+    SyncSignals.instance.orderDetails.value = {};
+    SyncSignals.instance.catalogue.value = [];
   }
 
   Future<void> _pullSnapshot(

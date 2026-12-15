@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:stock_flow_admin/features/profile/tally_settings_screen.dart';
+import 'package:stock_flow_admin/features/tally/tally_connector_setup_screen.dart';
+import 'package:stock_flow_admin/features/tally/tally_customer_admin_pages.dart';
 import 'package:stock_flow_admin/features/tally/tally_ui.dart';
 
 import 'helpers.dart';
@@ -42,30 +46,52 @@ void main() {
         query: {'connection': 41, 'page': 1, 'page_size': 20});
     final container = makeTestContainer();
     addTearDown(container.dispose);
-    await pumpScreen(tester, const TallySettingsScreen(), container);
+    final router = GoRouter(routes: [
+      GoRoute(path: '/', builder: (_, __) => const TallySettingsScreen()),
+      GoRoute(
+          path: tallyConnectorSetupPath,
+          builder: (_, __) => const TallyConnectorSetupScreen()),
+      GoRoute(
+          path: '/admin/profile/tally/customers-agents',
+          builder: (_, __) => const TallyCustomersAgentsScreen()),
+      GoRoute(
+          path: '/admin/profile/tally/settings',
+          builder: (_, __) => const TallySettingsScreen(advanced: true)),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(routerConfig: router),
+    ));
     await tester.pumpAndSettle();
 
     expect(find.text(company), findsOneWidget);
     expect(find.text(status), findsOneWidget);
-    expect(
-        find.text('Connect Windows connector').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     final list = find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(find.text('Customer-Group Mapping'), 180,
-        scrollable: list);
-    await tester.pumpAndSettle();
-    expect(find.text('Customer-Group Mapping').hitTestable(), findsOneWidget);
-    await tester.scrollUntilVisible(find.text(amount), 180, scrollable: list);
+    await tester.scrollUntilVisible(find.text(amount), 100, scrollable: list);
     await tester.pumpAndSettle();
     expect(find.text(amount).hitTestable(), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Advanced tools'), 180,
+    await tester.scrollUntilVisible(find.text('Customers & Agents'), 180,
         scrollable: list);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Advanced tools'));
+    await tester.tap(find.text('Customers & Agents').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(TallyCustomersAgentsScreen), findsOneWidget);
+    router.pop();
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Windows Connector'), 140);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Windows Connector').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Connect Windows connector'), findsOneWidget);
+    router.pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Tally settings'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Legacy connector API keys'), 150,
-        scrollable: list);
+        scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
     expect(
         find.text('Legacy connector API keys').hitTestable(), findsOneWidget);
@@ -86,13 +112,16 @@ void main() {
     mockGet('/api/tally/connector-keys/', body: []);
     final container = makeTestContainer();
     addTearDown(container.dispose);
-    await pumpScreen(tester, const TallySettingsScreen(), container);
+    await pumpScreen(
+        tester, const TallySettingsScreen(advanced: true), container);
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(find.text('XL APPARAL - 26-27'), 140);
+    await tester.pumpAndSettle();
     expect(find.text('XL APPARAL - 26-27'), findsOneWidget);
     expect(find.text('VERIFIED'), findsOneWidget);
     expect(find.text('Awaiting workspace activation'), findsOneWidget);
-    expect(find.text('Sync now'), findsNothing);
+    expect(find.text('Sync Now'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -127,7 +156,8 @@ void main() {
     });
     final container = makeTestContainer();
     addTearDown(container.dispose);
-    await pumpScreen(tester, const TallySettingsScreen(), container);
+    await pumpScreen(
+        tester, const TallySettingsScreen(advanced: true), container);
     await tester.pumpAndSettle();
 
     final sync = find.text('Sync Now');

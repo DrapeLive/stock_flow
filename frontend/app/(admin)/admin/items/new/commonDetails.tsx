@@ -16,6 +16,7 @@ import type { CommonDetails, ItemType } from "@/types/item";
 import { useEffect, useState } from "react";
 import { brandApi } from "@/lib/api/brand";
 import { itemApi } from "@/lib/api/item";
+import { useReferenceRefresh } from "@/lib/sync/useSyncEvents";
 import { Brand } from "@/types/brand";
 import type { ItemCategory } from "@/types/item";
 
@@ -36,6 +37,9 @@ export default function Step1CommonDetails({
 }: Props) {
   const [brandData, setBrandData] = useState<Brand[]>([]);
   const [categories, setCategories] = useState<ItemCategory[]>([]);
+  useReferenceRefresh("item_category", async () => {
+    try { setCategories(await itemApi.getCategories()); } catch { /* Keep current choices. */ }
+  });
   const [loading, setLoading] = useState(false);
 
   const [mounted, setMounted] = useState(false);

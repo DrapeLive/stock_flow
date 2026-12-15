@@ -28,11 +28,12 @@ function isTokenExpired(token: string) {
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  const token = request.cookies.get("token")?.value;
+  const browserSessions = process.env.NEXT_PUBLIC_BROWSER_SESSION === "true";
+  const token = request.cookies.get(browserSessions ? "__Host-sf-session" : "token")?.value;
   const role = request.cookies.get("role")?.value;
 
   // Expired token cleanup
-  if (token && isTokenExpired(token)) {
+  if (!browserSessions && token && isTokenExpired(token)) {
     const response = NextResponse.redirect(new URL("/", request.url));
     response.cookies.delete("token");
     response.cookies.delete("role");
@@ -45,7 +46,23 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL("/agent", request.url));
   }
 
-  return NextResponse.next();
+  const response = NextResponse.next();
+  if (process.env.NEXT_PUBLIC_LOCAL_CATALOGUE === "true" &&
+      token && !request.nextUrl.search && request.headers.get("accept")?.includes("text/html")) {
+    if (pathname === "/admin/items" || pathname === "/agent/items") {
+      response.headers.set("X-StockFlow-Offline-Shell", "catalogue");
+    } else if (process.env.NEXT_PUBLIC_LOCAL_DIRECTORY === "true" &&
+        (pathname === "/admin/order/new" || pathname === "/agent/order/new")) {
+      response.headers.set("X-StockFlow-Offline-Shell", "customer-picker");
+    } else if (process.env.NEXT_PUBLIC_LOCAL_DIRECTORY === "true" && process.env.NEXT_PUBLIC_LOCAL_ORDERS === "true" &&
+        ["/admin", "/agent", "/agent/history"].includes(pathname)) {
+      response.headers.set("X-StockFlow-Offline-Shell", "order-list");
+    } else if (process.env.NEXT_PUBLIC_LOCAL_DIRECTORY === "true" && process.env.NEXT_PUBLIC_LOCAL_ORDERS === "true" &&
+        /^\/(admin|agent)\/order\/status\/[1-9]\d*\/?$/.test(pathname)) {
+      response.headers.set("X-StockFlow-Offline-Shell", "order-detail");
+    }
+  }
+  return response;
 }
 
 export const config = {

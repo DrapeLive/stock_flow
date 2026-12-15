@@ -4,63 +4,26 @@ import { customerApi } from "@/lib/api/customer";
 import { CustomerAllResponse } from "@/types/customer";
 import { ArrowRight, MapPin, Search, User } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PageLoading } from "../ui/Loading";
 import { useAuth } from "@/context/AuthContext";
 import { agentApi } from "@/lib/api/agents";
 import { orderApi } from "@/lib/api/order";
 import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
 import { syncClient } from "@/lib/sync/syncClient";
+import { localOrdersEnabled, useCustomerDirectory } from "@/lib/sync/useCatalogue";
+import { openLocalOrder } from "@/lib/sync/localOrderDraft";
 import { toastError } from "@/lib/toast";
 import Pagination from "../ui/Pagination";
 import { PaginatedResponse } from "@/types/global";
 import StockflowAvatar from "../ui/custom/stockflowAvatar";
 
-const CACHE_KEY = "customers_cache";
-const CACHE_META_KEY = "customers_cache_meta";
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-
-interface CacheMeta {
-  workspace: string;
-  userId: number;
-  lastSync: number; // timestamp
-  totalCount: number;
-}
-
-function readCache(userId: number): CustomerAllResponse | null {
-  try {
-    const raw = localStorage.getItem(CACHE_KEY);
-    const meta: CacheMeta | null = JSON.parse(
-      localStorage.getItem(CACHE_META_KEY) || "null",
-    );
-    if (!raw || !meta || meta.userId !== userId || !meta.workspace || meta.workspace !== captureCommercialWorkspace()) return null;
-    if (Date.now() - meta.lastSync > CACHE_TTL_MS) return null; // expired
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
-function writeCache(data: CustomerAllResponse, totalCount: number, workspace: string, userId: number) {
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(data));
-    localStorage.setItem(
-      CACHE_META_KEY,
-      JSON.stringify({ lastSync: Date.now(), totalCount, workspace, userId } satisfies CacheMeta),
-    );
-  } catch {
-    // localStorage full — silently skip caching
-  }
-}
-
-function clearCache() {
-  localStorage.removeItem(CACHE_KEY);
-  localStorage.removeItem(CACHE_META_KEY);
-}
-
 const ListCustomer: React.FC = () => {
   const { user } = useAuth();
-  const [data, setData] = useState<CustomerAllResponse>([]);
+  const userId = user?.id;
+  const viewer = user ? `${user.brand_id}:${userId}:${user.role}:${user.business}` : undefined;
+  const { read: readDirectory, retained: retainedCustomer, revision: directoryRevision, workspace: directoryWorkspace, enabled: directoryEnabled } = useCustomerDirectory(user);
+  const [data, setData] = useState<(Pick<CustomerAllResponse[number], "id" | "name"> & { address?: string; state?: string })[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -69,109 +32,112 @@ const ListCustomer: React.FC = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [lastSync, setLastSync] = useState<Date | null>(null);
-  const loadedWorkspace = useRef<string | null>(null);
+  const [loaded, setLoaded] = useState<{ viewer?: string; workspace: string | null }>();
+  const requestNumber = useRef(0);
+  const lease = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [expired, setExpired] = useState(0);
 
   const router = useRouter();
-  const hasMounted = useRef(false);
 
-  const fetchCustomers = async (opts: {
-    page: number;
-    search: string;
-    background?: boolean;
-  }) => {
-    if (!opts.background) setLoading(true);
+  const fetchCustomers = useCallback(async (page: number, query: string) => {
+    const request = ++requestNumber.current;
     const workspace = captureCommercialWorkspace();
 
     try {
+      const retained = await readDirectory(query, page, pageSize);
+      if (request !== requestNumber.current || workspace !== captureCommercialWorkspace()) return;
+      clearTimeout(lease.current);
+      if (retained) {
+        setLoaded({ viewer, workspace: retained.checkpoint.workspace ?? null });
+        setData(retained.customers);
+        setTotalCount(retained.count);
+        setTotalPages(Math.ceil(retained.count / pageSize));
+        setLastSync(new Date(retained.checkpoint.savedAt));
+        lease.current = setTimeout(() => { setData([]); setExpired((value) => value + 1); },
+          Math.max(0, retained.checkpoint.expiresAt - Date.now()));
+        return;
+      }
       const response: PaginatedResponse<CustomerAllResponse[number]> =
         await customerApi.getAll({
-          page: opts.page,
+          page,
           page_size: pageSize,
-          search: opts.search,
+          search: query,
         });
 
-      if (workspace !== captureCommercialWorkspace()) return;
-      loadedWorkspace.current = workspace;
+      if (request !== requestNumber.current || workspace !== captureCommercialWorkspace()) return;
+      setLoaded({ viewer, workspace });
       setData(response.results);
       setTotalCount(response.count);
       setTotalPages(Math.ceil(response.count / pageSize));
       setLastSync(new Date());
-
-      // Only cache page 1 with no search — that's the "default" view
-      if (workspace && user && opts.page === 1 && !opts.search) {
-        writeCache(response.results, response.count, workspace, user.id);
+    } catch {
+      if (request === requestNumber.current && workspace === captureCommercialWorkspace()) {
+        setData([]);
+        setLastSync(null);
+        toastError("Could not load customers. Check your connection and try again.");
       }
-    } catch (e) {
-      console.error(e);
     } finally {
-      if (!opts.background) setLoading(false);
+      if (request === requestNumber.current && workspace === captureCommercialWorkspace()) setLoading(false);
     }
-  };
+  }, [pageSize, readDirectory, viewer]);
 
   useEffect(() => {
+    if (search === debouncedSearch) return;
     const timer = setTimeout(() => {
+      setLoading(true);
       setDebouncedSearch(search);
       setCurrentPage(1);
     }, 400);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, debouncedSearch]);
 
   useEffect(() => {
-    if (!hasMounted.current) {
-      hasMounted.current = true;
-      return;
-    }
-    fetchCustomers({ page: currentPage, search: debouncedSearch });
-  }, [currentPage, debouncedSearch]);
+    if (!user?.id) return;
+    const load = window.setTimeout(() => void fetchCustomers(currentPage, debouncedSearch), 0);
+    return () => window.clearTimeout(load);
+  }, [user?.id, currentPage, debouncedSearch, fetchCustomers, directoryRevision, expired]);
 
-  useEffect(() => {
-    const cached = user ? readCache(user.id) : null;
-    if (cached) {
-      loadedWorkspace.current = captureCommercialWorkspace();
-      setData(cached);
-      const meta: CacheMeta | null = JSON.parse(
-        localStorage.getItem(CACHE_META_KEY) || "null",
-      );
-      if (meta) {
-        setTotalCount(meta.totalCount);
-        setTotalPages(Math.ceil(meta.totalCount / pageSize));
-        setLastSync(new Date(meta.lastSync));
-      }
-      setLoading(false);
-      fetchCustomers({ page: 1, search: "", background: true });
-    } else {
-      fetchCustomers({ page: 1, search: "" });
-    }
-  }, []);
+  useEffect(() => () => clearTimeout(lease.current), []);
 
   useEffect(() => syncClient.onResync(() => {
     setData([]);
     setLastSync(null);
-    void fetchCustomers({ page: currentPage, search: debouncedSearch });
-  }), [currentPage, debouncedSearch, pageSize]);
+    setLoading(true);
+    void fetchCustomers(currentPage, debouncedSearch);
+  }), [currentPage, debouncedSearch, fetchCustomers]);
 
   const handlePageChange = (page: number) => {
+    if (page === currentPage) return;
+    setLoading(true);
     setCurrentPage(page);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const handlePageSizeChange = (size: number) => {
+    if (size === pageSize) return;
+    setLoading(true);
     setPageSize(size);
     setCurrentPage(1);
   };
 
   const handleSubmit = async (id: number) => {
+    if (localOrdersEnabled && await retainedCustomer(id).catch(() => null)) {
+      openLocalOrder(id);
+      return;
+    }
+    if (localOrdersEnabled && !navigator.onLine) {
+      toastError("Reconnect to refresh access to this customer.");
+      return;
+    }
     try {
       setLoading(true);
-      const workspace = loadedWorkspace.current;
+      const workspace = loaded?.workspace ?? null;
       const res = await agentApi.getProfile(user!.id);
       const res1 = await orderApi.create({
         customer: id,
         status: "DRAFT",
         agent: res.id,
       }, workspace);
-      clearCache(); // order created — customer data may change, bust cache
-
       if (res1.id) localStorage.setItem("orderKey", String(res1.id));
       router.push(`/agent/order/new/${id}`);
     } catch {
@@ -180,8 +146,12 @@ const ListCustomer: React.FC = () => {
     }
   };
 
+  const visibleData = !viewer || loaded?.viewer !== viewer ||
+    (directoryEnabled && directoryWorkspace && loaded?.workspace !== directoryWorkspace) ? [] : data;
+
   return (
     <div className="py-6 px-6">
+
       {/* Search Bar */}
       <div className="relative mb-4">
         <div className="absolute inset-y-0 left-4 flex items-center pointer-events-none text-gray-400">
@@ -204,14 +174,14 @@ const ListCustomer: React.FC = () => {
 
       {loading ? (
         <PageLoading />
-      ) : data.length == 0 ? (
+      ) : visibleData.length == 0 ? (
         <div className="flex flex-col items-center justify-center py-20 text-gray-300">
           <User size={40} className="mb-4 opacity-20" />
           <h2 className="text-xl font-bold">No Customers Found</h2>
         </div>
       ) : (
         <div className="space-y-3">
-          {data.map((customer) => (
+          {visibleData.map((customer) => (
             <button
               onClick={() => handleSubmit(customer.id)}
               key={customer.id}
@@ -223,11 +193,11 @@ const ListCustomer: React.FC = () => {
                 <h6 className="font-semibold text-gray-900 text-sm ">
                   {customer.name}
                 </h6>
-                {customer.address && (
+                {(customer.address || customer.state) && (
                   <div className="flex items-center gap-1 mt-1">
                     <MapPin size={10} className="text-gray-300" />
                     <p className="text-xs text-gray-400 truncate leading-tight font-medium">
-                      {customer.address}
+                    {customer.address || customer.state}
                     </p>
                   </div>
                 )}

@@ -32,7 +32,8 @@ CELERY_BROKER_URL = "memory://"
 CELERY_RESULT_BACKEND = "cache+memory://"
 CELERY_BEAT_SCHEDULE = {}
 CHANNEL_LAYERS = {"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}}
-CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+CACHES = {alias: {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": alias}
+          for alias in ("default", "realtime")}
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 FIREBASE_CREDENTIALS = None
 PUBLIC_VAPID_KEY = PRIVATE_VAPID_KEY = ""

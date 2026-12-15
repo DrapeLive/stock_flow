@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("tally-agent.TestTool")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+363d75c818ae054dcf41a6ff243ad1208df89aa7")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+58ce8feb98ccfda4689ca1cf46a38c077c8f627d")]
 [assembly: System.Reflection.AssemblyProductAttribute("tally-agent.TestTool")]
 [assembly: System.Reflection.AssemblyTitleAttribute("tally-agent.TestTool")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

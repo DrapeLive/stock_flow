@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { orderApi } from "@/lib/api/order";
-import { syncClient } from "@/lib/sync/syncClient";
+import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
+import { useOrderDirectory } from "@/lib/sync/useCatalogue";
+import { useAuth } from "@/context/AuthContext";
+import { retainedOrderCard } from "@/components/order/orderCardData";
 import { toastError } from "@/lib/toast";
 import { OrderAllResponse } from "@/types/order";
 import { PageLoading } from "@/components/ui/Loading";
@@ -52,6 +55,13 @@ export default function AgentOrderList({
   );
 
   const router = useRouter();
+  const { user } = useAuth();
+  const queryKey = JSON.stringify([user?.id, fromDate, toDate, currentPage, pageSize,
+    pageOrderStatus, debouncedSearch, selectedCustomer]);
+  const liveQuery = useRef(queryKey);
+  const statuses = pageOrderStatus === "PROCESSING" ? ["PENDING", "PACKED", "EDITING"] : ["DISPATCHED"];
+  const retained = useOrderDirectory(user, statuses, currentPage === 1 && !fromDate && !toDate && !search &&
+    selectedCustomer === "all" && activeTab === "all");
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -62,9 +72,17 @@ export default function AgentOrderList({
 
   useEffect(() => {
     let request = 0;
-    const fetchData = async () => {
+    const fetchData = async (loadingPage = false) => {
       const current = ++request;
-      setIsFetching(true);
+      if (loadingPage) {
+        if (liveQuery.current !== queryKey) {
+          setData([]);
+          setLoading(true);
+        }
+        liveQuery.current = queryKey;
+        setLoadError(false);
+        setIsFetching(true);
+      }
       try {
         const response: PaginatedResponse<OrderAllResponse[number]> =
           await orderApi.getAll({
@@ -96,12 +114,12 @@ export default function AgentOrderList({
         }
       }
     };
-    void fetchData();
-    const unsubscribe = syncClient.onResync(() => {
+    void fetchData(true);
+    const unsubscribe = subscribeSyncRefresh((event) => event.entity === "order", fetchData, () => {
+      request++;
       setData([]);
       setTotalCount(0);
       setTotalPages(1);
-      void fetchData();
     });
     return () => {
       request++;
@@ -115,6 +133,7 @@ export default function AgentOrderList({
     pageOrderStatus,
     debouncedSearch,
     selectedCustomer,
+    queryKey,
   ]);
 
   const sortedData = [...data]
@@ -131,8 +150,6 @@ export default function AgentOrderList({
       : sortedData.filter((order) =>
           order.items.some((item) => item.item_type === activeTab),
         );
-
-  const order_len = filteredData.length;
 
   const handleClearFilters = () => {
     setFromDate("");
@@ -186,14 +203,16 @@ export default function AgentOrderList({
     };
   }, []);
 
-  if (loading) return <PageLoading />;
-  if (loadError) return null;
+  const showingSaved = !data.length && (loading || loadError) && !!retained?.orders.length;
+  const displayed = showingSaved ? retained!.orders.map(retainedOrderCard) : filteredData;
+  if (!displayed.length && loading) return <PageLoading />;
+  if (!displayed.length && loadError) return <p role="status">Order data is unavailable. Waiting for a connection.</p>;
 
   return (
     <div className="min-h-screen min-w-full">
       <OrderListHeader
         title="Remaining Orders"
-        count={order_len}
+        count={displayed.length}
         showFilters={showFilters}
         handleToggleFilters={handleToggleFilters}
         pageIndicator={
@@ -260,7 +279,10 @@ export default function AgentOrderList({
         onTabChange={(tab) => handleTabChange(tab as ItemTypeTab)}
       />
 
-      {order_len === 0 ? (
+      <p role="status" className={showingSaved ? "text-sm text-gray-600" : "hidden"}>
+        {showingSaved && `Last synced orders · ${new Date(retained!.checkpoint.savedAt).toLocaleString("en-IN")}`}
+      </p>
+      {displayed.length === 0 ? (
         <EmptyState
           title={
             search || selectedCustomer !== "all"
@@ -270,7 +292,7 @@ export default function AgentOrderList({
         />
       ) : (
         <div className="space-y-3 pb-32">
-          {filteredData.map((order) => (
+          {displayed.map((order) => (
             <OrderCard
               key={order.id}
               order={order}
@@ -286,14 +308,14 @@ export default function AgentOrderList({
         </div>
       )}
 
-      <Pagination
+      {!showingSaved && <Pagination
         currentPage={currentPage}
         totalPages={totalPages}
         totalCount={totalCount}
         pageSize={pageSize}
         onPageChange={handlePageChange}
         onPageSizeChange={handlePageSizeChange}
-      />
+      />}
     </div>
   );
 }

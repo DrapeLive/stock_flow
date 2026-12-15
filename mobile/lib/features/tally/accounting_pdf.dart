@@ -79,6 +79,15 @@ String voucherStatus(AccountingData data) => switch (data['state']) {
       _ => 'Status unavailable',
     };
 
+String? voucherDetailNotice(AccountingData data) =>
+    switch (data['source_detail_state']) {
+      'PENDING' => 'Original voucher details will be retrieved by Tally sync.',
+      'SOURCE_UNAVAILABLE' =>
+        'The last Tally sync did not return the original voucher details.',
+      'RESTRICTED' => 'Only entries for this ledger can be displayed.',
+      _ => null,
+    };
+
 class AccountingTableData {
   const AccountingTableData(this.title, this.headers, this.rows,
       {this.numeric = const {}});
@@ -94,11 +103,16 @@ String _cell(Object? value) =>
 String _moneyCell(Object? value, Object? currency, {bool balance = false}) =>
     hasAmount(value) ? accountingMoney(value, currency, balance: balance) : '-';
 
-List<AccountingTableData> voucherTables(AccountingData data) {
+List<AccountingTableData> voucherTables(AccountingData data,
+    {bool includeAccounting = false}) {
   final items = accountingRows(data['item_lines']);
   final postings = accountingRows(data['postings']);
   final allocations = accountingRows(data['allocations']);
+  final hasDueDates = allocations.any((row) => row['due_date'] != null);
+  final particulars = accountingRows(data['particulars']);
   final currency = data['currency'];
+  final invoice = {'sales', 'purchases', 'credit_notes', 'debit_notes'}
+      .contains(data['category']);
   return [
     if (items.isNotEmpty)
       AccountingTableData('Items', [
@@ -122,7 +136,9 @@ List<AccountingTableData> voucherTables(AccountingData data) {
                   hasAmount(item['billed_quantity']) &&
                   item['actual_quantity'] != item['billed_quantity'])
                 'Actual quantity ${item['actual_quantity']}',
-              if (hasAmount(item['discount'])) 'Discount ${item['discount']}',
+              if (hasAmount(item['discount']) &&
+                  double.tryParse(accountingText(item['discount'])) != 0)
+                'Discount ${item['discount']}',
               if (item['direction'] == 'IN') 'Inward quantity',
               if (item['direction'] == 'OUT') 'Outward quantity',
             ].map(accountingText).where((part) => part.isNotEmpty).join('\n'),
@@ -137,15 +153,36 @@ List<AccountingTableData> voucherTables(AccountingData data) {
                 ? accountingText(item['source_amount'])
                 : _moneyCell(item['amount'], currency),
           ],
-        if (itemQuantityTotal(items) case final String total)
+        if ((data['total_quantity'] as String? ?? itemQuantityTotal(items))
+            case final String total)
           ['', 'Total quantity', total, '', ''],
       ], numeric: {
         2,
         3,
         4
       }),
+    if (particulars.isNotEmpty)
+      AccountingTableData(
+          invoice ? 'Invoice particulars' : 'Voucher particulars', [
+        'Particulars',
+        'Amount'
+      ], [
+        for (final line in particulars)
+          [
+            _cell(line['ledger']),
+            hasAmount(line['amount'])
+                ? _moneyCell(line['amount'], currency)
+                : _cell(line['source_amount']),
+          ],
+      ],
+          numeric: {
+            1
+          }),
     if (postings.isNotEmpty &&
-        (items.isEmpty || data['source_item_detail'] == true))
+        ((!invoice && items.isEmpty) || includeAccounting) &&
+        (items.isEmpty ||
+            data['source_item_detail'] == true ||
+            includeAccounting))
       AccountingTableData('Ledger entries', [
         'Particulars',
         'Debit',
@@ -161,33 +198,45 @@ List<AccountingTableData> voucherTables(AccountingData data) {
         1,
         2
       }),
-    if (allocations.isNotEmpty)
-      AccountingTableData('Verified bill allocations', [
-        'Bill reference',
-        'Type',
-        'Amount'
-      ], [
-        for (final a in allocations)
+    if (allocations.isNotEmpty &&
+        (data['category'] != 'sales' || includeAccounting))
+      AccountingTableData(
+          data['allocation_coverage'] == 'VOUCHER_OBSERVATIONS'
+              ? 'Tally allocation observations'
+              : 'Verified bill allocations',
           [
-            _cell(a['bill_reference']),
-            _cell(a['bill_type']),
-            _moneyCell(a['amount'], a['currency'] ?? currency)
+            'Bill reference',
+            'Type',
+            if (hasDueDates) 'Due date',
+            'Amount'
           ],
-      ], numeric: {
-        2
-      }),
+          [
+            for (final a in allocations)
+              [
+                _cell(a['bill_reference']),
+                _cell(a['bill_type']),
+                if (hasDueDates) _cell(a['due_date']),
+                _moneyCell(a['amount'], a['currency'] ?? currency)
+              ],
+          ],
+          numeric: {
+            hasDueDates ? 3 : 2
+          }),
   ];
 }
 
 String? itemQuantityTotal(List<AccountingData> items) {
   final units = {for (final item in items) accountingText(item['unit'])};
   final quantities = items
-      .map((item) => int.tryParse(accountingText(item['quantity_pieces'])))
+      .map((item) => double.tryParse(accountingText(item['quantity_pieces'])))
       .toList();
   if (units.length != 1 || units.single.isEmpty || quantities.contains(null)) {
     return null;
   }
-  return '${quantities.whereType<int>().fold(0, (sum, value) => sum + value)} ${units.single}';
+  final total =
+      quantities.whereType<double>().fold(0.0, (sum, value) => sum + value);
+  if (!total.isFinite) return null;
+  return '${total.toStringAsFixed(6).replaceFirst(RegExp(r'\.?0+$'), '')} ${units.single}';
 }
 
 Map<String, String> voucherTotals(AccountingData data) {
@@ -204,16 +253,21 @@ Map<String, String> voucherTotals(AccountingData data) {
       if (hasAmount(totals[key]) &&
           (key != 'discount' || totals[key] != '0.00'))
         label: accountingMoney(totals[key], currency),
-    for (final row in accountingRows(data['taxes']))
+    for (final row in [
+      ...accountingRows(data['taxes']),
+      ...accountingRows(data['charges']),
+      ...accountingRows(data['rounding']),
+    ])
       if (hasAmount(row['ledger']) && hasAmount(row['amount']))
-        accountingText(row['ledger']): accountingMoney(row['amount'], currency),
+        '${row['ledger']}${hasAmount(row['rate']) && !accountingText(row['ledger']).contains('%') ? " ${row['rate']}%" : ""}':
+            accountingMoney(row['amount'], currency),
     if (accountingRows(data['taxes']).isEmpty && hasAmount(totals['tax']))
       'Tax': accountingMoney(totals['tax'], currency),
     if (hasAmount(totals['other_charges']))
       'Other charges': accountingMoney(totals['other_charges'], currency),
     if (hasAmount(totals['round_off']))
       'Round-off': accountingMoney(totals['round_off'], currency),
-    if (hasAmount(totals['total']))
+    if (hasAmount(totals['total']) && !hasAmount(data['receipt_amount']))
       'Grand total': accountingMoney(totals['total'], currency),
   };
 }
@@ -386,16 +440,17 @@ Future<Uint8List> _pdfWorker(
       ] else ...[
         line(
             "${_cell(data['voucher_number'])}  |  ${formatDate(accountingText(data['voucher_date']))}  |  ${voucherStatus(data)}"),
-        if (hasAmount(data['invoice_reference']))
+        if (data['category'] != 'sales' && hasAmount(data['invoice_reference']))
           line("StockFlow reference ${data['invoice_reference']}"),
-        if (hasAmount(data['reference']))
+        if (data['category'] != 'sales' && hasAmount(data['reference']))
           line("Reference ${data['reference']}"),
-        if (hasAmount(data['voucher_format']))
-          line(accountingText(data['voucher_format'])),
-        if (data['source_item_detail'] == true &&
-            data['voucher_format'] == 'Item Invoice' &&
-            accountingRows(data['item_lines']).isEmpty)
-          line('Item rows unavailable.'),
+        for (final (label, field) in [
+          ('Voucher type', 'voucher_type'),
+          ('Voucher class', 'voucher_class'),
+          ('Format', 'voucher_format'),
+        ])
+          if (hasAmount(data[field])) line('$label  ${data[field]}'),
+        if (voucherDetailNotice(data) case final String notice) line(notice),
         line('Accounting copy generated by StockFlow.'),
       ],
       pw.SizedBox(height: 12),
@@ -562,9 +617,10 @@ class _AccountingPdfActionsState extends State<AccountingPdfActions> {
     if (widget.statement) return share;
     return Row(children: [
       Expanded(
-          child: OutlinedButton(
+          child: OutlinedButton.icon(
         onPressed: _busy || !widget.enabled ? null : () => _open(preview: true),
-        child: const Text('Preview PDF'),
+        icon: const Icon(Icons.picture_as_pdf_outlined),
+        label: const Text('Preview PDF'),
       )),
       const SizedBox(width: 8),
       Expanded(child: share),

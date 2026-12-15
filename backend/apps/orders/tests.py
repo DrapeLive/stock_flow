@@ -1,24 +1,129 @@
-from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 from decimal import Decimal
-from unittest import mock
+from threading import Barrier
+from uuid import uuid4
+from unittest import mock, skipUnless
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.db import connection, connections
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from kombu.exceptions import OperationalError
 from rest_framework import status
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from apps.agents.models import Agent
+from apps.agents.models import Agent, AgentItem
 from apps.business.models import Brand
 from apps.customers.models import Customer
 from apps.items.models import Item, ItemVariant, ItemVariantSize
-from apps.orders.models import DispatchInvoice, Order, OrderItem
+from apps.orders.models import DispatchInvoice, LocalOrderSubmission, Order, OrderItem
 from apps.orders.serializers import DispatchInvoiceSerializer, OrderSerializer
 from apps.orders.utils import get_piece_count
 
 User = get_user_model()
+
+
+class LocalOrderSubmissionTests(TestCase):
+    def setUp(self):
+        brand = Brand.objects.create(name="Offline draft", email="draft@example.com")
+        self.agent_user = User.objects.create_user(
+            username="draft-agent", email="draft-agent@example.com", role="AGENT", brand=brand,
+        )
+        agent = Agent.objects.create(user=self.agent_user)
+        self.customer = Customer.objects.create(name="Draft customer", company=brand, agent=agent)
+        item = Item.objects.create(name="Draft shirt", price="125", type="gents", brand=brand)
+        self.variant = ItemVariant.objects.create(item=item, qr_code=uuid4())
+        self.size = ItemVariantSize.objects.create(item_variant=self.variant, size="M,L,XL", stock=5)
+        AgentItem.objects.create(agent=agent, variant=self.variant)
+        self.client = APIClient()
+        self.client.force_authenticate(self.agent_user)
+        self.workspace = f"{brand.pk}:legacy"
+        self.body = {
+            "customer": self.customer.pk, "operation": str(uuid4()),
+            "items": [{"qr_code": str(self.variant.qr_code), "quantity": 3,
+                       "size_group": self.size.size, "expected_price": "125.00"}],
+        }
+
+    def submit(self, workspace=None):
+        return self.client.post("/api/orders/submit-local-draft/", self.body, format="json",
+                                HTTP_X_STOCKFLOW_WORKSPACE=workspace or self.workspace)
+
+    def test_lost_response_retry_reserves_stock_once(self):
+        result = self.submit()
+        self.assertEqual(result.status_code, 200, result.data)
+        order_id = result.data["order_id"]
+        self.assertEqual(self.submit().data["order_id"], order_id)
+        self.assertEqual(Order.objects.get().status, "PENDING")
+        self.assertEqual(OrderItem.objects.get().quantity, 3)
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 2)
+        self.body["items"][0]["quantity"] = 1
+        self.assertEqual(self.submit().status_code, 409)
+        self.assertEqual(LocalOrderSubmission.objects.get().order_id, order_id)
+
+    def test_price_stock_and_permission_failures_leave_no_order(self):
+        line = self.body["items"][0]
+        line["expected_price"] = "124.00"
+        price = self.submit()
+        self.assertEqual(price.status_code, 409, price.data)
+        self.assertEqual(price.data["current_price"], "125.00")
+        line["expected_price"] = "125.00"
+        self.body["items"].append(dict(line))
+        stock = self.submit()
+        self.assertEqual(stock.status_code, 409, stock.data)
+        self.assertEqual(stock.data["line"], 2)
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 5)
+        self.assertEqual(self.submit(workspace="42:other").status_code, 409)
+        AgentItem.objects.filter(variant=self.variant).delete()
+        self.assertEqual(self.submit().status_code, 400)
+        self.assertFalse(Order.objects.exists())
+        self.assertFalse(LocalOrderSubmission.objects.exists())
+
+    def test_cart_delivery_fields_are_saved_and_bound_to_the_submission(self):
+        self.body.update(expected_delivery_date="2027-01-02", notes="Deliver together")
+        result = self.submit()
+        self.assertEqual(result.status_code, 200, result.data)
+        order = Order.objects.get(pk=result.data["order_id"])
+        self.assertEqual(order.expected_delivery_date, date(2027, 1, 2))
+        self.assertEqual(order.notes, "Deliver together")
+        self.assertEqual(self.submit().data["order_id"], order.pk)
+        self.body["notes"] = "Changed after submission"
+        self.assertEqual(self.submit().status_code, 409)
+        order.refresh_from_db()
+        self.assertEqual(order.notes, "Deliver together")
+
+
+class ConcurrentLocalOrderSubmissionTests(TransactionTestCase):
+    setUp = LocalOrderSubmissionTests.setUp
+
+    @skipUnless(connection.vendor == "postgresql", "requires concurrent PostgreSQL reservations")
+    def test_same_operation_commits_one_order_across_two_connections(self):
+        barrier = Barrier(2)
+
+        def submit():
+            client = APIClient()
+            client.force_authenticate(self.agent_user)
+            try:
+                barrier.wait(timeout=10)
+                response = client.post("/api/orders/submit-local-draft/", self.body, format="json",
+                                       HTTP_X_STOCKFLOW_WORKSPACE=self.workspace)
+                return response.status_code, response.data
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            pending = [workers.submit(submit) for _ in range(2)]
+            results = [task.result(timeout=20) for task in pending]
+        self.assertEqual(results[0][0], 200, results)
+        self.assertEqual(results[1][0], 200, results)
+        self.assertEqual(results[0][1]["order_id"], results[1][1]["order_id"])
+        self.assertEqual(Order.objects.count(), 1)
+        self.assertEqual(LocalOrderSubmission.objects.count(), 1)
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 2)
 
 
 class DispatchInvoiceGroupingTests(TestCase):

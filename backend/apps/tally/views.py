@@ -21,6 +21,7 @@ from rest_framework.views import APIView
 from apps.agents.models import Agent
 from apps.business.commercial_views import check_workspace
 from apps.business.datasets import commercial_operation, operating_context
+from apps.sync.events import defer_publication_changes, record_change
 from .connection_lifecycle import matches_identifier, pairing_connection
 from . import accounting_incremental, actual_financial, fleet, master_sync, scheduling
 from .invoice_reconciliation import (
@@ -29,7 +30,10 @@ from .invoice_reconciliation import (
 
 from .authentication import TallyAgentAuthentication, TallyApiKeyAuthentication
 from .financial_capture import FINANCIAL, SUPPLIER_PAYABLES, financial_lines, financial_snapshots, financial_totals, record_financial_problem, stage_financial_batch
-from .financial_reporting import FinancialReports, financial_attempt, ledger_posted_vouchers, posted_voucher_detail, voucher_observation
+from .financial_reporting import (
+    FinancialReports, financial_attempt, ledger_posted_vouchers, movement_voucher_payload, posted_voucher_detail,
+    published_movement_versions, voucher_observation,
+)
 from .voucher_history import HISTORY, VERIFIED_SOURCE, bill_history, stage_financial_vouchers, voucher_versions
 from .operating_scope import (
     AccountingAdminWriteMixin, AccountingConnectorWriteMixin, accounting, operational_connections,
@@ -408,6 +412,10 @@ def _connector_run(request, sync_id, *, allow_financial=False, allow_master=Fals
         saved_owner = request_row.scheduling.get("fleet_owner") if request_row else (
             run.snapshot.reconciliation.get("fleet_owner") if hasattr(run, "snapshot") else None)
         fleet.require_owner(state, owner, saved_owner)
+        if hasattr(run, "snapshot") and run.snapshot.reconciliation.get(FINANCIAL, {}).get("routine_authority"):
+            fleet.require_window(state, owner, request, admitted=True)
+            if run.snapshot.reconciliation.get("provider_window") != request.headers.get("X-Tally-Provider-Window"):
+                raise scheduling.WorkBlocked("Use the original authorized financial provider window.")
     if request_row:
         scheduling.require_claim(request_row, run.connection, auth, request.headers.get("X-Tally-Work-Lease"),
                                  active=run.status == "RUNNING")
@@ -477,6 +485,7 @@ class SyncStartView(SyncTransportWriteMixin, APIView):
         serializer = SyncStartSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        routine = data.pop("routine_finance", False)
         if FINANCIAL in data and not _is_agent(request.auth):
             raise PermissionDenied("Financial capture requires an authenticated registered connector.")
         if _is_agent(request.auth):
@@ -514,8 +523,8 @@ class SyncStartView(SyncTransportWriteMixin, APIView):
         actual_capture = data.get(FINANCIAL, {}).get("protocol") == actual_financial.PROTOCOL
         from .company_onboarding import governed
 
-        if governed(connection.pk) and master_profile != master_sync.ADMISSION:
-            raise PermissionDenied("This company onboarding approval allows only sealed XML master publication.")
+        if governed(connection.pk) and master_profile != master_sync.ADMISSION and not actual_capture:
+            raise PermissionDenied("This company requires approved XML master or financial evidence.")
         if (getattr(settings, "TALLY_ACTUAL_DOCKER_QUALIFICATION", False)
             and master_profile != master_sync.ADMISSION and not actual_capture):
             raise PermissionDenied("Only approved actual XML staging is available in this service.")
@@ -566,11 +575,25 @@ class SyncStartView(SyncTransportWriteMixin, APIView):
                 fleet.require_owner(self.fleet_state, self.fleet_owner, request_row.scheduling.get("fleet_owner"))
                 if request_row.scheduling.get("fleet_window") != request.headers.get("X-Tally-Provider-Window"):
                     raise scheduling.WorkBlocked("Stage the import through its original provider window.")
+        if routine:
+            from . import routine_financial
+
+            terminal_master = fleet.published_window(self.fleet_state, self.fleet_owner) if self.fleet_state else None
+            if not actual_capture or request_row or not terminal_master:
+                raise PermissionDenied("Routine finance requires the completed master request in its original provider window.")
+            current = master_sync.require_actual(connection, request.auth)
+            window = self.fleet_state.installations[self.fleet_owner]["window"]
+            plan = routine_financial.load(connection, current, window.get("verification_intent"))
+            if (not routine_financial.matches_start(plan, data)
+                    or routine_financial.assignment(plan) != window.get(routine_financial.SLOT)):
+                raise PermissionDenied("The current independent financial evidence does not match the admitted run.")
+            data["_routine_finance"] = {**plan, "epoch": current["epoch"], "request": terminal_master.pk}
         run, created = start_sync(connection, agent, data)
         if self.fleet_state and FINANCIAL in data:
             snapshot = run.snapshot
             if created:
-                snapshot.reconciliation = {**snapshot.reconciliation, "fleet_owner": self.fleet_owner}
+                snapshot.reconciliation = {**snapshot.reconciliation, "fleet_owner": self.fleet_owner,
+                    **({"provider_window": window["id"]} if routine else {})}
                 snapshot.save(update_fields=["reconciliation"])
             else:
                 fleet.require_owner(self.fleet_state, self.fleet_owner, snapshot.reconciliation.get("fleet_owner"))
@@ -603,9 +626,10 @@ class MasterCheckpointView(SyncTransportWriteMixin, APIView):
                                 connection=connection, workspace_revision=revision)
         scheduling.require_claim(row, connection, auth, request.headers.get("X-Tally-Work-Lease"))
         profile = master_sync.ADMISSION if row.scheduling.get(master_sync.ADMISSION) else "synthetic_master"
-        master_sync.require_profile(connection, auth, profile)
+        approved = master_sync.require_profile(connection, auth, profile)
         _isolated_provider_window(request, row, profile)
-        if profile == master_sync.ADMISSION and "component" in request.data:
+        if (profile == master_sync.ADMISSION and "component" in request.data
+                and not (request.data["component"] == "ledgers" and approved.get("named_ledger_fields"))):
             raise ValidationError("The actual master profile supports full extraction only.")
         if request.data.get("include_fingerprints", False) is not False:
             raise ValidationError("Request one pinned component page for fingerprint comparison.")
@@ -728,10 +752,15 @@ class SyncLedgersView(FinancialCaptureRejectionMixin, SyncTransportWriteMixin, A
             actual = capture["protocol"] == actual_financial.PROTOCOL
             kind = capture["capture_type"]
             if actual:
-                from .serializers import ActualLedgerBalanceBatchInput, OfficialOutstandingBatchInput
-                if kind not in (actual_financial.OUTSTANDING, actual_financial.LEDGER_BALANCE):
+                from .serializers import ActualLedgerBalanceBatchInput, InitialMovementBalanceBatchInput, OfficialOutstandingBatchInput
+
+                if capture.get("initial_paged"):
+                    kind = actual_financial.LEDGER_BALANCE
+                    batch = InitialMovementBalanceBatchInput
+                elif kind in (actual_financial.OUTSTANDING, actual_financial.LEDGER_BALANCE):
+                    batch = ActualLedgerBalanceBatchInput if kind == actual_financial.LEDGER_BALANCE else OfficialOutstandingBatchInput
+                else:
                     raise PermissionDenied("This run requires its approved voucher batches.")
-                batch = ActualLedgerBalanceBatchInput if kind == actual_financial.LEDGER_BALANCE else OfficialOutstandingBatchInput
                 serializer = batch(data=request.data)
             elif kind == SUPPLIER_PAYABLES:
                 from .serializers import SupplierBalanceBatchSerializer
@@ -746,7 +775,8 @@ class SyncLedgersView(FinancialCaptureRejectionMixin, SyncTransportWriteMixin, A
                            "sign_unverified" if "balance_type" in keys else "invalid_financial_batch")
                 return self._reject_financial_batch(run, request.auth, problem, serializer.errors)
             try:
-                result = (actual_financial.stage(run, request.auth, serializer.validated_data, kind)
+                result = (actual_financial.stage(run, request.auth, serializer.validated_data, kind,
+                                                  wire_rows=request.data.get("rows") if capture.get("initial_paged") else None)
                           if actual else stage_financial_batch(run, request.auth, serializer.validated_data))
             except ValidationError as exc:
                 problem = exc.detail.get("code", "invalid_financial_batch") if isinstance(exc.detail, dict) else "invalid_financial_batch"
@@ -813,9 +843,10 @@ class SyncVouchersView(FinancialCaptureRejectionMixin, SyncTransportWriteMixin, 
         if run is None:
             return Response({"error": "Sync not found."}, status=status.HTTP_404_NOT_FOUND)
         if hasattr(run, "snapshot") and FINANCIAL in run.snapshot.reconciliation:
-            if run.snapshot.reconciliation[FINANCIAL]["capture_type"] not in (HISTORY, SUPPLIER_PAYABLES):
+            capture = run.snapshot.reconciliation[FINANCIAL]
+            if capture["capture_type"] not in (HISTORY, SUPPLIER_PAYABLES):
                 raise PermissionDenied("This capture has no voucher component.")
-            actual = run.snapshot.reconciliation[FINANCIAL]["protocol"] == actual_financial.PROTOCOL
+            actual = capture["protocol"] == actual_financial.PROTOCOL
             if actual:
                 from .serializers import ActualVoucherBatchInput
                 serializer = ActualVoucherBatchInput(data=request.data)
@@ -825,7 +856,8 @@ class SyncVouchersView(FinancialCaptureRejectionMixin, SyncTransportWriteMixin, 
                 return self._reject_financial_batch(run, request.auth, "invalid_voucher_evidence", serializer.errors)
             try:
                 if actual:
-                    return Response(actual_financial.stage(run, request.auth, serializer.validated_data, HISTORY))
+                    return Response(actual_financial.stage(run, request.auth, serializer.validated_data, HISTORY,
+                        wire_rows=request.data.get("vouchers") if capture.get("initial_paged") else None))
                 return Response(stage_financial_vouchers(run, request.auth, serializer.validated_data, wire=request.data))
             except ValidationError as exc:
                 problem = exc.detail.get("code", "invalid_voucher_evidence") if isinstance(exc.detail, dict) else "invalid_voucher_evidence"
@@ -858,12 +890,14 @@ class SyncFinalizeView(FinancialCaptureRejectionMixin, SyncTransportWriteMixin, 
             problem = exc.detail.get("code", "invalid_voucher_evidence") if isinstance(exc.detail, dict) else "invalid_voucher_evidence"
             return self._reject_financial_batch(run, request.auth, str(problem), exc.detail)
         request_row = run.requests.exclude(scheduling={}).filter(status="CLAIMED").first()
-        if request_row and run.status in ("COMPLETED", "SUPERSEDED"):
+        reference_changed = run.status == "FAILED" and run.errors == [master_sync.LEDGER_REFERENCE_CHANGED]
+        if request_row and (run.status in ("COMPLETED", "SUPERSEDED") or reference_changed):
             scheduling.require_claim(request_row, run.connection, request.auth, request.headers.get("X-Tally-Work-Lease"))
             if run.status == "COMPLETED":
                 scheduling.finish_request(request_row, "COMPLETED")
             else:
-                scheduling.finish_request(request_row, "FAILED", failure="no_authoritative_publication")
+                scheduling.finish_request(request_row, "FAILED",
+                                          failure="reference_changed" if reference_changed else "no_authoritative_publication")
         return Response(TallySyncRunSerializer(run).data)
 
 
@@ -965,13 +999,16 @@ class ConnectorSyncRequestView(AccountingConnectorWriteMixin, APIView):
                 result["request"]["lease"] = token
                 diagnostic.update(request_state="RUNNING", last_attempt=now)
             return Response(result, headers={"Cache-Control": "private, no-store"})
-        with transaction.atomic():
+        with transaction.atomic(), defer_publication_changes(connection.company_id):
             # Expired request IDs are terminal. A fresh admin request gets a
             # different ID, so results from the expired claim cannot match it.
-            accounting(TallySyncRequest.objects.all(), connection.company).filter(
+            expired = accounting(TallySyncRequest.objects.all(), connection.company).filter(
                 connection=connection, company_id=connection.company_id,
                 status="CLAIMED", claim_expires_at__lte=now,
             ).update(status="FAILED", completed_at=now, error_message="Connector claim expired.")
+            if expired:
+                record_change(connection.company_id, "tally_status", connection.pk, "updated", "administrators",
+                              dataset_id=connection.dataset_id)
             request_row = (
                 accounting(TallySyncRequest.objects.all(), connection.company).select_for_update(of=("self",))
                 .filter(connection=connection, company_id=connection.company_id, status="QUEUED")
@@ -1059,12 +1096,17 @@ class ConnectorInvoiceJobView(AccountingConnectorWriteMixin, APIView):
         TallyCompanyConnection.objects.filter(pk=connection.pk).update(connector_last_seen_at=now)
         if operating_context(connection.company_id).managed and scheduling.claimed_work(connection):
             return Response({"job": None, "blocked_reason": "master_provider_work"})
-        with transaction.atomic():
+        with transaction.atomic(), defer_publication_changes(connection.company_id):
             # Serialize claims across jobs for the same company, not just the same job row.
             TallyCompanyConnection.objects.select_for_update().get(pk=connection.pk)
-            accounting(TallyInvoiceSyncJob.objects.all(), connection.company).filter(connection=connection, company_id=connection.company_id, status__in=["CLAIMED", "PROCESSING"],
-                claim_expires_at__lt=now).update(status="NEEDS_REVIEW", error_code="OUTCOME_UNKNOWN",
-                    error_message="Connector lease expired. Read back the voucher before retrying.")
+            expired = accounting(TallyInvoiceSyncJob.objects.all(), connection.company).filter(
+                connection=connection, company_id=connection.company_id,
+                status__in=("CLAIMED", "PROCESSING"), claim_expires_at__lt=now,
+            ).update(status="NEEDS_REVIEW", error_code="OUTCOME_UNKNOWN",
+                     error_message="Connector lease expired. Read back the voucher before retrying.")
+            if expired:
+                record_change(connection.company_id, "invoice", connection.pk, "updated", "administrators",
+                              dataset_id=connection.dataset_id)
             competing_jobs = TallyInvoiceSyncJob.objects.filter(
                 connection=connection, invoice_id=OuterRef("invoice_id"),
                 status__in=("CLAIMED", "PROCESSING", "NEEDS_REVIEW", "SYNCED", "OPTIONAL_PENDING"),
@@ -1589,14 +1631,24 @@ class AdminLedgerDetailView(FinancialReports, AccountingAdminWriteMixin, APIView
 def _voucher_history(company):
     from .ledger_voucher_sync import BROWSING_SOURCE
 
-    versions = voucher_versions(company).filter(voucher_id=OuterRef("pk"))
+    versions = voucher_versions(company).order_by().values("voucher_id")
+    movements = published_movement_versions(company).order_by().values("voucher_id")
     return accounting(TallyVoucher.objects.exclude(source_transport=BROWSING_SOURCE), company).filter(company=company, connection__company=company).filter(
         Q(source_transport="SYNTHETIC") | Q(sync_run__isnull=True) |
         Q(sync_run__status__in=("COMPLETED", "SUPERSEDED"),
           sync_run__workspace_revision=operating_context(company.pk).provenance),
-    ).annotate(financial_as_of=Subquery(versions.values("run__source_snapshot_at")[:1])).filter(
-        ~Q(source_transport=VERIFIED_SOURCE) | Q(financial_as_of__isnull=False),
+    ).filter(
+        ~Q(source_transport=VERIFIED_SOURCE) | Q(pk__in=versions) | Q(pk__in=movements),
     )
+
+
+def _movement_voucher_fields(row):
+    evidence = row.evidence
+    return {
+        **{key: evidence[key] for key in ("alter_id", "voucher_date", "voucher_number", "voucher_type", "reference_number")},
+        "is_cancelled": evidence["state"] == "CANCELLED", "is_optional": evidence["state"] == "OPTIONAL",
+        "financial_verification": "VERIFIED_FINANCIAL", "financial_as_of": row.run.source_snapshot_at,
+    }
 
 
 def _voucher_attempt(company, connection_id=None):
@@ -1625,9 +1677,15 @@ class AdminVoucherListView(FinancialReports, AccountingAdminWriteMixin, APIView)
             )
         ledger_id = request.query_params.get("ledger")
         if ledger_id:
-            qs = qs.filter(Q(entries__ledger_id__in=accounting(TallyLedger.objects.all(), company).filter(
-                pk=ledger_id, connection_id=OuterRef("connection_id"),
-            )) | Q(pk__in=voucher_versions(company).filter(party_ledger_id=ledger_id).order_by().values("voucher_id"))).distinct()
+            ledgers = accounting(TallyLedger.objects.all(), company).filter(pk=ledger_id)
+            ledger = ledgers.first()
+            matches = Q(entries__ledger_id__in=ledgers.filter(connection_id=OuterRef("connection_id"))) | Q(
+                pk__in=voucher_versions(company).filter(party_ledger_id=ledger_id).order_by().values("voucher_id"))
+            if ledger:
+                movements = published_movement_versions(company).filter(
+                    run__connection_id=ledger.connection_id, evidence__postings__contains=[{"ledger_guid": ledger.external_id.lower()}])
+                matches |= Q(pk__in=movements.order_by().values("voucher_id"))
+            qs = qs.filter(matches).distinct()
         voucher_type = request.query_params.get("type")
         if voucher_type:
             qs = qs.filter(voucher_type=voucher_type)
@@ -1637,6 +1695,13 @@ class AdminVoucherListView(FinancialReports, AccountingAdminWriteMixin, APIView)
             self,
             TallyVoucherSerializer,
         )
+        rows = {row["id"]: row for row in response.data["results"]}
+        for voucher_id, observed_at in voucher_versions(company).filter(voucher_id__in=rows).order_by(
+            "voucher_id", "-run__source_snapshot_at", "-pk",
+        ).distinct("voucher_id").values_list("voucher_id", "run__source_snapshot_at"):
+            rows[voucher_id]["financial_as_of"] = observed_at
+        for movement in published_movement_versions(company).filter(voucher_id__in=rows).select_related("run"):
+            rows[movement.voucher_id].update(_movement_voucher_fields(movement))
         response.data["latest_voucher_capture"] = _voucher_attempt(company, connection_id or None)
         return response
 
@@ -1682,8 +1747,12 @@ class AdminVoucherDetailView(FinancialReports, AccountingAdminWriteMixin, APIVie
             data.update(financial_verification="UNVERIFIED_GENERIC", retained_legacy_version={
                 key: value for key, value in old.evidence.items() if key != "raw_xml"
             }, raw_xml="")
-        elif voucher.source_transport == "SYNTHETIC":
-            data.update(financial_verification="INVOICE_ASSOCIATION_ONLY", financial_as_of=None)
+        else:
+            movement = published_movement_versions(company).filter(voucher=voucher).select_related("run__snapshot", "run__connection").first()
+            if movement:
+                data.update(_movement_voucher_fields(movement), **movement_voucher_payload(company, movement), entries=[], raw_xml="")
+            elif voucher.source_transport == "SYNTHETIC":
+                data.update(financial_verification="INVOICE_ASSOCIATION_ONLY", financial_as_of=None)
         if getattr(request, "tally_hosted_review", False):
             data.pop("raw_xml", None)
         return Response(data)
@@ -2760,6 +2829,8 @@ class AdminVoucherTypeListView(AccountingAdminWriteMixin, APIView):
     permission_classes = [IsAuthenticated, IsTallyAdmin]
 
     def get(self, request):
+        from .voucher_classification import category, qualified_catalog
+
         company = admin_company(request)
         qs = accounting(TallyVoucherType.objects.all(), company, context=self.read_context(request, company)
             ).filter(company=company, connection__company=company).select_related("connection")
@@ -2769,7 +2840,15 @@ class AdminVoucherTypeListView(AccountingAdminWriteMixin, APIView):
         connection_id = request.query_params.get("connection")
         if connection_id:
             qs = qs.filter(connection_id=connection_id)
-        return _paginated_list_response(qs, request, self, TallyVoucherTypeSerializer)
+        response = _paginated_list_response(qs, request, self, TallyVoucherTypeSerializer)
+        rows = response.data["results"]
+        connections = TallyCompanyConnection.objects.filter(company=company, pk__in={row["connection"] for row in rows})
+        catalogs = {row.pk: qualified_catalog(row) for row in connections}
+        for row in rows:
+            catalog = catalogs.get(row["connection"], {})
+            row["native_parent"] = catalog.get("parents", {}).get(row["external_id"], {}).get("parent")
+            row["category"] = category(row["name"], catalog.get("categories", {}))
+        return response
 
 
 class AdminMasterSyncStatusView(AccountingAdminWriteMixin, APIView):
@@ -3115,6 +3194,7 @@ class AdminSyncRequestView(AccountingAdminWriteMixin, APIView):
                 response.data["scheduling"] = scheduling.master_diagnostics(connection, interval, timezone.now(),
                     lease=scheduling.claimed_work(connection))
                 response.data["scheduling"].update(workspace=context.event_scope, connection=connection.pk)
+                response.data["components"] = scheduling.component_diagnostics(connection, context, response.data["scheduling"])
                 fleet_state = fleet.state_for(connection)
                 if fleet_state:
                     response.data["fleet"] = fleet.status(fleet_state)
@@ -3226,12 +3306,15 @@ class AdminInvoiceSyncJobView(AccountingAdminWriteMixin, APIView):
             pk=request.data.get("invoice"),
             customer__in=_company_customers(company),
         )
+        context = self._commercial_locked
+        connection = operational_connections(context.brand_id, context=context).select_for_update(of=("self",)).first()
+        if connection:
+            fleet.prevent_new(connection)
+            if execute and (message := fleet.invoice_connection_hold(connection)[1]):
+                raise scheduling.WorkBlocked(message)
         if reviewed_draft is not None and invoice.review_status == "AWAITING_REVIEW" and not invoice.tally_sync_jobs.exists():
-            from .operating_scope import operational_connections
             from .optional_execution_authority import hold_send_request, ready
 
-            context = self._commercial_locked
-            connection = operational_connections(context.brand_id, context=context).first()
             if connection and not ready(invoice, connection, context):
                 return Response(hold_send_request(invoice, context, request.user, reviewed_draft), status=202)
         job = prepare_invoice_sync_job(invoice, request.user, source="MANUAL", execute=execute,

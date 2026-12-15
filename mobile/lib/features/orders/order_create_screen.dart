@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,13 +6,17 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/router/route_observer.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/perf.dart';
 import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../providers.dart';
 import '../../shared/widgets.dart';
+import '../items/catalogue_sync.dart';
+import 'local_order_draft.dart';
 import 'order_flow_utils.dart';
 
 class _LoadError {
@@ -53,6 +57,11 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
     with RouteAware {
   final _notesController = TextEditingController();
   Timer? _saveDebounce;
+  Timer? _draftLease;
+  late final _local =
+      _isEdit ? null : OrderDraftSession.localFor(widget.customerId);
+  List<OrderItem> _localItems = const [];
+  int _draftRead = 0;
 
   Customer? _customer;
   Order? _order;
@@ -83,8 +92,14 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
   void initState() {
     super.initState();
     Perf.start('ocreate');
+    if (_local != null) {
+      ApiClient.commercialReadRevision.addListener(_refreshLocal);
+      CatalogueSync.directory.directoryRevision.addListener(_refreshLocal);
+      SyncSignals.instance.customers.addListener(_refreshLocal);
+    }
     _load();
     _loadTransports();
+    SyncSignals.instance.transports.addListener(_refreshTransportOptions);
   }
 
   @override
@@ -98,6 +113,11 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
   void dispose() {
     routeObserver.unsubscribe(this);
     _saveDebounce?.cancel();
+    _draftLease?.cancel();
+    ApiClient.commercialReadRevision.removeListener(_refreshLocal);
+    CatalogueSync.directory.directoryRevision.removeListener(_refreshLocal);
+    SyncSignals.instance.customers.removeListener(_refreshLocal);
+    SyncSignals.instance.transports.removeListener(_refreshTransportOptions);
     _notesController.dispose();
     super.dispose();
   }
@@ -111,14 +131,61 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
     _reloadOrder();
   }
 
-  Future<void> _loadTransports() async {
+  void _refreshTransportOptions() => _loadTransports(forceRefresh: true);
+
+  Future<void> _loadTransports({bool forceRefresh = false}) async {
     try {
-      final transports = await repos.transport.active();
+      final transports =
+          await repos.transport.active(forceRefresh: forceRefresh);
       if (mounted) setState(() => _transports = transports);
     } catch (_) {}
   }
 
-Future<void> _load() async {
+  Future<void> _refreshLocal() => _loadLocal();
+
+  Future<void> _loadLocal({bool initial = false}) async {
+    final local = _local!;
+    final read = ++_draftRead;
+    _draftLease?.cancel();
+    try {
+      final expiry = await local.lease();
+      if (expiry == null)
+        throw Exception('Reconnect to refresh access to this customer.');
+      final items = await local.items();
+      if (!mounted || read != _draftRead) return;
+      final remaining = expiry - DateTime.now().millisecondsSinceEpoch;
+      _draftLease = Timer(
+          Duration(milliseconds: remaining > 0 ? remaining : 0), _refreshLocal);
+      setState(() {
+        _customer = local.customer;
+        _localItems = items;
+        if (initial || !_ready) {
+          _expectedDate =
+              DateTime.tryParse('${local.fields['expected_delivery_date']}');
+          _preferredTransport = local.fields.containsKey('preferred_transport')
+              ? local.fields['preferred_transport'] as int?
+              : local.customer.preferredTransport;
+          _notes = local.fields['notes'] as String? ?? '';
+          _notesController.text = _notes;
+        }
+        _loading = false;
+        _ready = true;
+        _loadError = null;
+      });
+    } catch (error) {
+      if (!mounted || read != _draftRead) return;
+      setState(() {
+        _customer = null;
+        _localItems = const [];
+        _loading = false;
+        _loadError =
+            _LoadError.error(error.toString().replaceFirst('Exception: ', ''));
+      });
+    }
+  }
+
+  Future<void> _load() async {
+    if (_local != null) return _loadLocal(initial: true);
     final orderId = _orderId;
     if (orderId == null) {
       setState(() {
@@ -130,17 +197,13 @@ Future<void> _load() async {
     try {
       // In edit mode the customer is resolved from the order itself (the route
       // only carries the order id), so fetch it first.
-      final editOrder =
-          _isEdit ? await repos.order.getOne(orderId) : null;
-      final customerId =
-          _isEdit ? editOrder!.customer.id : widget.customerId;
+      final editOrder = _isEdit ? await repos.order.getOne(orderId) : null;
+      final customerId = _isEdit ? editOrder!.customer.id : widget.customerId;
       OrderDraftSession.start(orderId: orderId, customerId: customerId);
 
       final results = await Future.wait([
         repos.customer.getOne(customerId),
-        _isEdit
-            ? Future<Order>.value(editOrder!)
-            : repos.order.getOne(orderId),
+        _isEdit ? Future<Order>.value(editOrder!) : repos.order.getOne(orderId),
       ]);
       if (!mounted) return;
       final customer = results[0] as Customer;
@@ -153,7 +216,7 @@ Future<void> _load() async {
         _expectedDate = DateTime.tryParse(order.expectedDeliveryDate ?? '');
         _notes = order.notes ?? '';
         _notesController.text = _notes;
-_ready = true;
+        _ready = true;
         _loading = false;
         _loadError = null;
       });
@@ -173,7 +236,15 @@ _ready = true;
   void _scheduleSave() {
     if (!_ready) return;
     _saveDebounce?.cancel();
-    _saveDebounce = Timer(const Duration(milliseconds: 600), _saveFields);
+    if (_local != null) {
+      unawaited(_saveFields().catchError((Object error) {
+        if (mounted)
+          AppToast.error(
+              context, error.toString().replaceFirst('Exception: ', ''));
+      }));
+    } else {
+      _saveDebounce = Timer(const Duration(milliseconds: 600), _saveFields);
+    }
   }
 
   Future<void> _saveFields() async {
@@ -181,15 +252,28 @@ _ready = true;
     // re-deducts stock in one request); a PATCH here would round-trip an
     // already-EDITING order's fields separately.
     if (_isEdit) return;
+    if (_local case final LocalOrderDraft draft) {
+      if (!draft.pending)
+        await draft.saveFields({
+          'expected_delivery_date':
+              _expectedDate == null ? null : toApiDate(_expectedDate!),
+          'preferred_transport': _preferredTransport,
+          'notes': _notes.isEmpty ? null : _notes,
+        });
+      return;
+    }
     final orderId = OrderDraftSession.orderId;
     if (orderId == null) return;
     try {
-      await repos.order.update(orderId, {
-        'expected_delivery_date':
-            _expectedDate == null ? null : toApiDate(_expectedDate!),
-        'preferred_transport': _preferredTransport,
-        'notes': _notes.isEmpty ? null : _notes,
-      }, draft: true);
+      await repos.order.update(
+          orderId,
+          {
+            'expected_delivery_date':
+                _expectedDate == null ? null : toApiDate(_expectedDate!),
+            'preferred_transport': _preferredTransport,
+            'notes': _notes.isEmpty ? null : _notes,
+          },
+          draft: true);
     } catch (_) {}
   }
 
@@ -245,6 +329,31 @@ _ready = true;
   Future<void> _footerAction() => _isEdit ? _finishEdit() : _placeOrder();
 
   Future<void> _placeOrder() async {
+    if (_local case final LocalOrderDraft draft) {
+      if (_placing || ref.read(connectivityProvider).valueOrNull == false)
+        return;
+      _saveDebounce?.cancel();
+      setState(() => _placing = true);
+      try {
+        await _saveFields();
+        final orderId = await draft.submit();
+        OrderDraftSession.clear();
+        if (mounted && draft.sameScope) {
+          AppToast.success(context, 'Order placed successfully!');
+          context.pushReplacement('/admin/order/status/$orderId');
+        }
+      } catch (error) {
+        if (mounted)
+          AppToast.error(
+              context,
+              error is ApiException
+                  ? error.message
+                  : error.toString().replaceFirst('Exception: ', ''));
+      } finally {
+        if (mounted) setState(() => _placing = false);
+      }
+      return;
+    }
     final orderId = OrderDraftSession.orderId;
     if (orderId == null || _order == null) return;
     final duplicates = computeDuplicateGroups(_order!.items);
@@ -298,7 +407,9 @@ _ready = true;
     setState(() => _placing = true);
     try {
       for (final group in groups) {
-        await repos.order.updateItem(group.items.first.id, {'quantity': group.total}, draftOrderId: orderId);
+        await repos.order.updateItem(
+            group.items.first.id, {'quantity': group.total},
+            draftOrderId: orderId);
         for (var i = 1; i < group.items.length; i++) {
           await repos.order.deleteItem(orderId, group.items[i].id);
         }
@@ -316,7 +427,7 @@ _ready = true;
 
   Future<void> _deleteItem(OrderItem item) async {
     final orderId = OrderDraftSession.orderId;
-    if (orderId == null) return;
+    if (_local?.pending == true || (orderId == null && _local == null)) return;
     final ok = await confirmDialog(
       context,
       title: 'Remove item?',
@@ -326,7 +437,11 @@ _ready = true;
     );
     if (!ok) return;
     try {
-      await repos.order.deleteItem(orderId, item.id);
+      if (_local case final LocalOrderDraft draft) {
+        await draft.remove(item.id);
+      } else {
+        await repos.order.deleteItem(orderId!, item.id);
+      }
       await _reloadOrder();
     } catch (e) {
       if (mounted) {
@@ -336,6 +451,7 @@ _ready = true;
   }
 
   Future<void> _reloadOrder() async {
+    if (_local != null) return _loadLocal();
     final orderId = OrderDraftSession.orderId;
     if (orderId == null) return;
     final order = await repos.order.getOne(orderId);
@@ -356,7 +472,7 @@ _ready = true;
       AppToast.error(context, 'This item has no QR code to edit.');
       return;
     }
-context.push(
+    context.push(
         '/admin/order/new/$_effectiveCustomerId/item/${Uri.encodeComponent(qr)}');
   }
 
@@ -374,7 +490,21 @@ context.push(
     }
   }
 
-Future<void> _handleLeave() async {
+  Future<void> _handleLeave() async {
+    if (_local != null) {
+      if (_placing) return;
+      try {
+        if (_saveDebounce?.isActive == true) {
+          _saveDebounce!.cancel();
+          await _saveFields();
+        }
+      } catch (error) {
+        if (mounted) AppToast.error(context, ApiClient.mapError(error).message);
+        return;
+      }
+      if (mounted) context.go('/admin');
+      return;
+    }
     // Editing an existing order entered edit mode via start-edit; leaving
     // without saving must cancel the backend edit so the order goes back to
     // its previous status (not stuck in EDITING).
@@ -439,14 +569,17 @@ Future<void> _handleLeave() async {
 
     final order = _order;
     final customer = _customer;
-    if (order == null || customer == null) {
-      return _guard(_errorScaffold(const _LoadError.error('Order unavailable.')));
+    if ((order == null && _local == null) ||
+        customer == null ||
+        _local?.sameScope == false) {
+      return _guard(
+          _errorScaffold(const _LoadError.error('Order unavailable.')));
     }
 
-    final items = order.items;
+    final items = _local == null ? order!.items : _localItems;
     final totalSets = items.fold<int>(0, (sum, i) => sum + i.quantity);
-    final totalPieces = items.fold<int>(
-        0, (sum, i) => sum + i.quantity * (i.pieceCount ?? 1));
+    final totalPieces =
+        items.fold<int>(0, (sum, i) => sum + i.quantity * (i.pieceCount ?? 1));
     final totalMoney = items.fold<num>(
         0,
         (sum, i) =>
@@ -455,13 +588,23 @@ Future<void> _handleLeave() async {
                 i.quantity *
                 (i.pieceCount ?? 1));
 
-return _guard(
+    return _guard(
       Scaffold(
         backgroundColor: const Color(0xFFF9FAFB),
         body: Column(
           children: [
             _header(items.length),
-            OfflineBanner(),
+            const OfflineBanner(),
+            if (_local != null &&
+                (ref.watch(connectivityProvider).valueOrNull == false ||
+                    _local!.pending))
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: Text(_local!.pending
+                    ? 'Submission unconfirmed. Use Place Order to check the same submission.'
+                    : 'Draft saved on this device. Reconnect to place the order.'),
+              ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
@@ -488,8 +631,9 @@ return _guard(
       appBar: AppBar(
         backgroundColor: const Color(0xFFFBFBFA),
         elevation: 0,
-leading: IconButton(
-          onPressed: () => context.canPop() ? context.pop() : context.go('/admin'),
+        leading: IconButton(
+          onPressed: () =>
+              context.canPop() ? context.pop() : context.go('/admin'),
           icon: const Icon(Icons.arrow_back, color: Color(0xFF9CA3AF)),
         ),
       ),
@@ -517,7 +661,7 @@ leading: IconButton(
                     color: Color(0xFF111827)),
               ),
               const SizedBox(height: 6),
-Text(
+              Text(
                 error.notfound
                     ? (_isEdit
                         ? 'This order no longer exists or has been deleted.'
@@ -562,7 +706,7 @@ Text(
     );
   }
 
-Widget _header(int itemCount) {
+  Widget _header(int itemCount) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(6, 14, 16, 14),
@@ -583,10 +727,7 @@ Widget _header(int itemCount) {
                             fontSize: 17,
                             fontWeight: FontWeight.w900,
                             color: Color(0xFF111827))),
-                    Text(
-                        _isEdit
-                            ? 'EDIT ITEMS'
-                            : 'STEP 2 $kEmDash ADD ITEMS',
+                    Text(_isEdit ? 'EDIT ITEMS' : 'STEP 2 $kEmDash ADD ITEMS',
                         style: const TextStyle(
                             fontSize: 9,
                             fontWeight: FontWeight.w800,
@@ -602,8 +743,8 @@ Widget _header(int itemCount) {
                   decoration: BoxDecoration(
                     color: AppColors.primary.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(999),
-                    border:
-                        Border.all(color: AppColors.primary.withValues(alpha: 0.15)),
+                    border: Border.all(
+                        color: AppColors.primary.withValues(alpha: 0.15)),
                   ),
                   child: Text('$itemCount',
                       style: const TextStyle(
@@ -691,8 +832,8 @@ Widget _header(int itemCount) {
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(customer.address!,
-                  style: const TextStyle(
-                      fontSize: 12, color: Color(0xFF6B7280))),
+                  style:
+                      const TextStyle(fontSize: 12, color: Color(0xFF6B7280))),
             ),
           const Divider(height: 28, color: Color(0xFFF3F4F6)),
           const Text('Delivery Options',
@@ -758,8 +899,8 @@ Widget _header(int itemCount) {
                     _expectedDate == null
                         ? 'Whenever'
                         : toApiDate(_expectedDate!),
-                    style: const TextStyle(
-                        fontSize: 14, color: Color(0xFF374151)),
+                    style:
+                        const TextStyle(fontSize: 14, color: Color(0xFF374151)),
                   ),
                 ),
                 if (_expectedDate != null)
@@ -841,7 +982,7 @@ Widget _header(int itemCount) {
             StockFlowButton(
               label: 'Add Item',
               icon: const Icon(Icons.add, size: 16, color: Colors.white),
-              onPressed: _addItem,
+              onPressed: _local?.pending == true ? null : _addItem,
               expand: false,
             ),
           ],
@@ -850,7 +991,7 @@ Widget _header(int itemCount) {
         if (items.isEmpty)
           InkWell(
             borderRadius: BorderRadius.circular(16),
-            onTap: _addItem,
+            onTap: _local?.pending == true ? null : _addItem,
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 40),
@@ -872,8 +1013,7 @@ Widget _header(int itemCount) {
                           color: Color(0xFF6B7280))),
                   SizedBox(height: 2),
                   Text('Tap to scan items',
-                      style: TextStyle(
-                          fontSize: 11, color: Color(0xFF9CA3AF))),
+                      style: TextStyle(fontSize: 11, color: Color(0xFF9CA3AF))),
                 ],
               ),
             ),
@@ -886,8 +1026,12 @@ Widget _header(int itemCount) {
                 for (final item in items)
                   _OrderItemRow(
                     item: item,
-                    onEdit: () => _editItem(item),
-                    onDelete: () => _deleteItem(item),
+                    onEdit: () {
+                      if (_local?.pending != true) _editItem(item);
+                    },
+                    onDelete: () {
+                      if (_local?.pending != true) _deleteItem(item);
+                    },
                   ),
               ],
             ),
@@ -911,12 +1055,16 @@ Widget _header(int itemCount) {
             ],
           ),
           const SizedBox(height: 16),
-StockFlowButton(
+          StockFlowButton(
             label: _isEdit ? 'Save Order' : 'Place Order',
             loading: _placing,
             icon: const Icon(Icons.check_circle_outline,
                 size: 18, color: Colors.white),
-            onPressed: _placing ? null : _footerAction,
+            onPressed: _placing ||
+                    (_local != null &&
+                        ref.watch(connectivityProvider).valueOrNull == false)
+                ? null
+                : _footerAction,
           ),
         ],
       ),
@@ -1139,14 +1287,14 @@ class _OrderItemRow extends StatelessWidget {
                 ),
                 Text(
                   'Size: ${item.displaySizeGroup ?? kEmDash}',
-                  style: const TextStyle(
-                      fontSize: 10, color: Color(0xFF9CA3AF)),
+                  style:
+                      const TextStyle(fontSize: 10, color: Color(0xFF9CA3AF)),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   '${item.quantity} Set${item.quantity == 1 ? '' : 's'} $kMultiply $pieceCount pcs = ${item.quantity * pieceCount} pcs',
-                  style: const TextStyle(
-                      fontSize: 11, color: Color(0xFF4B5563)),
+                  style:
+                      const TextStyle(fontSize: 11, color: Color(0xFF4B5563)),
                 ),
               ],
             ),

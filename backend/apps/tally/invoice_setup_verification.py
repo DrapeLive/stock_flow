@@ -7,6 +7,7 @@ from json import dumps
 from re import fullmatch
 from xml.etree import ElementTree
 
+from django.db.models import Q
 from django.utils.dateparse import parse_datetime
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -38,9 +39,12 @@ class CustomerLedgerConflict(ValueError):
 
 
 def shipment_execution_message(snapshot):
-    if snapshot.get("bill_wise") is True:
-        return ("The invoice already includes a new bill reference for the full amount. "
-                "Sending will resume when this company is approved for bill-wise Optional Sales.")
+    rule = (snapshot.get("sales_rule") or {}).get("name") or "This invoice setup"
+    if snapshot.get("bill_wise") is True and snapshot.get("bill_allocation_policy") != "TALLY":
+        allocation = (" Verify the Tally stock location and batch for this item and voucher class."
+                      if snapshot.get("invoice_representation") == "INVENTORY" and not snapshot.get("stock_allocation") else "")
+        return (f"{rule} needs company-level approval for bill-wise Optional Sales.{allocation} "
+                "The invoice already includes a bill reference for the full amount.")
     if allocation := snapshot.get("stock_allocation"):
         return (f"Stock location {allocation['godown']} and batch {allocation['batch']} are verified. "
                 "Optional sending is still on hold for this Tally company setup.")
@@ -281,7 +285,7 @@ def _verify_shipment_tax_sources(data, sales):
                 raise ValueError("The Sales ledger hierarchy defines a competing GST or HSN rule.")
 
 
-def shipment_preparation_snapshot(order, context, shipment, subtotal, selection, *, lock=False):
+def shipment_preparation_snapshot(order, context, shipment, subtotal, selection, *, lock=False, allow_saved_setup=False):
     """Build from the exact shipment approval without creating an invoice or granting sending authority."""
     from apps.orders.models import DispatchInvoice
     from .company_onboarding import active_scope, enabled
@@ -300,7 +304,8 @@ def shipment_preparation_snapshot(order, context, shipment, subtotal, selection,
     proof = TallyManagementAudit.objects.filter(company_id=context.brand_id, connection=connection,
         action=SHIPMENT_EVIDENCE, details__onboarding=scope["onboarding_decision"], details__proof__order=order.pk,
         details__proof__selection=list(selection)).order_by("-pk").values_list("details__proof", flat=True).first()
-    automatic = _reusable_shipment_proof(order, context, connection, selection, lock=lock)
+    automatic = _reusable_shipment_proof(order, context, connection, selection, lock=lock,
+                                          allow_saved_setup=allow_saved_setup)
     if automatic:
         proof = automatic
     if not proof:
@@ -316,7 +321,7 @@ def shipment_preparation_snapshot(order, context, shipment, subtotal, selection,
             or proof["checkpoints"] != {key: row.digest for key, row in checkpoints.items()}
             or errors or not customer_association_ready(order.customer, connection)
             or _party_fingerprint(order.customer, (place, code, supply, treatment)) != proof["party_fingerprint"]
-            or TallyInvoiceSyncJob.objects.filter(order_id=order.pk).exists()):
+            or TallyInvoiceSyncJob.objects.filter(order_id=order.pk, invoice__isnull=True).exists()):
         raise WorkBlocked("The approved shipment evidence changed or expired. Verify this invoice setup again.")
     verified = proof["verified"]
     lines = [{**row, "stock_mapping_status": "VERIFIED", "verified_tally_stock_identity": proof["stock_identity"],
@@ -341,13 +346,15 @@ def shipment_preparation_snapshot(order, context, shipment, subtotal, selection,
     return snapshot, scope, proof
 
 
-def _reusable_shipment_proof(order, context, connection, selection, *, lock):
+def _reusable_shipment_proof(order, context, connection, selection, *, lock, allow_saved_setup=False):
     if not verification_runtime(connection):
         return None
     try:
         expected = _expectations(order, connection, context, *selection)
         state, owner, _, _ = _entry(connection)
         outcome = _latest_result(order, context, state, owner, expected, lock=lock, for_preparation=True)
+        if allow_saved_setup and expected.get("sales_rule") and (not outcome or outcome["status"] != "VERIFIED"):
+            outcome = _saved_shipment_setup(state, owner, expected)
     except (PermissionDenied, ValidationError, WorkBlocked):
         return None
     if not (expected.get("decision") or expected.get("sales_rule")) or not outcome or outcome["status"] != "VERIFIED":
@@ -365,7 +372,34 @@ def _reusable_shipment_proof(order, context, connection, selection, *, lock):
     }
 
 
-def prepared_shipment(order, context, shipment, subtotal, selection, prepared=None):
+def _saved_shipment_setup(state, owner, expected):
+    """Reuse verified rates and layout facts for drafting under the current Sales rule."""
+    from .ledger_outstandings import bill_tracking_mode
+
+    ignored = {"order", "party", "party_fingerprint", "date", "checkpoints", "stock_allocation", "allocation_review"}
+    facts = {key: value for key, value in expected.items() if key not in ignored}
+    # The current party and relevant ledger masters were validated by _expectations.
+    checkpoints = {key: value for key, value in expected["checkpoints"].items() if key != "ledgers"}
+    requests = TallyManagementAudit.objects.filter(connection_id=state.connection_id, action=REQUEST,
+        details__scope=fleet.public_scope(state), details__installation=owner,
+        details__expected__contains={**facts, "checkpoints": checkpoints}, details__expected__date__lte=expected["date"])
+    request_ids = list(requests.values_list("pk", flat=True))
+    outcome = TallyManagementAudit.objects.filter(connection_id=state.connection_id, action=RESULT,
+        details__request__in=request_ids, details__result__status__in=("VERIFIED", "FAILED"),
+    ).filter(Q(details__result__issue__isnull=True) | ~Q(details__result__issue="CUSTOMER_LEDGER")).order_by("-pk").first()
+    fields = ("checked_at", "item", "unit", "hsn", "gst_rate", *ITEM_TAX_SPLIT,
+              "cess_rate", "state_cess_rate", "tax_ledgers", "adjustments")
+    if (not outcome or (verified := outcome.details["result"])["status"] != "VERIFIED"
+            or any(key not in verified for key in fields)
+            or Decimal(verified["gst_rate"]) != Decimal(expected["sales_rule"]["rate"])):
+        return None
+    tracking = bill_tracking_mode(state.connection_id, expected["revision"], expected["party"]["id"])
+    return {**{key: verified[key] for key in fields}, "status": "VERIFIED", "request": outcome.details["request"],
+            "date": expected["date"], "saved_setup": True,
+            "bill_wise": {"BILL_WISE": True, "NON_BILL_WISE": False}.get(tracking)}
+
+
+def prepared_shipment(order, context, shipment, subtotal, selection, prepared=None, *, preparation_digest=None):
     """Generate a reviewable application invoice while leaving all sending gates in force."""
     from apps.orders.models import DispatchInvoiceAudit
     from .invoice_stock_allocation import allocated, current
@@ -376,7 +410,8 @@ def prepared_shipment(order, context, shipment, subtotal, selection, prepared=No
     if not prepared:
         return None
     snapshot, scope, proof = prepared
-    invoice = create_dispatch_invoice(order, order.dispatched_at, {row["order_item_id"]: row["quantity"] for row in shipment})
+    invoice = create_dispatch_invoice(order, order.dispatched_at, {row["order_item_id"]: row["quantity"] for row in shipment},
+        quantities_in_pieces=shipment[0].get("quantity_is_pieces") is True, preparation_digest=preparation_digest)
     invoice.tax, invoice.total = snapshot["tax"], snapshot["total"]
     invoice.place_of_supply, invoice.place_of_supply_code = snapshot["place_of_supply"], snapshot["place_of_supply_code"]
     invoice.gst_registration_type = order.customer.gst_registration_type
@@ -394,7 +429,7 @@ def prepared_shipment(order, context, shipment, subtotal, selection, prepared=No
         bill_wise=proof["verified"].get("bill_wise", False), preparation_only=True, numbering="TALLY_AUTOMATIC",
         master_identities=proof["master_identities"], runtime_directory=scope["data_directory"],
         provider_release=scope["provider_version"], expected_stock_effect="NONE_PENDING_INSTALLED_CONFIRMATION",
-        operation="OPTIONAL_SALES")
+        operation="OPTIONAL_SALES", bill_allocation_policy="TALLY")
     snapshot["bill_allocations"] = new_bill_allocations(snapshot)
     connection = TallyCompanyConnection.objects.get(pk=snapshot["connection_id"], dataset_id=context.dataset_id)
     if decision := current(connection, scope, snapshot["master_identities"], selection[2]):
@@ -407,7 +442,7 @@ def prepared_shipment(order, context, shipment, subtotal, selection, prepared=No
 
 
 def new_bill_allocations(snapshot):
-    if snapshot.get("bill_wise") is not True:
+    if snapshot.get("bill_allocation_policy") == "TALLY" or snapshot.get("bill_wise") is not True:
         return []
     return [{"name": snapshot["invoice_number"], "type": "New Ref",
              "amount": format(-Decimal(snapshot["total"]), ".2f")}]
@@ -482,7 +517,7 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
                      "sales": {"id": sales.external_id, "name": sales.name, "parent": sales.parent_group.name},
                      "group": {"id": sales.parent_group.external_id, "name": sales.parent_group.name},
                      "taxes": observed_taxes}
-        facts.update(sales_rule=rule, rule_config=config)
+        facts.update(sales_rule=rule, rule_config=config, discover_item_invoice=True)
     else:
         if not facts:
             raise ValidationError("The current voucher class and accounting configuration need independent qualification.")
@@ -678,25 +713,34 @@ def read(order, context, pk, *, lock=False, for_preparation=False):
     ).select_related("connection").first()
     if work is None:
         raise NotFound("This verification belongs to a different order or workspace.")
-    result = TallyManagementAudit.objects.filter(
+    results = TallyManagementAudit.objects.filter(
         connection=work.connection, company_id=context.brand_id, action=RESULT, details__request=work.pk,
-    ).order_by("-pk").first()
-    if result:
-        if result.details["result"]["status"] == "VERIFIED":
-            expected = work.details["expected"]
-            if not for_preparation and result.created_at < timezone.now() - MAX_AGE:
-                return {"request": work.pk, "status": "EXPIRED", "message": "The Tally check expired. Refresh the invoice review."}
-            if (not _expectations_current(order, work.connection, context, expected)
-                    or not active_request_administrator(work.actor_id, context.brand_id, lock=lock)):
-                return {"request": work.pk, "status": "FAILED", "message": "The invoice date, setup or verification access changed. Verify again."}
-            state, owner, _, _ = _entry(work.connection)
-            if work.details.get("scope") != fleet.public_scope(state) or work.details.get("installation") != owner:
-                return {"request": work.pk, "status": "FAILED", "message": "The connector enrollment changed. Verify again."}
-        return {"request": work.pk, **result.details["result"]}
-    state, owner, entry, _ = _entry(work.connection)
-    if entry.get(SLOT) != work.pk or work.details.get("installation") != owner:
-        return {"request": work.pk, "status": "FAILED", "message": "The connector enrollment changed. Verify again."}
-    return {"request": work.pk, "status": "READING" if entry.get("window", {}).get(SLOT) == work.pk else "QUEUED"}
+    ).order_by("-pk")
+    enrollment_changed = {"request": work.pk, "status": "FAILED", "message": "The connector enrollment changed. Verify again."}
+    result = results.first()
+    if result is None:
+        _, owner, entry, _ = _entry(work.connection)
+        if work.details.get("installation") != owner:
+            return enrollment_changed
+        if entry.get(SLOT) == work.pk:
+            return {"request": work.pk, "status": "READING" if entry.get("window", {}).get(SLOT) == work.pk else "QUEUED"}
+        # The connector commits the result and clears the slot in the same transaction.
+        result = results.first()
+        if result is None:
+            return enrollment_changed
+    if result.details["result"]["status"] == "VERIFIED":
+        expected = work.details["expected"]
+        shared_checked_at = result.details["result"].get("setup_checked_at")
+        setup_checked_at = parse_datetime(shared_checked_at) if shared_checked_at else result.created_at
+        if not for_preparation and (not setup_checked_at or setup_checked_at < timezone.now() - MAX_AGE):
+            return {"request": work.pk, "status": "EXPIRED", "message": "The Tally check expired. Refresh the invoice review."}
+        if (not _expectations_current(order, work.connection, context, expected)
+                or not active_request_administrator(work.actor_id, context.brand_id, lock=lock)):
+            return {"request": work.pk, "status": "FAILED", "message": "The invoice date, setup or verification access changed. Verify again."}
+        state, owner, _, _ = _entry(work.connection)
+        if work.details.get("scope") != fleet.public_scope(state) or work.details.get("installation") != owner:
+            return enrollment_changed
+    return {"request": work.pk, **result.details["result"]}
 
 
 def _latest_result(order, context, state, owner, expected, *, lock=False, for_preparation=False):
@@ -791,9 +835,9 @@ def _sending_requirements(blocking, execution, policy):
     return list(dict.fromkeys(requirements))
 
 
-def pending(state, owner):
+def pending(state, owner, *, include_busy=False):
     return bool(not state.pause and state.installations[owner].get(SLOT)
-                and not any(item.get("window") for item in state.installations.values()))
+                and (include_busy or not any(item.get("window") for item in state.installations.values())))
 
 
 def checking_queued_invoice(job):
@@ -823,9 +867,39 @@ def close_interrupted(state, owner, window):
         _finish(state, owner, pk, {"status": "FAILED", "message": "The read was interrupted. Verify again."})
 
 
+def _shared_invoice_setup(state, owner, expected):
+    if not expected.get("sales_rule"):
+        return None
+    customer_fields = {"order", "party", "party_fingerprint"}
+    fields = {key: value for key, value in expected.items() if key not in customer_fields}
+    requests = TallyManagementAudit.objects.filter(
+        company_id=state.scope["brand"], connection_id=state.connection_id, action=REQUEST,
+        details__scope=fleet.public_scope(state), details__installation=owner,
+        details__expected__contains=fields, created_at__gte=timezone.now() - MAX_AGE,
+    )
+    request_ids = [pk for pk, original in requests.values_list("pk", "details__expected")
+                   if {key: value for key, value in original.items() if key not in customer_fields} == fields]
+    # Failures of the shared configuration supersede older observations of it.
+    for audit in TallyManagementAudit.objects.filter(
+        connection_id=state.connection_id, action=RESULT, details__request__in=request_ids,
+        created_at__gte=timezone.now() - MAX_AGE,
+    ).order_by("-pk").values_list("details__result", flat=True):
+        if audit["status"] != "VERIFIED":
+            if audit.get("issue") == "CUSTOMER_LEDGER":
+                continue
+            return None
+        checked = parse_datetime(audit.get("setup_checked_at", audit["checked_at"]))
+        if audit.get("item_invoice_layout") and checked and timezone.now() - MAX_AGE <= checked <= timezone.now():
+            return {key: value for key, value in audit.items()
+                    if key not in {"status", "bill_wise", "bill_credit_period", "checked_at", "sha256", "setup_checked_at"}}, checked
+    return None
+
+
 def connector_action(state, owner, request):
     from apps.business.datasets import operating_context
     from apps.orders.models import Order
+
+    from .optional_execution_authority import reviewed_item_layout
 
     connection = state.connection
     approved = require_actual(connection, request.auth)
@@ -855,11 +929,18 @@ def connector_action(state, owner, request):
             return {"check": None}
         window[SLOT] = pk
         window["invoice_stock_location_check"] = request.data.get("stock_location_check") is True
+        shared = (_shared_invoice_setup(state, owner, expected) if window["invoice_stock_location_check"]
+                  and request.data.get("reuse_setup") is True else None)
+        if shared:
+            window["shared_invoice_setup"] = {"facts": shared[0], "checked_at": shared[1].isoformat()}
         state.save(update_fields=["installations"])
         advertised = expected if window["invoice_stock_location_check"] else {
             key: value for key, value in expected.items() if key not in ("stock_allocation", "allocation_review")
         }
-        return {"check": {"request": pk, **advertised, **{key: approved[key] for key in ("company", "company_guid", "endpoint")},
+        if window["invoice_stock_location_check"] and reviewed_item_layout(connection, expected):
+            advertised = {**advertised, "discover_item_invoice": False}
+        return {"check": {"request": pk, **advertised, **({"party_only": True} if shared else {}),
+                          **{key: approved[key] for key in ("company", "company_guid", "endpoint")},
                           "data_directory": runtime["data_directory"], "provider_version": runtime["provider_version"]}}
     if not pk or type(request.data.get("request")) is not int or pk != request.data["request"] or window.get(SLOT) != pk:
         raise PermissionDenied("The original verification request and provider window are required.")
@@ -878,7 +959,17 @@ def connector_action(state, owner, request):
                     or not _expectations_current(order, connection, operating_context(connection.company_id), expected)
                     or not active_request_administrator(work.actor_id, connection.company_id)):
                 raise ValueError("The invoice date, customer, setup or authorization changed. Verify again.")
-            observed = verify_evidence(expected, evidence, check_stock_location=window.get("invoice_stock_location_check", False))
+            if (shared := window.get("shared_invoice_setup")) and isinstance(evidence, dict) and evidence.keys() == {"party"}:
+                if parse_datetime(shared["checked_at"]) < timezone.now() - MAX_AGE:
+                    raise ValueError("The shared invoice setup expired. Refresh Invoice Setup and retry.")
+                party = verify_invoice_party(expected, evidence, datetime.fromisoformat(expected["date"]).date())
+                observed = {**shared["facts"], **party, "setup_checked_at": shared["checked_at"],
+                            "checked_at": timezone.now().isoformat(), "sha256": {"party": sha256(evidence["party"].encode()).hexdigest()}}
+            else:
+                observed = verify_evidence(expected, evidence, check_stock_location=window.get("invoice_stock_location_check", False))
+            if observed.get("stock_allocation_review") and not observed.get("item_invoice_layout"):
+                if layout := reviewed_item_layout(connection, expected):
+                    observed["item_invoice_layout"] = layout
             outcome = {"status": "VERIFIED", **observed}
         except CustomerLedgerConflict as error:
             outcome = {"status": "FAILED", "issue": "CUSTOMER_LEDGER", "message": str(error)}
@@ -934,6 +1025,11 @@ def verify_evidence(expected, evidence, *, check_stock_location=True):
     stock_allocation = expected.get("stock_allocation") if check_stock_location else None
     if stock_allocation:
         keys.add("stock_location")
+    example_keys = {"item_invoice_example", "example_stock_location"}
+    has_example = bool(expected.get("discover_item_invoice") and isinstance(evidence, dict)
+                       and example_keys <= evidence.keys())
+    if has_example:
+        keys.update(example_keys)
     if not isinstance(evidence, dict) or evidence.keys() != keys:
         raise ValueError("The connector returned incomplete invoice setup evidence.")
     stock = _xml(evidence, "stock", "STOCKITEM")
@@ -974,10 +1070,16 @@ def verify_evidence(expected, evidence, *, check_stock_location=True):
     allocation = verify_class_evidence(expected, evidence, qualify_adjustments=bool(expected.get("sales_rule")))
     party = (_verify_reusable_dependencies(expected, evidence, until)
              if expected.get("decision") or expected.get("sales_rule") else {})
+    layout = None
+    if has_example:
+        from .invoice_stock_allocation import observed_invoice_layout
+
+        layout = observed_invoice_layout(stock, evidence, expected)
     return {"date": expected["date"], "item": expected["stock"]["name"], "unit": unit, "hsn": hsn,
             "voucher_class": expected["voucher"]["class"], "gst_rate": str(rates["IGST"]),
             **{f"{head.lower()}_rate": format(rate, "f") for head, rate in rates.items()},
             **allocation, **party, **({"stock_allocation_review": expected["allocation_review"]} if stock_allocation else {}),
+            **({"item_invoice_layout": layout} if layout else {}),
             "checked_at": timezone.now().isoformat(),
             "sha256": {key: sha256(value.encode()).hexdigest() for key, value in evidence.items()}}
 
@@ -1048,11 +1150,12 @@ def _verify_domestic_party_registration(party, gstin, place, until, *, registrat
     registration = _active(party, "LEDGSTREGDETAILS.LIST", until)
     if _value(registration, "GSTREGISTRATIONTYPE") != registration_type or _value(registration, "GSTIN") != gstin:
         raise CustomerLedgerConflict("The customer ledger’s GST registration in Tally differs from the saved customer. Review the GST details for this customer.")
-    if _value(registration, "PLACEOFSUPPLY") != place or _value(registration, "STATE") not in ("", place):
+    state = _value(registration, "STATE")
+    if (_value(registration, "PLACEOFSUPPLY") or state) != place or state not in ("", place):
         raise CustomerLedgerConflict("The customer ledger’s GST state or place of supply differs from the invoice. Review the place of supply for this shipment.")
 
 
-def _verify_reusable_dependencies(expected, evidence, until):
+def verify_invoice_party(expected, evidence, until):
     party = _xml(evidence, "party", "LEDGER")
     _identity(party, expected["party"])
     bill_wise = _value(party, "ISBILLWISEON")
@@ -1062,6 +1165,12 @@ def _verify_reusable_dependencies(expected, evidence, until):
         raise CustomerLedgerConflict("The customer ledger’s parent group changed in Tally. Refresh the imported ledgers.")
     _verify_domestic_party_registration(party, expected["party"]["gstin"], expected["party"]["state"], until,
                                         registration_type=expected["party"].get("registration_type", "Regular"))
+    period = _value(party, "BILLCREDITPERIOD") if bill_wise == "Yes" else ""
+    return {"bill_wise": bill_wise == "Yes", **({"bill_credit_period": period} if period else {})}
+
+
+def _verify_reusable_dependencies(expected, evidence, until):
+    party = verify_invoice_party(expected, evidence, until)
     sources = _xml(evidence, "sales_tax_sources", "SOURCES")
     ledger, group = sources.find("LEDGER"), sources.find("GROUP")
     if len(sources) != 2 or ledger is None or group is None:
@@ -1083,4 +1192,4 @@ def _verify_reusable_dependencies(expected, evidence, until):
             or _value(registration, "FROMDATE") != expected["supplier"]["effective_from"].replace("-", "")
             or _value(registration, "ISSTATECESSON") != "No"):
         raise ValueError("The supplier GST registration or its State Cess setting changed.")
-    return {"bill_wise": bill_wise == "Yes"}
+    return party

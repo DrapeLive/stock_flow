@@ -1,6 +1,6 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from django.db.models import Count, OuterRef, Subquery, Sum
+from django.db.models import Count, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiTypes, extend_schema
@@ -21,11 +21,11 @@ class AdminDashboardView(APIView):
         order_qs = tenant_orders(request.user)
         if biz:
             order_qs = order_qs.filter(items__item_type=biz).distinct()
-        data = {s.lower(): order_qs.filter(status=s).count() for s, _ in Order.STATUS_CHOICES}
         # D2: an admin only sees/counts their own drafts.
-        data["draft"] = order_qs.filter(
-            status="DRAFT", created_by=request.user
-        ).count()
+        counts = dict(order_qs.filter(~Q(status="DRAFT") | Q(created_by=request.user))
+                      .order_by().values("status").annotate(count=Count("pk", distinct=True))
+                      .values_list("status", "count"))
+        data = {status.lower(): counts.get(status, 0) for status, _ in Order.STATUS_CHOICES}
 
         agents = []
         customers = authorized_customers(request.user, include_inactive=True)
@@ -183,13 +183,15 @@ class AdminAnalyticsView(APIView):
             'fabrics': breakdown_rows(fabric_totals),
         }
 
+        status_counts = dict(order_qs.order_by().values("status").annotate(count=Count("pk", distinct=True))
+                             .values_list("status", "count"))
         kpis = {
-            'total': placed_qs.count(),
-            'draft': order_qs.filter(status='DRAFT').count(),
-            'pending': placed_qs.filter(status='PENDING').count(),
-            'editing': placed_qs.filter(status='EDITING').count(),
-            'packed': placed_qs.filter(status='PACKED').count(),
-            'dispatched': placed_qs.filter(status='DISPATCHED').count(),
+            'total': sum(count for status, count in status_counts.items() if status != "DRAFT"),
+            'draft': status_counts.get("DRAFT", 0),
+            'pending': status_counts.get("PENDING", 0),
+            'editing': status_counts.get("EDITING", 0),
+            'packed': status_counts.get("PACKED", 0),
+            'dispatched': status_counts.get("DISPATCHED", 0),
             'total_sets': total_sets,
             'total_pieces': total_pieces,
             'total_value': round(total_value, 2),

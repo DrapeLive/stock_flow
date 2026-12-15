@@ -9,7 +9,7 @@ public sealed class TallySalesVoucherXmlBuilder
     internal string BuildOptionalCreate(OutboundInvoice invoice, string companyName)
     {
         if (invoice.SyncIntent != "OPTIONAL" ||
-            (invoice.InvoiceRepresentation == "INVENTORY" && !invoice.TallyStockDeductionAllowed) ||
+            (invoice.InvoiceRepresentation == "INVENTORY" && !invoice.TallyStockDeductionAllowed && !invoice.TallyOptionalStockVerified) ||
             invoice.Lines.Count == 0 || invoice.Lines.Any(line => line.QuantityPieces <= 0 || line.Rate <= 0 ||
                 decimal.Truncate(line.QuantityPieces) != line.QuantityPieces || decimal.Round(line.Rate, 2) != line.Rate ||
                 decimal.Round(line.QuantityPieces * line.Rate, 2, MidpointRounding.AwayFromZero) != line.Amount) ||
@@ -123,7 +123,8 @@ public sealed class TallySalesVoucherXmlBuilder
                 writer.WriteEndElement();
             }
 
-            WriteLedgerEntry(writer, invoice.LedgerName, -invoice.Total, true, invoice.PartyBillWise ? invoice.InvoiceNumber : null);
+            WriteLedgerEntry(writer, invoice.LedgerName, -invoice.Total, true,
+                invoice.PartyBillWise && !invoice.TallyManagesBillAllocations ? invoice.InvoiceNumber : null);
             foreach (var tax in invoice.TaxAllocations) WriteLedgerEntry(writer, tax.Ledger, tax.Amount, false);
             if (representation)
             {

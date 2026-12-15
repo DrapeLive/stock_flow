@@ -4,6 +4,7 @@
     <ProjectReference Include="..\StockFlowTallyAgent.Core\StockFlowTallyAgent.Core.csproj" />
     <ProjectReference Include="..\StockFlowTallyAgent.Infrastructure\StockFlowTallyAgent.Infrastructure.csproj" />
     <Using Remove="System.Drawing;System.Windows.Forms" />
+    <Resource Include="Assets\XLApparals.ico" />
   </ItemGroup>
 
   <ItemGroup>
@@ -20,6 +21,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Product>XL Apparals Tally Connector</Product>
     <Title>XL Apparals Tally Connector</Title>
+    <ApplicationIcon>Assets\XLApparals.ico</ApplicationIcon>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(StockFlowTestBuild)' == 'true'">
@@ -32,11 +34,18 @@
     <AssemblyMetadata Include="StockFlowBackendOrigin" Value="$(StockFlowBackendOrigin)" />
   </ItemGroup>
 
-  <PropertyGroup Condition="'$(StockFlowBackendOrigin)' != '' And '$(StockFlowIsolatedBackendProfile)' == 'true'">
+  <PropertyGroup Condition="'$(StockFlowIsolatedBackendProfile)' == 'true'">
     <DefineConstants>$(DefineConstants);STOCKFLOW_ISOLATED_BACKEND_PROFILE</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(StockFlowIsolatedBackendProfile)' == 'true' And '$(StockFlowIsolatedTlsSha256)' != ''">
     <AssemblyMetadata Include="StockFlowIsolatedTlsSha256" Value="$(StockFlowIsolatedTlsSha256)" />
   </ItemGroup>
+
+  <Target Name="RequirePinnedIsolatedBackend" BeforeTargets="PrepareForBuild" Condition="'$(StockFlowIsolatedBackendProfile)' == 'true'">
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(StockFlowBackendOrigin)', '^https://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?/?$'))"
+           Text="An isolated connector build requires an explicit HTTPS localhost backend origin." />
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(StockFlowIsolatedTlsSha256)', '^[0-9a-fA-F]{64}$'))"
+           Text="An isolated connector build requires an explicit SHA-256 TLS certificate pin." />
+  </Target>
 
 </Project>

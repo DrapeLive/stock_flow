@@ -1,16 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/perf.dart';
 import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../providers.dart';
 import '../../shared/admin_shell.dart';
 import '../../shared/widgets.dart';
+import '../items/catalogue_sync.dart';
+import '../tally/customer_ledger_screen.dart';
 import '../tally/tally_financial_panel.dart';
 
 Color _colorFromId(int id) {
@@ -21,9 +27,11 @@ Color _colorFromId(int id) {
 
 /// Mirrors `app/(admin)/admin/users/customers/[id]/page.tsx`.
 class CustomerDetailScreen extends ConsumerStatefulWidget {
-  const CustomerDetailScreen({super.key, required this.customerId});
+  const CustomerDetailScreen(
+      {super.key, required this.customerId, this.profileOnly = false});
 
   final int customerId;
+  final bool profileOnly;
 
   @override
   ConsumerState<CustomerDetailScreen> createState() =>
@@ -55,16 +63,32 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   bool _isEditing = false;
   int _page = 1;
   int _totalOrders = 0;
+  Timer? _publicationRefresh;
+  Timer? _retainedLease;
+  int _read = 0;
+  bool _retained = false;
+  bool _customerRefreshPending = false;
 
   @override
   void initState() {
     super.initState();
+    SyncSignals.instance.customers.addListener(_onCustomersPublished);
+    if (CatalogueSync.directoryEnabled) {
+      ApiClient.commercialReadRevision.addListener(_changeScope);
+      ref.listenManual(connectivityProvider, (before, after) {
+        if (before?.valueOrNull == false && after.valueOrNull == true) _load();
+      });
+    }
     Perf.start('cust');
     _load();
   }
 
   @override
   void dispose() {
+    SyncSignals.instance.customers.removeListener(_onCustomersPublished);
+    ApiClient.commercialReadRevision.removeListener(_changeScope);
+    _retainedLease?.cancel();
+    _publicationRefresh?.cancel();
     _nameCtrl.dispose();
     _addressCtrl.dispose();
     _contactCtrl.dispose();
@@ -76,16 +100,55 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  void _onCustomersPublished() {
+    _customerRefreshPending = true;
+    if (_isEditing || _saving || _loading || _loadingAgents) return;
+    _publicationRefresh?.cancel();
+    _publicationRefresh = Timer(const Duration(milliseconds: 200), () {
+      if (!mounted || _isEditing || _saving || _loading || _loadingAgents) {
+        return;
+      }
+      _customerRefreshPending = false;
+      _load(customerOnly: _customer != null);
+    });
+  }
+
+  void _changeScope() {
+    _read++;
+    _retainedLease?.cancel();
+    setState(() { _customer = null; _retained = false; _isEditing = false; });
+    if (!ApiClient.commercialRefreshPending) _load();
+  }
+
+  Future<void> _load({bool customerOnly = false}) async {
+    final read = ++_read;
+    bool current() => mounted && read == _read;
     setState(() {
       _loading = true;
       _customerError = null;
     });
+    if (CatalogueSync.directoryEnabled && (_customer == null || _retained)) {
+      final saved = await CatalogueSync.directory.retainedCustomer(widget.customerId).catchError((Object _) => null);
+      if (!current()) return;
+      if (saved != null) {
+        _retainedLease?.cancel();
+        _retainedLease = Timer(Duration(milliseconds: saved.expiresAt - DateTime.now().millisecondsSinceEpoch), () {
+          if (mounted && _retained) setState(() { _customer = null; _retained = false; });
+        });
+        setState(() {
+          _customer = CustomerRepo.fromSelection(saved.row);
+          _retained = true;
+          _loading = false;
+        });
+      }
+    }
     try {
       final c = await repos.customer.getOne(widget.customerId);
-      if (!mounted) return;
+      if (!current()) return;
+      _retainedLease?.cancel();
       setState(() {
         _customer = c;
+        _retained = false;
         _agent = c.agent == 0 ? null : c.agent;
         _gstRegistrationType = c.gstRegistrationType;
         _nameCtrl.text = c.name;
@@ -99,13 +162,22 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         _loading = false;
       });
       Perf.end('cust', 'TTC');
-      await _loadOrders();
+      if (!customerOnly && (widget.profileOnly || c.tallyLedgerId == null)) {
+        await _loadOrders();
+      }
     } catch (error) {
-      if (!mounted) return;
+      if (!current()) return;
+      final failure = ApiClient.mapError(error);
       setState(() {
-        _customerError = ApiClient.mapError(error);
+        if (!_retained || !failure.isNetwork) {
+          _customerError = failure;
+          if (CatalogueSync.directoryEnabled) _customer = null;
+          _retained = false;
+        }
         _loading = false;
       });
+    } finally {
+      if (mounted && _customerRefreshPending) _onCustomersPublished();
     }
   }
 
@@ -145,7 +217,10 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     } catch (error) {
       if (mounted) AppToast.error(context, ApiClient.mapError(error).message);
     } finally {
-      if (mounted) setState(() => _loadingAgents = false);
+      if (mounted) {
+        setState(() => _loadingAgents = false);
+        if (_customerRefreshPending) _onCustomersPublished();
+      }
     }
   }
 
@@ -197,6 +272,16 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_customer?.tallyLedgerId case final int ledgerId
+        when !widget.profileOnly && _customerError == null) {
+      return TallyFinancialDetailScope(
+        child: CustomerLedgerScreen(
+          key: ValueKey(ledgerId),
+          ledgerId: ledgerId,
+          customerId: widget.customerId,
+        ),
+      );
+    }
     final missing = _customerError?.statusCode == 404;
     return AdminScaffold(
       activePath: '/admin/users',
@@ -220,6 +305,17 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   }
 
   Widget _body() {
+    if (_customer case final Customer saved when _retained) {
+      return ListView(
+        children: [
+          const SizedBox(height: 16),
+          Text(saved.name, style: Theme.of(context).textTheme.titleLarge),
+          const Text('Last synced customer details'),
+          if (saved.state?.isNotEmpty == true) Text(saved.state!),
+          TallyFinancialPanel(customerId: saved.id),
+        ],
+      );
+    }
     return Column(
       children: [
         Row(
@@ -250,7 +346,10 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
             ),
             IconButton(
               onPressed: _isEditing
-                  ? () => setState(() => _isEditing = false)
+                  ? () {
+                      setState(() => _isEditing = false);
+                      if (_customerRefreshPending) _onCustomersPublished();
+                    }
                   : _loadingAgents
                       ? null
                       : _startEdit,

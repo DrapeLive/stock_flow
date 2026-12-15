@@ -19,7 +19,7 @@ from apps.customers.models import Customer
 from .models import (TallyGstRate, TallyLedger, TallyMasterCheckpoint, TallyStockMaster,
                      TallyStockMasterConfiguration, TallySyncRequest, TallySyncRun)
 from .master_sync import (ACTUAL, ACTUAL_CATALOG, ACTUAL_CUSTOMERS, ACTUAL_LEDGER_ADDITIONS, ACTUAL_SETUP,
-                          CATALOG_FIELDS, COMPONENTS)
+                          CATALOG_FIELDS, COMPONENTS, LEDGER_REFERENCE_CHANGED)
 from .services import canonical_hash
 from .stock_mapping import current_master_run, explicit_mapping_issue, seen_in_master_run
 from .test_activation import ActivationFixture
@@ -27,6 +27,33 @@ from . import test_fleet
 
 
 class HostedCustomerQualificationTests(SimpleTestCase):
+    def test_invoice_setup_baseline_can_admit_qualified_ledger_only_refresh(self):
+        from . import master_sync
+
+        scope = {
+            "connection": 1, "dataset": 2, "agent": 3, "company_guid": str(uuid4()),
+            "workspace_revision": 4, "epoch": str(uuid4()), "onboarding_decision": 5,
+            "provider_version": "test-build", "provider_edition": "test-edition",
+            "profile": ACTUAL_SETUP, "components": {"ledger_groups": {}, "ledgers": {}, "voucher_types": {}},
+        }
+        technical = SimpleNamespace(pk=1, dataset_id=2, company_id=6, dataset_observed_guid=scope["company_guid"])
+        actor = SimpleNamespace(pk=3)
+        qualifications = {"test-build": {"edition": "test-edition", "evidence_digest": "a" * 64}}
+        with override_settings(TALLY_CUSTOMER_CENSUS_QUALIFICATIONS=qualifications), \
+                mock.patch("apps.tally.company_onboarding.enabled", return_value=True), \
+                mock.patch("apps.tally.company_onboarding.active_scope", return_value=scope), \
+                mock.patch.object(master_sync, "_require_registered"), \
+                mock.patch.object(master_sync, "operating_context", return_value=SimpleNamespace(provenance=4)), \
+                mock.patch.object(master_sync, "_rows") as checkpoints:
+            query = checkpoints.return_value.filter
+            query.return_value.count.return_value = 2
+            approved = master_sync.require_actual(technical, actor)
+            self.assertTrue(approved["customer_statistics"])
+            self.assertTrue(master_sync.actual_profile_allowed(approved, ACTUAL_LEDGER_ADDITIONS))
+            self.assertIn(ACTUAL_SETUP, query.call_args.kwargs["source__version__in"])
+            query.return_value.count.return_value = 1
+            self.assertFalse(master_sync.actual_profile_allowed(master_sync.require_actual(technical, actor), ACTUAL_LEDGER_ADDITIONS))
+
     @override_settings(TALLY_ACTUAL_HTTPS_HOST="backendtest.xlapparals.in")
     def test_hosted_commercial_testing_requires_a_scoped_user(self):
         from .qualification_http import local_qualification_only
@@ -498,6 +525,11 @@ class MasterSyncTests(MasterSyncFixture):
         self.assertEqual(self.ledger.name, "A Buyer")
         self.assertEqual(self.send(url + "/finalize/").data["status"], "COMPLETED")
         self.assertEqual(self.send(url + "/finalize/").data["status"], "COMPLETED")
+        request = TallySyncRequest.objects.select_related("sync_run__snapshot").get(pk=self.headers["lease"]["id"])
+        from .serializers import TallySyncRequestSerializer
+
+        progress = TallySyncRequestSerializer(request).data["progress"]
+        self.assertEqual((progress["records_added"], progress["records_updated"]), (2, 2))
         self.assertTrue(self.send(url + "/master-pages/", pages[-1]).data["duplicate"])
         self.assertEqual(self.close(self.owner, self.headers["window"]).status_code, 200)
         stock.refresh_from_db()
@@ -1030,6 +1062,31 @@ class MasterSyncTests(MasterSyncFixture):
 class CustomerOnlyMasterSyncTests(MasterSyncFixture):
     create_financial_history = False
 
+    def test_sync_status_reports_latest_scoped_publication_during_a_later_request(self):
+        from .serializers import TallySyncRequestSerializer
+
+        now = timezone.now()
+        revision = operating_context(self.brand.pk).revision
+        self.first.last_successful_sync_at = now - timezone.timedelta(days=1)
+        self.first.save(update_fields=["last_successful_sync_at"])
+        for status, delay in (("COMPLETED", 0), ("FAILED", 1)):
+            run = TallySyncRun.objects.create(
+                company=self.brand, connection=self.first, workspace_revision=revision,
+                status=status, source_snapshot_at=now,
+                completed_at=now + timezone.timedelta(seconds=delay),
+            )
+            TallySyncRequest.objects.create(
+                company=self.brand, connection=self.first, workspace_revision=revision,
+                status=status, completed_at=run.completed_at, sync_run=run,
+            )
+        later = TallySyncRequest.objects.create(
+            company=self.brand, connection=self.first, workspace_revision=revision,
+            status="FAILED", scheduling={"failure": "verification_pending"}, completed_at=timezone.now(),
+        )
+        data = TallySyncRequestSerializer(later).data
+        self.assertEqual(timezone.datetime.fromisoformat(data["last_successful_sync_at"]), now)
+        self.assertTrue(data["verification_pending"])
+
     def test_manual_sync_publishes_vouchers_only_after_complete_batches(self):
         from hashlib import sha256
         from apps.business.test_phase_one_cutover import headers
@@ -1193,8 +1250,8 @@ class CustomerOnlyMasterSyncTests(MasterSyncFixture):
                 self.assertEqual(self.send(url + "/master-pages/", page).status_code, 200)
             self.assertEqual(self.send(url + "/finalize/").status_code, 200)
 
-            records[0]["alter_id"] += 1
-            records[0]["narration"] = "Edited in Tally"
+            records[0]["voucher_type"] = "SALES"
+            records[0]["voucher_number"] = "DUP/1 revised"
             digest = sha256("".join(f"{r['voucher_guid']}/{r['master_id']}/{r['alter_id']}/{r['voucher_date']}\n"
                                     for r in records).encode()).hexdigest()
             replay = self.send(self.fleet_url, {**start, "digest": digest, "batches": 1})
@@ -1239,24 +1296,38 @@ class CustomerOnlyMasterSyncTests(MasterSyncFixture):
             result = api.get(path + "statement/", {**query, "version": updated.data["version"]}, **request_headers)
             self.assertEqual(result.status_code, 200, result.data)
             self.assertEqual(result.data["rows"][0]["revision"], changed[0]["revision"])
-            self.assertEqual(result.data["rows"][0]["record"]["voucher_type"], "Sales")
+            revised = result.data["rows"][0]["record"]
+            self.assertEqual((revised["voucher_type"], revised["voucher_number"]), ("SALES", "DUP/1 revised"))
+            current_summary = api.get(path + "statement/", customer, **request_headers).data["summary"]
+            for field in ("opening", "closing", "debit", "credit"):
+                self.assertEqual(current_summary[field], summary[field])
             self.assertEqual(self.close(self.owner, window).status_code, 200)
 
     def test_verified_ledger_additions_keep_the_independent_baseline_and_replay_safely(self):
         from datetime import timedelta
+        from apps.agents.models import Agent
+        from apps.business.test_dataset_operating_context import user
+        from apps.business.test_phase_one_cutover import headers
+        from apps.orders.models import Order
         from .dispatch_readiness import dispatch_company_observed_at, dispatch_freshness_policy, dispatch_sales_ledger_options
-        from .models import TallyCustomerSalesLedger
+        from .models import TallyAgentGroupAssignment, TallyCustomerSalesLedger, TallyLedgerGroup
 
         self.first.refresh_from_db()
         rows = {key: value for key, value in self.baseline().items() if key in ("ledger_groups", "ledgers")}
-        sales_group = str(uuid4())
+        sales_group, new_customer_group = str(uuid4()), str(uuid4())
         rows["ledger_groups"].append(self.upsert(sales_group, "Sales Accounts"))
+        rows["ledger_groups"].append(self.upsert(new_customer_group, "Separate Debtors", parent_external_id=self.group_id))
+        old_profile = {"address": "Old billing address", "email": "old@fixture.invalid", "gstin": "",
+                       "gst_registration_type": "Unregistered", "state": "Kerala", "bill_credit_period": "30 Days"}
+        new_profile = {"address": "New billing address", "email": "new@fixture.invalid", "gstin": "33ABCDE1234F1Z5",
+                       "gst_registration_type": "Regular", "state": "Tamil Nadu", "bill_credit_period": "45 Days"}
         context = operating_context(self.brand.pk)
         scope = {
             "database": connection.settings_dict["NAME"], "connection": self.first.pk, "dataset": self.first.dataset_id,
             "agent": self.first.agent.pk, "company_guid": str(self.first.dataset_observed_guid),
             "workspace_revision": context.provenance, "company": "Fixture", "endpoint": "http://127.0.0.1:9099",
             "epoch": self.epoch, "profile": ACTUAL_CUSTOMERS, "routine_ledger_additions": True, "customer_statistics": True,
+            "named_ledger_fields": ["group_external_id", "mobile", "name", *old_profile],
             "components": {key: {"count": len(items), "digest": canonical_hash(sorted(items, key=lambda row: row["identity"]))}
                            for key, items in rows.items()},
         }
@@ -1277,7 +1348,11 @@ class CustomerOnlyMasterSyncTests(MasterSyncFixture):
             body["master_capture"]["profile"] = ACTUAL_CUSTOMERS
             self.publish(body, url, pages)
             original = self.committed()
-            rows["ledgers"].append(self.upsert(native_id, "New ledger buyer", group_external_id=self.child))
+            self.assignment.delete()
+            TallyAgentGroupAssignment.objects.create(company=self.brand, agent=self.agent,
+                group=TallyLedgerGroup.objects.get(connection=self.first, external_id=self.child))
+            rows["ledgers"].append(self.upsert(native_id, "New ledger buyer", group_external_id=self.child,
+                                              is_customer=True, mobile="5550001", **old_profile))
             rows["ledgers"].append(self.upsert(sales_id, "Test Sales ledger", group_external_id=sales_group))
             body, url, pages = capture()
             ledger_coverage = body["master_capture"]["components"]["ledgers"]
@@ -1288,6 +1363,18 @@ class CustomerOnlyMasterSyncTests(MasterSyncFixture):
             customer = Customer.objects.get(tally_ledger__external_id=native_id)
             self.assertEqual(customer.tally_ledger.customer_id, customer.pk)
             self.assertEqual(customer.dataset_id, self.first.dataset_id)
+            replacement = Agent.objects.create(user=user(self.brand, "ledger-move-agent", role="AGENT"))
+            TallyAgentGroupAssignment.objects.create(company=self.brand, agent=replacement,
+                group=TallyLedgerGroup.objects.get(connection=self.first, external_id=new_customer_group))
+            previous_api, replacement_api = self.admin_api(self.agent.user), self.admin_api(replacement.user)
+            request_headers = headers(self.brand)
+            customer_url = f"/api/customers/{customer.pk}/"
+            self.assertEqual(previous_api.get(customer_url, **request_headers).status_code, 200)
+            self.assertEqual(replacement_api.get(customer_url, **request_headers).status_code, 404)
+            history = previous_api.post("/api/orders/", {"customer": customer.pk}, format="json", **request_headers)
+            self.assertEqual(history.status_code, 201, history.data)
+            customer.email = "customer-override@fixture.invalid"
+            customer.save(update_fields=["email"])
             checkpoint = TallyMasterCheckpoint.objects.get(connection=self.first, component="ledgers")
             group_checkpoint = TallyMasterCheckpoint.objects.get(connection=self.first, component="ledger_groups")
             self.assertEqual(group_checkpoint.publication_id, checkpoint.publication_id)
@@ -1295,6 +1382,9 @@ class CustomerOnlyMasterSyncTests(MasterSyncFixture):
             self.assertEqual(group_checkpoint.digest, original["ledger_groups"][2])
             self.assertEqual(checkpoint.baseline_id, original["ledgers"][0])
             self.assertIsNone(current_master_run(self.first, context))
+            self.first.refresh_from_db()
+            self.assertEqual(self.first.status, "CONNECTED")
+            self.assertIsNone(self.first.last_successful_sync_at)
             sales = TallyLedger.objects.get(connection=self.first, external_id=sales_id)
             option = {"id": sales.pk, "name": sales.name}
             self.first.accounting_config = {"invoice_stock_catalog_id": self.stock_id}
@@ -1327,13 +1417,99 @@ class CustomerOnlyMasterSyncTests(MasterSyncFixture):
             self.assertEqual(Customer.objects.get(tally_ledger__external_id=native_id).pk, customer.pk)
             self.assertEqual(self.committed()["ledgers"][2], checkpoint.digest)
 
+            committed = self.committed()
+            self.first.refresh_from_db()
+            previous_connection_status = self.first.status
             rows["ledgers"][0]["data"]["name"] = "Unapproved existing ledger edit"
             body, url, pages = capture()
             self.assertEqual(self.send("/api/tally/sync/start/", body).status_code, 201)
             for page in pages:
                 self.assertEqual(self.send(url + "/master-pages/", page).status_code, 200)
-            self.assertEqual(self.send(url + "/finalize/").status_code, 400)
+            failed = self.send(url + "/finalize/")
+            self.assertEqual(failed.status_code, 200, failed.data)
+            self.assertEqual(failed.data["status"], "FAILED")
+            self.assertEqual(failed.data["errors"], [LEDGER_REFERENCE_CHANGED])
+            request = TallySyncRequest.objects.get(pk=self.headers["lease"]["id"])
+            self.assertEqual((request.status, request.scheduling["failure"]), ("FAILED", "reference_changed"))
+            self.assertEqual(self.send(url + "/finalize/").data["status"], "FAILED")
+            self.assertEqual(self.close(self.owner, self.headers["window"]).status_code, 200)
+            self.assertEqual(self.committed(), committed)
+            self.first.refresh_from_db()
+            self.assertEqual(self.first.status, previous_connection_status)
             self.assertEqual(TallyLedger.objects.get(connection=self.first, external_id=self.ledger_id).name, "A Buyer")
+
+            rows["ledgers"][0]["data"]["name"] = "A Buyer"
+            buyer = next(row for row in rows["ledgers"] if row["identity"] == native_id)
+            buyer["data"].update(name="Renamed ledger buyer", mobile="5550002", group_external_id=new_customer_group,
+                                 **new_profile)
+
+            def selective_capture(marker):
+                body, url, pages = capture()
+                page = next(page for page in pages if page["component"] == "ledgers")
+                page["records"] = [buyer]
+                page["ledger_observations"] = {native_id: {"master_id": 0xa041, "alter_id": marker,
+                    "fields": {"name": "Renamed ledger buyer", "mobile": "5550002",
+                               "group_external_id": "Separate Debtors", **new_profile}}}
+                body["master_capture"]["components"]["ledgers"].update(
+                    strategy="FINGERPRINT", records=1, digest=canonical_hash([page]), coverage_count=len(rows["ledgers"]),
+                    coverage_digest=canonical_hash({row["identity"]: canonical_hash(row["data"]) for row in rows["ledgers"]}),
+                )
+                return body, url, pages
+
+            self.publish(*selective_capture(7), check_replay=True)
+            customer.refresh_from_db()
+            self.assertEqual((customer.name, customer.contact, customer.tally_ledger.mobile),
+                             ("Renamed ledger buyer", "5550002", "5550002"))
+            self.assertEqual(customer.tally_ledger.parent_group.external_id, new_customer_group)
+            self.assertEqual({field: getattr(customer.tally_ledger, field) for field in new_profile}, new_profile)
+            self.assertEqual((customer.address, customer.state, customer.gst, customer.email),
+                (new_profile["address"], new_profile["state"], new_profile["gstin"], "customer-override@fixture.invalid"))
+            self.assertEqual(customer.agent_id, replacement.pk)
+            self.assertEqual(previous_api.get(customer_url, **request_headers).status_code, 404)
+            self.assertEqual(replacement_api.get(customer_url, **request_headers).status_code, 200)
+            self.assertEqual(Order.objects.get(pk=history.data["id"]).agent_id, self.agent.pk)
+            new_order = replacement_api.post("/api/orders/", {"customer": customer.pk}, format="json", **request_headers)
+            self.assertEqual(new_order.status_code, 201, new_order.data)
+            self.assertEqual(Order.objects.get(pk=new_order.data["id"]).agent_id, replacement.pk)
+            new_checkpoint = TallyMasterCheckpoint.objects.get(connection=self.first, component="ledgers")
+            self.assertEqual(new_checkpoint.cursor, 0)
+            self.assertEqual(new_checkpoint.evidence["records"][native_id]["named_revision"], 7)
+            self.assertEqual(new_checkpoint.publication.snapshot.reconciliation["master_change_counts"],
+                             {"records_added": 0, "records_updated": 1})
+
+            extra = [self.upsert(f"{self.first.dataset_observed_guid}-{marker:08x}", f"Batch buyer {marker}",
+                                 group_external_id=self.child, is_customer=True, mobile="5550101")
+                     for marker in range(0xb000, 0xb015)]
+            rows["ledgers"].extend(extra)
+            self.publish(*capture())
+            original_links = dict(Customer.objects.filter(tally_ledger__external_id__in=[
+                row["identity"] for row in extra]).values_list("tally_ledger__external_id", "pk"))
+            for row in extra:
+                row["data"]["mobile"] = "5550102"
+            body, url, pages = capture()
+            group_page = next(page for page in pages if page["component"] == "ledger_groups")
+            template = next(page for page in pages if page["component"] == "ledgers")
+            ledger_pages = []
+            for index, batch in enumerate((extra[:20], extra[20:])):
+                ledger_pages.append({**template, "page": index, "terminal": index == 1, "records": batch,
+                    "ledger_observations": {
+                        row["identity"]: {"master_id": int(row["identity"][-8:], 16), "alter_id": 8,
+                                          "fields": {"mobile": "5550102"}}
+                        for row in batch
+                    }})
+            body["expected_batches"] = 3
+            body["master_capture"]["components"]["ledgers"].update(
+                strategy="FINGERPRINT", pages=2, records=len(extra), digest=canonical_hash(ledger_pages),
+                coverage_count=len(rows["ledgers"]),
+                coverage_digest=canonical_hash({row["identity"]: canonical_hash(row["data"]) for row in rows["ledgers"]}),
+            )
+            self.publish(body, url, [group_page, *ledger_pages], check_replay=True)
+            self.assertEqual(dict(Customer.objects.filter(tally_ledger__external_id__in=original_links,
+                contact="5550102").values_list("tally_ledger__external_id", "pk")), original_links)
+            new_checkpoint.refresh_from_db()
+            self.assertEqual(new_checkpoint.cursor, 0)
+            self.assertEqual(new_checkpoint.publication.snapshot.reconciliation["master_change_counts"],
+                             {"records_added": 0, "records_updated": 21})
 
     def test_stock_catalog_publishes_descriptive_rows_without_accounting_authority(self):
         from apps.business.test_phase_one_cutover import headers

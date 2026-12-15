@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 
+import '../../core/api/api_client.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/perf.dart';
@@ -58,10 +61,51 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   bool _refetching = false;
   bool _valueUnlocked = false;
   bool _customExpanded = true;
+  Timer? _liveRefresh;
+  bool _analyticsVisible = true;
+  bool _analyticsDirty = false;
+  bool _fetching = false;
+  int _requestRevision = 0;
+  String? _workspace;
+  bool _pendingWorkspace = false;
+
+  void _invalidate() {
+    _analyticsDirty = true;
+    if (!_analyticsVisible || _fetching || _liveRefresh != null) return;
+    _liveRefresh = Timer(const Duration(milliseconds: 250), () {
+      _liveRefresh = null;
+      if (!mounted || !_analyticsVisible || _fetching || !_analyticsDirty)
+        return;
+      _analyticsDirty = false;
+      _fetch(_from, _to, forceRefresh: true, background: true);
+    });
+  }
+
+  void _workspaceChanged() {
+    final current = ApiClient.workspace;
+    final pending = ApiClient.commercialRefreshPending;
+    if ((current == null && _workspace == null) ||
+        (current == _workspace && pending == _pendingWorkspace)) return;
+    _workspace = current;
+    _pendingWorkspace = pending;
+    _requestRevision++;
+    _fetching = false;
+    scheduleMicrotask(() {
+      if (!mounted) return;
+      setState(() {
+        _data = null;
+        _loading = false;
+        _refetching = false;
+      });
+      if (!ApiClient.commercialRefreshPending) _invalidate();
+    });
+  }
 
   @override
   void initState() {
     super.initState();
+    _workspace = ApiClient.workspace;
+    _pendingWorkspace = ApiClient.commercialRefreshPending;
     final now = DateTime.now();
     if (widget.from.isNotEmpty || widget.to.isNotEmpty) {
       _to =
@@ -78,8 +122,31 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     }
     _draftFrom = _from;
     _draftTo = _to;
+    SyncSignals.instance.orders.addListener(_invalidate);
+    SyncSignals.instance.customers.addListener(_invalidate);
+    SyncSignals.instance.agents.addListener(_invalidate);
+    SyncSignals.instance.catalogue.addListener(_invalidate);
+    ApiClient.commercialReadRevision.addListener(_workspaceChanged);
     Perf.start('analytics');
     _fetch(_from, _to);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _analyticsVisible = TickerMode.of(context);
+    if (_analyticsVisible && _analyticsDirty) _invalidate();
+  }
+
+  @override
+  void dispose() {
+    _liveRefresh?.cancel();
+    SyncSignals.instance.orders.removeListener(_invalidate);
+    SyncSignals.instance.customers.removeListener(_invalidate);
+    SyncSignals.instance.agents.removeListener(_invalidate);
+    SyncSignals.instance.catalogue.removeListener(_invalidate);
+    ApiClient.commercialReadRevision.removeListener(_workspaceChanged);
+    super.dispose();
   }
 
   void _applyPreset(_AnalyticsPreset preset) {
@@ -324,17 +391,18 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     String from,
     String to, {
     bool forceRefresh = false,
+    bool background = false,
   }) async {
-    setState(() {
-      _refetching = true;
-    });
+    final revision = ++_requestRevision;
+    _fetching = true;
+    if (!background) setState(() => _refetching = true);
     try {
       final data = await repos.dashboard.analytics(
         from,
         to,
         forceRefresh: forceRefresh,
       );
-      if (!mounted) return false;
+      if (!mounted || revision != _requestRevision) return false;
       setState(() {
         _data = data;
         _dataFrom = from;
@@ -345,13 +413,18 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
       Perf.end('analytics', 'TTC');
       return true;
     } catch (_) {
-      if (mounted) {
+      if (mounted && revision == _requestRevision) {
         setState(() {
           _loading = false;
           _refetching = false;
         });
       }
       return false;
+    } finally {
+      if (mounted && revision == _requestRevision) {
+        _fetching = false;
+        if (_analyticsDirty) _invalidate();
+      }
     }
   }
 

@@ -67,7 +67,16 @@ public partial class MainWindow : Window
         _logger = logger;
         _nav.Initialize(MainContent);
         Navigate(_dash, BtnDashboard);
-        _dash.HistoryRequested += () => Navigate(_history, BtnHistory);
+        _dash.HistoryRequested += showLast =>
+        {
+            _history.ShowLastSync = showLast;
+            Navigate(_history, BtnHistory);
+        };
+        _dash.ScheduleRequested += () =>
+        {
+            Navigate(_settingsView, BtnSettings);
+            _settingsView.FocusSyncPreferences();
+        };
         Loaded += async (_, _) =>
         {
             if (App.BackendOrigin is null) return;
@@ -81,7 +90,7 @@ public partial class MainWindow : Window
                 _logger.Info($"Setup status unavailable ({error.GetType().Name}).");
             }
         };
-        _requestTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        _requestTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
         _requestTimer.Tick += PollSyncRequestsAsync;
         Closed += (_, _) => _requestTimer.Stop();
     }
@@ -93,6 +102,7 @@ public partial class MainWindow : Window
 #elif STOCKFLOW_ACTUAL_MASTER_BUILD
         if (PollManualCustomerRequests) _requestTimer.Start();
 #endif
+        if (_requestTimer.IsEnabled) PollSyncRequestsAsync(this, EventArgs.Empty);
     }
 
     private void Navigate(UserControl view, RadioButton selected)
@@ -198,19 +208,15 @@ public partial class MainWindow : Window
                         _dash.DisplayFleetStatus(XmlTallyDataSource.ProviderHeldMessage);
                     return;
                 }
-                if (settings.InvoiceSetupCheckRequested)
+                var routineTurn = schedule.RoutineSyncHasTurn && settings.ScheduledMasterRefreshDue
+                    && settings.FleetPause is null && !_invoiceSync.HasPendingInstalledInvoiceReport(settings)
+                    && TallySyncService.CanReadScheduledMasters(settings);
+                if (!routineTurn && await ProcessInvoiceWorkAsync(settings))
                 {
-                    await _dash.RunSyncAsync((ct, _) => _sync.ProcessInvoiceSetupCheckAsync(settings, ct), manual: true);
+                    schedule.CompleteInvoiceTurn();
                     return;
                 }
-                if (_invoiceSync.HasPendingInstalledInvoiceReport(settings)
-                    || (settings.InstalledOptionalRequested && !settings.InvoiceClaimsPaused))
-                {
-                    await _dash.RunSyncAsync(async (ct, _) =>
-                        await _invoiceSync.SendApprovedOptionalAsync(ct, pinnedSettings: settings), manual: true);
-                    return;
-                }
-                if (settings.InstalledOptionalObservationRequested && schedule.IsDue(OptionalObservation, OptionalObservationInterval))
+                if (!routineTurn && settings.InstalledOptionalObservationRequested && schedule.IsDue(OptionalObservation, OptionalObservationInterval))
                 {
                     schedule.CompletePoll(OptionalObservation);
                     await _dash.RunSyncAsync((ct, _) => _invoiceSync.ObserveInstalledOptionalAsync(settings, ct));
@@ -219,9 +225,17 @@ public partial class MainWindow : Window
                 var userRequested = settings.QueuedCustomerRefresh is not null;
                 if (settings.FleetPause is null)
                 {
-                    if (userRequested && !TallySyncService.CanReadQueuedCustomers(settings)) return;
-                    if (!userRequested && (PollManualCustomerRequests || !settings.AutoSyncEnabled
-                        || !schedule.IsMasterCheckDue(settings.AutoSyncIntervalMinutes))) return;
+                    if (userRequested)
+                    {
+                        if (!TallySyncService.CanReadQueuedCustomers(settings)) return;
+                    }
+                    else if (settings.ScheduledMasterRefreshDue)
+                    {
+                        if (!TallySyncService.CanReadScheduledMasters(settings)) return;
+                    }
+                    else if (PollManualCustomerRequests || !settings.AutoSyncEnabled
+                        || !schedule.IsMasterCheckDue(settings.AutoSyncIntervalMinutes))
+                        return;
                 }
                 else if (PollManualCustomerRequests) return;
                 if (_client is not TallyBackendClient pairedBackend || !settings.ManagedFleet || !_sync.UsesApprovedXmlMaster(settings))
@@ -234,7 +248,16 @@ public partial class MainWindow : Window
                     new FleetWorker(pairedBackend, _settings).RunAsync(settings,
                         scoped => _sync.ProcessRefreshAsync(scoped, ct, progress), ct: ct, recoverActualMaster: true),
                     manual: userRequested);
-                if (checkedWork) schedule.CompleteMasterCheck();
+                if (checkedWork)
+                {
+                    schedule.CompleteMasterCheck();
+                    if (settings.InstalledOptionalSales && settings.FleetPause is null && !TallySyncService.IsProviderHeld(settings))
+                    {
+                        var refreshed = await pairedBackend.PinWorkspaceAsync(settings, refresh: true);
+                        refreshed.ProviderWindow = null;
+                        if (await ProcessInvoiceWorkAsync(refreshed)) schedule.CompleteInvoiceTurn();
+                    }
+                }
                 return;
             }
             if (_client is TallyBackendClient fleetBackend && (settings.ManagedFleet || settings.FleetInstallation is not null))
@@ -252,6 +275,38 @@ public partial class MainWindow : Window
         {
             _logger.Error("Queued sync request polling failed", ex);
         }
+    }
+
+    private async Task<bool> ProcessInvoiceWorkAsync(ConnectionSettings settings)
+    {
+        if (settings.InvoiceSetupCheckRequested && settings.FleetPause is null)
+        {
+            await _dash.RunSyncAsync(async (ct, _) =>
+            {
+                var result = await _sync.ProcessInvoiceSetupCheckAsync(settings, ct);
+                ct.ThrowIfCancellationRequested();
+                if (!settings.InvoiceClaimsPaused && !TallySyncService.IsProviderHeld(settings)
+                    && _client is TallyBackendClient backend)
+                {
+                    var refreshed = await backend.PinWorkspaceAsync(settings, ct, refresh: true);
+                    if (refreshed.InstalledOptionalRequested && !refreshed.InvoiceSetupCheckRequested)
+                    {
+                        refreshed.ProviderWindow = null;
+                        return await _invoiceSync.SendApprovedOptionalAsync(ct, pinnedSettings: refreshed);
+                    }
+                }
+                return result;
+            }, manual: true);
+            return true;
+        }
+        if (_invoiceSync.HasPendingInstalledInvoiceReport(settings)
+            || settings.InstalledOptionalRequested && !settings.InvoiceClaimsPaused && settings.FleetPause is null)
+        {
+            await _dash.RunSyncAsync(async (ct, _) =>
+                await _invoiceSync.SendApprovedOptionalAsync(ct, pinnedSettings: settings), manual: true);
+            return true;
+        }
+        return false;
     }
 
     private async Task PollPreparedCompanyAsync(ConnectionSettings settings, bool selected)

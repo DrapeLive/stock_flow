@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/core/sync/sync_client.dart';
+import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -115,6 +116,29 @@ void main() {
     expect(find.textContaining('Synced and Verified'), findsNothing);
   });
 
+  for (final status in ['PROCESSING', 'NEEDS_REVIEW']) {
+    testWidgets('financial change refreshes a $status voucher', (tester) async {
+      useTallSurface(tester);
+      mockGet('/api/orders/invoices/1/', body: invoice(status));
+      await pumpScreen(
+          tester, const DispatchInvoiceReviewScreen(invoiceId: 1), container);
+      await tester.pumpAndSettle();
+      expect(find.text('Tally invoice number: Pending'), findsOneWidget);
+
+      final verified = invoice('OPTIONAL_PENDING');
+      (verified['tally_mapping'] as Map<String, dynamic>).addAll({
+        'reconciliation_status': 'OPTIONAL_PENDING',
+        'tally_voucher_number': 'TALLY-42',
+      });
+      mockGet('/api/orders/invoices/1/', body: verified);
+      SyncSignals.instance.financial.value++;
+      await tester.pumpAndSettle();
+      expect(find.text('Tally invoice number: TALLY-42'), findsOneWidget);
+      expect(find.textContaining('Optional Voucher Pending Finalization'),
+          findsOneWidget);
+    });
+  }
+
   testWidgets('reviewed draft is approved and queued by one Sync to Tally tap',
       (tester) async {
     final approved = invoice('NOT_QUEUED', review: 'AWAITING_REVIEW')
@@ -195,6 +219,46 @@ void main() {
         find.text('Waiting for company setup.').hitTestable(), findsOneWidget);
     expect(find.text('Sync to Tally'), findsNothing);
     expect(find.text('Approve in StockFlow'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets(
+      'a held request can be sent by the user once the backend enables sending',
+      (tester) async {
+    final waiting = invoice('WAITING_COMPANY_SETUP', review: 'AWAITING_REVIEW');
+    (waiting['tally_mapping'] as Map<String, dynamic>).addAll({
+      'outbound_writes_enabled': false,
+      'can_send_optional': true,
+      'reviewed_draft': 'authorized-draft',
+    });
+    mockGet('/api/orders/invoices/1/', body: waiting);
+    var submits = 0;
+    dioAdapter.onPost(
+      '/api/tally/invoice-sync/',
+      (server) => server.reply(200, {'status': 'QUEUED'}),
+      data: const JsonBody({
+        'invoice': 1,
+        'execute': true,
+        'reviewed_draft': 'authorized-draft'
+      }),
+    );
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(onResponse: (res, next) {
+      if (res.requestOptions.path == '/api/tally/invoice-sync/') {
+        submits++;
+        mockGet('/api/orders/invoices/1/', body: invoice('QUEUED'));
+      }
+      next.next(res);
+    }));
+    await pumpScreen(
+        tester, const DispatchInvoiceReviewScreen(invoiceId: 1), container);
+    await tester.pumpAndSettle();
+    expect(submits, 0);
+    await tester.tap(find.text('Sync to Tally').hitTestable());
+    await tester.pumpAndSettle();
+    expect(submits, 1);
+    expect(find.text('Waiting for the Windows connector.').hitTestable(),
+        findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 4));
   });

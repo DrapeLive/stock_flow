@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 
 import 'package:stock_flow_admin/features/dashboard/dashboard_screen.dart';
 import 'package:stock_flow_admin/shared/widgets.dart';
@@ -66,7 +67,7 @@ void main() {
   };
 
   for (final entry in names.entries) {
-    testWidgets('${entry.key} customer name renders and opens in full',
+    testWidgets('${entry.key} customer name opens the order without a popup',
         (tester) async {
       tester.view.physicalSize = const Size(360, 1600);
       tester.view.devicePixelRatio = 1;
@@ -75,7 +76,22 @@ void main() {
       seedAdminSession();
       mockDashboard(entry.value);
 
-      await pumpScreen(tester, const DashboardScreen(), container);
+      final router = GoRouter(routes: [
+        GoRoute(
+          path: '/',
+            builder: (_, state) => const DashboardScreen(),
+        ),
+        GoRoute(
+          path: '/admin/order/status/:id',
+          builder: (_, state) => Scaffold(
+              body: Text('Order detail ${state.pathParameters['id']}')),
+        ),
+      ]);
+      addTearDown(router.dispose);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(routerConfig: router),
+      ));
       await tester.pumpAndSettle();
 
       final name = find.text(entry.value);
@@ -91,13 +107,9 @@ void main() {
 
       await tester.tap(name);
       await tester.pumpAndSettle();
-      expect(find.text('Customer name'), findsOneWidget);
-      expect(find.text(entry.value), findsNWidgets(2));
-
-      await tester.tap(find.text('Close'));
-      await tester.pumpAndSettle();
       expect(find.text('Customer name'), findsNothing);
-      expect(name, findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Order detail 1'), findsOneWidget);
     });
   }
 }

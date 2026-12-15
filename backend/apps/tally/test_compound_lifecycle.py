@@ -16,7 +16,7 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError as APIValidationError
 
-from apps.agents.models import Agent
+from apps.agents.models import Agent, AgentItem
 from apps.business.datasets import operating_context
 from apps.business.initial_cutover import verify_archived_history
 from apps.business.models import Brand, CommercialDataset
@@ -24,7 +24,7 @@ from apps.business.test_phase_one_cutover import headers
 from apps.customers.models import Customer
 from apps.items.models import Item, ItemVariant, ItemVariantSize
 from apps.notification.models import DeviceToken
-from apps.orders.models import DispatchInvoice, Order
+from apps.orders.models import DispatchInvoice, Order, OrderItem
 from apps.sync.models import SyncChange
 from apps.sync.tickets import issue_ticket, resolve_ticket
 from apps.sync.visibility import visible_changes
@@ -176,6 +176,7 @@ class CompoundLifecycleRehearsal:
         from time import perf_counter, process_time
         from pathlib import Path
         from django.db import connection, connections
+        from apps.sync.events import tail_cursor
         from .incident_delivery import deliver_next
         from .incident_models import DiagnosticDelivery
         from .test_scheduler_performance import profile
@@ -187,6 +188,7 @@ class CompoundLifecycleRehearsal:
         continuous = bool(os.environ.get("STOCKFLOW_PHASE13A1_TRACE"))
         capacity_result = os.environ.get("STOCKFLOW_OVERLAP_CAPACITY_RESULT")
         observation_seconds = int(os.environ.get("STOCKFLOW_PHASE13A1_DURATION", "300"))
+        observe_overload = continuous and os.environ.get("STOCKFLOW_PHASE13A1_OBSERVE_OVERLOAD") == "1"
         if capacity_result:
             self.assertTrue(continuous, "Capacity overlap requires continuous monitored readers.")
         if continuous:
@@ -198,7 +200,20 @@ class CompoundLifecycleRehearsal:
         second_agent = Agent.objects.create(user=fixtures.user(self.brand, "release-agent-two", role="AGENT"))
         second_buyer = Customer.objects.create(company=self.brand, dataset=self.a, agent=second_agent,
                                                name="Release buyer for second agent")
+        initial_cursor = tail_cursor(self.brand.pk)
         actors = [self.admin, self.agent.user]
+        http_auth = os.environ.get("STOCKFLOW_PHASE13A1_HTTP_AUTH")
+        if http_auth:
+            from rest_framework_simplejwt.tokens import AccessToken
+
+            principals = [actors[index % 2] if index < readers else outsider for index in range(readers + 1)]
+            if http_auth == "shared":
+                tokens = {actor.pk: str(AccessToken.for_user(actor)) for actor in (*actors, outsider)}
+                reader_tokens = [tokens[actor.pk] for actor in principals]
+            elif http_auth == "separate":
+                reader_tokens = [str(AccessToken.for_user(actor)) for actor in principals]
+            else:
+                self.fail("Use the shared or separate fixture session scenario.")
         start = perf_counter()
         cpu = process_time()
         ready, cohort, stop = Barrier(readers + 2), Barrier(readers), Event()
@@ -208,8 +223,15 @@ class CompoundLifecycleRehearsal:
             actor = outsider if index == readers else actors[index % 2]
             brand = sibling if index == readers else self.brand
             try:
-                client = self.admin_api(actor)
+                if http_auth:
+                    from rest_framework.test import APIClient
+
+                    client = APIClient()
+                    client.credentials(HTTP_AUTHORIZATION=f"Bearer {reader_tokens[index]}")
+                else:
+                    client = self.admin_api(actor)
                 scope = headers(brand)
+                retry_started = None
                 ready.wait(50)
                 if continuous:
                     stop.wait((index % 10) * .017)
@@ -232,13 +254,23 @@ class CompoundLifecycleRehearsal:
                     url = "/api/orders/" if index == readers else (
                         "/api/tally/outstanding/agent/" if index % 2 else "/api/tally/outstanding/summary/")
                     response, stats = profile(lambda: client.get(url, {"report": "financial"}, **scope))
-                    self.assertEqual(response.status_code, 200, response.data)
+                    samples.append({"start_s": round(offset, 3), "status": response.status_code, **stats})
+                    if observe_overload and index < readers and response.status_code == 503:
+                        self.assertEqual(response.json()["code"], "financial_report_busy")
+                        self.assertEqual(response["Retry-After"], "2")
+                        if retry_started is None:
+                            retry_started = offset
+                        stop.wait(int(response["Retry-After"]))
+                        continue
+                    self.assertEqual(response.status_code, 200, response.content[:250])
+                    if retry_started is not None:
+                        samples[-1]["eventual_ms"] = round((perf_counter() - start - retry_started) * 1000, 3)
+                        retry_started = None
                     if index != readers:
-                        totals = {row["currency"]: row for row in response.data["currencies"]}
+                        totals = {row["currency"]: row for row in response.json()["currencies"]}
                         # Only separately published balances may appear, including during the injected failure.
                         if "receivable" in totals.get("INR", {}):
                             self.assertEqual(totals["INR"]["receivable"], "680.00")
-                    samples.append({"start_s": round(offset, 3), **stats})
                     if perf_counter() - start > max(900, observation_seconds):
                         raise TimeoutError("Combined synthetic workload exceeded its observation window.")
                 return samples
@@ -284,6 +316,37 @@ class CompoundLifecycleRehearsal:
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()")
                     sessions, = cursor.fetchone()
+                # These checks follow the measured commercial and publication stages.
+                ending_stock = self.workflow_stock(sale["variants"])
+                self.assertEqual(ending_stock, sale["reserved"])
+                for invoice in sale["invoices"]:
+                    self.assertEqual(invoice.tally_sync_jobs.count(), 1)
+                    self.assertTrue(invoice.dispatch_order.items.filter(stock_reserved=True).exists())
+                client = self.admin_api()
+                changes = []
+                cursor = initial_cursor
+                while True:
+                    recovered = client.get("/api/sync/changes/", {"cursor": cursor, "limit": 100},
+                                           **headers(self.brand))
+                    self.assertEqual(recovered.status_code, 200, recovered.data)
+                    self.assertFalse(recovered.data["resync_required"])
+                    changes.extend(recovered.data["changes"])
+                    if not recovered.data["has_more"]:
+                        break
+                    self.assertGreater(recovered.data["next_cursor"], cursor)
+                    cursor = recovered.data["next_cursor"]
+                observed_orders = {row["entity_id"] for row in changes if row["entity"] == "order"}
+                self.assertTrue({str(sale["order"].pk), *(str(row["id"]) for row in other_orders)} <= observed_orders)
+                self.assertTrue(any(row["entity"] == "financial" for row in changes))
+                reconciled = {"stock": ending_stock, "durable_changes": len(changes),
+                              "cursor": recovered.data["next_cursor"]}
+                extra = int(os.environ.get("STOCKFLOW_PHASE13A1_EXTRA_ORDER_ROUNDS", "0"))
+                if extra:
+                    self.assertTrue(continuous)
+                    diagnostic = settings.CONTENTION_TRACE
+                    diagnostic["extra_commercial_start_s"] = perf_counter() - diagnostic["origin"]
+                    reconciled["additional_orders"] = self.sustained_order_sample(sale["customer"], extra)
+                    diagnostic["extra_commercial_end_s"] = perf_counter() - diagnostic["origin"]
                 if capacity_result:
                     result = Path(capacity_result)
                     while not result.exists() and not stop.wait(1):
@@ -301,13 +364,51 @@ class CompoundLifecycleRehearsal:
                 self.assertEqual(recovered.status_code, 200, recovered.data)
                 inr = next(row for row in recovered.data["currencies"] if row["currency"] == "INR")
                 self.assertEqual(inr["receivable"], "680.00")
-        self.assertTrue(all(samples))
+        self.assertTrue(all(any(row["status"] == 200 for row in worker) for worker in samples))
         print("PHASE13A_MIXED " + json.dumps({"financial_readers": readers, "additional_party_ledgers": 120,
             "requests": samples[:-1], "unrelated_requests": samples[-1], "commercial": sale["metrics"],
             "financial": finance["retained_after_failure"], "agent_orders": [row["id"] for row in other_orders],
+            "reconciled_stock_and_event_recovery": reconciled,
             "claim_count": claims, "mock_transports": transport.call_count, "database_sessions_sample": sessions,
             "wall_seconds": perf_counter() - start, "process_cpu_seconds": process_time() - cpu,
             "approval_sha256": canonical_hash(sale["invoices"][0].approved_tally_snapshot)}, default=str), flush=True)
+
+    def sustained_order_sample(self, customer, rounds):
+        from django.db import connections
+
+        item = Item.objects.create(brand=self.brand, name="Synthetic sustained order sample", price=100, type="gents")
+        variant = ItemVariant.objects.create(item=item)
+        stock = ItemVariantSize.objects.create(item_variant=variant, size="M,L,XL", stock=rounds)
+        AgentItem.objects.create(agent=self.agent, variant=variant)
+
+        def order(index):
+            close_old_connections()
+            try:
+                actor = self.agent.user if index % 2 else self.admin
+                created = self.workflow_call("post", "/api/orders/",
+                    {"customer": customer.pk, "agent": self.agent.pk}, actor=actor, status=201)
+                url = f"/api/orders/{created['id']}/"
+                self.workflow_call("post", url + "add-item/", {
+                    "qr_code": str(variant.qr_code), "size_group": "M,L,XL", "quantity": 1,
+                }, actor=actor, status=201)
+                self.workflow_call("patch", url, {"notes": "Sustained sample"}, actor=actor)
+                self.workflow_call("post", url + "place-order/", {}, actor=actor)
+                self.workflow_pack(Order.objects.get(pk=created["id"]), full=True)
+                return created["id"]
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            orders = set(workers.map(order, range(rounds)))
+        stock.refresh_from_db()
+        self.assertEqual(len(orders), rounds)
+        self.assertEqual(Order.objects.filter(pk__in=orders, status="PACKED").count(), rounds)
+        self.assertEqual(OrderItem.objects.filter(
+            order_id__in=orders, variant=variant, stock_reserved=True, quantity=1, packed_quantity=3,
+        ).count(), rounds)
+        self.assertEqual(stock.stock, 0)
+        self.assertFalse(DispatchInvoice.objects.filter(original_order_id__in=orders).exists())
+        return {"orders": len(orders), "packed_sets": rounds, "remaining_stock_sets": stock.stock}
 
     def run_compound_lifecycle(self):
         sale = self.workflow_population()

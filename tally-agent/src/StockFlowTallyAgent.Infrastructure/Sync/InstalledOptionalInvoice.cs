@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using StockFlowTallyAgent.Core.Models;
 using StockFlowTallyAgent.Infrastructure.Data;
@@ -12,6 +13,12 @@ public sealed partial class TallyInvoiceSyncService
         && _settings is SqliteSettingsRepository journal
         && journal.OpenLedgerAttempt(SqliteSettingsRepository.InvoiceScope(settings)) is { Stage: not LedgerStage.Review };
 
+    public bool HasHeldInstalledInvoiceReceipt(ConnectionSettings settings) =>
+        settings.InstalledOptionalSales && settings.CommercialWorkspace is not null
+        && _settings is SqliteSettingsRepository journal
+        && journal.OpenLedgerAttempt(SqliteSettingsRepository.InvoiceScope(settings)) is
+            { Stage: LedgerStage.Review, InvoiceReceiptJson: not null };
+
     public async Task<string> SendApprovedOptionalAsync(CancellationToken ct = default, bool recoverHeld = false,
         ConnectionSettings? pinnedSettings = null)
     {
@@ -25,11 +32,15 @@ public sealed partial class TallyInvoiceSyncService
         var installed = new InstalledOptionalInvoiceBackend(backend);
         var fleet = new FleetWorker(backend, journal);
         var pending = journal.OpenLedgerAttempt(SqliteSettingsRepository.InvoiceScope(settings));
-        if (pending is not null)
+        if (recoverHeld)
         {
-            if (pending.Stage == LedgerStage.Review && recoverHeld && pending.InvoiceReceiptJson is not null)
+            if (pending is { Stage: LedgerStage.Review, InvoiceReceiptJson: not null })
                 return await fleet.RunAsync(settings, scoped => RecoverInstalledReadbackAsync(scoped, backend, journal, pending, ct),
                     ct: ct) ?? installed.StatusMessage;
+            return "No original invoice receipt is awaiting verification.";
+        }
+        if (pending is not null)
+        {
             using var worker = journal.TryEnterFleetWorker();
             if (worker is null) return "Another connector operation is running.";
             settings.ProviderWindow = JsonSerializer.Deserialize<OptionalInvoiceScope>(pending.InvoiceScopeJson!, RehearsalJson)?.ProviderWindow;
@@ -103,21 +114,27 @@ public sealed partial class TallyInvoiceSyncService
                 Task<System.Xml.Linq.XDocument> Exchange(string request, CancellationToken token) =>
                     source.ExchangeInstalledOptionalAsync(endpoint, installed.Directory!, installed.Version!,
                         invoice.TallyCompanyName, company, request, token);
+                var readStarted = Stopwatch.GetTimestamp();
+                var verifiedImpact = approved.TryGetProperty("operation_profile", out _)
+                    && pending.InvoiceStockBefore is { Length: > 0 };
                 readback = await XmlTallyDataSource.ReadRehearsedOptionalInvoiceAsync(invoice, approved,
-                    xml, company, receipt.MasterId, Exchange, ct, native: true);
+                    xml, company, receipt.MasterId, Exchange, ct, native: true, verifyIdentitiesWithImpact: verifiedImpact);
                 if (invoice.InvoiceRepresentation == "INVENTORY")
                 {
                     if (pending.InvoiceStockBefore is not { Length: > 0 } originalStock)
                         throw new InvalidOperationException("The original attempt has no stock baseline. Review the voucher and stock balance in Tally.");
                     var currentStock = await XmlTallyDataSource.ReadOptionalImpactAsync(invoice, approved, company, Exchange, ct);
                     if (currentStock != originalStock)
-                        throw new InvalidOperationException("The closing stock differs from the original attempt. Review the voucher and stock balance in Tally.");
+                        throw new InvalidOperationException("Stock or posted ledger balances differ from the original attempt.");
                 }
+                _logger.Info($"Optional Sales job {pending.JobId} recovered exact readback and impact in {Stopwatch.GetElapsedTime(readStarted).TotalMilliseconds:F1} ms.");
                 var proof = JsonSerializer.SerializeToElement(new { scope = original, status = "OPTIONAL_PENDING", receipt, readback,
                     impact_sha256 = ImpactDigest(approved, pending.InvoiceStockBefore) }, RehearsalJson);
+                var acknowledgmentStarted = Stopwatch.GetTimestamp();
                 var reported = await backend.FleetAsync(settings, new { action = "recover_optional_readback", job = pending.JobId, proof }, ct);
                 if (reported.GetProperty("status").GetString() != "OPTIONAL_PENDING")
                     throw new InvalidOperationException("XL Apparals did not acknowledge the recovered readback.");
+                _logger.Info($"Optional Sales job {pending.JobId} recovered acknowledgment in {Stopwatch.GetElapsedTime(acknowledgmentStarted).TotalMilliseconds:F1} ms.");
             }
             if (readback.MasterId != receipt.MasterId || readback.CompanyGuid != receipt.CompanyGuid || !readback.Optional)
                 throw new InvalidOperationException("The recovered voucher differs from the original receipt.");

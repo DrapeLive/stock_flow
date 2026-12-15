@@ -2,6 +2,7 @@ import os
 import json
 from datetime import timedelta
 from hashlib import sha256
+from types import SimpleNamespace
 from unittest import mock, skipUnless
 from uuid import uuid4
 
@@ -24,6 +25,23 @@ from . import test_activation as fixtures
 
 
 class FinancialAmountContractTests(SimpleTestCase):
+    def test_bill_tracking_prefers_current_master_and_keeps_legacy_fallback(self):
+        from . import ledger_outstandings
+
+        with mock.patch.object(ledger_outstandings.TallyMasterCheckpoint.objects, "filter") as masters, \
+                mock.patch.object(ledger_outstandings.TallySyncRequest.objects, "filter") as requests:
+            master = SimpleNamespace(evidence={"records": {"ledger": {}}}, digest="manifest", source={"epoch": "source"})
+            masters.return_value.first.return_value = master
+            fallback = requests.return_value.order_by.return_value.values_list.return_value.first
+            for observed, legacy, expected in ((False, True, "NON_BILL_WISE"), (True, False, "BILL_WISE"),
+                                               (None, True, "BILL_WISE"), (None, None, "UNKNOWN")):
+                with self.subTest(observed=observed, legacy=legacy):
+                    master.evidence["records"]["ledger"]["bill_wise"] = observed
+                    fallback.return_value = legacy
+                    fallback.reset_mock()
+                    self.assertEqual(ledger_outstandings.bill_tracking_mode(1, 3, "ledger"), expected)
+                    self.assertEqual(fallback.call_count, int(observed is None))
+
     def test_exact_fixed_point_amounts_and_required_currency(self):
         row = {"ledger_guid": str(uuid4()), "currency": "INR", "balance_type": "DEBIT"}
         for value in ("75000.00", "-1.09", "0.00", "9999999999999999.99"):
@@ -97,7 +115,7 @@ class FinancialCaptureTests(fixtures.ActivationFixture):
         from datetime import date
         from decimal import Decimal
         from apps.business.datasets import operating_context
-        from .models import TallyLedgerGroup
+        from .models import TallyLedgerGroup, TallyMasterCheckpoint
         from .serializers import SupplierBalanceBatchSerializer
         from .supplier_finance import CATEGORIES
         from .test_voucher_history import VoucherHistoryTests
@@ -175,6 +193,22 @@ class FinancialCaptureTests(fixtures.ActivationFixture):
         self.assertEqual(sum(Decimal(row["supplier_posting_amount"]) for row in history), Decimal("-45.00"))
         self.assertEqual(self.admin_api().get(f"{report}{zero.pk}/", **scope).data["ledger"]["gross_payable"], "0.00")
         self.assertEqual(self.admin_api(self.agent.user).get(report, **scope).status_code, 403)
+        publication = TallySyncRun.objects.get(sync_id=run[0])
+        TallyMasterCheckpoint.objects.create(connection=self.first, workspace_revision=publication.workspace_revision,
+            baseline=publication, publication=publication, component="ledgers", source={"epoch": "fixture"}, cursor=0,
+            evidence={"usable": {ledger.external_id.replace("-", ""): True for ledger in (supplier, zero)},
+                      "records": {ledger.external_id: {"bill_wise": True} for ledger in (supplier, zero)}}, digest="c" * 64)
+        projection = "/api/sync/snapshot/"
+        params = {"entity": "supplier-finance", "protocol": 2}
+        initial = self.admin_api().get(projection, params, **scope)
+        self.assertEqual(initial.status_code, 200, initial.data)
+        rows = {row["id"]: row for row in initial.data["rows"]}
+        self.assertEqual(rows[supplier.pk]["overview"]["ledger"]["gross_payable"], "105.00")
+        self.assertEqual(rows[supplier.pk]["overview"]["aging"]["OVERDUE_1_30"], "65.00")
+        self.assertEqual(rows[supplier.pk]["bill_count"], 2)
+        self.assertEqual(rows[zero.pk]["overview"]["ledger"]["gross_payable"], "0.00")
+        self.assertEqual(rows[zero.pk]["bill_count"], 0)
+        self.assertEqual(self.admin_api(self.agent.user).get(projection, params, **scope).status_code, 403)
         self.assertEqual(self.summary()["availability"], "UNAVAILABLE")
         zero.party_type = "OTHER"
         zero.save(update_fields=["party_type"])

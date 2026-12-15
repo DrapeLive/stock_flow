@@ -9,6 +9,8 @@ from .events import COMMERCIAL_ENTITIES
 
 def visible_changes(queryset, user, agent_id, context=None):
     context = context if context is not None else actor_context(user)
+    user_scope = f"user:{user.pk}"
+    queryset = queryset.exclude(Q(entity="order_read") & ~Q(scope=user_scope))
     admin = user.role == "ADMIN"
     scopes = ["company", f"agent:{agent_id}"] if agent_id else ["company"]
     permanent = ~Q(entity__in=COMMERCIAL_ENTITIES)
@@ -18,7 +20,11 @@ def visible_changes(queryset, user, agent_id, context=None):
         return queryset.filter(permanent)
 
     commercial = Q(entity__in=COMMERCIAL_ENTITIES, commercial_scope=context.event_scope)
-    financial_invalidation = Q(entity="financial", scope="company") & commercial
+    own_read_status = commercial & Q(entity="order_read", scope=user_scope)
+    financial = Q(entity="financial", scope="company") & commercial
+    financial_invalidation = financial & Q(entity_id="0")
+    master_topics = ("ledger_group", "ledger_master")
+    master_invalidation = Q(entity__in=master_topics, scope="company", entity_id="0") & commercial
     business = admin_business(user)
     if admin and not business:
         return queryset.filter(permanent | commercial)
@@ -34,13 +40,17 @@ def visible_changes(queryset, user, agent_id, context=None):
     orders = tenant_orders(user).filter(pk=OuterRef("commercial_object_id"))
     if admin:
         orders = orders.filter(Q(status="DRAFT", created_by=user) | (~Q(status="DRAFT") & Q(items__item_type=business)))
-        eligible = Q(entity="customer") | Q(entity="order", commercial_order_visible=True)
+        eligible = (Q(entity="customer") | Q(entity="order", commercial_order_visible=True)
+                    | Q(entity__in=("invoice", "tally_status", "tally_configuration", "supplier", "voucher_summary", *master_topics),
+                        scope="administrators"))
+        financial_invalidation = financial
     else:
         orders = orders.filter(agent_id=agent_id)
         customers = authorized_customers(user).filter(pk=OuterRef("commercial_object_id"))
         queryset = queryset.alias(commercial_customer_visible=Exists(customers))
+        financial_invalidation |= financial & Q(commercial_customer_visible=True)
         eligible = (Q(entity="customer", commercial_customer_visible=True) | Q(entity="order", commercial_order_visible=True)
                     | Q(action__in=("deleted", "invalidated")))
         commercial &= Q(scope=f"agent:{agent_id}")
     queryset = queryset.alias(commercial_order_visible=Exists(orders))
-    return queryset.filter(permanent | financial_invalidation | (commercial & eligible))
+    return queryset.filter(permanent | financial_invalidation | master_invalidation | own_read_status | (commercial & eligible))

@@ -7,7 +7,8 @@ from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import IntegrityError, connection, connections
-from django.db.models import Exists, F, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q, Sum
+from django.db.models.fields.json import KeyTextTransform
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -18,7 +19,7 @@ from apps.business.commercial_views import check_workspace
 from . import fleet
 from .connection_lifecycle import guid
 from .models import (CompanyIdentityEvidence, TallyCompanyConnection, TallyFleetState, TallyLedger, TallyLedgerGroup,
-                     TallyManagementAudit, TallySyncRequest)
+                     TallyManagementAudit, TallySyncBatch, TallySyncRequest)
 from .permissions import IsTallyAdmin
 from . import source_reviews
 
@@ -208,7 +209,8 @@ def _scope(technical, body, state, key):
             "components": components, "endpoint": endpoint, "data_directory": folder,
             "provider_version": provider, "provider_edition": edition, "evidence_digest": evidence,
             "manual_customer_refresh": {"installation": key, "data_directory": folder, "provider_version": provider},
-            **({"successor_review": technical.successor_review_id, "books_from": successor["books_from"]}
+            **({"successor_review": technical.successor_review_id, "books_from": successor["books_from"],
+                "starting_from": successor["starting_from"]}
                if successor else {})}
 
 
@@ -216,11 +218,21 @@ def initial_sync_status(brand_id, connection_id, decision):
     sync = TallySyncRequest.objects.filter(company_id=brand_id, connection_id=connection_id,
         sync_run__snapshot__reconciliation__preparation_only=True,
         sync_run__snapshot__reconciliation__master_capture__preparation_decision=decision).order_by("-pk").values(
-            "status", "error_message", "sync_run__received_batches", "sync_run__expected_batches").first()
+            "status", "error_message", "sync_run_id", "sync_run__received_batches", "sync_run__expected_batches",
+            "sync_run__snapshot__reconciliation").first()
     if sync:
+        expected = sync["sync_run__snapshot__reconciliation"]["master_capture"]["components"]
+        pages = TallySyncBatch.objects.filter(run_id=sync["sync_run_id"], master_page__isnull=False)
+        totals = dict(pages.annotate(component=KeyTextTransform("component", "master_page")).order_by()
+                      .values("component").annotate(count=Sum("record_count")).values_list("component", "count"))
         return {"status": sync["status"], "error": sync["error_message"],
                 "received_batches": sync["sync_run__received_batches"],
-                "expected_batches": sync["sync_run__expected_batches"]}
+                "expected_batches": sync["sync_run__expected_batches"],
+                "current_component": (pages.order_by("-pk").values_list("master_page__component", flat=True).first()
+                                      if sync["status"] == "CLAIMED" else None),
+                "components": {name: {"processed": totals.get(name, 0), "expected": spec["records"],
+                                      "staged": name in totals and totals[name] == spec["records"]}
+                               for name, spec in expected.items()}}
     return None
 
 
@@ -238,6 +250,8 @@ class CompanyOnboardingView(APIView):
 
     def get(self, request, dataset_id):
         from .automatic_onboarding import registry_for
+        from . import routine_financial
+        from .workspace_switch import _financial_coverage
 
         technical, context = self._company(request, dataset_id)
         requested = _events(technical).filter(action=REQUEST, details__source_revision=context.revision).order_by("-pk").first()
@@ -245,7 +259,10 @@ class CompanyOnboardingView(APIView):
         revision = 1 if context.legacy else context.revision + 2
         live = technical.dataset.status == "ACTIVE"
         activation = active_scope(technical) if live else activation_scope(technical.company_id, dataset_id, revision)
-        state, _ = installation(technical)
+        state, owner = installation(technical)
+        reviewer = self._reviewer(request.user, requested.actor_id if requested else None)
+        key = routine_financial.registered_key(state, owner, activation) if live and state and owner else None
+        grant = routine_financial.routine_authority(technical, activation) if live else None
         masters = None
         if approved:
             ledgers = TallyLedger.objects.filter(connection=technical, company_id=context.brand_id)
@@ -253,6 +270,7 @@ class CompanyOnboardingView(APIView):
                 "groups": TallyLedgerGroup.objects.filter(connection=technical, company_id=context.brand_id).count(),
                 "ledgers": ledgers.count(),
                 "customer_ledgers": ledgers.filter(is_customer=True).count(),
+                "suppliers": ledgers.filter(party_type="SUPPLIER").count(),
                 "customers": ledgers.filter(is_customer=True, customer__dataset_id=dataset_id,
                                             customer__tally_ledger_id=F("pk")).count(),
             }
@@ -261,16 +279,25 @@ class CompanyOnboardingView(APIView):
             "requested": bool(requested), "prepared": bool(approved),
             "activation_approved": bool(activation),
             "can_request": not live or not activation,
-            "reviewer": self._reviewer(request.user, requested.actor_id if requested else None),
+            "reviewer": reviewer,
+            "financial_verifier": {"registered": bool(key),
+                "authorized": bool(key and grant and grant.details["verifier_public_key"] == key),
+                **({"public_key": key} if reviewer and key else {})},
             "revocable": bool(_latest_preparation(technical)),
             "company_guid": str(technical.dataset_observed_guid),
             "connection": technical.pk,
             "device_enrolled": state is not None,
+            "sync_pause": state.pause.get("purpose") if live and state else None,
             "last_successful_sync": technical.last_successful_sync_at if approved else None,
             "masters": masters,
+            "financial_coverage": _financial_coverage(technical, approved=approved) if approved else None,
             "automatic": bool(approved and approved.details["scope"].get("automatic_contract")),
+            "initial_automatic": approved is not None,
             "automatic_pending": bool(not approved and technical.dataset.status == "PREPARING"
-                                      and registry_for(technical.agent)
+                                      and (registry_for(technical.agent) or requested and state and (
+                                          not technical.successor_review_id or source_reviews.successor_for_invitation(
+                                              context.brand_id, context, technical.dataset_observed_guid,
+                                              technical.name, technical.successor_review_id)))
                                       and not _events(technical).filter(action=REVOKE).exists()),
             "initial_sync": initial_sync_status(context.brand_id, technical.pk, approved.pk) if approved else None,
             "source_reviews": source_reviews.list_reviews(technical, context, request.user),
@@ -309,6 +336,31 @@ class CompanyOnboardingView(APIView):
 
         if not self._reviewer(request.user, requested.actor_id if requested else None):
             raise PermissionDenied("An independent company onboarding reviewer is required.")
+        if action == "review_financial_baselines":
+            from .financial_baseline_review import review
+
+            review(technical, request.user, active_scope(technical) if live else None, request.data.get("packages"))
+            return Response(status=204)
+        if action == "review_routine_finance":
+            from .financial_baseline_review import review_routine
+            from .routine_financial import registered_key
+
+            scope = active_scope(technical) if live else None
+            evidence = request.data.get("evidence")
+            if isinstance(evidence, dict) and evidence.get("decision") == "authorize" and evidence.get("use_registered_key") is True:
+                state, owner = installation(technical)
+                key = registered_key(state, owner, scope) if state and owner else None
+                if not key or evidence.get("expected_public_key") != key:
+                    raise ValidationError("The registered verifier changed. Refresh company review and verify the installation.")
+                evidence = {"decision": "authorize", "verifier_public_key": key,
+                            "qualification_sha256": evidence.get("qualification_sha256")}
+            review_routine(technical, request.user, scope, evidence)
+            return Response(status=204)
+        if action == "review_voucher_type_parents":
+            from .voucher_classification import review
+
+            review(technical, request.user, request.data.get("evidence"))
+            return Response(status=204)
         if action == "review_invoice_class":
             from .invoice_class_qualification import review
 

@@ -171,18 +171,13 @@ class ItemStore {
           if ((_box.get(k) as Map?) != null) (_box.get(k) as Map).cast<String, dynamic>(),
       ];
 
-  ItemStore _persistMeta(Map<String, dynamic> next) {
-    _box.put(kItemSyncMetaKey, next);
-    return this;
-  }
+  Future<void> _persistMeta(Map<String, dynamic> next) => _box.put(kItemSyncMetaKey, next);
 
   /// Drops all items and resets bookkeeping (fresh bootstraps, forced syncs,
   /// logout).
-  void clearStore() {
-    for (final k in _itemKeys) {
-      _box.delete(k);
-    }
-    _persistMeta({
+  Future<void> clearStore() async {
+    await _box.deleteAll(_itemKeys);
+    await _persistMeta({
       'schema': kItemSyncSchema,
       'cursor': null,
       'lastFullSync': null,
@@ -194,76 +189,95 @@ class ItemStore {
   /// Records the server-clock offset observed at [receivedAt] (defaults to
   /// now) so archive checks use the server's time, never the device's.
   /// Accepts the raw ISO `server_time` from a sync response.
-  void adoptServerTime(String? serverTimeIso, {DateTime? receivedAt}) {
+  Future<void> adoptServerTime(String? serverTimeIso, {DateTime? receivedAt}) async {
     final offset = ItemSyncData.computeServerOffsetMs(
         serverTimeIso, receivedAt ?? DateTime.now());
     if (offset == 0 && serverTimeIso == null) return;
     final meta = _meta();
     meta['serverTimeOffsetMs'] = offset;
-    _persistMeta(meta);
+    await _persistMeta(meta);
   }
 
   /// Upserts items whose `rev` differs from the stored copy (or that are new).
   /// Returns the number actually changed.
-  int upsertItems(Iterable<Map<String, dynamic>> incoming) {
-    var changed = 0;
+  Future<int> upsertItems(Iterable<Map<String, dynamic>> incoming) async {
+    final changed = <String, Map<String, dynamic>>{};
     for (final raw in incoming) {
       final id = asInt(raw['id']);
       if (id == null) continue;
-      final existing = _box.get('$kItemSyncKeyPrefix$id') as Map?;
+      final key = '$kItemSyncKeyPrefix$id';
+      final existing = changed[key] ?? (_box.get(key) as Map?);
       final existingMap = existing?.cast<String, dynamic>();
       if (ItemSyncData.shouldUpsert(existingMap, raw)) {
-        _box.put('$kItemSyncKeyPrefix$id', raw);
-        changed++;
+        changed[key] = raw;
       }
     }
-    return changed;
+    if (changed.isNotEmpty) await _box.putAll(changed);
+    return changed.length;
   }
 
   /// Applies a batch of stock rows `[{id, size, stock}, ...]`. Rows whose item
   /// is not in the store are ignored (a new item arrives as a full upsert).
-  int applyStockRows(List<dynamic> rows) {
+  Future<int> applyStockRows(List<dynamic> rows) async {
     if (rows.isEmpty) return 0;
-    final items = storedItems();
-    var applied = 0;
-    for (final r in rows) {
-      if (ItemSyncData.applyStockRow(items, (r as Map).cast<String, dynamic>())) {
-        applied++;
-      }
+    final bySize = <int, Map>{};
+    for (final row in rows.cast<Map>()) {
+      final id = asInt(row['id']);
+      if (id != null) bySize[id] = row;
     }
-    for (final item in items) {
+    final changed = <String, Map<String, dynamic>>{};
+    for (final item in storedItems()) {
       final id = asInt(item['id']);
-      if (id != null) _box.put('$kItemSyncKeyPrefix$id', item);
-    }
-    return applied;
-  }
-
-  int removeItems(List<dynamic> ids) {
-    var removed = 0;
-    for (final id in ids) {
-      final key = '$kItemSyncKeyPrefix${asInt(id)}';
-      if (_box.containsKey(key)) {
-        _box.delete(key);
-        removed++;
+      if (id == null) continue;
+      final variants = asList(item['variants'], (value) => value);
+      var itemChanged = false;
+      for (var i = 0; i < variants.length; i++) {
+        final variant = variants[i];
+        final sizes = asList(variant['sizes'], (value) => value);
+        var variantChanged = false;
+        for (var j = 0; j < sizes.length; j++) {
+          final size = sizes[j];
+          final row = bySize.remove(asInt(size['id']));
+          if (row == null) continue;
+          final stock = asInt(row['stock']) ?? 0;
+          final label = s(row['size']);
+          if (size['stock'] == stock && size['size'] == label) continue;
+          sizes[j] = {...size, 'stock': stock, 'size': label};
+          variantChanged = true;
+        }
+        if (variantChanged) {
+          variants[i] = {...variant, 'sizes': sizes};
+          itemChanged = true;
+        }
       }
+      if (itemChanged) changed['$kItemSyncKeyPrefix$id'] = {...item, 'variants': variants};
+      if (bySize.isEmpty) break;
     }
-    return removed;
+    if (changed.isNotEmpty) await _box.putAll(changed);
+    return changed.length;
   }
 
-  void commitBootstrap({required String? cursor, required int? archiveAfterDays}) {
+  Future<int> removeItems(List<dynamic> ids) async {
+    final keys = ids.map((id) => '$kItemSyncKeyPrefix${asInt(id)}')
+        .where(_box.containsKey).toSet();
+    if (keys.isNotEmpty) await _box.deleteAll(keys);
+    return keys.length;
+  }
+
+  Future<void> commitBootstrap({required String? cursor, required int? archiveAfterDays}) async {
     final meta = _meta();
     meta['schema'] = kItemSyncSchema;
     meta['lastFullSync'] = DateTime.now().toUtc().toIso8601String();
     meta['cursor'] = cursor;
     meta['archiveAfterDays'] = archiveAfterDays;
-    _persistMeta(meta);
+    await _persistMeta(meta);
   }
 
-  void commitDelta({required String? cursor, required int? archiveAfterDays}) {
+  Future<void> commitDelta({required String? cursor, required int? archiveAfterDays}) async {
     final meta = _meta();
     meta['cursor'] = cursor;
     meta['archiveAfterDays'] = archiveAfterDays;
-    _persistMeta(meta);
+    await _persistMeta(meta);
   }
 
   /// The exact projection the Stock screen consumes.

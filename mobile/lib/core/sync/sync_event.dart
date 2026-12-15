@@ -21,7 +21,8 @@ class SyncEvent {
       entity == 'item' ||
       entity == 'item_variant' ||
       entity == 'inventory' ||
-      entity == 'agent_item';
+      entity == 'agent_item' ||
+      entity == 'catalogue_access';
 
   static SyncEvent? tryParse(Map<String, dynamic> json) {
     final eventId = json['event_id'];

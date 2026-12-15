@@ -205,7 +205,7 @@ def validate_customer_access(user, customer):
 
 
 @transaction.atomic
-def publish_customers(run, *, ledger_ids=None):
+def publish_customers(run, *, ledger_ids=None, prior_fields=None):
     """Only called after finalization; never match legacy identities by name."""
     from apps.sync.events import batch_customer_publication_changes
     from .operating_scope import require_operational_connection
@@ -214,10 +214,10 @@ def publish_customers(run, *, ledger_ids=None):
         if run.workspace_revision != context.provenance:
             raise ValidationError("This sync run belongs to a previous workspace revision.")
         with batch_customer_publication_changes(run.company_id, run.connection.dataset_id):
-            return _publish_customers(run, ledger_ids=ledger_ids)
+            return _publish_customers(run, ledger_ids=ledger_ids, prior_fields=prior_fields)
 
 
-def _publish_customers(run, *, ledger_ids=None):
+def _publish_customers(run, *, ledger_ids=None, prior_fields=None):
     connection = run.connection
     if connection.company_id != run.company_id or run.snapshot.company_id != run.company_id:
         raise ValidationError("Invalid sync ownership.")
@@ -278,6 +278,21 @@ def _publish_customers(run, *, ledger_ids=None):
         customer.gst = ledger.gstin
         customer.address = ledger.address
         customer.tally_ancestry = parents
+        if prior_fields and (prior := prior_fields.get(ledger.pk)):
+            if customer.contact in ("", prior["contact"]):
+                customer.contact = (ledger.mobile or ledger.phone)[:20]
+            if customer.email in ("", prior["email"]):
+                customer.email = ledger.email
+            if "gst_registration_type" in prior and customer.gst_registration_type == gst.normalize_gst_registration_type(
+                prior["gst_registration_type"],
+            ):
+                customer.gst_registration_type = ""
+            if "state" in prior and customer.state == prior["state"]:
+                prior_state_code = gst.STATE_NAMES.get(customer.state, "")
+                if (customer.place_of_supply in ("", customer.state)
+                        and customer.place_of_supply_code in ("", prior_state_code)):
+                    customer.place_of_supply = customer.place_of_supply_code = ""
+                customer.state = customer.state_code = ""
         _propagate_customer_fields_from_ledger(customer, ledger)
         # Conflicting inherited assignments require explicit Admin resolution.
         customer.agent_id = next(iter(owners)) if len(owners) == 1 else None

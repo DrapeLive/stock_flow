@@ -1,6 +1,6 @@
 """Record the independently reviewed origin of a same-GUID Tally source."""
 
-from datetime import date
+from datetime import date, timedelta
 from json import dumps
 from pathlib import PureWindowsPath
 from re import fullmatch
@@ -23,6 +23,17 @@ REVIEW = "TALLY_SOURCE_REVIEW"
 PURPOSES = {"successor", "recovery", "duplicate", "uncertain"}
 FINDINGS = {"split_verified", "restore_verified", "duplicate_verified", "unresolved"}
 SPLIT_CONTRACT = "TALLY_XML_SPLIT_SUCCESSOR_V1"
+
+
+def split_period(scope):
+    """Only a reviewed fiscal boundary can label a split as a new financial year."""
+    start = date.fromisoformat(scope["starting_from"])
+    books = date.fromisoformat(scope["books_from"])
+    anniversary = (start.replace(year=start.year + 1, day=28) if (start.month, start.day) == (2, 29)
+                   else start.replace(year=start.year + 1))
+    return {"fiscal_year_start": start.isoformat(), "fiscal_year_end": (anniversary - timedelta(days=1)).isoformat(),
+            "books_from": books.isoformat(), "source_kind": "IN_YEAR_SPLIT" if books != start else
+            "ANNUAL_SUCCESSOR" if scope.get("consecutive_year") else "VERIFIED_SPLIT"}
 
 
 def qualified_successor(review):
@@ -67,21 +78,29 @@ def _seal_split(technical, case, data):
         fiscal_start = date.fromisoformat(data["starting_from"])
         predecessor_start = date.fromisoformat(data["predecessor_books_from"])
         books_from = date.fromisoformat(candidate["books_from"])
+        prior_fiscal = data.get("predecessor_starting_from") or source.get("starting_from")
+        prior_fiscal_start = date.fromisoformat(prior_fiscal) if prior_fiscal else None
     except (KeyError, ValueError, TypeError) as exc:
         raise ValidationError("Use the dates from the independently verified company reports.") from exc
     qualified = settings.TALLY_SPLIT_SUCCESSOR_QUALIFICATIONS.get(source["provider_version"], {})
-    if (not fiscal_start <= books_from or predecessor_start >= books_from
+    if (not fiscal_start <= books_from or predecessor_start >= books_from or fiscal_start.year == 9999
+            or (prior_fiscal_start and (prior_fiscal_start > predecessor_start or
+                source.get("starting_from", prior_fiscal_start.isoformat()) != prior_fiscal_start.isoformat()))
             or (source.get("books_from") and source["books_from"] != predecessor_start.isoformat())
             or candidate["name"].casefold() == technical.name.casefold()
             or PureWindowsPath(candidate["data_directory"]) == PureWindowsPath(source["data_directory"])
             or qualified.get("edition") != source["provider_edition"]
             or not fullmatch(r"[0-9a-f]{64}", qualified.get("evidence_digest", ""))):
         raise ValidationError("The split needs a distinct runtime, later Books From date and qualified provider release.")
+    consecutive = bool(prior_fiscal_start and fiscal_start == books_from
+                       and fiscal_start.year == prior_fiscal_start.year + 1
+                       and (fiscal_start.month, fiscal_start.day) == (prior_fiscal_start.month, prior_fiscal_start.day))
     return {"contract": SPLIT_CONTRACT, "company": candidate["name"], "company_guid": candidate["company_guid"],
             "epoch": str(uuid4()), "predecessor_epoch": source["epoch"], "starting_from": fiscal_start.isoformat(),
             "books_from": candidate["books_from"], "data_directory": candidate["data_directory"],
             "endpoint": source["endpoint"], "provider_version": source["provider_version"],
-            "provider_edition": source["provider_edition"], "qualification_digest": qualified["evidence_digest"]}
+            "provider_edition": source["provider_edition"], "qualification_digest": qualified["evidence_digest"],
+            "consecutive_year": consecutive}
 
 
 def requests_for(technical):

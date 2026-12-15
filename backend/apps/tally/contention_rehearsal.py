@@ -1,16 +1,39 @@
 """Disposable Phase 13A.1 HTTP and PostgreSQL lock observations."""
 import json
 import os
+import re
 import sys
 import traceback
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import wraps
 from threading import Event, Thread
-from time import perf_counter, process_time, sleep
+from time import perf_counter, process_time, sleep, thread_time
+from unittest.mock import patch
 
 from django.conf import settings
 from django.db import connection, connections, transaction
 from django.test import override_settings
+
+
+_request_sample = ContextVar("contention_request_sample", default=None)
+_sql_relation = re.compile(r'\b(?:FROM|INTO|UPDATE) "?([a-z_][a-z_\d]*)', re.IGNORECASE)
+
+
+def timed_span(operation, name):
+    @wraps(operation)
+    def measured(*args, **kwargs):
+        sample = _request_sample.get()
+        if sample is None:
+            return operation(*args, **kwargs)
+        start = perf_counter()
+        try:
+            return operation(*args, **kwargs)
+        finally:
+            sample["spans_s"][name] += perf_counter() - start
+    return measured
 
 
 def commit_while_held(label, holder, action, *, rollback=False, report=False, conflict=False):
@@ -96,18 +119,30 @@ class RequestTrace:
         trace = settings.CONTENTION_TRACE
         def now():
             return round(perf_counter() - trace["origin"], 5)
-        sample = {"arrival": now(), "method": request.method, "path": request.path, "locks": []}
+        sample = {"arrival": now(), "method": request.method, "path": request.path, "locks": [],
+                  "sql_s": Counter(), "sql_count": Counter(), "spans_s": Counter()}
         trace["requests"].append(sample)
+        cpu = thread_time()
+        token = _request_sample.set(sample)
 
         def record(execute, sql, params, many, context):
             lock = "UPDATE" if "FOR UPDATE" in sql else "SHARE" if "FOR SHARE" in sql else None
-            if not (lock and "business_brand" in sql or "pg_advisory" in sql):
-                return execute(sql, params, many, context)
-            row = {"pid": connection.connection.info.backend_pid, "mode": lock or "advisory", "start": now()}
-            sample["locks"].append(row)
-            result = execute(sql, params, many, context)
-            row["acquired"] = now()
-            return result
+            relation = _sql_relation.search(sql)
+            group = f"{sql.split(None, 1)[0]}:{relation[1] if relation else '-'}"
+            row = None
+            if lock or "pg_advisory" in sql:
+                row = {"pid": connection.connection.info.backend_pid, "mode": lock or "advisory",
+                       "start": now(), "statement": group}
+                sample["locks"].append(row)
+            start = perf_counter()
+            try:
+                result = execute(sql, params, many, context)
+                if row is not None:
+                    row["acquired"] = now()
+                return result
+            finally:
+                sample["sql_count"][group] += 1
+                sample["sql_s"][group] += perf_counter() - start
 
         with connection.execute_wrapper(record):
             try:
@@ -116,14 +151,43 @@ class RequestTrace:
                 return response
             finally:
                 sample["completed"] = now()
+                sample["thread_cpu_s"] = thread_time() - cpu
+                if hasattr(request, "financial_admission_wait"):
+                    sample["admission_s"] = request.financial_admission_wait
+                    sample["admission_depth"] = request.financial_admission_queue_depth
+                    if getattr(request, "financial_report_shared", False):
+                        sample["shared_report"] = True
+                _request_sample.reset(token)
 
 
 @contextmanager
 def monitor(stop):
+    from django.db.backends.base.base import BaseDatabaseWrapper
+    from django.db.backends.postgresql.base import DatabaseWrapper
+    from rest_framework.renderers import JSONRenderer
+    from rest_framework.views import APIView
+
+    from apps.orders import views as order_views
+    from apps.sync import events
+    from apps.tally import financial_reporting as reports
+
+    set_autocommit = BaseDatabaseWrapper.set_autocommit
+
+    def trace_transaction(db, autocommit, *args, **kwargs):
+        sample = _request_sample.get()
+        if sample is not None:
+            now = perf_counter()
+            if not autocommit:
+                sample["transaction_start"] = now
+            elif started := sample.pop("transaction_start", None):
+                sample["spans_s"]["transaction"] += now - started
+        return set_autocommit(db, autocommit, *args, **kwargs)
+
     origin = perf_counter()
     cpu = process_time()
     done = Event()
-    trace = {"origin": origin, "requests": [], "observations": [], "stop_reason": None}
+    trace = {"origin": origin, "requests": [], "observations": [], "stop_reason": None,
+             "report_slots": settings.TALLY_REPORT_CONCURRENCY}
     deadline = int(os.environ.get("STOCKFLOW_PHASE13A1_DURATION", "300"))
 
     def observe():
@@ -179,7 +243,24 @@ def monitor(stop):
         finally:
             connections.close_all()
 
-    with override_settings(CONTENTION_TRACE=trace, MIDDLEWARE=[__name__ + ".RequestTrace", *settings.MIDDLEWARE]):
+    with (
+        override_settings(CONTENTION_TRACE=trace, MIDDLEWARE=[__name__ + ".RequestTrace", *settings.MIDDLEWARE]),
+        patch.object(DatabaseWrapper, "get_new_connection", timed_span(DatabaseWrapper.get_new_connection, "connect")),
+        patch.object(BaseDatabaseWrapper, "_commit", timed_span(BaseDatabaseWrapper._commit, "database_commit")),
+        patch.object(BaseDatabaseWrapper, "set_autocommit", trace_transaction),
+        patch.object(APIView, "perform_authentication", timed_span(APIView.perform_authentication, "authentication")),
+        patch.object(APIView, "check_permissions", timed_span(APIView.check_permissions, "authorization")),
+        patch.object(JSONRenderer, "render", timed_span(JSONRenderer.render, "serialize")),
+        patch.object(reports, "_report_member", timed_span(reports._report_member, "report_membership")),
+        patch.object(reports, "read_reports", timed_span(reports.read_reports, "report_projection")),
+        patch.object(reports, "report_amounts", timed_span(reports.report_amounts, "report_totals")),
+        patch.object(order_views, "dispatch_accounting_readiness",
+                     timed_span(order_views.dispatch_accounting_readiness, "dispatch_readiness")),
+        patch.object(order_views, "_maybe_auto_approve",
+                     timed_span(order_views._maybe_auto_approve, "automatic_invoice_approval")),
+        patch.object(events, "flush_publication_changes",
+                     timed_span(events.flush_publication_changes, "post_commit_publication")),
+    ):
         worker = Thread(target=observe)
         worker.start()
         try:
@@ -208,7 +289,8 @@ def monitor(stop):
                           and r["method"] != "GET" and 200 <= r.get("status", 0) < 300]
                 if any(r["completed"] - r["arrival"] > 60 for r in orders):
                     raise AssertionError("Commercial request exceeded the 60-second scratch observation bound")
-                if any(lock["acquired"] - lock["start"] > 25 for r in orders for lock in r["locks"]):
+                if any(lock.get("acquired", lock["start"]) - lock["start"] > 25
+                       for r in orders for lock in r["locks"]):
                     raise AssertionError("Commercial writer exceeded the 25-second scratch lock bound")
                 if trace["other_open_transactions_after_drain"]:
                     raise AssertionError("Mixed workload left an open database transaction")

@@ -15,7 +15,7 @@ from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.agents.models import Agent
-from apps.business.datasets import advance_workspace_revision, commercial_operation
+from apps.business.datasets import advance_workspace_revision, commercial_operation, operating_context
 from apps.business.models import Brand, CommercialDataset
 from apps.business.test_phase_one_cutover import headers
 from apps.customers.models import Customer
@@ -25,7 +25,8 @@ from apps.sync.visibility import visible_changes
 
 from . import test_activation as fixtures, test_financial_capture as finance, test_voucher_history as vouchers
 from .financial_reporting import aging_bucket
-from .models import TallyAgentGroupAssignment, TallyInvoiceSyncJob, TallyLedger, TallyLedgerGroup, TallyLedgerSyncJob, TallyVoucher
+from .models import (TallyAgentGroupAssignment, TallyInvoiceSyncJob, TallyLedger, TallyLedgerGroup, TallyLedgerSyncJob,
+                     TallyMasterCheckpoint, TallySyncRun, TallyVoucher)
 from .services import canonical_hash, finalize_sync
 
 
@@ -95,6 +96,28 @@ class FinancialReportingTests(fixtures.ActivationFixture):
                 "invoice_hash": canonical_hash(self.invoice.approved_tally_snapshot),
                 "original_order": self.invoice.original_order_id, "shipment": self.invoice.dispatch_order_id,
                 "invoice_jobs": TallyInvoiceSyncJob.objects.count(), "ledger_jobs": TallyLedgerSyncJob.objects.count()}
+
+    def test_multiple_verified_jobs_do_not_multiply_a_legacy_ledger(self):
+        from .financial_reporting import ledger_associations
+
+        customer, ledger = self.linked_customer("Verified legacy ledger")
+        customer.source = "LEGACY"
+        customer.save(update_fields=["source"])
+        self.assertNotIn(customer.pk, ledger_associations(self.brand, [customer.pk]))
+        revision = operating_context(self.brand.pk).provenance
+        for key, native in (("first", ledger.external_id), ("duplicate", ledger.external_id),
+                            ("different-identity", str(uuid4()))):
+            TallyLedgerSyncJob.objects.create(
+                company=self.brand, connection=self.first, customer=customer, ledger=ledger,
+                customer_name=customer.name, idempotency_key=key, status="SYNCED_VERIFIED",
+                tally_ledger_identifier=native, verified_at=timezone.now(), workspace_revision=revision,
+            )
+        self.capture_balances([self.row("25.00", ledger=ledger)])
+        self.assertEqual(ledger_associations(self.brand, [customer.pk]), {
+            customer.pk: (self.first.pk, ledger.external_id, ledger.pk),
+        })
+        report = self.read(f"customers/{customer.pk}/outstanding/")
+        self.assertEqual(report["currencies"][0]["receivable"], "25.00")
 
     @skipUnless(connection.vendor == "postgresql", "requires independent PostgreSQL connections")
     def test_orders_commit_during_financial_publication_and_rollback(self):
@@ -308,6 +331,85 @@ class FinancialReportingTests(fixtures.ActivationFixture):
         print("PHASE9C_REPORT " + json.dumps({"admin": admin, "agent": group, "receipt": detail, "bill": bill,
             "history": history, "posting": record, "corrected": after, "preservation_before": before,
             "preservation_after": self.fingerprint(), "additional_outbound_accounting_operations": 0}, default=str), flush=True)
+
+    def test_native_projection_pages_and_scopes_current_observations(self):
+        zero, zero_ledger = self.linked_customer("Projection explicit zero")
+        missing, _ = self.linked_customer("Projection no evidence")
+        self.capture_balances([self.row("31000.00"), self.row("0.00", "ZERO", ledger=zero_ledger)])
+        self.capture_balances([self.row("33000.00", opening_balance="725.20")], "LEDGER_BALANCE")
+        invoices, receipt, bills = self.original()
+        self.complete([*invoices, receipt], bills)
+
+        def page(actor=self.admin, **params):
+            response = self.admin_api(actor).get("/api/sync/snapshot/", {
+                "entity": "customer-finance", "protocol": "2", "limit": 1, **params,
+            }, **headers(self.brand))
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertIn("no-store", response["Cache-Control"])
+            return response.data
+
+        first = batch = page()
+        rows = {}
+        while True:
+            rows.update({row["id"]: row for row in batch["rows"]})
+            if not batch["next_snapshot"]:
+                break
+            batch = page(snapshot=batch["next_snapshot"])
+            self.assertEqual(batch["cursor"], first["cursor"])
+
+        original = rows[self.customer.pk]
+        self.assertEqual(original["overview"]["ledger_balance"][0]["opening"]["amount"], "725.20")
+        self.assertEqual(original["overview"]["currencies"][0]["receivable"], "31000.00")
+        self.assertEqual(original["bill_count"], 3)
+        self.assertEqual(rows[zero.pk]["overview"]["currencies"][0]["receivable"], "0.00")
+        self.assertEqual(rows[missing.pk]["overview"]["availability"], "UNAVAILABLE")
+        self.assertEqual(rows[missing.pk]["overview"]["currencies"], [])
+        quiet = page(since=first["cursor"], scope=first["scope"])
+        self.assertEqual((quiet["mode"], quiet["rows"], quiet["removed_ids"]), ("delta", [], []))
+        record_change(self.brand.pk, "financial", self.customer.pk, "invalidated", dataset_id=self.a.pk)
+        changed = page(since=quiet["cursor"], scope=first["scope"])
+        self.assertEqual([row["id"] for row in changed["rows"]], [self.customer.pk])
+        other = Agent.objects.create(user=fixtures.user(self.brand, "projection-other", role="AGENT"))
+        self.assertEqual(page(other.user, since=first["cursor"], scope=first["scope"])["mode"], "reset")
+        self.assertEqual(page(other.user)["rows"], [])
+        self.assertEqual(page(other.user, snapshot=first["next_snapshot"])["mode"], "reset")
+
+        self.capture_balances([self.row("32000.00")])
+        self.assertEqual(page(since=changed["cursor"], scope=first["scope"])["mode"], "reset")
+
+    def test_native_master_projection_preserves_identity_and_agent_scope(self):
+        private = TallyLedger.objects.create(company=self.brand, connection=self.first, external_id=str(uuid4()),
+            name="Private master", bank_account_number="private fixture field")
+        scope = headers(self.brand)
+        publication = TallySyncRun.objects.create(company=self.brand, connection=self.first, workspace_revision=1,
+            source_snapshot_at=timezone.now(), status="COMPLETED")
+        for component, records in (("ledgers", [self.ledger, private]), ("ledger_groups", [self.group])):
+            TallyMasterCheckpoint.objects.create(connection=self.first, workspace_revision=1, baseline=publication,
+                publication=publication, component=component, source={"epoch": "fixture"}, cursor=0, digest="b" * 64,
+                evidence={"usable": {row.external_id.replace("-", ""): True for row in records},
+                          "records": {row.external_id: {"bill_wise": True, "revision": 11} for row in records}})
+
+        def page(actor=self.admin, entity="ledger-masters", **params):
+            result = self.admin_api(actor).get("/api/sync/snapshot/", {"entity": entity, "protocol": 2, **params}, **scope)
+            self.assertEqual(result.status_code, 200, result.data)
+            return result.data
+
+        initial = page()
+        self.assertEqual([row["id"] for row in initial["rows"]], [self.ledger.pk, private.pk])
+        self.assertTrue(initial["rows"][0]["bill_wise"])
+        self.assertEqual(initial["rows"][0]["source_revision"], 11)
+        self.assertNotIn("bank_account_number", initial["rows"][1])
+        agent = page(self.agent.user)
+        self.assertEqual([row["id"] for row in agent["rows"]], [self.ledger.pk])
+        self.assertEqual(page(self.agent.user, "ledger-groups")["rows"][0]["id"], self.group.pk)
+        self.assertNotIn("assigned_agents", page(self.agent.user, "ledger-groups")["rows"][0])
+        self.ledger.name = "Renamed buyer"
+        self.ledger.save(update_fields=["name"])
+        record_change(self.brand.pk, "ledger_master", self.ledger.pk, "invalidated", "administrators", dataset_id=self.a.pk)
+        record_change(self.brand.pk, "ledger_master", 0, "invalidated", dataset_id=self.a.pk)
+        changed = page(since=initial["cursor"], scope=initial["scope"])
+        self.assertEqual([(row["id"], row["name"]) for row in changed["rows"]], [(self.ledger.pk, "Renamed buyer")])
+        self.assertEqual(page(self.agent.user, since=agent["cursor"], scope=agent["scope"])["mode"], "reset")
 
     def test_authorization_matrix_and_nested_group_reassignment(self):
         nested = TallyLedgerGroup.objects.create(company=self.brand, connection=self.first, external_id=str(uuid4()),

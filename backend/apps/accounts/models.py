@@ -57,3 +57,8 @@ class PasswordResetToken(models.Model):
 
     def __str__(self):
         return f"PasswordResetToken({self.user.email}, used={self.used})"
+
+
+class SessionMarker(models.Model):
+    key = models.CharField(max_length=64, primary_key=True)
+    expires_at = models.PositiveBigIntegerField(db_index=True)

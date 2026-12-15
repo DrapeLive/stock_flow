@@ -7,6 +7,7 @@ import { Plus, Truck, Pencil, Trash2 } from "lucide-react";
 import StockFlowButton from "@/components/ui/custom/stockFlowButton";
 import { toastSuccess, toastError } from "@/lib/toast";
 import { PageLoading } from "@/components/ui/Loading";
+import { useReferenceRefresh } from "@/lib/sync/useSyncEvents";
 
 export default function TransportsList() {
     const [data, setData] = useState<TransportAllResponse>([]);
@@ -14,7 +15,6 @@ export default function TransportsList() {
     const router = useRouter();
 
     const fetchData = async () => {
-        setLoading(true);
         try {
             const response = await transportApi.getAll();
             setData(response);
@@ -28,6 +28,7 @@ export default function TransportsList() {
     useEffect(() => {
         fetchData();
     }, []);
+    useReferenceRefresh("transport", fetchData);
 
     const handleDelete = async (id: number, name: string) => {
         if (!confirm(`Delete transport "${name}"?`)) return;

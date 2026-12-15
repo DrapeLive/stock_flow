@@ -1,13 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
 import '../core/api/api_client.dart';
 import '../core/cache/app_cache.dart';
+import '../core/config/app_config.dart';
 import '../core/sync/ledger_mirror.dart';
 import '../core/sync/sync_signals.dart';
 import '../core/sync/sync_store.dart';
 import '../features/items/item_sync_service.dart';
+import '../features/items/catalogue_sync.dart';
 import '../models/models.dart';
 
 /// Converts raw JSON lists into typed models.
@@ -73,7 +76,12 @@ class AuthRepo {
     try {
       final res = await ApiClient.dio.post<Map<String, dynamic>>(
         '/api/auth/login/',
-        data: {'email': login, 'username': login, 'password': password},
+        data: {
+          'email': login,
+          'username': login,
+          'password': password,
+          if (AppConfig.rotatingSessions) 'session_mode': 'rotating',
+        },
       );
       final data = res.data ?? const <String, dynamic>{};
       final role = data['role']?.toString().toUpperCase() ?? '';
@@ -96,6 +104,22 @@ class AuthRepo {
       );
     } catch (e) {
       throw ApiClient.mapError(e);
+    }
+  }
+
+  Future<({String access, String refresh})> renew(String refresh) async {
+    try {
+      final response = await ApiClient.dio.post<Map<String, dynamic>>(
+        '/api/auth/refresh/',
+        data: {'refresh': refresh},
+      );
+      final data = response.data!;
+      return (
+        access: data['access'] as String,
+        refresh: data['refresh'] as String
+      );
+    } catch (error) {
+      throw ApiClient.mapError(error);
     }
   }
 
@@ -193,6 +217,16 @@ class OrderRepo {
       return res.data;
     }
 
+    if (CatalogueSync.ordersEnabled) {
+      final revision = ApiClient.commercialReadRevision.value;
+      final result = _asMap(await fetch());
+      if (revision != ApiClient.commercialReadRevision.value) {
+        throw ApiException('Refresh the commercial workspace before retrying.',
+            statusCode: 409);
+      }
+      return Paginated.fromJson(result, Order.fromJson);
+    }
+
     try {
       // Short TTL: any order write (local or via sync events) invalidates the
       // whole namespace, so within the TTL the cache is provably fresh.
@@ -228,21 +262,55 @@ class OrderRepo {
       filters.customer == null &&
       filters.statuses.isEmpty;
 
-  Future<Order> getOne(int id) async {
+  Future<Order> getOne(int id, {bool retainDetail = false}) async {
+    final workspace = ApiClient.workspace;
+    bool scopeChanged() =>
+        workspace != null && workspace != ApiClient.workspace;
+    final retain =
+        retainDetail && CatalogueSync.ordersEnabled && workspace != null;
+    final detailRevision = CatalogueSync.orders.orderDetailRevision;
     Map<String, dynamic> data;
+    Future<Map<String, dynamic>?> fetch() async {
+      final path = '/api/orders/$id/';
+      return (retain
+              ? await ApiClient.getCommercial<Map<String, dynamic>>(path,
+                  workspace: workspace, queryParameters: const {'retain': '1'})
+              : await ApiClient.dio.get<Map<String, dynamic>>(path))
+          .data;
+    }
+
     try {
-      data = _asMap(await AppCache.networkFirst('order', '$id', () async {
-        final res =
-            await ApiClient.dio.get<Map<String, dynamic>>('/api/orders/$id/');
-        return res.data;
-      }));
+      data = _asMap(await (CatalogueSync.ordersEnabled
+          ? fetch()
+          : AppCache.networkFirst('order', '$id', fetch)));
     } catch (error) {
-      if (!AppCache.isNetworkFailure(error)) rethrow;
+      if (retain &&
+          [401, 403, 404, 409].contains(ApiClient.mapError(error).statusCode)) {
+        try {
+          await CatalogueSync.orders.invalidateOrderDetail(id);
+        } catch (_) {}
+      }
+      if (CatalogueSync.ordersEnabled ||
+          !AppCache.isNetworkFailure(error) ||
+          scopeChanged()) {
+        rethrow;
+      }
       final mirror = SyncStore.instance.read('order', id);
       if (mirror == null) rethrow;
       return Order.fromJson(mirror);
     }
-    await SyncStore.instance.save('order', id, data);
+    if (scopeChanged()) {
+      throw ApiException('Refresh the commercial workspace before retrying.',
+          statusCode: 409);
+    }
+    if (retain && data['retained_detail'] is Map<String, dynamic>) {
+      unawaited(CatalogueSync.orders
+          .saveOrderDetail(data['retained_detail'] as Map<String, dynamic>, id,
+              detailRevision)
+          .catchError((Object _) {}));
+    }
+    if (!CatalogueSync.ordersEnabled)
+      await SyncStore.instance.save('order', id, data);
     return Order.fromJson(data);
   }
 
@@ -657,7 +725,10 @@ class OrderRepo {
   }
 
   Future<Map<String, dynamic>> verifyTallyInvoiceSetup(
-    int id, int salesLedgerId, int voucherTypeId, String voucherClass,
+    int id,
+    int salesLedgerId,
+    int voucherTypeId,
+    String voucherClass,
     String workspace,
   ) async {
     try {
@@ -677,7 +748,9 @@ class OrderRepo {
   }
 
   Future<Map<String, dynamic>> tallyInvoiceSetupStatus(
-    int id, int requestId, String workspace,
+    int id,
+    int requestId,
+    String workspace,
   ) async {
     try {
       final response = await ApiClient.dio.get<Map<String, dynamic>>(
@@ -697,6 +770,7 @@ class OrderRepo {
     int? salesLedgerId,
     int? voucherTypeId,
     String? voucherClass,
+    Map<String, int>? quantities,
   }) async {
     try {
       final response = await ApiClient.dio.get<Map<String, dynamic>>(
@@ -705,6 +779,7 @@ class OrderRepo {
           if (salesLedgerId != null) 'sales_ledger_id': salesLedgerId,
           if (voucherTypeId != null) 'voucher_type_id': voucherTypeId,
           if (voucherClass != null) 'voucher_class': voucherClass,
+          if (quantities != null) 'quantities': jsonEncode(quantities),
         },
         options: ApiClient.pinWorkspace(workspace),
       );
@@ -721,6 +796,7 @@ class OrderRepo {
     String? voucherClass,
     required String previewDigest,
     required String workspace,
+    Map<String, int>? quantities,
   }) async {
     try {
       final res = await ApiClient.dio.post<Map<String, dynamic>>(
@@ -730,6 +806,7 @@ class OrderRepo {
           'voucher_type_id': voucherTypeId,
           if (voucherClass != null) 'voucher_class': voucherClass,
           'preview_digest': previewDigest,
+          if (quantities != null) 'quantities': quantities,
         },
         options: ApiClient.pinWorkspace(workspace),
       );
@@ -842,6 +919,13 @@ class ItemRepo {
       return res.data;
     });
     return _fromList(data, ItemStockEntry.fromJson);
+  }
+
+  Future<List<ItemStockEntry>> liveStockList({int? itemId}) async {
+    final response = await ApiClient.dio.get<List<dynamic>>(
+        '/api/items/stock-list/',
+        queryParameters: {if (itemId != null) 'item': itemId});
+    return _fromList(response.data, ItemStockEntry.fromJson);
   }
 
   /// `GET /api/items/archived/` — used by the profile Archives tab.
@@ -1057,6 +1141,36 @@ class ItemRepo {
 // ---------------------------------------------------------------------------
 
 class CustomerRepo {
+  static Customer fromSelection(Map<String, dynamic> row) => Customer.fromJson({
+        ...row,
+        'agent': row['agent_id'],
+        'tally_ledger': row['tally_ledger_id']
+      });
+
+  Future<({Paginated<Customer> page, int? expiresAt})> selection(
+      {required int page,
+      required int pageSize,
+      required String search}) async {
+    if (CatalogueSync.directoryEnabled) {
+      final saved = await CatalogueSync.directory
+          .readDirectory(
+              limit: pageSize, offset: (page - 1) * pageSize, search: search)
+          .catchError((Object _) => null);
+      if (saved != null) {
+        return (
+          page: Paginated(
+              count: saved.count,
+              results: saved.rows.map(fromSelection).toList()),
+          expiresAt: saved.expiresAt,
+        );
+      }
+    }
+    return (
+      page: await list(page: page, pageSize: pageSize, search: search),
+      expiresAt: null
+    );
+  }
+
   Future<Paginated<Customer>> list(
       {int page = 1, int pageSize = 50, String? search}) async {
     final query = {
@@ -1064,6 +1178,11 @@ class CustomerRepo {
       'page_size': pageSize,
       if (search != null && search.isNotEmpty) 'search': search
     };
+    if (CatalogueSync.directoryEnabled) {
+      final response = await ApiClient.dio
+          .get<Map<String, dynamic>>('/api/customers/', queryParameters: query);
+      return Paginated.fromJson(_asMap(response.data), Customer.fromJson);
+    }
     final key = jsonEncode(query);
     Map<String, dynamic> data;
     try {
@@ -1124,6 +1243,11 @@ class CustomerRepo {
   }
 
   Future<Customer> getOne(int id) async {
+    if (CatalogueSync.directoryEnabled) {
+      final response =
+          await ApiClient.dio.get<Map<String, dynamic>>('/api/customers/$id/');
+      return Customer.fromJson(_asMap(response.data));
+    }
     Map<String, dynamic> data;
     try {
       data = _asMap(await AppCache.staleWhileRevalidate(
@@ -1202,14 +1326,14 @@ class CustomerRepo {
 // ---------------------------------------------------------------------------
 
 class AgentRepo {
-  Future<List<Agent>> list() async {
+  Future<List<Agent>> list({bool live = false}) async {
+    Future<List<dynamic>?> fetch() async =>
+        (await ApiClient.dio.get<List<dynamic>>('/api/agents/')).data;
+    if (live) return _fromList(await fetch(), Agent.fromJson);
     final data = await AppCache.networkFirst(
       'agents',
       'all',
-      () async {
-        final res = await ApiClient.dio.get<List<dynamic>>('/api/agents/');
-        return res.data;
-      },
+      fetch,
     );
     return _fromList(data, Agent.fromJson);
   }
@@ -1339,17 +1463,17 @@ class AgentRepo {
 // ---------------------------------------------------------------------------
 
 class TransportRepo {
-  Future<List<Transport>> active() async {
-    final data = await AppCache.staleWhileRevalidate(
-      'transports',
-      'active',
-      () async {
-        final res =
-            await ApiClient.dio.get<List<dynamic>>('/api/transports/active/');
-        return res.data;
-      },
-      ttl: const Duration(hours: 24),
-    );
+  Future<List<Transport>> active({bool forceRefresh = false}) async {
+    Future<dynamic> fetch() async {
+      final response =
+          await ApiClient.dio.get<List<dynamic>>('/api/transports/active/');
+      return response.data;
+    }
+
+    final data = forceRefresh
+        ? await AppCache.networkFirst('transports', 'active', fetch)
+        : await AppCache.staleWhileRevalidate('transports', 'active', fetch,
+            ttl: const Duration(hours: 24));
     return _fromList(data, Transport.fromJson);
   }
 }
@@ -1402,7 +1526,8 @@ class TallyRepo {
     return res.data ?? {};
   }
 
-  Future<void> reviewTallyCompany(int datasetId, String workspace, String action,
+  Future<void> reviewTallyCompany(
+      int datasetId, String workspace, String action,
       {Map<String, dynamic>? evidence}) async {
     await ApiClient.dio.post(
       '/api/tally/workspaces/$datasetId/onboarding/',
@@ -1432,6 +1557,22 @@ class TallyRepo {
       data: {'connection': connectionId},
     );
     return res.data ?? {};
+  }
+
+  Future<Map<String, dynamic>> syncSchedule(int connectionId) async {
+    final response = await ApiClient.dio.get<Map<String, dynamic>>(
+      '/api/tally/connections/$connectionId/schedule/',
+    );
+    return response.data ?? {};
+  }
+
+  Future<void> saveSyncSchedule(
+      int connectionId, String workspace, Map<String, int?> intervals) async {
+    await ApiClient.dio.patch(
+      '/api/tally/connections/$connectionId/schedule/',
+      data: {'intervals': intervals},
+      options: ApiClient.pinWorkspace(workspace),
+    );
   }
 
   Future<Map<String, dynamic>> syncRequests({
@@ -1483,7 +1624,7 @@ class TallyRepo {
       data: {
         'invoice': invoiceId,
         if (execute) 'execute': true,
-          if (reviewedDraft != null) 'reviewed_draft': reviewedDraft,
+        if (reviewedDraft != null) 'reviewed_draft': reviewedDraft,
         if (connectionId != null) 'connection': connectionId,
       },
     );
@@ -1722,13 +1863,16 @@ class TallyRepo {
   Future<Map<String, dynamic>> salesRules(int connectionId) async =>
       (await ApiClient.dio.get<Map<String, dynamic>>(
         '/api/tally/connections/$connectionId/sales-rules/',
-      )).data ?? {};
+      ))
+          .data ??
+      {};
 
   Future<void> saveSalesRule(int connectionId, Map<String, dynamic> rule,
       {String? ruleId, bool preferences = false}) async {
     final path = '/api/tally/connections/$connectionId/sales-rules/';
     if (ruleId != null || preferences) {
-      await ApiClient.dio.patch(ruleId == null ? path : '$path$ruleId/', data: rule);
+      await ApiClient.dio
+          .patch(ruleId == null ? path : '$path$ruleId/', data: rule);
     } else {
       await ApiClient.dio.post(path, data: rule);
     }
@@ -1824,6 +1968,96 @@ class TallyRepo {
     );
     final data = response.data;
     return data?['workspace'] == workspace ? data! : {};
+  }
+
+  Stream<Map<String, dynamic>> retainedFinancialReport({
+    required String workspace,
+    required bool online,
+    int? customerId,
+    int? connectionId,
+    required String part,
+    required int page,
+    String? nativeId,
+    String? from,
+    String? to,
+  }) async* {
+    final session = LedgerMirror.enabled ? LedgerMirror.sessionScope() : null;
+    final scope = session == null
+        ? null
+        : LedgerMirror.reportScope(
+            session,
+            [customerId, connectionId, part, page, nativeId, from, to],
+          );
+    final revision = ApiClient.commercialReadRevision.value;
+    bool current() =>
+        revision == ApiClient.commercialReadRevision.value &&
+        (ApiClient.workspace == null || ApiClient.workspace == workspace) &&
+        (session == null || LedgerMirror.sessionScope() == session);
+    Map<String, dynamic>? saved;
+    if (scope != null && session != null) {
+      try {
+        saved = await LedgerMirror.instance.readDocument(scope, session);
+      } catch (_) {}
+      if (customerId != null &&
+          connectionId == null &&
+          nativeId == null &&
+          from == null &&
+          to == null &&
+          (part == 'overview' || part == 'bills')) {
+        try {
+          final projected = await CatalogueSync.finance
+              .readCustomerFinance(customerId, part, page);
+          if (projected != null &&
+              (projected['_retained_at'] as int) >
+                  ((saved?['_retained_at'] as int?) ?? 0)) {
+            saved = {...projected, 'workspace': workspace};
+          }
+        } catch (_) {
+          // The existing on-demand cache and authorized online report still apply.
+        }
+      }
+      if (!current()) return;
+      if (saved?['workspace'] == workspace) yield saved!;
+    }
+    if (!current()) return;
+    if (!online) {
+      if (saved?['workspace'] != workspace) yield {};
+      return;
+    }
+    try {
+      final result = await financialReport(
+          workspace: workspace,
+          customerId: customerId,
+          connectionId: connectionId,
+          part: part,
+          page: page,
+          nativeId: nativeId,
+          from: from,
+          to: to);
+      if (!current()) return;
+      if (scope != null && session != null) {
+        try {
+          if (result['mode'] == 'TALLY') {
+            await LedgerMirror.instance.saveDocument(scope, session, result);
+          } else {
+            await LedgerMirror.instance.forgetDocument(scope);
+          }
+        } catch (_) {}
+      }
+      if (current()) yield result;
+    } catch (error) {
+      if (!current()) return;
+      if (!ApiClient.mapError(error).isNetwork) {
+        if (scope != null) {
+          try {
+            await LedgerMirror.instance.forgetDocument(scope);
+          } catch (_) {}
+        }
+        yield {};
+      } else if (saved?['workspace'] != workspace) {
+        yield {};
+      }
+    }
   }
 
   Future<Map<String, dynamic>> archivedFinance({
@@ -1935,7 +2169,16 @@ class TallyRepo {
     String? search,
     int page = 1,
     int pageSize = 50,
+    bool preferRetained = false,
   }) async {
+    if (preferRetained) {
+      final saved = await CatalogueSync.ledgerGroups.accountingPage(
+          connectionId: connectionId,
+          search: search,
+          page: page,
+          pageSize: pageSize);
+      if (saved != null) return saved;
+    }
     final res = await ApiClient.dio.get<Map<String, dynamic>>(
       '/api/tally/groups/',
       queryParameters: {
@@ -2138,7 +2381,21 @@ class TallyRepo {
     int? agentId,
     int page = 1,
     int pageSize = 50,
+    bool preferRetained = false,
   }) async {
+    if (preferRetained &&
+        purpose == null &&
+        customers == null &&
+        mapped == null &&
+        groupId == null &&
+        agentId == null) {
+      final saved = await CatalogueSync.ledgerMasters.accountingPage(
+          connectionId: connectionId,
+          search: search,
+          page: page,
+          pageSize: pageSize);
+      if (saved != null) return saved;
+    }
     final data = <String, dynamic>{'page': page, 'page_size': pageSize};
     if (connectionId != null) data['connection'] = connectionId;
     if (purpose != null) data['purpose'] = purpose;
@@ -2196,16 +2453,27 @@ class TallyRepo {
     int page = 1,
     int pageSize = 50,
   }) async {
-    final res = await ApiClient.getCommercial<Map<String, dynamic>>(
-      '/api/tally/vouchers/',
-      queryParameters: {
-        if (connectionId != null) 'connection': connectionId,
-        if (search != null && search.isNotEmpty) 'search': search,
-        'page': page,
-        'page_size': pageSize,
-      },
-    );
-    return res.data ?? {};
+    try {
+      final res = await ApiClient.getCommercial<Map<String, dynamic>>(
+        '/api/tally/vouchers/',
+        queryParameters: {
+          if (connectionId != null) 'connection': connectionId,
+          if (search != null && search.isNotEmpty) 'search': search,
+          'page': page,
+          'page_size': pageSize,
+        },
+      );
+      return res.data ?? {};
+    } catch (error) {
+      if (!ApiClient.mapError(error).isNetwork) rethrow;
+      final retained = await CatalogueSync.voucherSummaries.accountingPage(
+          connectionId: connectionId,
+          page: page,
+          pageSize: pageSize,
+          search: search);
+      if (retained != null) return retained;
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> voucherDetail(int id,
@@ -2244,9 +2512,16 @@ class TallyRepo {
     return res.data ?? {};
   }
 
-  Future<Map<String, dynamic>> ledgerStatement(int ledgerId, {
-    int? customerId, int page = 1, String? version, String? from, String? to,
-    String? category, String? search, bool export = false,
+  Future<Map<String, dynamic>> ledgerStatement(
+    int ledgerId, {
+    int? customerId,
+    int page = 1,
+    String? version,
+    String? from,
+    String? to,
+    String? category,
+    String? search,
+    bool export = false,
     Map<String, dynamic>? mirror,
   }) async {
     final response = await ApiClient.getCommercial<Map<String, dynamic>>(
@@ -2265,20 +2540,29 @@ class TallyRepo {
   }
 
   Future<Map<String, dynamic>> ledgerVoucherDocument(
-    int ledgerId, int voucherId, {required int version, required String kind,
-    int? customerId, bool allowOffline = true}
-  ) async {
-    final session = LedgerMirror.sessionScope();
+      int ledgerId, int voucherId,
+      {required int version,
+      required String kind,
+      int? customerId,
+      bool allowOffline = true}) async {
+    final session = LedgerMirror.enabled ? LedgerMirror.sessionScope() : null;
     final revision = ApiClient.commercialReadRevision.value;
-    final scope = session == null ? null : '${LedgerMirror.ledgerScope(session, ledgerId, customerId)}$kind:$voucherId:$version';
+    final scope = session == null
+        ? null
+        : '${LedgerMirror.ledgerScope(session, ledgerId, customerId)}$kind:$voucherId:$version';
     try {
       final response = await ApiClient.getCommercial<Map<String, dynamic>>(
         '/api/tally/ledgers/$ledgerId/vouchers/$voucherId/',
-        queryParameters: {'version': version, 'kind': kind, if (customerId != null) 'customer': customerId},
+        queryParameters: {
+          'version': version,
+          'kind': kind,
+          if (customerId != null) 'customer': customerId
+        },
       );
       final document = response.data ?? <String, dynamic>{};
       if (scope != null && session != null && document.isNotEmpty) {
-        if (LedgerMirror.sessionScope() != session) throw StateError('The active workspace changed.');
+        if (LedgerMirror.sessionScope() != session)
+          throw StateError('The active workspace changed.');
         try {
           await LedgerMirror.instance.saveDocument(scope, session, document);
         } catch (_) {
@@ -2286,17 +2570,23 @@ class TallyRepo {
         }
       }
       if (revision != ApiClient.commercialReadRevision.value) {
-        throw ApiException('Refresh the commercial workspace before retrying.', statusCode: 409);
+        throw ApiException('Refresh the commercial workspace before retrying.',
+            statusCode: 409);
       }
       return document;
     } on DioException catch (error) {
-      if (allowOffline && scope != null && session != null && AppCache.isNetworkFailure(error)) {
+      if (allowOffline &&
+          scope != null &&
+          session != null &&
+          AppCache.isNetworkFailure(error)) {
         final saved = await LedgerMirror.instance.readDocument(scope, session);
-        if (saved != null && revision == ApiClient.commercialReadRevision.value) {
+        if (saved != null &&
+            revision == ApiClient.commercialReadRevision.value) {
           return {...saved, 'available_offline': true};
         }
       }
-      if (session != null && {401, 403, 404}.contains(error.response?.statusCode)) {
+      if (session != null &&
+          {401, 403, 404}.contains(error.response?.statusCode)) {
         await LedgerMirror.instance.forgetLedger(session, ledgerId, customerId);
       }
       rethrow;
@@ -2304,7 +2594,8 @@ class TallyRepo {
   }
 
   Future<Map<String, dynamic>> ledgerDetail(int id) async {
-    final res = await ApiClient.getCommercial<Map<String, dynamic>>('/api/tally/ledgers/$id/');
+    final res = await ApiClient.getCommercial<Map<String, dynamic>>(
+        '/api/tally/ledgers/$id/');
     return res.data ?? {};
   }
 

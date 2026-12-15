@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http_mock_adapter/http_mock_adapter.dart';
 
+import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/features/analytics/analytics_screen.dart';
 
 import 'helpers.dart';
@@ -35,8 +36,8 @@ Map<String, dynamic> _analyticsPayload({
       },
     };
 
-Finder get _kpiTiles => find.byWidgetPredicate(
-    (w) => w.runtimeType.toString().contains('KpiTile'));
+Finder get _kpiTiles =>
+    find.byWidgetPredicate((w) => w.runtimeType.toString().contains('KpiTile'));
 
 void main() {
   late ProviderContainer container;
@@ -46,6 +47,25 @@ void main() {
     container = makeTestContainer();
     seedAdminSession();
     addTearDown(container.dispose);
+  });
+
+  testWidgets('keeps the selected report visible during a burst of changes',
+      (tester) async {
+    useTallSurface(tester);
+    mockGet('/api/dashboard/analytics/',
+        query: {'from': Matchers.any, 'to': Matchers.any},
+        body: _analyticsPayload());
+    await pumpScreen(tester, const AnalyticsScreen(), container);
+    await tester.pumpAndSettle();
+    expect(_kpiTiles, findsNWidgets(5));
+
+    SyncSignals.instance.orders.value++;
+    SyncSignals.instance.customers.value++;
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_kpiTiles, findsNWidgets(5));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(_kpiTiles, findsNWidgets(5));
   });
 
   group('KPI value cards (Total Order Value / Total Sets Ordered)', () {
@@ -97,7 +117,8 @@ void main() {
       expect(_kpiTiles, findsNWidgets(5));
     });
 
-    testWidgets('stay aligned (same size) and never overflow at long values '
+    testWidgets(
+        'stay aligned (same size) and never overflow at long values '
         'with a 1.3x text scale', (tester) async {
       useTallSurface(tester);
       // 8-digit values produce the worst-case ₹ / comma / whitespace widths.

@@ -1,13 +1,14 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import TallyInvoiceReview from "@/components/pages/admin/order-item/TallyInvoiceReview";
 import TallyInvoicePreparation from "@/components/pages/admin/order-item/TallyInvoicePreparation";
 import { CompanyOperations } from "@/app/(admin)/admin/tally/CompanyOperations";
+import { syncClient, type SyncEvent } from "@/lib/sync/syncClient";
 
 const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("@/lib/api/axios", () => ({ api: { get, post, defaults: { headers: { common: { "X-StockFlow-Workspace": "1:dataset:2@3" } } } } }));
 
-afterEach(() => { cleanup(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.resetAllMocks(); });
 
 test("verifies the selected class and prepares the displayed shipment once", async () => {
   const preview = {
@@ -31,6 +32,30 @@ test("verifies the selected class and prepares the displayed shipment once", asy
     ["/api/orders/7/prepare-dispatch-invoice/", { sales_ledger_id: 4, voucher_type_id: 7, voucher_class: "5%",
       preview_digest: "approved-preview" }],
   ]);
+});
+
+test("edits and saves partial pieces during fleet drain without a live check", async () => {
+  const view = {
+    ready: true, connection_hold: "PAUSED", customer: "Fixture Buyer", company: "Fixture Company",
+    options: { default_ledger_id: 4, default_voucher_type_id: 7, ledgers: [], voucher_types: [] },
+    class_check: { status: "REQUIRED", can_refresh: true }, blockers: [], subtotal: "300.00", shipment_items: [],
+  };
+  get.mockImplementation(async (_path, config) => {
+    const pieces = config.params.quantities ? JSON.parse(config.params.quantities)[12] : 3;
+    return { data: { ...view, preview_digest: `preview-${pieces}`,
+      invoiceable_items: [{ order_item_id: 12, item_name: "Shirt", quantity_pieces: pieces, remaining_quantity: 3 }],
+      invoice: { total: `${105 * pieces}.00`, lines: [], taxes: [] } } };
+  });
+  post.mockResolvedValue({ data: { invoice_id: 81 } });
+  const open = vi.fn();
+  render(<TallyInvoicePreparation orderId={7} onPrepared={open} />);
+  expect(await screen.findByRole("link", { name: "View Connection Status" })).toBeTruthy();
+  fireEvent.change(screen.getByRole("spinbutton", { name: /shirt quantity/i }), { target: { value: "2" } });
+  expect(await screen.findByText("Grand total ₹210.00")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Prepare Tally Invoice" }));
+  await waitFor(() => expect(open).toHaveBeenCalledWith(81));
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post.mock.calls[0][1]).toMatchObject({ quantities: { 12: 2 }, preview_digest: "preview-2" });
 });
 
 test("prepares the reviewed invoice and shows when the connector is approved to send it", async () => {
@@ -68,6 +93,27 @@ test("shows a prepared shipment invoice without accounting actions before execut
   expect(screen.getByRole("cell", { name: "Example Shirt" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Approve invoice" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Send Optional Invoice to Tally" })).toBeNull();
+});
+
+test("refreshes a checking invoice from the existing financial change feed", async () => {
+  const base = {
+    invoice_number: "INV-30-01", customer_name: "Fixture Buyer", review_status: "APPROVED", operating_mode: "TALLY",
+    tax: "30.00", total: "630.00", grouped_lines: [],
+    tally_mapping: { ledger_name: "Fixture Buyer", prepared: true, status: "CHECKING_INVOICE" },
+  };
+  let notify: ((event: SyncEvent) => void) | undefined;
+  const unsubscribe = vi.fn();
+  vi.spyOn(syncClient, "subscribe").mockImplementation((listener) => { notify = listener; return unsubscribe; });
+  get.mockResolvedValueOnce({ data: base }).mockResolvedValue({ data: { ...base,
+    tally_mapping: { ...base.tally_mapping, status: "OPTIONAL_PENDING", optional_verified: true,
+      tally_voucher_number: "FY26TEST019" },
+  } });
+  const view = render(<TallyInvoiceReview invoiceId={21} />);
+  expect(await screen.findByText("The connector is checking this invoice.")).toBeTruthy();
+  act(() => notify?.({ entity: "financial", entity_id: "0" } as SyncEvent));
+  expect(await screen.findByText("Optional Sales verified in Tally · FY26TEST019")).toBeTruthy();
+  view.unmount();
+  expect(unsubscribe).toHaveBeenCalled();
 });
 
 test("lists an awaiting-review invoice separately from connector jobs", async () => {

@@ -30,3 +30,9 @@ C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlow
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Infrastructure\obj\Debug\net8.0\refint\StockFlowTallyAgent.Infrastructure.dll
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Infrastructure\obj\Debug\net8.0\StockFlowTallyAgent.Infrastructure.pdb
 C:\Users\Lenovo\OneDrive\Desktop\xlclt_beta\stock_flow\tally-agent\src\StockFlowTallyAgent.Infrastructure\obj\Debug\net8.0\ref\StockFlowTallyAgent.Infrastructure.dll
+D:\dev-cache\stockflow-development-builds\connector-installer\acceptance\ledger-report-publish\build\StockFlowTallyAgent.Infrastructure.deps.json
+D:\dev-cache\stockflow-development-builds\connector-installer\acceptance\ledger-report-publish\build\StockFlowTallyAgent.Infrastructure.dll
+D:\dev-cache\stockflow-development-builds\connector-installer\acceptance\ledger-report-publish\build\StockFlowTallyAgent.Infrastructure.pdb
+D:\dev-cache\stockflow-development-builds\phase13-bill-wise-optional\probe\bin\StockFlowTallyAgent.Infrastructure.deps.json
+D:\dev-cache\stockflow-development-builds\phase13-bill-wise-optional\probe\bin\StockFlowTallyAgent.Infrastructure.dll
+D:\dev-cache\stockflow-development-builds\phase13-bill-wise-optional\probe\bin\StockFlowTallyAgent.Infrastructure.pdb

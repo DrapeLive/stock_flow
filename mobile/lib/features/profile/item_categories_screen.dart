@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
@@ -28,10 +29,12 @@ class _ItemCategoriesScreenState extends State<ItemCategoriesScreen> {
   void initState() {
     super.initState();
     _load(showSpinner: false);
+    SyncSignals.instance.categories.addListener(_onReferenceChange);
   }
 
   @override
   void dispose() {
+    SyncSignals.instance.categories.removeListener(_onReferenceChange);
     _newController.dispose();
     _editController.dispose();
     super.dispose();
@@ -61,13 +64,15 @@ class _ItemCategoriesScreenState extends State<ItemCategoriesScreen> {
     }
   }
 
-  Future<void> _reload() async {
+  void _onReferenceChange() => _reload(showError: false);
+
+  Future<void> _reload({bool showError = true}) async {
     try {
       final categories = await repos.item.categories();
       if (!mounted) return;
       setState(() => _categories = categories);
     } catch (_) {
-      if (mounted) {
+      if (mounted && showError) {
         AppToast.error(context, 'Failed to refresh categories');
       }
     }

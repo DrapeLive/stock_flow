@@ -6,7 +6,7 @@
   "compilationOptions": {},
   "targets": {
     ".NETCoreApp,Version=v8.0": {
-      "StockFlowTallyAgent.Infrastructure/1.0.0": {
+      "StockFlowTallyAgent.Infrastructure/1.0.20": {
         "dependencies": {
           "Microsoft.Data.Sqlite": "10.0.13",
           "Microsoft.Extensions.DependencyInjection": "10.0.13",
@@ -457,14 +457,14 @@
         "runtime": {
           "StockFlowTallyAgent.Core.dll": {
             "assemblyVersion": "1.0.0",
-            "fileVersion": "1.0.0.0"
+            "fileVersion": "1.0.20.0"
           }
         }
       }
     }
   },
   "libraries": {
-    "StockFlowTallyAgent.Infrastructure/1.0.0": {
+    "StockFlowTallyAgent.Infrastructure/1.0.20": {
       "type": "project",
       "serviceable": false,
       "sha512": ""

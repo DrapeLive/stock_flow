@@ -10,36 +10,166 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="MetricCard" TargetType="Border" BasedOn="{StaticResource Card}">
+            <Setter Property="Padding" Value="9"/>
+            <Setter Property="Margin" Value="0,0,8,6"/>
+        </Style>
+        <Style x:Key="IconTile" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource Tint}"/>
+            <Setter Property="Width" Value="38"/>
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="Margin" Value="0,0,9,0"/>
+            <Setter Property="CornerRadius" Value="19"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="TileGlyph" TargetType="TextBlock" BasedOn="{StaticResource Glyph}">
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="FontSize" Value="19"/>
+            <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+        </Style>
+        <Style x:Key="MetricLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="MetricValue" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,3,0,0"/>
+        </Style>
+        <Style x:Key="StatusBadge" TargetType="ContentControl">
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContentControl">
+                        <Border x:Name="Badge" Background="{StaticResource Tint}" Padding="8,3" CornerRadius="6">
+                            <DockPanel>
+                                <TextBlock x:Name="BadgeMark" DockPanel.Dock="Left" Text="&#xE73E;"
+                                           Style="{StaticResource Glyph}" FontSize="12" Margin="0,0,4,0"
+                                           Visibility="Collapsed" Foreground="{StaticResource SuccessInk}"/>
+                                <TextBlock x:Name="BadgeText" Text="{TemplateBinding Content}" TextWrapping="Wrap"
+                                           FontWeight="SemiBold" FontSize="12"/>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Content" Value="Completed">
+                                <Setter TargetName="Badge" Property="Background" Value="{StaticResource SuccessSurface}"/>
+                                <Setter TargetName="BadgeText" Property="Foreground" Value="{StaticResource SuccessInk}"/>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="Content" Value="Completed"/>
+                                    <Condition Property="Tag" Value="Detail"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="BadgeMark" Property="Visibility" Value="Visible"/>
+                            </MultiTrigger>
+                            <Trigger Property="Content" Value="Failed">
+                                <Setter TargetName="Badge" Property="Background" Value="#FBE8E4"/>
+                                <Setter TargetName="BadgeText" Property="Foreground" Value="#952B1D"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="28,24" MaxWidth="840">
-            <TextBlock Text="Dashboard" Style="{StaticResource PageTitle}"/>
-            <TextBlock Text="Check your Tally connection and run an approved sync." Style="{StaticResource PageSubtitle}"/>
+        <StackPanel Margin="22,16,22,18" MaxWidth="1150">
+            <DockPanel Margin="4,0,0,16">
+                <Border DockPanel.Dock="Left" Style="{StaticResource PageMarker}"/>
+                <StackPanel>
+                    <TextBlock Text="Dashboard" Style="{StaticResource PageTitle}"/>
+                    <TextBlock Text="Monitor your Tally connection, sync progress, and recent activity."
+                               Style="{StaticResource PageSubtitle}"/>
+                </StackPanel>
+            </DockPanel>
+
+            <UniformGrid Columns="4" Margin="0,0,-8,6" SizeChanged="MetricsGrid_SizeChanged">
+                <Border Style="{StaticResource MetricCard}">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}">
+                            <TextBlock Text="&#xEC06;" Style="{StaticResource TileGlyph}"/>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Company" Style="{StaticResource MetricLabel}"/>
+                            <TextBlock x:Name="CompanyText" Text="Select in Setup" Style="{StaticResource MetricValue}"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border Style="{StaticResource MetricCard}">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}">
+                            <TextBlock Text="&#xE895;" Style="{StaticResource TileGlyph}"/>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Sync status" Style="{StaticResource MetricLabel}"/>
+                            <ContentControl Content="{Binding Text, ElementName=StateText}" Style="{StaticResource StatusBadge}" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border Style="{StaticResource MetricCard}">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}">
+                            <TextBlock Text="&#xE8A5;" Style="{StaticResource TileGlyph}"/>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Imported ledgers" Style="{StaticResource MetricLabel}"/>
+                            <TextBlock x:Name="LedgerCountText" Text="—" Style="{StaticResource MetricValue}" FontSize="17"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border Style="{StaticResource MetricCard}">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}">
+                            <TextBlock Text="&#xE787;" Style="{StaticResource TileGlyph}"/>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Last sync" Style="{StaticResource MetricLabel}"/>
+                            <TextBlock x:Name="LastSyncText" Text="—" Style="{StaticResource MetricValue}"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+            </UniformGrid>
 
             <Border Style="{StaticResource Card}">
                 <StackPanel>
-                    <TextBlock Text="Synchronization" Style="{StaticResource SectionTitle}"/>
-                    <TextBlock x:Name="StateText" Margin="0,4,0,14" Foreground="{StaticResource Muted}"
-                               Text="Checking setup…" TextWrapping="Wrap"/>
-                    <Border Background="#F7F6F3" CornerRadius="8" Padding="14" Margin="0,0,0,14">
-                        <StackPanel>
-                            <TextBlock x:Name="ProgressStageText" Text="Waiting for a sync"
-                                       FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                            <ProgressBar x:Name="SyncProgressBar" Height="9" Margin="0,10,0,0"
-                                         Minimum="0" Maximum="100" Foreground="{StaticResource Accent}"
-                                         Background="#E3E7E1" BorderThickness="0"
-                                         AutomationProperties.Name="Synchronization progress"/>
-                            <TextBlock x:Name="ProgressCountText" Margin="0,6,0,0" Foreground="{StaticResource Muted}"
-                                       TextWrapping="Wrap" Visibility="Collapsed"/>
-                        </StackPanel>
-                    </Border>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto" MaxWidth="155"/>
+                        </Grid.ColumnDefinitions>
+                        <DockPanel>
+                            <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}">
+                                <TextBlock Text="&#xE895;" Style="{StaticResource TileGlyph}"/>
+                            </Border>
+                            <StackPanel>
+                                <TextBlock Text="Synchronization" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="Sync data between XL Apparals and Tally." Style="{StaticResource PageSubtitle}"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <ContentControl Grid.Column="1" Tag="Detail" Content="{Binding Text, ElementName=StateText}"
+                                        Style="{StaticResource StatusBadge}" VerticalAlignment="Top" Margin="6,2,0,0"/>
+                        <TextBlock x:Name="StateText" Text="Checking setup…" Visibility="Collapsed"/>
+                    </Grid>
+
+                    <TextBlock x:Name="ProgressStageText" Margin="0,14,0,0" Text="Waiting for a sync" FontWeight="SemiBold"
+                               TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock x:Name="ProgressCountText" Margin="0,3,0,0" Foreground="{StaticResource Muted}"
+                               TextWrapping="Wrap" Visibility="Collapsed"/>
+                    <ProgressBar x:Name="SyncProgressBar" Height="9" Margin="0,8,0,12"
+                                 Minimum="0" Maximum="100" Foreground="{StaticResource Orange}"
+                                 Background="#F5E7DE" BorderThickness="0"
+                                 AutomationProperties.Name="Synchronization progress"/>
                     <WrapPanel>
-                        <Button x:Name="SyncNowButton" Content="Sync now" Style="{StaticResource PrimaryButton}"
-                                Margin="0,0,8,8" Click="SyncNow_Click" IsEnabled="False"/>
-                        <Button x:Name="CancelSyncButton" Content="Cancel sync" Margin="0,0,8,8"
+                        <Button x:Name="SyncNowButton" Content="Sync now" Tag="&#xE895;" Style="{StaticResource PrimaryButton}"
+                                ContentTemplate="{StaticResource ButtonWithIcon}" Margin="0,0,8,5" Click="SyncNow_Click" IsEnabled="False"/>
+                        <Button x:Name="CancelSyncButton" Content="Cancel sync" Margin="0,0,8,5"
                                 Click="CancelSync_Click" Visibility="Collapsed"/>
-                        <Button Content="Refresh status" Margin="0,0,8,8" Click="Refresh_Click"/>
-                        <Button x:Name="OptionalSalesButton" Content="Send approved Optional Sales" Margin="0,0,8,8"
+                        <Button Content="Schedule sync" Tag="&#xE823;" ContentTemplate="{StaticResource ButtonWithIcon}"
+                                Margin="0,0,8,5" Click="Schedule_Click"/>
+                        <Button Content="View last sync details" Tag="&#xE8A5;" ContentTemplate="{StaticResource ButtonWithIcon}"
+                                Margin="0,0,8,5" Click="LastSync_Click"/>
+                        <Button x:Name="OptionalSalesButton" Content="Send approved Optional Sales" Margin="0,0,8,5"
                                 Click="OptionalSales_Click" Visibility="Collapsed"/>
                     </WrapPanel>
                     <TextBlock x:Name="SyncReadinessText" Text="Checking the company’s sync readiness…"
@@ -50,27 +180,100 @@
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource Card}">
-                <StackPanel>
-                    <TextBlock Text="Connection" Style="{StaticResource SectionTitle}"/>
-                    <TextBlock x:Name="CompanyText" Margin="0,8,0,0" FontSize="16" FontWeight="SemiBold" Style="{StaticResource OptionalLine}"/>
-                    <TextBlock x:Name="RegistrationText" Margin="0,4,0,0" Foreground="{StaticResource Muted}" Style="{StaticResource OptionalLine}"/>
-                    <TextBlock x:Name="DsnText" Margin="0,4,0,0" Style="{StaticResource OptionalLine}"/>
-                    <TextBlock x:Name="LastTestedText" Margin="0,4,0,0" Foreground="{StaticResource Muted}" Style="{StaticResource OptionalLine}"/>
-                    <TextBlock x:Name="LastSyncText" Margin="0,4,0,0" Foreground="{StaticResource Muted}" Style="{StaticResource OptionalLine}"/>
-                    <TextBlock x:Name="EvidenceText" Margin="0,8,0,0" Style="{StaticResource OptionalLine}"/>
-                </StackPanel>
-            </Border>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Border Style="{StaticResource Card}" Margin="0,0,12,0">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,12">
+                            <TextBlock DockPanel.Dock="Left" Text="&#xE968;" Style="{StaticResource SectionGlyph}"/>
+                            <StackPanel>
+                                <TextBlock Text="Connection health" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="Company, provider, and sync settings" Style="{StaticResource PageSubtitle}"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,10,0">
+                                <TextBlock Text="Tally company" Style="{StaticResource MetricLabel}"/>
+                                <TextBlock Text="{Binding Text, ElementName=CompanyText}" Style="{StaticResource MetricValue}" Margin="0,2,0,9"/>
+                                <TextBlock Text="Tally status" Style="{StaticResource MetricLabel}"/>
+                                <TextBlock x:Name="DsnText" Text="Checking Tally…" Style="{StaticResource MetricValue}" Margin="0,2,0,9"/>
+                                <TextBlock x:Name="LastTestedText" Style="{StaticResource OptionalLine}" Foreground="{StaticResource Muted}"/>
+                            </StackPanel>
+                            <Border Grid.Column="1" BorderBrush="{StaticResource Stroke}" BorderThickness="1,0,0,0" Padding="12,0,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Connector status" Style="{StaticResource MetricLabel}"/>
+                                    <TextBlock x:Name="RegistrationText" Text="Checking setup…" Style="{StaticResource MetricValue}" Margin="0,2,0,9"/>
+                                    <TextBlock Text="Automatic sync" Style="{StaticResource MetricLabel}"/>
+                                    <TextBlock x:Name="AutoSyncText" Text="—" Style="{StaticResource MetricValue}"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <Separator Margin="0,11,0,8" Background="{StaticResource Stroke}"/>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Refresh status" Click="Refresh_Click"
+                                    Margin="8,0,0,0" Padding="10,5" MinHeight="30" VerticalAlignment="Top"/>
+                            <Expander Header="Verification details" FontWeight="SemiBold" VerticalAlignment="Center">
+                                <TextBlock x:Name="EvidenceText" Text="Checking synchronization evidence…" Style="{StaticResource OptionalLine}"
+                                           Margin="0,7,0,0" FontWeight="Normal" Foreground="{StaticResource Muted}"/>
+                            </Expander>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
 
-            <Border Style="{StaticResource Card}">
-                <StackPanel>
+                <Border Grid.Column="1" Style="{StaticResource Card}" Margin="0">
                     <DockPanel>
-                        <Button DockPanel.Dock="Right" Content="Sync history" Margin="8,0,0,0" Click="History_Click"/>
-                        <TextBlock Text="Recent activity" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <TextBlock DockPanel.Dock="Left" Text="&#xE823;" Style="{StaticResource SectionGlyph}"/>
+                            <StackPanel>
+                                <TextBlock Text="Recent activity" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Text="Sync and connector events" Style="{StaticResource PageSubtitle}"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <Button DockPanel.Dock="Bottom" Content="View more history" Tag="&#xE81C;"
+                                ContentTemplate="{StaticResource ButtonWithIcon}" Margin="0,9,0,0" Click="History_Click"/>
+                        <StackPanel>
+                            <TextBlock x:Name="ActivityText" Text="No sync activity yet." Margin="0,4" Style="{StaticResource OptionalLine}"
+                                       Foreground="{StaticResource Muted}"/>
+                            <ItemsControl x:Name="RecentActivity">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{StaticResource Stroke}" BorderThickness="0,0,0,1" Padding="0,7">
+                                            <DockPanel>
+                                                <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Margin="2,5,8,0" VerticalAlignment="Top">
+                                                    <Ellipse.Style>
+                                                        <Style TargetType="Ellipse">
+                                                            <Setter Property="Fill" Value="{StaticResource Accent}"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Success}" Value="True">
+                                                                    <Setter Property="Fill" Value="{StaticResource SuccessInk}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Ellipse.Style>
+                                                </Ellipse>
+                                                <StackPanel>
+                                                    <TextBlock FontWeight="SemiBold" Text="{Binding Action}"/>
+                                                    <TextBlock Text="{Binding Message}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                                               MaxHeight="36" ToolTip="{Binding Message}"/>
+                                                    <TextBlock Text="{Binding Timestamp, StringFormat={}{0:g}}" Foreground="{StaticResource Muted}"
+                                                               FontSize="11" Margin="0,2,0,0"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
                     </DockPanel>
-                    <TextBlock x:Name="ActivityText" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
-                </StackPanel>
-            </Border>
+                </Border>
+            </Grid>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

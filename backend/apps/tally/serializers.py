@@ -62,6 +62,20 @@ class AgentRegistrationSerializer(serializers.Serializer):
     )
 
 
+class MovementLedgerMonthSerializer(serializers.Serializer):
+    # Strings preserve exact decimal evidence across the reviewer and connector.
+    debit = serializers.RegexField(r"\A-?[0-9]{1,16}\.[0-9]{2}\Z")
+    credit = serializers.RegexField(r"\A-?[0-9]{1,16}\.[0-9]{2}\Z")
+    closing = serializers.RegexField(r"\A-?[0-9]{1,16}\.[0-9]{2}\Z")
+
+
+class MovementLedgerSerializer(serializers.Serializer):
+    ledger_guid = serializers.CharField(min_length=45, max_length=45)
+    opening = serializers.RegexField(r"\A-?[0-9]{1,16}\.[0-9]{2}\Z")
+    months = MovementLedgerMonthSerializer(many=True, min_length=1, max_length=12)
+    report_sha256 = serializers.RegexField(r"\A[0-9a-f]{64}\Z")
+
+
 class FinancialCaptureSerializer(serializers.Serializer):
     protocol = serializers.ChoiceField(choices=("SYNTHETIC_FINANCE_V1", "TALLY_XML_FINANCE_V1"))
     company_guid = serializers.UUIDField()
@@ -70,6 +84,8 @@ class FinancialCaptureSerializer(serializers.Serializer):
     completeness = serializers.ChoiceField(choices=("COMPLETE", "INCOMPLETE", "FAILED", "AMBIGUOUS", "UNSUPPORTED"))
     envelope_sha256 = serializers.RegexField(r"\A[0-9a-f]{64}\Z")
     incremental = serializers.DictField(required=False)
+    movement_base = serializers.UUIDField(required=False)
+    movement_balances = MovementLedgerSerializer(many=True, max_length=100, required=False)
     period_start = serializers.DateField(required=False)
     period_end = serializers.DateField(required=False)
     accounting_date = serializers.DateField(required=False)
@@ -87,18 +103,23 @@ class SyncStartSerializer(serializers.Serializer):
     source_snapshot_at = serializers.DateTimeField()
     tally_company_identifier = serializers.CharField(max_length=200, trim_whitespace=True)
     agent_identifier = serializers.UUIDField(required=False, allow_null=True)
-    expected_batches = serializers.IntegerField(min_value=0, max_value=1000)
+    expected_batches = serializers.IntegerField(min_value=0, max_value=100000)
     total_ledger_count = serializers.IntegerField(min_value=0)
     expected_voucher_batches = serializers.IntegerField(
-        min_value=0, max_value=1000, required=False, default=0
+        min_value=0, max_value=100000, required=False, default=0
     )
     total_voucher_count = serializers.IntegerField(min_value=0, required=False, default=0)
     currency = serializers.CharField(max_length=8, required=False, allow_blank=True)
     financial_capture = FinancialCaptureSerializer(required=False)
     master_capture = serializers.DictField(required=False)
+    routine_finance = serializers.BooleanField(required=False)
 
     def validate(self, data):
-        history = data.get("financial_capture", {}).get("capture_type") == "VOUCHER_HISTORY"
+        capture = data.get("financial_capture", {})
+        history = capture.get("capture_type") == "VOUCHER_HISTORY"
+        if ((data["expected_batches"] > 1000 or data["expected_voucher_batches"] > 1000)
+                and not (data.get("routine_finance") and history and capture.get("protocol") == "TALLY_XML_FINANCE_V1")):
+            raise serializers.ValidationError("Larger manifests require an admitted first financial import.")
         if not history and "master_capture" not in data and not data["expected_batches"]:
             raise serializers.ValidationError({"expected_batches": "Declare at least one ledger batch."})
         return data
@@ -163,6 +184,7 @@ class TallyLedgerInputSerializer(serializers.Serializer):
     bill_credit_period = serializers.CharField(
         max_length=50, required=False, allow_blank=True, default=""
     )
+    bill_wise = serializers.BooleanField(required=False)
     bank_name = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
     bank_branch = serializers.CharField(
         max_length=255, required=False, allow_blank=True, default=""
@@ -358,6 +380,7 @@ class ActualAllocationInput(ActualFinanceInput):
     bill_reference = serializers.CharField(max_length=255, allow_blank=True, trim_whitespace=False)
     bill_type = serializers.CharField(max_length=50)
     bill_date = serializers.DateField(allow_null=True)
+    due_date = serializers.DateField(required=False)
     amount = ExactFinancialAmount(max_digits=18, decimal_places=2)
     currency = serializers.RegexField(r"\A[A-Z]{3}\Z", allow_null=True)
 
@@ -368,6 +391,37 @@ class ActualPostingInput(ActualFinanceInput):
     is_deemed_positive = serializers.BooleanField(allow_null=True)
     currency = serializers.RegexField(r"\A[A-Z]{3}\Z", allow_null=True)
     allocations = ActualAllocationInput(many=True, max_length=500)
+
+
+class VoucherItemInput(ActualFinanceInput):
+    tally_stock_item_name = serializers.CharField(max_length=255, allow_blank=True, trim_whitespace=False)
+    billed_quantity = serializers.CharField(max_length=120, allow_blank=True, trim_whitespace=False)
+    actual_quantity = serializers.CharField(max_length=120, allow_blank=True, trim_whitespace=False)
+    source_rate = serializers.CharField(max_length=120, allow_blank=True, trim_whitespace=False)
+    source_amount = serializers.CharField(max_length=120, allow_blank=True, trim_whitespace=False)
+    discount = serializers.CharField(max_length=120, allow_blank=True, trim_whitespace=False)
+    hsn = serializers.CharField(max_length=120, allow_blank=True, trim_whitespace=False)
+    direction = serializers.ChoiceField(choices=("IN", "OUT"), allow_blank=True)
+
+
+class VoucherInvoiceLedgerInput(ActualFinanceInput):
+    ledger = serializers.CharField(max_length=255)
+    amount = serializers.CharField(max_length=120, allow_blank=True)
+    tax_rate = serializers.CharField(max_length=120, allow_blank=True)
+    is_party = serializers.BooleanField()
+    represented_by_items = serializers.BooleanField(required=False)
+
+
+class VoucherInvoiceInput(ActualFinanceInput):
+    source_observed = serializers.BooleanField(required=False)
+    item_lines = VoucherItemInput(many=True, max_length=500)
+    ledger_lines = VoucherInvoiceLedgerInput(many=True, max_length=500)
+    entry_mode = serializers.CharField(max_length=120, allow_blank=True)
+    voucher_class = serializers.CharField(max_length=120, allow_blank=True)
+    narration = serializers.CharField(max_length=16000, allow_blank=True, trim_whitespace=False)
+    party_name = serializers.CharField(max_length=255, allow_blank=True)
+    party_address = serializers.CharField(max_length=4000, allow_blank=True, trim_whitespace=False)
+    party_gstin = serializers.CharField(max_length=64, allow_blank=True)
 
 
 class ActualVoucherInput(ActualFinanceInput):
@@ -382,6 +436,8 @@ class ActualVoucherInput(ActualFinanceInput):
     state = serializers.ChoiceField(choices=("REGULAR", "OPTIONAL", "CANCELLED"))
     accounting_effect = serializers.ChoiceField(choices=("POSTED", "NON_ACCOUNTING", "UNKNOWN"))
     postings = ActualPostingInput(many=True, max_length=500)
+    invoice = VoucherInvoiceInput(required=False)
+    allocation_details_observed = serializers.BooleanField(required=False)
 
 
 class ActualVoucherBatchInput(ActualFinanceInput):
@@ -397,6 +453,9 @@ class OfficialBillInput(ActualFinanceInput):
     due_date = serializers.DateField(allow_null=True)
     side = serializers.ChoiceField(choices=("RECEIVABLE", "CREDIT"))
     amount = ExactFinancialAmount(max_digits=18, decimal_places=2, min_value=Decimal(0))
+    original_amount = ExactFinancialAmount(max_digits=18, decimal_places=2, min_value=Decimal(0), required=False)
+    is_advance = serializers.BooleanField(required=False)
+    native_bill_id = serializers.RegexField(r"\A[1-9][0-9]{0,18}\Z", required=False)
 
 
 class OfficialOutstandingInput(ActualFinanceInput):
@@ -404,7 +463,11 @@ class OfficialOutstandingInput(ActualFinanceInput):
     currency = serializers.RegexField(r"\A[A-Z]{3}\Z")
     receivable = ExactFinancialAmount(max_digits=18, decimal_places=2, min_value=Decimal(0))
     credit = ExactFinancialAmount(max_digits=18, decimal_places=2, min_value=Decimal(0))
+    on_account_receivable = ExactFinancialAmount(max_digits=18, decimal_places=2, min_value=Decimal(0))
+    on_account_credit = ExactFinancialAmount(max_digits=18, decimal_places=2, min_value=Decimal(0))
     bills = OfficialBillInput(many=True, max_length=1000)
+    report_sha256 = serializers.RegexField(r"\A[0-9a-f]{64}\Z", required=False)
+    report_scope = serializers.ChoiceField(choices=("NAMED_BILLS_ONLY",), required=False)
 
 
 class OfficialOutstandingBatchInput(ActualFinanceInput):
@@ -423,6 +486,10 @@ class ActualLedgerBalanceInput(ActualFinanceInput):
 
 class ActualLedgerBalanceBatchInput(OfficialOutstandingBatchInput):
     rows = ActualLedgerBalanceInput(many=True, min_length=1, max_length=500)
+
+
+class InitialMovementBalanceBatchInput(OfficialOutstandingBatchInput):
+    rows = MovementLedgerSerializer(many=True, min_length=1, max_length=100)
 
 
 class SyncFailSerializer(serializers.Serializer):
@@ -583,9 +650,28 @@ def _ledger_progress(run):
 
 class TallySyncRequestSerializer(serializers.ModelSerializer):
     connector_online = serializers.SerializerMethodField()
-    last_successful_sync_at = serializers.DateTimeField(source="connection.last_successful_sync_at", read_only=True)
+    verification_pending = serializers.SerializerMethodField()
+    last_successful_sync_at = serializers.SerializerMethodField()
     connector_last_seen_at = serializers.DateTimeField(source="connection.connector_last_seen_at", read_only=True)
     progress = serializers.SerializerMethodField()
+
+    def get_last_successful_sync_at(self, obj):
+        cache = self.context.setdefault("master_sync_completion_times", {})
+        scope = (obj.company_id, obj.connection_id, obj.workspace_revision)
+        if scope not in cache:
+            cache[scope] = TallySyncRequest.objects.filter(
+                company_id=obj.company_id, connection_id=obj.connection_id,
+                workspace_revision=obj.workspace_revision, status="COMPLETED",
+                sync_run__company_id=obj.company_id, sync_run__connection_id=obj.connection_id,
+                sync_run__workspace_revision=obj.workspace_revision, sync_run__status="COMPLETED",
+                sync_run__completed_at__isnull=False,
+            ).order_by("-sync_run__completed_at").values_list("sync_run__completed_at", flat=True).first()
+        completed = cache[scope] or obj.connection.last_successful_sync_at
+        return serializers.DateTimeField().to_representation(completed) if completed else None
+
+    def get_verification_pending(self, obj):
+        return obj.status == "FAILED" and obj.scheduling.get("failure") == "verification_pending"
+
     def get_connector_online(self, obj):
         from django.utils import timezone
         from datetime import timedelta
@@ -594,7 +680,9 @@ class TallySyncRequestSerializer(serializers.ModelSerializer):
         if not obj.sync_run_id:
             return None
         received, total = _ledger_progress(obj.sync_run)
-        return {"received_ledgers": received, "total_ledgers": total, "status": obj.sync_run.status}
+        snapshot = getattr(obj.sync_run, "snapshot", None)
+        counts = snapshot.reconciliation.get("master_change_counts", {}) if snapshot else {}
+        return {"received_ledgers": received, "total_ledgers": total, "status": obj.sync_run.status, **counts}
     connection_name = serializers.CharField(source="connection.name", read_only=True)
 
     class Meta:
@@ -602,7 +690,7 @@ class TallySyncRequestSerializer(serializers.ModelSerializer):
         fields = (
             "id", "connection", "connection_name", "status", "requested_at",
             "claimed_at", "completed_at", "error_message", "sync_run",
-            "connector_online", "last_successful_sync_at", "connector_last_seen_at", "progress",
+            "connector_online", "last_successful_sync_at", "connector_last_seen_at", "progress", "verification_pending",
         )
 
 
@@ -1246,6 +1334,8 @@ class TallyOutstandingLineSerializer(serializers.ModelSerializer):
     snapshot_at = serializers.DateTimeField(source="snapshot.snapshot_at", read_only=True)
     connection_name = serializers.CharField(source="snapshot.connection.name", read_only=True)
     source_classification = serializers.CharField(source="source_evidence.balance_type", read_only=True)
+    on_account_receivable = serializers.CharField(source="source_evidence.on_account_receivable", read_only=True)
+    on_account_credit = serializers.CharField(source="source_evidence.on_account_credit", read_only=True)
 
     class Meta:
         model = TallyCustomerOutstanding
@@ -1262,6 +1352,8 @@ class TallyOutstandingLineSerializer(serializers.ModelSerializer):
             "source_classification",
             "receivable_amount",
             "credit_amount",
+            "on_account_receivable",
+            "on_account_credit",
             "currency",
             "snapshot_at",
             "connection_name",

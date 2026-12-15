@@ -58,7 +58,8 @@ export default function SourceReviews({ url, workspace, companyGuid, reviews, re
           action: "record_source_review", request: reviewId, finding: draft.finding, note: draft.note,
           evidence_digest: evidenceDigest,
           ...(draft.finding === "split_verified" && draft.starting_from && draft.predecessor_books_from ? {
-            successor: {starting_from: draft.starting_from, predecessor_books_from: draft.predecessor_books_from},
+            successor: {starting_from: draft.starting_from, predecessor_books_from: draft.predecessor_books_from,
+              ...(draft.predecessor_starting_from ? {predecessor_starting_from: draft.predecessor_starting_from} : {})},
           } : {}),
         }, commercialRequest(workspace));
       } else {
@@ -105,6 +106,7 @@ export default function SourceReviews({ url, workspace, companyGuid, reviews, re
             {review.candidate.purpose === "successor" && <fieldset className="grid gap-2">
               <legend>Enroll a verified split on a qualified Tally release</legend>
               <label>Predecessor Books From <input name="predecessor_books_from" type="date" className="rounded border px-2 py-1" /></label>
+              <label>Predecessor financial year beginning <input name="predecessor_starting_from" type="date" className="rounded border px-2 py-1" /></label>
               <label>Successor financial year beginning <input name="starting_from" type="date" className="rounded border px-2 py-1" /></label>
             </fieldset>}
             <button type="submit" disabled={busy} className="justify-self-start rounded border px-3 py-2">Save finding</button>

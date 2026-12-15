@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("StockFlowTallyAgent.Tests")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+363d75c818ae054dcf41a6ff243ad1208df89aa7")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+4766d78c095b172ed7a31a3a4bf9e8234cc52800")]
 [assembly: System.Reflection.AssemblyProductAttribute("StockFlowTallyAgent.Tests")]
 [assembly: System.Reflection.AssemblyTitleAttribute("StockFlowTallyAgent.Tests")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

@@ -1,6 +1,8 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/features/profile/tally_settings_screen.dart';
+import 'package:stock_flow_admin/features/tally/tally_sync_status_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_workspace_screen.dart';
 
 import 'helpers.dart';
@@ -9,6 +11,87 @@ void main() {
   setUp(() async {
     await resetTestInfra();
     seedAdminSession();
+  });
+
+  testWidgets('opens archived orders without changing workspace',
+      (tester) async {
+    useTallSurface(tester);
+    const scope = '8:dataset:2@3';
+    const workspace = {'company_id': 8, 'workspace': 'dataset:2@3'};
+    ApiClient.setWorkspace(scope);
+    mockGet('/api/tally/workspaces/', body: {
+      'workspace': workspace,
+      'switch_enabled': false,
+      'datasets': [
+        {
+          'id': 1,
+          'name': 'Previous company',
+          'mode': 'TALLY',
+          'status': 'ARCHIVED'
+        },
+      ],
+    });
+    const path = '/api/tally/outstanding/summary/';
+    const query = {
+      'report': 'archive',
+      'company': '8',
+      'dataset': 1,
+      'page': 1,
+      'page_size': 15
+    };
+    mockGet(path, query: {
+      ...query,
+      'part': 'generations'
+    }, body: {
+      'workspace': scope,
+      'historical': true,
+      'results': [
+        {
+          'name': 'Archived books',
+          'dataset_id': 1,
+          'connection_id': 4,
+          'archived_at': '2027-04-01'
+        }
+      ],
+    });
+    const details = {...query, 'connection': 4, 'component': 'OUTSTANDING'};
+    mockGet(path, query: {
+      ...details,
+      'part': 'captures'
+    }, body: {
+      'workspace': scope,
+      'historical': true,
+      'results': [],
+    });
+    mockGet(path, query: {
+      ...details,
+      'part': 'orders'
+    }, body: {
+      'workspace': scope,
+      'historical': true,
+      'results': [
+        {
+          'id': 52,
+          'customer': 'Prior customer',
+          'status': 'DISPATCHED',
+          'invoices': []
+        }
+      ],
+    });
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallyWorkspaceScreen(), container);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Previous company'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Historical records'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Archived books'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Orders, dispatches and invoices'));
+    await tester.pumpAndSettle();
+    expect(find.text('Order #52 · Prior customer'), findsOneWidget);
+    expect(ApiClient.workspace, scope);
   });
 
   testWidgets(
@@ -20,8 +103,58 @@ void main() {
     addTearDown(container.dispose);
     await pumpScreen(tester, const TallySettingsScreen(), container);
     await tester.pumpAndSettle();
-    expect(find.text('Company workspaces'), findsOneWidget);
+    expect(find.text('Choose a Tally company'), findsOneWidget);
     expect(find.text('Unavailable'), findsOneWidget);
+  });
+
+  testWidgets('edits the qualified master interval and shows the next sync',
+      (tester) async {
+    useTallSurface(tester);
+    ApiClient.setWorkspace('8:dataset:2@3');
+    final workspace = {'company_id': 8, 'workspace': 'dataset:2@3'};
+    mockGet('/api/tally/connections/', body: [
+      {'id': 7, 'name': 'Fixture company'}
+    ]);
+    final requestStatus = {
+      'results': [],
+      'scheduling': {'next_due_at': '2026-12-11T09:30:00Z'},
+    };
+    mockGet('/api/tally/sync-requests/',
+        query: {'connection': 7, 'page': 1, 'page_size': 10},
+        body: requestStatus);
+    mockGet('/api/tally/sync-requests/',
+        query: {'connection': 7, 'page': 1, 'page_size': 20},
+        body: requestStatus);
+    mockGet('/api/tally/sync-runs/',
+        query: {'connection': 7, 'page': 1, 'page_size': 20},
+        body: {'results': []});
+    mockGet('/api/tally/connections/7/schedule/', body: {
+      'workspace': workspace,
+      'intervals': {'master': 600},
+      'minimums': {'master': 300},
+      'maximum': 604800,
+    });
+    mockPatch('/api/tally/connections/7/schedule/');
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallySyncStatusScreen(), container);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Next master sync'), findsOneWidget);
+    expect(find.text('600'), findsOneWidget);
+    expect(find.textContaining('Automatic accounting sync is awaiting'),
+        findsOneWidget);
+
+    await tester.enterText(find.byType(TextFormField), '120');
+    await tester.pump();
+    await tester.tap(find.text('Save sync settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter 300–604800 seconds.'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), '900');
+    await tester.pump();
+    await tester.tap(find.text('Save sync settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sync settings saved.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('shows the archive preview and holds an unprepared first switch',
@@ -30,6 +163,7 @@ void main() {
       'id': 2,
       'name': 'XL APPARAL - 26-27',
       'status': 'PREPARING',
+      'mode': 'TALLY',
     };
     mockGet('/api/tally/workspaces/', body: {
       'workspace': {'workspace': 'legacy'},
@@ -58,10 +192,12 @@ void main() {
 
   testWidgets('first activation offers a separate archive confirmation',
       (tester) async {
+    useTallSurface(tester);
     const company = {
       'id': 2,
       'name': 'XL APPARAL - 26-27',
       'status': 'PREPARING',
+      'mode': 'TALLY',
     };
     mockGet('/api/tally/workspaces/', body: {
       'workspace': {'workspace': 'legacy'},
@@ -113,6 +249,7 @@ void main() {
     mockGet('/api/tally/workspaces/2/onboarding/', body: {
       'workspace': workspace,
       'device_enrolled': true,
+      'sync_pause': 'MAINTENANCE',
       'prepared': true,
       'requested': true,
       'activation_approved': true,
@@ -123,13 +260,13 @@ void main() {
     addTearDown(container.dispose);
     await pumpScreen(tester, const TallyWorkspaceScreen(), container);
     await tester.pumpAndSettle();
-    expect(find.text('1426'), findsOneWidget);
+    expect(find.text('Switch Company'), findsOneWidget);
     await tester.tap(find.text('Connected company'));
     await tester.pumpAndSettle();
     expect(find.text('Company review'), findsOneWidget);
     expect(
         find.text('Switching is unavailable on this backend.'), findsOneWidget);
-    expect(find.text('Ready to use'), findsOneWidget);
+    expect(find.text('Paused for maintenance'), findsOneWidget);
     expect(find.text('1426'), findsOneWidget);
     expect(find.text('Approve master preparation'), findsNothing);
     expect(find.text('Approve activation'), findsNothing);
@@ -154,6 +291,9 @@ void main() {
     addTearDown(container.dispose);
     await pumpScreen(tester, const TallyWorkspaceScreen(), container);
     await tester.pumpAndSettle();
+    await tester.tap(find.text('StockFlow workspaces'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Legacy workspace'));
     await tester.tap(find.text('Legacy workspace'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Review and confirm'));
@@ -204,8 +344,7 @@ void main() {
     await pumpScreen(tester, const TallyWorkspaceScreen(), container);
     await tester.pumpAndSettle();
     final setActive = find.text('Set as active');
-    await tester.ensureVisible(setActive);
-    await tester.tap(setActive);
+    await tester.tap(find.text('Switch'));
     await tester.pumpAndSettle();
     expect(find.text('Company review'), findsOneWidget);
     await tester.ensureVisible(setActive);
@@ -222,7 +361,8 @@ void main() {
     const company = {
       'id': 13,
       'name': 'Next financial year',
-      'status': 'PREPARING'
+      'status': 'PREPARING',
+      'mode': 'TALLY',
     };
     const path = '/api/tally/workspaces/13/';
     mockGet('/api/tally/workspaces/', body: {

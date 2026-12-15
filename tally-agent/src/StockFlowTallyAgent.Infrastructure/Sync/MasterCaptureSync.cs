@@ -19,19 +19,40 @@ internal sealed record MasterSourceWindow(Guid Company, Guid Epoch, Guid Window,
     IReadOnlyDictionary<string, MasterSourceComponent> Components, string? LedgerCensusDigest = null,
     LedgerBooksOpening? BooksOpening = null,
     Dictionary<string, Dictionary<string, JsonElement?>>? VoucherClasses = null,
-    CustomerCensusEvidence? CustomerCensus = null);
+    CustomerCensusEvidence? CustomerCensus = null,
+    IReadOnlyDictionary<string, LedgerRevision>? LedgerRevisions = null,
+    IReadOnlyDictionary<string, LedgerObservation>? LedgerObservations = null);
 internal sealed record LedgerBooksOpening(DateOnly AsOf, IReadOnlyDictionary<string, string> Amounts);
 internal sealed record CustomerCensusEvidence(string GroupCensusDigest, int Groups, int Ledgers);
+internal sealed record LedgerRevision(uint MasterId, long AlterId);
+internal sealed record LedgerObservation(uint master_id, long alter_id, Dictionary<string, string> fields);
+internal sealed record CachedLedgerObservation(string Fingerprint, LedgerObservation Evidence);
+
+internal sealed class LedgerVerificationContinuationException(int verified, int total) : InvalidOperationException(
+    $"Verified {verified:N0} of {total:N0} changed Tally ledgers. The next refresh continues verification.");
+
+internal sealed class MasterPublicationHeldException() : InvalidOperationException(
+    "Existing Tally ledgers or groups changed. Refresh the verified master reference before publishing.");
 internal sealed record MasterSourceComponent(string Strategy, long Lower, long Upper, int RecordCount,
     string DetailDigest, IReadOnlyList<MasterSourcePage> SourcePages);
 internal sealed record MasterSourcePage(int Number, bool Terminal, IReadOnlyList<JsonElement> Records);
 
 internal static class MasterCaptureSync
 {
+    internal const int LedgerVerificationBatchSize = 20;
+    internal const int MaxLedgerVerificationRecords = 20_000;
     private static readonly string[] Components =
     [
         "ledger_groups", "stock_groups", "units", "ledgers", "stock_masters", "voucher_types", "gst_registrations",
     ];
+
+    internal static Dictionary<string, CachedLedgerObservation> CurrentLedgerVerification(
+        IReadOnlyDictionary<string, string> edits, IReadOnlyDictionary<string, LedgerRevision> revisions,
+        IReadOnlyDictionary<string, CachedLedgerObservation> cached)
+        => cached.Where(pair => edits.TryGetValue(pair.Key, out var fingerprint) && pair.Value.Fingerprint == fingerprint
+                              && revisions.TryGetValue(pair.Key, out var revision)
+                              && pair.Value.Evidence.master_id == revision.MasterId && pair.Value.Evidence.alter_id == revision.AlterId)
+                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
 
     internal static async Task<string> PublishAsync(ISyntheticMasterSource source, TallyBackendClient backend,
         ConnectionSettings settings, CancellationToken ct, IProgress<SyncProgress>? progress = null)
@@ -60,50 +81,12 @@ internal static class MasterCaptureSync
         var unchanged = new Dictionary<string, HashSet<Guid>>();
         foreach (var (component, part) in window.Components.Where(entry => entry.Value.Strategy == "FINGERPRINT"))
         {
-            var checkpoint = checkpoints.GetProperty(component);
-            var publication = checkpoint.GetProperty("publication").GetGuid();
-            var baseline = checkpoint.GetProperty("baseline").GetGuid();
-            var digest = checkpoint.GetProperty("digest").GetString();
-            var matches = new HashSet<Guid>();
-            unchanged.Add(component, matches);
-            using var sourceRows = part.SourcePages.SelectMany(page => page.Records).GetEnumerator();
-            var available = sourceRows.MoveNext();
-            string? after = null;
-            int? total = null;
-            var received = 0;
-            do
-            {
-                var page = await backend.SendCaptureAsync(settings, "/api/tally/sync/master-checkpoints/", new
-                {
-                    sync_request_id = settings.SyncRequestId, component, publication, baseline, digest, after,
-                }, ct);
-                if (page.GetProperty("component").GetString() != component
-                    || page.GetProperty("publication").GetGuid() != publication || page.GetProperty("baseline").GetGuid() != baseline
-                    || page.GetProperty("digest").GetString() != digest || page.GetProperty("after").GetString() != after)
-                    throw new InvalidDataException("Master fingerprint page belongs to a different checkpoint.");
-                total ??= page.GetProperty("count").GetInt32();
-                if (total < 0 || total != page.GetProperty("count").GetInt32())
-                    throw new InvalidDataException("Master fingerprint census changed.");
-                var previous = after;
-                var count = 0;
-                foreach (var pair in page.GetProperty("fingerprints").EnumerateObject())
-                {
-                    if (++count > 500 || !Guid.TryParseExact(pair.Name, "D", out var id)
-                        || string.CompareOrdinal(previous, pair.Name) >= 0)
-                        throw new InvalidDataException("Master fingerprint page is duplicated or out of order.");
-                    previous = pair.Name;
-                    while (available && string.CompareOrdinal(sourceRows.Current.GetProperty("identity").GetString(), pair.Name) < 0)
-                        available = sourceRows.MoveNext();
-                    if (available && sourceRows.Current.GetProperty("identity").GetGuid() == id
-                        && sourceRows.Current.GetProperty("operation").GetString() == "UPSERT"
-                        && Hash(sourceRows.Current.GetProperty("data")) == pair.Value.GetString())
-                        matches.Add(id);
-                }
-                after = page.GetProperty("next").GetString();
-                received += count;
-                if (after == null ? received != total : count != 500 || previous != after || received >= total)
-                    throw new InvalidDataException("Master fingerprint traversal is incomplete.");
-            } while (after != null);
+            var committed = await ReadFingerprintsAsync(backend, settings, component, checkpoints, null, ct);
+            unchanged[component] = part.SourcePages.SelectMany(page => page.Records)
+                .Where(row => row.GetProperty("operation").GetString() == "UPSERT"
+                    && committed.TryGetValue(row.GetProperty("identity").GetString()!, out var digest)
+                    && Hash(row.GetProperty("data")) == digest)
+                .Select(row => row.GetProperty("identity").GetGuid()).ToHashSet();
         }
         var (manifest, pages) = Prepare(window, checkpoints, unchanged);
         await PublishWindowAsync(backend, settings, window, manifest, pages, "1", ct, progress);
@@ -111,17 +94,66 @@ internal static class MasterCaptureSync
         return $"Verified master synchronization complete ({pages.Count} pages). Synthetic {string.Join(", ", strategies)} checkpoint.";
     }
 
+    internal static async Task<Dictionary<string, string>> ReadFingerprintsAsync(TallyBackendClient backend,
+        ConnectionSettings settings, string component, JsonElement checkpoints, Guid? company, CancellationToken ct)
+    {
+        var checkpoint = checkpoints.GetProperty(component);
+        var publication = checkpoint.GetProperty("publication").GetGuid();
+        var baseline = checkpoint.GetProperty("baseline").GetGuid();
+        var digest = checkpoint.GetProperty("digest").GetString();
+        var fingerprints = new Dictionary<string, string>(StringComparer.Ordinal);
+        string? after = null;
+        int? total = null;
+        do
+        {
+            var page = await backend.SendCaptureAsync(settings, "/api/tally/sync/master-checkpoints/", new
+            {
+                sync_request_id = settings.SyncRequestId, component, publication, baseline, digest, after,
+            }, ct);
+            if (page.GetProperty("component").GetString() != component
+                || page.GetProperty("publication").GetGuid() != publication
+                || page.GetProperty("baseline").GetGuid() != baseline
+                || page.GetProperty("digest").GetString() != digest || page.GetProperty("after").GetString() != after)
+                throw new InvalidDataException("Master fingerprint page belongs to a different checkpoint.");
+            total ??= page.GetProperty("count").GetInt32();
+            if (total is < 0 or > 500_000 || total != page.GetProperty("count").GetInt32())
+                throw new InvalidDataException("Master fingerprint census changed.");
+            var previous = after;
+            var count = 0;
+            foreach (var pair in page.GetProperty("fingerprints").EnumerateObject())
+            {
+                var fingerprint = pair.Value.GetString();
+                if (++count > 500 || NormalizeRecordIdentity(pair.Name, company) != pair.Name
+                    || string.CompareOrdinal(previous, pair.Name) >= 0 || fingerprint is not { Length: 64 }
+                    || !fingerprints.TryAdd(pair.Name, fingerprint))
+                    throw new InvalidDataException("Master fingerprint page is invalid, duplicated or out of order.");
+                previous = pair.Name;
+            }
+            after = page.GetProperty("next").GetString();
+            if (after == null ? fingerprints.Count != total : count != 500 || previous != after || fingerprints.Count >= total)
+                throw new InvalidDataException("Master fingerprint traversal is incomplete.");
+        } while (after != null);
+        return fingerprints;
+    }
+
     internal static async Task PublishWindowAsync(TallyBackendClient backend, ConnectionSettings settings,
         MasterSourceWindow window, Dictionary<string, object> manifest, List<JsonElement> pages,
-        string profile, CancellationToken ct, IProgress<SyncProgress>? progress = null)
+        string profile, CancellationToken ct, IProgress<SyncProgress>? progress = null, JsonElement? providerCensus = null)
     {
         var run = Guid.NewGuid();
+        var capture = new Dictionary<string, object>
+        {
+            ["company_guid"] = window.Company, ["profile"] = profile, ["epoch"] = window.Epoch,
+            ["window"] = window.Window, ["components"] = manifest,
+        };
+        if (providerCensus is JsonElement census)
+            capture.Add("provider_census", census);
         var reply = await backend.SendCaptureAsync(settings, "/api/tally/sync/start/", new
         {
             sync_id = run, tally_company_identifier = window.Company,
             sync_request_id = settings.SyncRequestId, source_snapshot_at = window.ObservedAt,
             expected_batches = pages.Count, total_ledger_count = 0,
-            master_capture = new { company_guid = window.Company, profile, epoch = window.Epoch, window = window.Window, components = manifest },
+            master_capture = capture,
         }, ct);
         if (reply.GetProperty("sync_id").GetGuid() != run)
             throw new InvalidDataException("Backend returned another master run.");
@@ -136,6 +168,8 @@ internal static class MasterCaptureSync
         }
         progress?.Report(new("Confirming publication…"));
         var final = await backend.FinalizeMasterSyncAsync(settings, run, ct);
+        if (final is { Success: true, Status: "FAILED" } && profile == "TALLY_XML_LEDGER_ADDITIONS_V1")
+            throw new MasterPublicationHeldException();
         if (!final.Success || final.Status != "COMPLETED")
             throw new InvalidOperationException("Master publication is unconfirmed. The original provider window must be recovered.");
         progress?.Report(new("Publication confirmed", total, total, Published: true));
@@ -150,7 +184,7 @@ internal static class MasterCaptureSync
 
     internal static (Dictionary<string, object> Manifest, List<JsonElement> Pages) Prepare(
         MasterSourceWindow window, JsonElement checkpoints, Dictionary<string, HashSet<Guid>>? unchanged = null,
-        bool actualFull = false)
+        bool actualFull = false, IReadOnlySet<string>? unchangedLedgers = null)
     {
         var pages = new List<JsonElement>();
         var manifest = new Dictionary<string, object>();
@@ -166,7 +200,7 @@ internal static class MasterCaptureSync
             var pageRows = new List<JsonElement>();
             var coverage = new Dictionary<string, string>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
-            var nativeCompany = actualFull && info.Strategy == "FULL" ? window.Company : (Guid?)null;
+            var nativeCompany = actualFull ? window.Company : (Guid?)null;
             (long Marker, string Identity)? previous = null;
             foreach (var row in records)
             {
@@ -188,7 +222,8 @@ internal static class MasterCaptureSync
                     {
                         var fingerprint = Hash(data);
                         coverage.Add(key, fingerprint);
-                        if (unchanged?.TryGetValue(component, out var matches) == true && matches.Contains(Guid.Parse(key)))
+                        if ((component == "ledgers" && unchangedLedgers?.Contains(key) == true)
+                            || (unchanged?.TryGetValue(component, out var matches) == true && matches.Contains(Guid.Parse(key))))
                         {
                             previous = (marker, key);
                             continue;
@@ -198,7 +233,8 @@ internal static class MasterCaptureSync
                 pageRows.Add(row);
                 previous = (marker, key);
             }
-            var batches = pageRows.Chunk(500).ToList();
+            var batches = pageRows.Chunk(component == "ledgers" && window.LedgerObservations is { Count: > 0 }
+                ? LedgerVerificationBatchSize : 500).ToList();
             if (batches.Count == 0) batches.Add([]);
             var packets = batches.Select((rows, page) =>
             {
@@ -212,6 +248,13 @@ internal static class MasterCaptureSync
                     var identities = rows.Select(row => row.GetProperty("identity").GetString()!);
                     packet["voucher_classes"] = JsonSerializer.SerializeToNode(identities.Where(observed.ContainsKey)
                         .ToDictionary(identity => identity, identity => observed[identity]));
+                }
+                if (component == "ledgers" && window.LedgerObservations is { } observations)
+                {
+                    var proofs = rows.Select(row => row.GetProperty("identity").GetString()!).Where(observations.ContainsKey)
+                        .ToDictionary(identity => identity, identity => observations[identity]);
+                    if (proofs.Count != 0)
+                        packet["ledger_observations"] = JsonSerializer.SerializeToNode(proofs);
                 }
                 return JsonSerializer.SerializeToElement(packet);
             }).ToList();

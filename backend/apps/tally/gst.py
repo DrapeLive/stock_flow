@@ -151,13 +151,22 @@ def validate_customer_gst(customer):
     gst_treatment, errors) without fabricating missing data."""
     errors = []
     code, state_errors = validate_state_and_gstin(
-        customer.state, customer.state_code, customer.gst
+        customer.state, customer.state_code or STATE_NAMES.get(customer.state), customer.gst
     )
     errors.extend(e for e in state_errors if e != "state_code_matches_gstin")
+    explicit_place = customer.place_of_supply
+    place = explicit_place or (gst_state_name(customer.place_of_supply_code) if customer.place_of_supply_code else customer.state)
+    place_code = customer.place_of_supply_code or (STATE_NAMES.get(explicit_place) if explicit_place else code)
+    if place_code:
+        place_code = gst_state_code(place_code)
+        if place_code not in INDIAN_STATES or (place and STATE_NAMES.get(place) != place_code):
+            errors.append("place_of_supply_state_mismatch")
+    elif customer.place_of_supply:
+        errors.append("place_of_supply_state_unknown")
     normalized = normalize_gst_registration_type(customer.gst_registration_type)
     if customer.gst and normalized not in GST_REGISTRATION_TALLY_MAP:
         errors.append("invalid_gst_registration_type")
-    if not customer.state and not customer.gst:
+    if not code and not place_code and not customer.gst:
         errors.append("missing_gst_details")
     # REGULAR registered customers must have a valid GSTIN
     if normalized == "REGULAR" and not customer.gst:
@@ -168,11 +177,7 @@ def validate_customer_gst(customer):
         treatment = TREATMENT_UNREGISTERED
     elif normalized == "COMPOSITION":
         treatment = TREATMENT_COMPOSITION
-    place_of_supply = customer.place_of_supply or customer.state
-    place_of_supply_code = customer.place_of_supply_code or code
-    if place_of_supply_code:
-        place_of_supply_code = gst_state_code(place_of_supply_code)
     classification = customer.supply_classification or SUPPLY_DOMESTIC
     if errors:
         return "", "", classification, treatment, errors
-    return place_of_supply, place_of_supply_code, classification, treatment, []
+    return place or gst_state_name(place_code), place_code or "", classification, treatment, []

@@ -32,12 +32,354 @@ public class XmlTallyDataSourceHttpTests
     private readonly HttpClient _httpClient;
     private readonly XmlTallyDataSource _dataSource;
 
+    [Fact]
+    public void CleanXmlKeepsItsOriginalBufferAndLegacyControlsAreRemoved()
+    {
+        var clean = new string("<ENVELOPE>\tA&#9; ₹\r\n</ENVELOPE>".ToCharArray());
+        Assert.Same(clean, XmlTallyDataSource.StripInvalidXmlCharacters(clean));
+        Assert.Equal(clean, XmlTallyDataSource.StripInvalidXmlCharacters(
+            clean.Replace("A", "A\u0000&#4;\u000b&#11;\u001f", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task OneCompanyReadVerifiesBothIdentityAndBooksOpening(bool companyMatches, bool periodMatches)
+    {
+        const string endpoint = "http://127.0.0.1:9000";
+        var expected = Guid.NewGuid();
+        var observed = companyMatches ? expected : Guid.NewGuid();
+        var date = periodMatches ? "20260401" : "20260901";
+        _mockHandler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(),
+            ItExpr.IsAny<CancellationToken>()).ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"<ENVELOPE><COMPANY><NAME>Books</NAME><GUID>{observed:D}</GUID>"
+                    + $"<BOOKSFROM>{date}</BOOKSFROM></COMPANY></ENVELOPE>")
+            });
+        Task<CompanyXmlObservation> Read() => _dataSource.RequireFinancialBooksAsync(endpoint, "Books", expected,
+            new DateOnly(2026, 4, 1), default);
+        if (!companyMatches)
+            await Assert.ThrowsAsync<CompanyMismatchException>(Read);
+        else if (!periodMatches)
+            await Assert.ThrowsAsync<InvalidDataException>(Read);
+        else
+            Assert.Equal(expected, (await Read()).Guid);
+        _mockHandler.Protected().Verify("SendAsync", Times.Once(), ItExpr.IsAny<HttpRequestMessage>(),
+            ItExpr.IsAny<CancellationToken>());
+    }
+
     public XmlTallyDataSourceHttpTests()
     {
         XmlTallyDataSource.ResetTestEndpoints();
         _mockHandler = new Mock<HttpMessageHandler>();
         _httpClient = new HttpClient(_mockHandler.Object);
         _dataSource = new XmlTallyDataSource(_httpClient);
+    }
+
+    [Fact]
+    public async Task VoucherBatchKeepsOnlyDetailsThatMatchDayBook()
+    {
+        const string endpoint = "http://127.0.0.1:9000";
+        var company = Guid.NewGuid();
+        var date = new DateTime(2026, 4, 1);
+        VoucherCensusRow Row(long id) => new(new(id + 10, $"{company:D}-{id:x8}"), id, date, false, false, "Sales");
+        XElement Detail(VoucherCensusRow row) => XElement.Parse($"""
+            <VOUCHER><GUID>{row.Key.Identity}</GUID><MASTERID>{row.MasterId}</MASTERID><ALTERID>{row.Key.Marker}</ALTERID>
+              <DATE>20260401</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><ISOPTIONAL>No</ISOPTIONAL><ISCANCELLED>No</ISCANCELLED>
+              <PARTYGSTIN>Fixture GSTIN</PARTYGSTIN>
+              <ALLLEDGERENTRIES.LIST><LEDGERNAME>Party</LEDGERNAME><AMOUNT>-20</AMOUNT><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE>
+                <BILLALLOCATIONS.LIST><NAME>REF1</NAME><BILLTYPE>New Ref</BILLTYPE><AMOUNT>-20</AMOUNT></BILLALLOCATIONS.LIST>
+              </ALLLEDGERENTRIES.LIST>
+              <ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Shirt</STOCKITEMNAME><BILLEDQTY>2 Nos</BILLEDQTY>
+                <RATE>10/Nos</RATE><GSTHSNNAME>6205</GSTHSNNAME><AMOUNT>20</AMOUNT>
+              </ALLINVENTORYENTRIES.LIST>
+            </VOUCHER>
+            """);
+        var rows = new[] { Row(11), Row(12) };
+        var book = rows.ToDictionary(row => row.MasterId, Detail);
+        var alternate = book[11].Element("ALLLEDGERENTRIES.LIST")!;
+        alternate.Name = "LEDGERENTRIES.LIST";
+        var bothViews = new XElement(book[11]);
+        bothViews.Add(new XElement("ALLLEDGERENTRIES.LIST", alternate.Elements()));
+        bothViews.Element("LEDGERENTRIES.LIST")!.Add(new XElement("GSTTAXRATE", "0"));
+        bothViews.Element("ALLINVENTORYENTRIES.LIST")!.Add(new XElement("DISCOUNT", "0"));
+        var incomplete = Detail(rows[1]);
+        incomplete.Element("PARTYGSTIN")!.Remove();
+        var calls = 0;
+        _mockHandler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(),
+            ItExpr.IsAny<CancellationToken>()).Returns(async (HttpRequestMessage request, CancellationToken ct) =>
+        {
+            var query = XDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            Assert.Equal("$MasterID = 11 OR $MasterID = 12", query.Descendants("SYSTEM").Single().Value);
+            Assert.Equal("3", query.Descendants("MAX").Single().Value);
+            Assert.Contains(query.Descendants("NATIVEMETHOD"), node => node.Value == "AllLedgerEntries.BillAllocations.Amount");
+            Assert.Contains(query.Descendants("NATIVEMETHOD"), node => node.Value == "AllInventoryEntries.GstHsnName");
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION>"
+                    + (++calls == 1 ? "" : $"{bothViews}{incomplete}") + "</COLLECTION></DATA></BODY></ENVELOPE>")
+            };
+        });
+        var unsupported = new HashSet<string>();
+        Assert.Empty(await _dataSource.ReadDayBookVoucherBatchesAsync(endpoint, "Books", rows, book, unsupported, default));
+        var result = await _dataSource.ReadDayBookVoucherBatchesAsync(endpoint, "Books", rows, book, unsupported, default);
+        var kept = Assert.Single(result);
+        Assert.Equal(11, kept.Key);
+        Assert.Equal("REF1", Assert.Single(Assert.Single(kept.Value.LedgerEntries).BillAllocations).BillName);
+        Assert.Contains("<DISCOUNT>0</DISCOUNT>", kept.Value.RawXml);
+        Assert.Contains("<GSTTAXRATE>0</GSTTAXRATE>", kept.Value.RawXml);
+        Assert.DoesNotContain("ALLLEDGERENTRIES.LIST", kept.Value.RawXml);
+    }
+
+    [Theory]
+    [InlineData("9.00", 1)]
+    [InlineData("", 2)]
+    public async Task FirstLedgerMonthlyReadNeedsAnExplicitMonetaryAnchor(string closing, int expectedRequests)
+    {
+        const string endpoint = "http://127.0.0.1:9000";
+        var id = $"{Guid.NewGuid():D}-00000012";
+        var posted = closing.Length == 0 ? Array.Empty<LedgerMonthlyMovement>() : [new(new DateOnly(2026, 4, 1), -1)];
+        var calls = 0;
+        _mockHandler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(),
+            ItExpr.IsAny<CancellationToken>()).Returns(async (HttpRequestMessage request, CancellationToken ct) =>
+        {
+            calls++;
+            var query = XDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var first = calls == 1;
+            Assert.Equal(first ? "Data" : "Object", query.Root!.Element("HEADER")!.Element("TYPE")!.Value);
+            var debit = posted.Length == 0 ? "" : "-1";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(first
+                    ? $"<ENVELOPE><DSPPERIOD>April</DSPPERIOD><DSPACCINFO><DSPDRAMT><DSPDRAMTA>{debit}</DSPDRAMTA></DSPDRAMT>"
+                        + $"<DSPCRAMT><DSPCRAMTA/></DSPCRAMT><DSPCLAMT><DSPCLAMTA>{closing}</DSPCLAMTA></DSPCLAMT></DSPACCINFO></ENVELOPE>"
+                    : $"<ENVELOPE><LEDGER NAME=\"Ledger\"><GUID>{id}</GUID><OPENINGBALANCE>0</OPENINGBALANCE></LEDGER></ENVELOPE>")
+            };
+        });
+        var result = await _dataSource.ReadVerifiedLedgerMonthlySummaryAsync(endpoint, "Books", "Ledger", id,
+            new(2026, 4, 1), new(2026, 4, 30), posted, default);
+        Assert.Equal(expectedRequests, calls);
+        Assert.Equal(posted.Length == 0 ? "0.00" : "10.00", result.opening);
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    public async Task FirstBalanceRetryReusesOnlyReconciledMonthlyEvidence(bool current, int requests)
+    {
+        var identity = $"{Guid.NewGuid():D}-00000012";
+        var calls = 0;
+        _mockHandler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(),
+            ItExpr.IsAny<CancellationToken>()).ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(++calls == 1
+                    ? $"<ENVELOPE><LEDGER NAME=\"Ledger\"><GUID>{identity}</GUID><OPENINGBALANCE>10</OPENINGBALANCE></LEDGER></ENVELOPE>"
+                    : "<ENVELOPE><DSPPERIOD>April</DSPPERIOD><DSPACCINFO>"
+                      + "<DSPDRAMT><DSPDRAMTA>-1</DSPDRAMTA></DSPDRAMT><DSPCRAMT><DSPCRAMTA/></DSPCRAMT>"
+                      + "<DSPCLAMT><DSPCLAMTA>9</DSPCLAMTA></DSPCLAMT></DSPACCINFO></ENVELOPE>")
+            });
+        var from = new DateOnly(2026, 4, 1);
+        var saved = new ReviewedLedgerBalance(identity, "10.00", [current ? new("-1.00", "0.00", "9.00")
+            : new("-5.00", "0.00", "5.00")], new string('a', 64));
+        var result = await _dataSource.ReadVerifiedLedgerMonthlySummaryAsync("http://127.0.0.1:9000", "Books",
+            "Ledger", identity, from, from.AddDays(29), [new(from, -1)], default, saved);
+        Assert.Equal(requests, calls);
+        Assert.Equal("9.00", Assert.Single(result.months).closing);
+    }
+
+    [Theory]
+    [InlineData("0.00", 2)]
+    [InlineData("9.00", 3)]
+    [InlineData("", 3)]
+    public async Task BatchedLedgerOpeningRequiresExplicitAmountAndMonthlyReconciliation(string opening, int expectedRequests)
+    {
+        const string endpoint = "http://127.0.0.1:9000";
+        var identity = $"{Guid.NewGuid():D}-00000012";
+        var from = new DateOnly(2026, 4, 1);
+        var calls = 0;
+        _mockHandler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(),
+            ItExpr.IsAny<CancellationToken>()).Returns(async (HttpRequestMessage request, CancellationToken ct) =>
+        {
+            calls++;
+            var xml = XDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var kind = xml.Root!.Element("HEADER")!.Element("TYPE")!.Value;
+            var row = $"<LEDGER NAME=\"Ledger\"><GUID>{identity}</GUID><MASTERID> 18 </MASTERID>";
+            var reply = kind switch
+            {
+                "Collection" => "<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION>"
+                    + row + $"<TBALOPENING>{opening}</TBALOPENING></LEDGER></COLLECTION></DATA></BODY></ENVELOPE>",
+                "Object" => "<ENVELOPE>" + row + "<OPENINGBALANCE>0.00</OPENINGBALANCE></LEDGER></ENVELOPE>",
+                "Data" => "<ENVELOPE><DSPPERIOD>April</DSPPERIOD><DSPACCINFO>"
+                    + "<DSPDRAMT><DSPDRAMTA/></DSPDRAMT><DSPCRAMT><DSPCRAMTA/></DSPCRAMT>"
+                    + "<DSPCLAMT><DSPCLAMTA/></DSPCLAMT></DSPACCINFO></ENVELOPE>",
+                _ => throw new InvalidOperationException("Unexpected Tally request."),
+            };
+            if (kind == "Collection")
+            {
+                Assert.Equal("20260430", xml.Descendants("SVCURRENTDATE").Single().Value);
+                Assert.Equal("$MasterID = 18", xml.Descendants("SYSTEM").Single().Value);
+                Assert.Equal("2", xml.Descendants("MAX").Single().Value);
+                Assert.Contains(xml.Descendants("NATIVEMETHOD"), field => field.Value == "TBalOpening");
+                Assert.DoesNotContain(xml.Descendants("NATIVEMETHOD"), field => field.Value == "OpeningBalance");
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(reply) };
+        });
+        var batch = await _dataSource.ReadLedgerTrialOpeningsAsync(endpoint, "Books", from, from.AddDays(29), [identity], default);
+        var result = await _dataSource.ReadVerifiedLedgerMonthlySummaryAsync(endpoint, "Books", "Ledger", identity,
+            from, from.AddDays(29), [], default, candidate: batch[identity]);
+        Assert.Equal(expectedRequests, calls);
+        Assert.Equal("0.00", result.opening);
+        Assert.Equal("0.00", Assert.Single(result.months).closing);
+    }
+
+    [Theory]
+    [InlineData("0", "2", true)]
+    [InlineData("", "2", false)]
+    [InlineData("0", "", false)]
+    [InlineData("0", "3", false)]
+    public void GroupReportRequiresBothExplicitAnchorsAndBothSignedMovementTotals(string opening, string closing, bool verified)
+    {
+        var report = XElement.Parse($"""
+            <DSPACCINFO>
+              <DSPOPAMT><DSPOPAMTA>{opening}</DSPOPAMTA></DSPOPAMT>
+              <DSPDRAMT><DSPDRAMTA>-3</DSPDRAMTA></DSPDRAMT>
+              <DSPCRAMT><DSPCRAMTA>5</DSPCRAMTA></DSPCRAMT>
+              <DSPCLAMT><DSPCLAMTA>{closing}</DSPCLAMTA></DSPCLAMT>
+            </DSPACCINFO>
+            """);
+        var from = new DateOnly(2026, 4, 1);
+        var to = new DateOnly(2026, 5, 31);
+        var balance = XmlTallyDataSource.ReconcileLedgerGroupBalance(report, "Customer Group", "ledger",
+            from, to, [new(from, -3), new(to, 5)]);
+        if (verified)
+        {
+            Assert.NotNull(balance);
+            Assert.Equal(new[] { "-3.00", "2.00" }, balance.months.Select(month => month.closing));
+        }
+        else
+            Assert.Null(balance);
+    }
+
+    [Theory]
+    [InlineData("0", "ledger", false, true)]
+    [InlineData("", "ledger", false, false)]
+    [InlineData("1", "ledger", false, false)]
+    [InlineData("0", "different-ledger", false, false)]
+    [InlineData("0", "ledger", true, false)]
+    public void InactiveBalanceRequiresAnExactExplicitBooksZeroAndNoPostedMovement(string opening,
+        string identity, bool posted, bool valid)
+    {
+        var ledger = XElement.Parse($"<LEDGER><NAME>Fixture</NAME><GUID>{identity}</GUID><OPENINGBALANCE>{opening}</OPENINGBALANCE></LEDGER>");
+        var from = new DateOnly(2026, 4, 1);
+        var through = new DateOnly(2026, 5, 31);
+        var balance = XmlTallyDataSource.ReconcileInactiveLedger(ledger, "Fixture", "ledger", from, through,
+            posted ? [new(from, -1), new(from, 1)] : []);
+        Assert.Equal(valid, balance is not null);
+        if (balance is not null)
+        {
+            Assert.Equal("0.00", balance.opening);
+            Assert.Equal(2, balance.months.Count);
+            Assert.All(balance.months, row => Assert.Equal(new ReviewedLedgerMonth("0.00", "0.00", "0.00"), row));
+        }
+    }
+
+    [Theory]
+    [InlineData("", "2", true)]
+    [InlineData("-2", "", true)]
+    [InlineData("", "", false)]
+    [InlineData("", "5", false)]
+    [InlineData("invalid", "2", false)]
+    public void LedgerWiseTrialReconcilesOneNumericAnchorAndBothSignedMovements(string opening, string closing, bool valid)
+    {
+        var row = XElement.Parse($"""
+            <DSPACCINFO><DSPOPAMT><DSPOPAMTA>{opening}</DSPOPAMTA></DSPOPAMT>
+            <DSPDRAMT><DSPDRAMTA>-3</DSPDRAMTA></DSPDRAMT><DSPCRAMT><DSPCRAMTA>5</DSPCRAMTA></DSPCRAMT>
+            <DSPCLAMT><DSPCLAMTA>{closing}</DSPCLAMTA></DSPCLAMT></DSPACCINFO>
+            """);
+        var date = new DateOnly(2026, 4, 1);
+        ReviewedLedgerBalance? Reconcile() => XmlTallyDataSource.ReconcileLedgerGroupBalance(row, null, "ledger", date, date,
+            [new(date, -3), new(date, 5)]);
+        Assert.Equal(valid, Reconcile() is not null);
+        row.Element("DSPDRAMT")!.Remove();
+        Assert.Null(Reconcile());
+    }
+
+    [Theory]
+    [InlineData("Customer", "0", "2", true)]
+    [InlineData("Other customer", "0", "2", false)]
+    [InlineData("Customer", "", "2", false)]
+    [InlineData("Customer", "0", "", false)]
+    [InlineData("Customer", "1", "2", false)]
+    public void GroupReportCanUseAnExactTrialOpeningWithIndependentClosingAndMovements(
+        string name, string trialOpening, string closing, bool verified)
+    {
+        var report = XElement.Parse($"""
+            <DSPACCINFO>
+              <DSPOPAMT><DSPOPAMTA /></DSPOPAMT>
+              <DSPDRAMT><DSPDRAMTA>-3</DSPDRAMTA></DSPDRAMT>
+              <DSPCRAMT><DSPCRAMTA>5</DSPCRAMTA></DSPCRAMT>
+              <DSPCLAMT><DSPCLAMTA>{closing}</DSPCLAMTA></DSPCLAMT>
+            </DSPACCINFO>
+            """);
+        var trial = XElement.Parse($"<LEDGER><NAME>{name}</NAME><GUID>ledger</GUID><TBALOPENING>{trialOpening}</TBALOPENING></LEDGER>");
+        var from = new DateOnly(2026, 4, 1);
+        var to = new DateOnly(2026, 5, 31);
+        var balance = XmlTallyDataSource.ReconcileLedgerGroupBalance(report, "Customer Group", "ledger", from, to,
+            [new(from, -3), new(to, 5)], "Customer", trial);
+        Assert.Equal(verified, balance is not null);
+    }
+
+    [Theory]
+    [InlineData("<ENVELOPE>\r\n</ENVELOPE>", true)]
+    [InlineData("<ENVELOPE>", false)]
+    public async Task CompleteEmptyGroupReportsDoNotHoldTheProvider(string response, bool complete)
+    {
+        const string endpoint = "http://127.0.0.1:9000";
+        _mockHandler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(),
+            ItExpr.IsAny<CancellationToken>()).ReturnsAsync(() => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(response)
+                {
+                    Headers = { ContentLength = System.Text.Encoding.UTF8.GetByteCount(response) }
+                }
+            });
+        Task<IReadOnlyDictionary<string, XElement>> Read() => _dataSource.ReadLedgerGroupBalanceReportAsync(
+            endpoint, "Books", "Group", new(2026, 4, 1), new(2026, 12, 12), default);
+        if (complete)
+            Assert.Empty(await Read());
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(Read);
+        Assert.Equal(!complete, XmlTallyDataSource.IsProviderHeld(endpoint));
+    }
+
+    [Theory]
+    [InlineData(50, true)]
+    [InlineData(51, false)]
+    public async Task NamedLedgerEvidenceRequiresTheSameNativeRevision(int observedRevision, bool verified)
+    {
+        var company = Guid.NewGuid();
+        var identity = $"{company:D}-00000012";
+        _mockHandler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(),
+            ItExpr.IsAny<CancellationToken>()).ReturnsAsync(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent($"""
+                <ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA>
+                <LEDGER NAME="Fixture renamed"><GUID>{identity}</GUID><MASTERID>18</MASTERID><ALTERID>{observedRevision}</ALTERID>
+                <PARENT>Sundry Debtors</PARENT><LEDGERMOBILE>0000000102</LEDGERMOBILE></LEDGER></DATA></BODY></ENVELOPE>
+                """),
+        });
+        var candidate = JsonSerializer.SerializeToElement(new { name = "Fixture renamed", mobile = "0000000102", email = "" });
+        var result = await _dataSource.ReadNamedLedgerAsync("http://127.0.0.1:9000", "Fixture", company, identity,
+            candidate, new LedgerRevision(18, 50), new HashSet<string> { "mobile", "name", "group_external_id", "email" }, default);
+        if (!verified)
+        {
+            Assert.Null(result);
+            return;
+        }
+        Assert.Equal("0000000102", result!.fields["mobile"]);
+        Assert.Equal("Sundry Debtors", result.fields["group_external_id"]);
+        Assert.DoesNotContain("email", result.fields.Keys);
     }
 
     [Theory]
@@ -959,6 +1301,120 @@ public class XmlTallyDataSourceHttpTests
         Assert.Contains("<NATIVEMETHOD>VchEntryMode</NATIVEMETHOD>", requests[2]);
         Assert.Contains("$MasterID = 1 OR $MasterID = 2 OR $MasterID = 3 OR $MasterID = 4", requests[2]);
         Assert.Contains("$MasterID = 5", requests[3]);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task LedgerBrowseChecksEachVerifiedVoucherTypeAndTerminalPage(bool wrongType, bool incompleteReport)
+    {
+        var company = Guid.NewGuid();
+        var identity = $"<RESPONSE><COMPANY><NAME>Test Company</NAME><GUID>{company}</GUID></COMPANY></RESPONSE>";
+        var row = $"<VOUCHER><GUID>{company}-00000001</GUID><MASTERID>1</MASTERID><ALTERID>3</ALTERID>" +
+            "<DATE>20261211</DATE><ISCANCELLED>No</ISCANCELLED><ISOPTIONAL>No</ISOPTIONAL>" +
+            "<VOUCHERTYPENAME>Sales</VOUCHERTYPENAME></VOUCHER>";
+        var detail = row.Replace("</VOUCHER>", "<VCHENTRYMODE>Item Invoice</VCHENTRYMODE>" +
+            "<ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Shirt</STOCKITEMNAME><BILLEDQTY>2 pcs</BILLEDQTY></ALLINVENTORYENTRIES.LIST></VOUCHER>");
+        string Page(string rows) => $"<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION>{rows}</COLLECTION></DATA></BODY></ENVELOPE>";
+        var requests = new List<string>();
+        var dayBook = $"<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DESC><STATICVARIABLES>" +
+            "<SVCURRENTCOMPANY>Test Company</SVCURRENTCOMPANY></STATICVARIABLES></DESC>" +
+            $"<DATA><TALLYMESSAGE>{(incompleteReport ? row : detail)}</TALLYMESSAGE></DATA></BODY></ENVELOPE>";
+        string[] replies = [identity, Page(wrongType ? row.Replace(">Sales<", ">Receipt<") : row),
+            Page(""), dayBook, ..(incompleteReport ? new[] { Page(detail) } : []), Page(row), Page(""), identity,
+            identity, Page(row), Page(""), Page(row), Page(""), identity];
+        SetupCapturedMultiResponse(replies.Select(xml => Tuple.Create(HttpStatusCode.OK, xml)).ToArray(), requests);
+        var cache = new VoucherBrowseCache(TimeProvider.System);
+        Task<IReadOnlyList<Voucher>> Read() => _dataSource.ReadLedgerVouchersAsync("http://127.0.0.1:9099",
+            "Test Company", company, default, null, ["Sales", "Receipt"], cache);
+        if (wrongType)
+            await Assert.ThrowsAsync<InvalidDataException>(Read);
+        else
+        {
+            var voucher = Assert.Single(await Read());
+            Assert.Contains("Shirt", voucher.RawXml);
+            Assert.Contains("Receipt", requests[2]);
+            Assert.Contains("<ID>Day Book</ID>", requests[3]);
+            Assert.Contains("Vouchers : VoucherType", requests[1]);
+            Assert.Single(await Read());
+            Assert.Single(requests.Where(request => request.Contains("<ID>Day Book</ID>")));
+            Assert.Equal(incompleteReport ? 1 : 0, requests.Count(request => request.Contains("<SUBTYPE>Voucher</SUBTYPE>")));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TerminalTypedRangeSplitsAtCapacityAndRejectsUnsupportedMarkers(bool oversizedMarker)
+    {
+        var company = Guid.NewGuid();
+        var day = new DateTime(2026, 12, 11);
+        string Row(int id, long marker) => $"<VOUCHER><GUID>{company}-{id:x8}</GUID><MASTERID>{id}</MASTERID>" +
+            $"<ALTERID>{marker}</ALTERID><DATE>20261211</DATE><ISCANCELLED>No</ISCANCELLED><ISOPTIONAL>No</ISOPTIONAL>" +
+            "<VOUCHERTYPENAME>Sales</VOUCHERTYPENAME></VOUCHER>";
+        string Page(IEnumerable<string> rows) => "<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION>" +
+            string.Concat(rows) + "</COLLECTION></DATA></BODY></ENVELOPE>";
+        var records = Enumerable.Range(1, 96).Select(id => Row(id, id)).ToArray();
+        var requests = new List<string>();
+        var pages = oversizedMarker
+            ? new[] { Page([Row(1, (long)int.MaxValue + 1)]) }
+            : new[] { Page(records), Page(records[..49]), Page(records[49..]) };
+        SetupCapturedMultiResponse(pages.Select(xml => Tuple.Create(HttpStatusCode.OK, xml)).ToArray(), requests);
+        Task<Dictionary<long, VoucherCensusRow>> Read() => _dataSource.ReadTypedVoucherCensusAsync(
+            "http://127.0.0.1:9099", "Test Company", company, day, day, ["Sales"], default);
+        if (oversizedMarker)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(Read);
+            Assert.Single(requests);
+        }
+        else
+        {
+            Assert.Equal(96, (await Read()).Count);
+            Assert.Equal(3, requests.Count);
+            Assert.Contains("$AlterID > 49", System.Xml.Linq.XDocument.Parse(requests[2]).Root!.Value);
+        }
+        Assert.DoesNotContain("2147483647", requests[0]);
+    }
+
+    [Fact]
+    public async Task ShortRetainedVoucherRangeIncludesNewerRowsInOneRequest()
+    {
+        var company = Guid.NewGuid();
+        var day = new DateTime(2026, 12, 11);
+        var prior = new VoucherCensusRow(new(1, $"{company}-00000001"), 1, day, false, false, "Sales");
+        string Row(int id) => $"<VOUCHER><GUID>{company}-{id:x8}</GUID><MASTERID>{id}</MASTERID><ALTERID>{id}</ALTERID>"
+            + "<DATE>20261211</DATE><ISCANCELLED>No</ISCANCELLED><ISOPTIONAL>No</ISOPTIONAL><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME></VOUCHER>";
+        var requests = new List<string>();
+        SetupCapturedSingleResponse(HttpStatusCode.OK, "<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION>"
+            + Row(1) + Row(2) + "</COLLECTION></DATA></BODY></ENVELOPE>", requests);
+        var result = await _dataSource.ReadTypedVoucherCensusAsync("http://127.0.0.1:9099", "Books",
+            company, day, day, ["Sales"], default, [prior]);
+        Assert.Equal(2, result.Count);
+        Assert.Single(requests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task VoucherDetailUsesOneNamedObjectAndChecksItsCompany(bool wrongCompany)
+    {
+        var company = Guid.NewGuid();
+        var source = wrongCompany ? Guid.NewGuid() : company;
+        var requests = new List<string>();
+        SetupCapturedMultiResponse(
+            [Tuple.Create(HttpStatusCode.OK, $"<RESPONSE><COMPANY><NAME>Test Company</NAME><GUID>{company}</GUID></COMPANY></RESPONSE>"),
+             Tuple.Create(HttpStatusCode.OK, $"<RESPONSE><VOUCHER /><VOUCHER><GUID>{source}-00000017</GUID>" +
+                "<MASTERID> 23</MASTERID><ALTERID> 77</ALTERID><DATE>20261002</DATE><VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>" +
+                "</VOUCHER></RESPONSE>")], requests);
+        Task<Voucher> Read() => _dataSource.GetVoucherDetailVerifiedAsync("http://127.0.0.1:9099", 23,
+            "Test Company", company.ToString());
+        if (wrongCompany)
+            await Assert.ThrowsAsync<InvalidOperationException>(Read);
+        else
+            Assert.Equal(77, (await Read()).AlterId);
+        Assert.Contains("<TYPE>Object</TYPE>", requests[1]);
+        Assert.Contains("<ID TYPE=\"Name\">ID:23</ID>", requests[1]);
     }
 
     [Fact]

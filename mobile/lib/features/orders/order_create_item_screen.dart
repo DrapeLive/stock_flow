@@ -1,13 +1,15 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/perf.dart';
 import '../../core/utils/piece_counts.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../providers.dart';
 import '../../shared/widgets.dart';
 import 'order_flow_utils.dart';
 
@@ -33,8 +35,7 @@ class OrderCreateItemScreen extends ConsumerStatefulWidget {
       _OrderCreateItemScreenState();
 }
 
-class _OrderCreateItemScreenState
-    extends ConsumerState<OrderCreateItemScreen> {
+class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
   ItemQR? _data;
   Order? _order;
   List<String> _orderGroups = const [];
@@ -46,37 +47,128 @@ class _OrderCreateItemScreenState
   bool _notAssigned = false;
   String? _error;
   String? _validationError;
+  int _read = 0;
+  List<OrderItem> _draftItems = const [];
+  bool _lastKnownStock = false;
+  final _scope = ApiClient.commercialReadRevision;
 
-@override
+  bool get _isLocal => OrderDraftSession.localFor(widget.customerId) != null;
+
+  @override
   void initState() {
     super.initState();
     Perf.start('oitem');
     _load();
+    SyncSignals.instance.catalogue.addListener(_onStockChanged);
+    SyncSignals.instance.orderDetails.addListener(_onOrderChanged);
+    _scope.addListener(_onScopeChanged);
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    SyncSignals.instance.catalogue.removeListener(_onStockChanged);
+    SyncSignals.instance.orderDetails.removeListener(_onOrderChanged);
+    _scope.removeListener(_onScopeChanged);
+    super.dispose();
+  }
+
+  void _onScopeChanged() {
+    if (!_isLocal) return;
+    setState(() => _data = null);
+    _load(refresh: true);
+  }
+
+  void _onOrderChanged() {
+    final affected = SyncSignals.instance.orderDetails.value;
+    if (affected.isEmpty || affected.contains(OrderDraftSession.orderId)) {
+      _load(refresh: true);
+    }
+  }
+
+  void _onStockChanged() {
+    final data = _data;
+    final changes = SyncSignals.instance.catalogue.value;
+    if (changes.isEmpty ||
+        data == null ||
+        changes.any((change) => switch (change.entity) {
+              'item' || 'catalogue_access' => change.entityId == data.id,
+              'item_variant' =>
+                data.variants.any((variant) => variant.id == change.entityId),
+              'inventory' => data.variants.any((variant) =>
+                  variant.sizes.any((size) => size.id == change.entityId)),
+              _ => false,
+            })) {
+      _load(refresh: true);
+    }
+  }
+
+  Future<void> _load({bool refresh = false}) async {
+    final read = ++_read;
+    final revision = ApiClient.commercialReadRevision.value;
     final orderId = OrderDraftSession.orderId;
-    if (orderId == null) {
+    final local = OrderDraftSession.localFor(widget.customerId);
+    if (orderId == null && local == null) {
       setState(() {
         _loading = false;
         _error = 'Order session not found. Please restart the order.';
       });
-return;
+      return;
     }
 
     try {
       final hasQr = widget.qr.isNotEmpty;
-      final results = await Future.wait<Object?>([
-        hasQr ? repos.item.byQr(widget.qr) : Future<ItemQR?>.value(null),
-        repos.order.getOne(orderId),
-        repos.item.sizeRanges(),
-        hasQr ? Future<List<ItemStockEntry>>.value(const []) : repos.item.stockList(),
-      ]);
-      if (!mounted) return;
-      final resolved = results[0] as ItemQR?;
-      final order = results[1] as Order;
-      final sizeRanges = results[2] as Map<String, dynamic>;
-      final stockItems = results[3] as List<ItemStockEntry>;
+      ItemQR? resolved;
+      Order? order;
+      Map<String, dynamic>? sizeRanges;
+      List<ItemStockEntry> stockItems = const [];
+      var lastKnown = false;
+      final draftItems = await local?.items() ?? const <OrderItem>[];
+      try {
+        if (local != null &&
+            ref.read(connectivityProvider).valueOrNull == false) {
+          lastKnown = true;
+        } else {
+          final results = await Future.wait<Object?>([
+            hasQr ? repos.item.byQr(widget.qr) : Future<ItemQR?>.value(null),
+            if (orderId != null)
+              repos.order.getOne(orderId)
+            else
+              Future.value(null),
+            repos.item.sizeRanges(),
+            hasQr
+                ? Future<List<ItemStockEntry>>.value(const [])
+                : repos.item.liveStockList(itemId: widget.itemId),
+          ]);
+          resolved = results[0] as ItemQR?;
+          order = results[1] as Order?;
+          sizeRanges = results[2] as Map<String, dynamic>;
+          stockItems = results[3] as List<ItemStockEntry>;
+        }
+      } catch (error) {
+        if (local == null || ApiClient.mapError(error).statusCode != null)
+          rethrow;
+        lastKnown = true;
+      }
+      if (lastKnown && local != null) {
+        stockItems = await local.products(qr: widget.qr, id: widget.itemId);
+        if (stockItems.firstOrNull case final ItemStockEntry entry when hasQr) {
+          resolved = ItemQR(
+            id: entry.id,
+            name: entry.name,
+            type: entry.type,
+            price: entry.price,
+            variants: entry.variants,
+            matchedVariantId: entry.variants
+                .where(
+                    (v) => v.qrCode?.toLowerCase() == widget.qr.toLowerCase())
+                .firstOrNull
+                ?.id,
+          );
+        }
+      }
+      if (!mounted ||
+          read != _read ||
+          revision != ApiClient.commercialReadRevision.value) return;
 
       ItemQR? data = resolved;
       ItemVariantQR? variant;
@@ -96,9 +188,8 @@ return;
           type: entry.type,
           price: entry.price,
           variants: entry.variants,
-          matchedVariantId: entry.variants.isNotEmpty
-              ? entry.variants.first.id
-              : null,
+          matchedVariantId:
+              entry.variants.isNotEmpty ? entry.variants.first.id : null,
         );
         if (entry.variants.isNotEmpty) {
           variant = entry.variants.first;
@@ -116,27 +207,52 @@ return;
 
       final type = (data.type ?? 'gents').toLowerCase();
       final validType = (type == 'kids' || type == 'gents') ? type : 'gents';
-final byType =
-          (sizeRanges['order_creation_sizes_by_type'] as Map<String, dynamic>?) ??
-              const {};
-      final groups =
-          List<String>.from(byType[validType] as List<dynamic>? ?? const []);
+      final byType = (sizeRanges?['order_creation_sizes_by_type']
+              as Map<String, dynamic>?) ??
+          const {};
+      final groups = List<String>.from(byType[validType] as List<dynamic>? ??
+          kSizeRangeToSizes.keys.where((group) => validType == 'kids'
+              ? RegExp(r'^\d').hasMatch(group)
+              : group.contains(',')));
 
       setState(() {
+        final hadSelection = _data != null;
         _data = data;
         _order = order;
+        _draftItems = draftItems;
+        _lastKnownStock = lastKnown;
         _orderGroups = groups;
-        _selectedVariant = variant;
+        final selectedId = _selectedVariant?.id;
+        _selectedVariant = refresh && hadSelection
+            ? data!.variants
+                .where((entry) => entry.id == selectedId)
+                .firstOrNull
+            : variant;
         _loading = false;
         _error = null;
+        _notAssigned = false;
       });
       Perf.end('oitem', 'TTC');
-      _autoSelectSizeGroup();
+      if (!refresh) {
+        _autoSelectSizeGroup();
+      } else if (_selectedSizeGroup case final String group) {
+        final available = _availableStock(group);
+        setState(() {
+          _validationError = !_sizeGroups.contains(group)
+              ? 'The selected size is no longer available. Choose another size.'
+              : _quantity > available
+                  ? 'Only $available sets are now available for the selected size.'
+                  : null;
+        });
+      }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted ||
+          read != _read ||
+          revision != ApiClient.commercialReadRevision.value) return;
       final api = ApiClient.mapError(e);
       setState(() {
         _loading = false;
+        _data = null;
         if (api.message.toLowerCase().contains('not assigned to you')) {
           _notAssigned = true;
         } else {
@@ -146,7 +262,7 @@ final byType =
     }
   }
 
-  List<OrderItem> get _items => _order?.items ?? const [];
+  List<OrderItem> get _items => _order?.items ?? _draftItems;
 
   OrderItem? _existingItem(int variantId, String sizeGroup) {
     for (final item in _items) {
@@ -162,12 +278,16 @@ final byType =
     return _existingItem(variant.id, group);
   }
 
-  List<({String sizeGroup, int quantity})> _reservedFor(int variantId) {
-    final editing = _editingItem;
+  List<({String sizeGroup, int quantity})> _reservedFor(
+      int variantId, String group) {
+    final editing = _existingItem(variantId, group);
     return [
       for (final item in _items)
-        if (item.variant == variantId && item.id != editing?.id)
-          (sizeGroup: item.sizeGroup ?? '', quantity: item.quantity),
+        if (item.variant == variantId)
+          if (item.stockReserved && item.id == editing?.id)
+            (sizeGroup: item.sizeGroup ?? '', quantity: -item.quantity)
+          else if (!item.stockReserved && item.id != editing?.id)
+            (sizeGroup: item.sizeGroup ?? '', quantity: item.quantity),
     ];
   }
 
@@ -180,8 +300,8 @@ final byType =
   int _availableStock(String group) => availableStockForSizeGroup(
         _selectedVariant,
         group,
-        _reservedFor(_selectedVariant?.id ?? -1),
-);
+        _reservedFor(_selectedVariant?.id ?? -1, group),
+      );
 
   void _autoSelectSizeGroup() {
     final variant = _selectedVariant;
@@ -189,9 +309,7 @@ final byType =
     final groups = _sizeGroups;
     if (groups.isEmpty) return;
 
-    final reserved = _reservedFor(variant.id);
-    int stockFor(String group) =>
-        availableStockForSizeGroup(variant, group, reserved);
+    int stockFor(String group) => _availableStock(group);
     bool available(String group) =>
         groups.contains(group) && stockFor(group) > 0;
 
@@ -242,25 +360,26 @@ final byType =
   }
 
   void _setQuantity(int value) {
-    final stock = _selectedSizeGroup == null
-        ? 1
-        : _availableStock(_selectedSizeGroup!);
+    final stock =
+        _selectedSizeGroup == null ? 1 : _availableStock(_selectedSizeGroup!);
     final max = stock < 1 ? 1 : stock;
     setState(() {
-      _quantity = value.clamp(1, max).toInt();
-      _validationError =
-          _quantity > stock ? 'Only $stock items available for selected size group' : null;
+      _quantity = value.clamp(1, _quantity > max ? _quantity : max).toInt();
+      _validationError = _quantity > stock
+          ? 'Only $stock items available for selected size group'
+          : null;
     });
   }
 
   Future<void> _submit() async {
     final orderId = OrderDraftSession.orderId;
+    final local = OrderDraftSession.localFor(widget.customerId);
     final variant = _selectedVariant;
     final group = _selectedSizeGroup;
 
-    if (orderId == null) {
-      setState(() =>
-          _validationError = 'Order session not found. Please restart the order.');
+    if (orderId == null && local == null) {
+      setState(() => _validationError =
+          'Order session not found. Please restart the order.');
       return;
     }
     if (variant == null) {
@@ -277,8 +396,8 @@ final byType =
     }
     final stock = _availableStock(group);
     if (_quantity > stock) {
-      setState(() =>
-          _validationError = 'Only $stock items available for selected size group');
+      setState(() => _validationError =
+          'Only $stock items available for selected size group');
       return;
     }
     if (variant.qrCode == null || variant.qrCode!.isEmpty) {
@@ -292,12 +411,18 @@ final byType =
     });
     try {
       final existing = _existingItem(variant.id, group);
-      if (existing != null) {
-        await repos.order.updateItem(existing.id, {'quantity': _quantity}, draftOrderId: orderId);
+      if (local != null) {
+        await local.saveItem(_data!, variant, group, _quantity);
+        if (mounted)
+          AppToast.success(
+              context, existing == null ? 'Item Added' : 'Item Updated');
+      } else if (existing != null) {
+        await repos.order.updateItem(existing.id, {'quantity': _quantity},
+            draftOrderId: orderId);
         if (mounted) AppToast.success(context, 'Item Updated');
       } else {
         await repos.order.addItem(
-          orderId,
+          orderId!,
           qrCode: variant.qrCode!,
           quantity: _quantity,
           sizeGroup: group,
@@ -343,7 +468,7 @@ final byType =
   }
 
   Widget _messageScaffold(bool notAssigned) {
-return Scaffold(
+    return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
         backgroundColor: const Color(0xFFFBFBFA),
@@ -414,15 +539,21 @@ return Scaffold(
     final data = _data!;
     final variant = _selectedVariant;
     final isEdit = _editingItem != null;
-return Scaffold(
-        backgroundColor: const Color(0xFFF9FAFB),
-        body: Column(
-          children: [
-            _header(isEdit),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
-                children: [
+    return Scaffold(
+      backgroundColor: const Color(0xFFF9FAFB),
+      body: Column(
+        children: [
+          _header(isEdit),
+          if (_lastKnownStock)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+              child:
+                  Text('Last known stock · confirmed when the order is placed'),
+            ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+              children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(18),
                   child: AspectRatio(
@@ -452,7 +583,7 @@ return Scaffold(
                 const SizedBox(height: 22),
                 _label('COLOR / VARIANT'),
                 const SizedBox(height: 10),
-_variantRow(data),
+                _variantRow(data),
                 const SizedBox(height: 22),
                 _label('SIZE GROUP'),
                 const SizedBox(height: 10),
@@ -471,10 +602,10 @@ _variantRow(data),
                   onPressed: _submitting ? null : _submit,
                 ),
               ],
-              ),
             ),
-          ],
-),
+          ),
+        ],
+      ),
     );
   }
 
@@ -530,8 +661,7 @@ _variantRow(data),
         itemBuilder: (_, i) {
           final v = data.variants[i];
           final selected = v.id == _selectedVariant?.id;
-          final hasItems =
-              _items.any((item) => item.variant == v.id);
+          final hasItems = _items.any((item) => item.variant == v.id);
           return InkWell(
             borderRadius: BorderRadius.circular(14),
             onTap: () => _selectVariant(v),
@@ -542,9 +672,7 @@ _variantRow(data),
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: selected
-                      ? AppColors.primary
-                      : const Color(0xFFE5E7EB),
+                  color: selected ? AppColors.primary : const Color(0xFFE5E7EB),
                   width: selected ? 2 : 1,
                 ),
               ),
@@ -569,7 +697,8 @@ _variantRow(data),
                     ),
                   ),
                   const SizedBox(height: 3),
-                  Text('Color ${(v.displayOrder?.trim().isNotEmpty ?? false) ? v.displayOrder : v.id}',
+                  Text(
+                      'Color ${(v.displayOrder?.trim().isNotEmpty ?? false) ? v.displayOrder : v.id}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -584,7 +713,7 @@ _variantRow(data),
           );
         },
       ),
-);
+    );
   }
 
   Widget _sizeGroupDropdown() {
@@ -652,8 +781,8 @@ _variantRow(data),
             onChanged: (v) {
               if (v == null) return;
               if (_isSizeGroupOutOfStock(v)) {
-                setState(
-                    () => _validationError = '$v is out of stock, please pick another size group.');
+                setState(() => _validationError =
+                    '$v is out of stock, please pick another size group.');
                 return;
               }
               _selectSizeGroup(v);
@@ -688,9 +817,8 @@ _variantRow(data),
           : '${_availableStock(group)} available';
 
   Widget _quantitySection() {
-    final stock = _selectedSizeGroup == null
-        ? 0
-        : _availableStock(_selectedSizeGroup!);
+    final stock =
+        _selectedSizeGroup == null ? 0 : _availableStock(_selectedSizeGroup!);
     final max = stock < 1 ? 1 : stock;
     return Container(
       padding: const EdgeInsets.all(16),
@@ -710,9 +838,9 @@ _variantRow(data),
                       fontWeight: FontWeight.w800,
                       letterSpacing: 1.3,
                       color: Color(0xFF9CA3AF))),
-              Text('Max $max',
-                  style: const TextStyle(
-                      fontSize: 11, color: Color(0xFF9CA3AF))),
+              Text('Max $stock',
+                  style:
+                      const TextStyle(fontSize: 11, color: Color(0xFF9CA3AF))),
             ],
           ),
           const Spacer(),

@@ -119,6 +119,8 @@ void main() {
 
   group('piece_counts', () {
     test('pieceCountFor falls back to 1', () {
+      expect(pieceCountFor('20-24'), 3);
+      expect(pieceCountFor('26-30'), 3);
       expect(pieceCountFor('20-38'), 10);
       expect(pieceCountFor('S,M,L,XL'), 4);
       expect(pieceCountFor('nope'), 1);

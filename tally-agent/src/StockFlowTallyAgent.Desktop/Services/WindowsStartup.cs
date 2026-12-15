@@ -20,6 +20,20 @@ internal static class WindowsStartup
         return string.Equals(key?.GetValue(EntryName) as string, Command, StringComparison.OrdinalIgnoreCase);
     }
 
+    internal static void ApplyInstalledDefaults(bool existingProfile)
+    {
+        var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            "XL Apparals Tally Connector", Path.GetFileName(ExecutablePath));
+        if (!ExecutablePath.Equals(installed, StringComparison.OrdinalIgnoreCase)) return;
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+        var registered = (key?.GetValue(EntryName) as string)?.Trim('"');
+        if (!existingProfile && registered is null
+            || registered is not null
+               && Path.GetFileName(registered).Equals(Path.GetFileName(installed), StringComparison.OrdinalIgnoreCase)
+               && !registered.Equals(installed, StringComparison.OrdinalIgnoreCase))
+            SetEnabled(true);
+    }
+
     internal static void SetEnabled(bool enabled)
     {
         if (enabled)

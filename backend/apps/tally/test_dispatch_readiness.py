@@ -1290,6 +1290,56 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         TallyManagementAudit.objects.filter(pk=result.pk).update(created_at=timezone.now() - MAX_AGE - timedelta(seconds=1))
         self.assertEqual(read(self.order, context, work.pk)["status"], "EXPIRED")
 
+    def test_maintenance_drain_allows_drafts_but_blocks_invoice_sync(self):
+        from . import fleet
+        from .models import TallyFleetState
+
+        self.fresh_order()
+        api = self.admin_api()
+        path = f"/api/orders/{self.order.pk}/prepare-dispatch-invoice/"
+        selected = {"sales_ledger_id": self.config["sales_ledger_id"], "voucher_type_id": self.config["voucher_type_id"]}
+        scope = {"commercial_testing_brand": self.brand.pk, "dataset": self.a.pk,
+                 "workspace_revision": operating_context(self.brand.pk).provenance}
+        with self.settings(TALLY_ACTUAL_DOCKER_QUALIFICATION=True, TALLY_ACTUAL_MASTER_BASELINE=scope,
+                           TALLY_DISPATCH_FRESHNESS_POLICY=self.freshness):
+            self.assertEqual(self.dispatch_api({"stockflow_only": True}).status_code, 200)
+            before = self.dispatch_state()
+            registered = fleet.scope_for(self.first, self.first.agent)
+            fleet_state = TallyFleetState.objects.create(connection=self.first, workspace_revision=registered["revision"],
+                scope=registered, pause={"purpose": "RETIREMENT"})
+            request_headers = headers(self.brand)
+            self.assertEqual(api.get(path, selected, **request_headers).status_code, 409)
+            self.assertEqual(api.post(path, selected, format="json", **request_headers).status_code, 409)
+
+            for purpose, status, seen, hold in (
+                (None, "CONNECTED", self.now, None), (None, "CONNECTED", None, "OFFLINE"),
+                (None, "DISCONNECTED", self.now, "OFFLINE"), ("MAINTENANCE", "CONNECTED", self.now, "PAUSED"),
+            ):
+                with self.subTest(hold=hold, status=status, seen=bool(seen)):
+                    self.first.__class__.objects.filter(pk=self.first.pk).update(status=status, connector_last_seen_at=seen)
+                    fleet_state.pause = {"purpose": purpose} if purpose else {}
+                    fleet_state.save(update_fields=["pause"])
+                    preview = api.get(path, selected, **request_headers)
+                    self.assertEqual(preview.status_code, 200, preview.data)
+                    self.assertTrue(preview.data["ready"], preview.data)
+                    self.assertEqual(preview.data["connection_hold"], hold)
+
+            created = api.post(path, {**selected, "preview_digest": preview.data["preview_digest"]},
+                               format="json", **request_headers)
+            self.assertEqual(created.status_code, 201, created.data)
+            reopened = api.get(path, selected, **request_headers)
+            self.assertEqual(reopened.data, created.data)
+            review = api.get(f'/api/orders/invoices/{created.data["invoice_id"]}/', **request_headers)
+            self.assertEqual(review.data["tally_mapping"]["connection_hold"], "PAUSED")
+            self.assertNotEqual(review.data["tally_mapping"]["status"], "READY")
+            blocked = api.post("/api/tally/invoice-sync/", {"invoice": created.data["invoice_id"], "execute": True},
+                               format="json", **request_headers)
+            self.assertEqual(blocked.status_code, 409, blocked.data)
+            self.assertIn("fleet drain", str(blocked.data))
+            after = self.dispatch_state()
+            for part in ("orders", "items", "stock", "logs", "jobs"):
+                self.assertEqual(after[part], before[part])
+
     def test_prepare_invoice_after_dispatch_checks_evidence_without_shipping_again(self):
         scope = {"commercial_testing_brand": self.brand.pk, "dataset": self.a.pk,
                  "workspace_revision": operating_context(self.brand.pk).provenance}
@@ -1364,6 +1414,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         from .services import create_dispatch_invoice
 
         self.fresh_order()
+        TallyCompanyConnection.objects.filter(pk=self.first.pk).update(status="CONNECTED", connector_last_seen_at=self.now)
         self.order.status, self.order.dispatched_at = "DISPATCHED", self.now
         self.order.save(update_fields=["status", "dispatched_at"])
         invoice = create_dispatch_invoice(self.order, self.now, self.selected)
@@ -1397,6 +1448,85 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         self.assertEqual(api.post(send, {"invoice": invoice.pk, "execute": True}, format="json", **request_headers).status_code, 400)
         self.assertEqual(self.dispatch_state()["jobs"], before["jobs"])
         self.assertEqual(self.dispatch_state()["stock"], before["stock"])
+
+    def test_partial_invoice_pieces_are_reserved_and_synced_by_invoice(self):
+        self.optional_policy()
+        self.fresh_order()
+        scope = {"commercial_testing_brand": self.brand.pk, "dataset": self.a.pk,
+                 "workspace_revision": operating_context(self.brand.pk).provenance}
+        selections = {"sales_ledger_id": self.config["sales_ledger_id"], "voucher_type_id": self.config["voucher_type_id"]}
+        order_path = f"/api/orders/{self.order.pk}/"
+        prepare = f"{order_path}prepare-dispatch-invoice/"
+        request_headers = headers(self.brand)
+        api = self.admin_api()
+
+        with (self.settings(TALLY_ACTUAL_DOCKER_QUALIFICATION=True, TALLY_ACTUAL_MASTER_BASELINE=scope,
+                            TALLY_DISPATCH_FRESHNESS_POLICY=self.freshness), self.optional_settings()):
+            dispatch = self.dispatch_api({"stockflow_only": True})
+            self.assertEqual(dispatch.status_code, 200, dispatch.data)
+            before = self.dispatch_state()
+            line = self.order.items.get(size_group="M,L,XL")
+            key = str(line.pk)
+            excluded = str(self.order.items.exclude(pk=line.pk).first().pk)
+
+            def preview(quantities):
+                return api.get(prepare, {**selections, "quantities": json.dumps(quantities)}, **request_headers)
+
+            for invalid in (-1, line.packed_quantity + 1, True, 1.5):
+                self.assertEqual(preview({key: invalid}).status_code, 400)
+            empty = preview({key: 0})
+            self.assertEqual((empty.status_code, empty.data["ready"], Decimal(empty.data["subtotal"])), (200, False, 0))
+
+            drafts = []
+            for pieces in (1, 2):
+                quantities = {key: pieces, excluded: 0}
+                shown = preview(quantities)
+                self.assertTrue(shown.data["ready"], shown.data)
+                self.assertEqual(sum(row["quantity_pieces"] for row in shown.data["invoice"]["lines"]), pieces)
+                self.assertEqual(Decimal(shown.data["invoice"]["tax"]), line.item_price * pieces * Decimal("0.05"))
+                drafts.append({**selections, "quantities": quantities, "preview_digest": shown.data["preview_digest"]})
+
+            barrier = Barrier(2)
+
+            def attempt(draft):
+                close_old_connections()
+                try:
+                    barrier.wait(10)
+                    return self.admin_api().post(prepare, draft, format="json", **request_headers)
+                finally:
+                    close_old_connections()
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                first, second = pool.submit(attempt, drafts[0]), pool.submit(attempt, drafts[1])
+                results = [first.result(timeout=20), second.result(timeout=20)]
+            self.assertEqual(sorted(response.status_code for response in results), [201, 409],
+                             [response.data for response in results])
+            winner = next(index for index, response in enumerate(results) if response.status_code == 201)
+            first_invoice = DispatchInvoice.objects.get(pk=results[winner].data["invoice_id"])
+            used = winner + 1
+            retry = api.post(prepare, drafts[winner], format="json", **request_headers)
+            self.assertEqual((retry.status_code, retry.data["invoice_id"]), (200, first_invoice.pk))
+            self.assertEqual(first_invoice.item_snapshot[0]["quantity"], used)
+            self.assertEqual(self.approve(first_invoice).status_code, 200)
+            self.assertEqual(first_invoice.tally_sync_jobs.get().invoice_snapshot["grouped_lines"][0]["quantity_pieces"], used)
+
+            remainder = api.get(prepare, selections, **request_headers)
+            self.assertTrue(remainder.data["ready"], remainder.data)
+            self.assertEqual(next(row["remaining_quantity"] for row in remainder.data["invoiceable_items"]
+                                  if row["order_item_id"] == line.pk), line.packed_quantity - used)
+            rest = api.post(prepare, {**selections, "preview_digest": remainder.data["preview_digest"]},
+                            format="json", **request_headers)
+            self.assertEqual(rest.status_code, 201, rest.data)
+            second_invoice = DispatchInvoice.objects.get(pk=rest.data["invoice_id"])
+            self.assertEqual(self.approve(second_invoice).status_code, 200)
+            self.assertNotEqual(first_invoice.tally_sync_jobs.get().idempotency_key,
+                                second_invoice.tally_sync_jobs.get().idempotency_key)
+            final_order = api.get(order_path, **request_headers).data
+            self.assertFalse(final_order["can_prepare_dispatched_invoice"])
+            self.assertEqual([row["id"] for row in final_order["dispatch_invoices"]], [first_invoice.pk, second_invoice.pk])
+            after = self.dispatch_state()
+            for part in ("orders", "items", "stock", "logs"):
+                self.assertEqual(after[part], before[part])
 
     def test_stale_evidence_blocks_dispatch(self):
         self.fresh_order()
@@ -1757,6 +1887,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
 
         self.optional_policy(auto_sync=False)
         self.fresh_order()
+        TallyCompanyConnection.objects.filter(pk=self.first.pk).update(status="CONNECTED", connector_last_seen_at=self.now)
         brand_headers = headers(self.brand)
         with self.optional_settings(), self.settings(TALLY_DISPATCH_FRESHNESS_POLICY=self.freshness):
             dispatched = self.dispatch_api()

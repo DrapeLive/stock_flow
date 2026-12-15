@@ -5,8 +5,13 @@ import { useBackButton } from "@/util/useBackButton";
 
 import { ArrowLeft } from "lucide-react";
 import { useRouter } from "next/navigation";
+import OrderDraftFlow from "@/components/order/OrderDraftFlow";
 
 export default function NewOrder() {
+  return <OrderDraftFlow><CustomerPicker /></OrderDraftFlow>;
+}
+
+function CustomerPicker() {
   const router = useRouter();
 
   useBackButton({

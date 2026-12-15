@@ -26,6 +26,8 @@ final Map<String, List<String>> kSizeRangeToSizes = {
 
 /// Pieces a full set occupies for a given size range.
 final Map<String, int> kSizeRangePieceCount = {
+  '20-24': 3,
+  '26-30': 3,
   '20-38': 10,
   '20-36': 9,
   '26-38': 7,

@@ -1,10 +1,14 @@
 "use client";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
+import { isAxiosError } from "axios";
 import { useParams, useRouter } from "next/navigation";
 import { orderApi } from "@/lib/api/order";
 import type { DispatchSalesLedgers } from "@/lib/api/order";
 import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
-import { transportApi } from "@/lib/api/transport";
+import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
+import { useRetainedOrderDetail } from "@/lib/sync/useCatalogue";
+import SavedOrderDetail from "@/components/order/SavedOrderDetail";
+import { useActiveTransports } from "@/lib/sync/useActiveTransports";
 import { OrderResponse } from "@/types/order";
 import OrderTabs, { Tab } from "@/components/pages/order/OrderTabs";
 import OrderSummary from "@/components/pages/order/OrderSummary";
@@ -22,23 +26,25 @@ import { useAuth } from "@/context/AuthContext";
 import { PageLoading } from "@/components/ui/Loading";
 
 export default function Page() {
-  const { isSuperuser } = useAuth();
+  const { isSuperuser, user } = useAuth();
   const params = useParams();
   const id = params.id as string;
+  const { saved, load, forget, enabled, viewer, workspace: activeWorkspace } = useRetainedOrderDetail(user, Number(id));
   const router = useRouter();
 
   const [activeTab, setActiveTab] = useState<Tab>("Packing");
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<OrderResponse>();
+  const request = useRef(0);
+  const loadedWorkspace = useRef<string | null>(null);
+  const loadedViewer = useRef<string | undefined>(undefined);
   const [isPackingMode, setIsPackingMode] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showDispatchDialog, setShowDispatchDialog] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [dispatchTransport, setDispatchTransport] = useState<string>("");
+  const [dispatchTransportSelection, setDispatchTransport] = useState<string>();
   const [lrNumber, setLrNumber] = useState<string>("");
-  const [transports, setTransports] = useState<
-    { value: string; label: string }[]
-  >([]);
+  const { options: transports } = useActiveTransports();
   const [pinDialogOpen, setPinDialogOpen] = useState(false);
   const [lastDispatchedInvoice, setLastDispatchedInvoice] = useState<{ order: string; invoice: number }>();
   const [dispatchLedgerOptions, setDispatchLedgerOptions] = useState<DispatchSalesLedgers>();
@@ -52,48 +58,58 @@ export default function Page() {
 
   const fetchData = useCallback(
     async (setInitialTab = false) => {
+      const current = ++request.current;
+      const workspace = captureCommercialWorkspace();
       try {
-        const response = await orderApi.getOne(Number(id));
+        const response = await load();
+        if (current !== request.current || workspace !== captureCommercialWorkspace()) return;
+        loadedWorkspace.current = workspace;
+        loadedViewer.current = viewer;
         setData(response);
         if (setInitialTab && response.status === "PACKED") {
           setActiveTab("Dispatching");
         }
       } catch (error) {
-        console.error("Error fetching data:", error);
+        if (current === request.current && (enabled || (isAxiosError(error) && [401, 403, 404, 409].includes(error.response?.status ?? 0)))) {
+          setData(undefined);
+        }
       }
     },
-    [id],
+    [enabled, load, viewer],
   );
 
   useEffect(() => {
     setLoading(true);
-    fetchData(true).finally(() => setLoading(false));
-  }, [fetchData]);
-
-  useEffect(() => {
-    const fetchTransports = async () => {
-      try {
-        const response = await transportApi.getActive();
-        const formattedTransports = response.map((transport) => ({
-          value: transport.id.toString(),
-          label: transport.name,
-        }));
-        setTransports(formattedTransports);
-      } catch (error) {
-        console.error("Error fetching transports:", error);
-      }
-    };
-    fetchTransports();
-  }, []);
-
-  // Set preferred transport only when both are available
-  useEffect(() => {
-    if (!data?.preferred_transport || transports.length === 0) return;
-    const match = transports.find(
-      (t) => t.value === data.preferred_transport?.toString(),
+    void fetchData(true).finally(() => setLoading(false));
+    const unsubscribe = subscribeSyncRefresh(
+      (event) => {
+        const applies = (event.entity === "order" && event.entity_id === id) ||
+          (event.entity === "customer" && ["invalidated", "deleted"].includes(event.action));
+        if (applies) forget();
+        return applies;
+      },
+      fetchData,
+      () => {
+        request.current++;
+        forget();
+        setData(undefined);
+      },
     );
-    if (match) setDispatchTransport(match.value);
-  }, [data, transports]);
+    const online = () => { void fetchData(); };
+    const offline = () => { request.current++; setData(undefined); setLoading(false); };
+    window.addEventListener("online", online);
+    if (enabled) window.addEventListener("offline", offline);
+    return () => {
+      request.current++;
+      unsubscribe();
+      window.removeEventListener("online", online);
+      window.removeEventListener("offline", offline);
+    };
+  }, [id, enabled, fetchData, forget]);
+
+  const dispatchTransport = dispatchTransportSelection ?? transports.find(
+    (row) => row.value === data?.preferred_transport?.toString(),
+  )?.value ?? "";
 
   const handlePackedChange = useCallback(async () => {
     await fetchData();
@@ -247,9 +263,13 @@ export default function Page() {
   const invoiceId = lastDispatchedInvoice?.order === id ? lastDispatchedInvoice.invoice : data?.dispatch_invoice_id;
   const openPrepared = useCallback((invoice: number) => {
     setLastDispatchedInvoice({ order: id, invoice });
-  }, [id]);
+    void fetchData();
+  }, [id, fetchData]);
 
-  if (loading && !data) return <PageLoading />;
+  const live = data?.id === Number(id) && loadedWorkspace.current === activeWorkspace && loadedViewer.current === viewer;
+  if (!live && saved) return <SavedOrderDetail record={saved} backHref="/admin" />;
+  if (!live && loading) return <PageLoading />;
+  if (!live) return <p role="status" className="p-4">Order details are unavailable. Reconnect to open the order.</p>;
 
   return (
     <div className="min-h-screen bg-white pb-20">
@@ -321,8 +341,14 @@ export default function Page() {
         />
 
         {invoiceId && <TallyInvoiceReview key={`${id}:${invoiceId}`} invoiceId={invoiceId} />}
-        {!invoiceId && data?.can_prepare_dispatched_invoice && <TallyInvoicePreparation
-          key={id} orderId={Number(id)} onPrepared={openPrepared} />}
+        {data?.dispatch_invoices && data.dispatch_invoices.length > 1 && (
+          <select aria-label="View invoice" value={invoiceId ?? ""}
+            onChange={(event) => setLastDispatchedInvoice({ order: id, invoice: Number(event.target.value) })}>
+            {data.dispatch_invoices.map((invoice) => <option key={invoice.id} value={invoice.id}>{invoice.invoice_number}</option>)}
+          </select>
+        )}
+        {data?.can_prepare_dispatched_invoice && <TallyInvoicePreparation
+          key={`${id}:${data.dispatch_invoice_id ?? ""}`} orderId={Number(id)} onPrepared={openPrepared} />}
         <OrderLogs orderId={Number(id)} />
       </div>
 

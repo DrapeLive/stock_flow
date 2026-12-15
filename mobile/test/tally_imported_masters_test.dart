@@ -4,17 +4,36 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:stock_flow_admin/features/tally/tally_imported_masters_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_ledger_detail_screen.dart';
+import 'package:stock_flow_admin/features/tally/tally_ui.dart';
 import 'package:stock_flow_admin/features/tally/voucher_document_screen.dart';
 
 import 'helpers.dart';
+
+Future<void> openMasterSection(WidgetTester tester, String title) async {
+  if (find.widgetWithText(AppBar, 'Imported Masters').evaluate().isEmpty) {
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+  }
+  final card = find.widgetWithText(TallyMetricCard, title);
+  await tester.ensureVisible(card);
+  await tester.tap(card);
+  await tester.pumpAndSettle();
+}
 
 void main() {
   setUp(() async {
     await resetTestInfra();
     seedAdminSession();
     mockGet('/api/tally/connections/', body: [
-      {'id': 41, 'name': 'Tally A'}
+      {'id': 41, 'name': 'Tally A', 'period_start': '2026-04-01'}
     ]);
+    mockGet('/api/tally/sync-requests/', query: {
+      'connection': 41,
+      'page': 1,
+      'page_size': 20,
+    }, body: {
+      'results': []
+    });
     mockGet('/api/tally/customer-groups/', query: {
       'connection': 41
     }, body: {
@@ -86,19 +105,20 @@ void main() {
     await pumpScreen(tester, const TallyImportedMastersScreen(), container);
     await tester.pumpAndSettle();
 
+    await openMasterSection(tester, 'Customers');
     expect(find.text('ABC Textiles'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(Tab, 'Stock Items'));
+    await openMasterSection(tester, 'Stock Items');
     await tester.pumpAndSettle();
     expect(find.text('Shirt'), findsOneWidget);
     expect(find.textContaining('Unit pcs'), findsNWidgets(2));
 
-    await tester.tap(find.widgetWithText(Tab, 'Groups'));
+    await openMasterSection(tester, 'Groups');
     await tester.pumpAndSettle();
     expect(find.text('Sundry/Kerala'), findsOneWidget);
     expect(find.text('1 customers'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(Tab, 'Units'));
+    await openMasterSection(tester, 'Units');
     await tester.pumpAndSettle();
     expect(find.text('pcs'), findsOneWidget);
     expect(find.text('Pieces'), findsOneWidget);
@@ -112,12 +132,48 @@ void main() {
     await pumpScreen(tester, const TallyImportedMastersScreen(), container);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(Tab, 'Stock Items'));
+    await openMasterSection(tester, 'Stock Items');
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'shirt');
     await tester.pumpAndSettle();
     expect(find.text('Shirt'), findsOneWidget);
     expect(find.text('Trouser'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('imported master sections fit a phone width with company context',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallyImportedMastersScreen(), container);
+    await tester.pumpAndSettle();
+
+    await openMasterSection(tester, 'Customers');
+    expect(find.text('Tally A'), findsOneWidget);
+    expect(find.text('Financial year 2026–27'), findsOneWidget);
+    expect(find.text('Search customers, GSTIN or group'), findsOneWidget);
+    expect(find.text('ABC Textiles'), findsOneWidget);
+    expect(find.text('Active'), findsWidgets);
+    expect(tester.takeException(), isNull);
+
+    await openMasterSection(tester, 'Stock Items');
+    expect(find.text('Search stock items, unit or group'), findsOneWidget);
+    expect(find.text('Shirt'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await openMasterSection(tester, 'Groups');
+    expect(find.text('Search groups or assignments'), findsOneWidget);
+    expect(find.text('Sundry/Kerala'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await openMasterSection(tester, 'Units');
+    expect(find.text('Search units'), findsOneWidget);
+    expect(find.text('pcs'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -220,21 +276,29 @@ void main() {
         child: MaterialApp.router(routerConfig: router),
       ));
       await tester.pumpAndSettle();
+      await openMasterSection(tester, 'Customers');
       expect(find.text('ABC Textiles'), findsOneWidget);
       expect(find.textContaining('Kerala'), findsOneWidget);
       await tester.tap(find.text('ABC Textiles'));
       await tester.pumpAndSettle();
       if (linked) {
-        expect(find.text('Tally ledger  ABC Ledger'), findsOneWidget);
-        expect(find.text('₹419.00 Dr'), findsOneWidget);
-        expect(find.text('₹420.00 Dr'), findsOneWidget);
-        await tester.tap(find.text('Journal · JV-214'));
+        expect(find.text('Customer Ledger'), findsOneWidget);
+        expect(find.text('₹419 Dr'), findsOneWidget);
+        expect(find.text('₹420'), findsOneWidget);
+        await tester.tap(find.byTooltip('Customer ledger options'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Customer finances'));
+        await tester.pumpAndSettle();
+        expect(find.text('Tally ledger: ABC Ledger'), findsOneWidget);
+        router.pop();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('JV-214'));
         await tester.pumpAndSettle();
         expect(find.text('Ledger entries'), findsOneWidget);
         expect(find.text('Sales ledger'), findsOneWidget);
       } else {
         expect(find.text('Not found.'), findsOneWidget);
-        expect(find.text('Journal · JV-214'), findsNothing);
+        expect(find.text('JV-214'), findsNothing);
         expect(find.text('A different customer'), findsNothing);
       }
     });
@@ -263,13 +327,13 @@ void main() {
     addTearDown(container.dispose);
     await pumpScreen(tester, const TallyImportedMastersScreen(), container);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(Tab, 'Stock Items'));
+    await openMasterSection(tester, 'Stock Items');
     await tester.pumpAndSettle();
     expect(
         find.textContaining(
             'Stock items require a verified full master import'),
         findsOneWidget);
-    await tester.tap(find.widgetWithText(Tab, 'Units'));
+    await openMasterSection(tester, 'Units');
     await tester.pumpAndSettle();
     expect(find.textContaining('Units require a verified full master import'),
         findsOneWidget);
@@ -305,12 +369,12 @@ void main() {
     addTearDown(container.dispose);
     await pumpScreen(tester, const TallyImportedMastersScreen(), container);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(Tab, 'Stock Items'));
+    await openMasterSection(tester, 'Stock Items');
     await tester.pumpAndSettle();
     expect(find.text('Catalog shirt'), findsOneWidget);
     expect(find.textContaining('Catalog only'), findsOneWidget);
     expect(find.textContaining('GST'), findsNothing);
-    await tester.tap(find.widgetWithText(Tab, 'Units'));
+    await openMasterSection(tester, 'Units');
     await tester.pumpAndSettle();
     expect(find.text('Pieces'), findsOneWidget);
   });

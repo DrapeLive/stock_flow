@@ -9,6 +9,19 @@ namespace StockFlowTallyAgent.Tests;
 public class ConnectorPollScheduleTests
 {
     [Fact]
+    public void ACompletedRoutineCheckReleasesTheReservedTurn()
+    {
+        var schedule = new ConnectorPollSchedule();
+        schedule.CompleteInvoiceTurn();
+        schedule.CompleteInvoiceTurn();
+        Assert.False(schedule.RoutineSyncHasTurn);
+        schedule.CompleteInvoiceTurn();
+        Assert.True(schedule.RoutineSyncHasTurn);
+        schedule.CompleteMasterCheck();
+        Assert.False(schedule.RoutineSyncHasTurn);
+    }
+
+    [Fact]
     public void ACommercialSwitchDoesNotAdvanceTheCompanyMasterSchedule()
     {
         var now = DateTimeOffset.UtcNow;

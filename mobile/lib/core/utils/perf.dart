@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 /// Performance instrumentation.
 ///
@@ -13,6 +14,8 @@ class Perf {
   static bool get enabled => kDebugMode || _releaseEnabled;
 
   static final Map<String, Stopwatch> _sw = {};
+
+  static bool isRunning(String tag) => _sw.containsKey(tag);
 
   static void start(String tag) {
     if (!enabled) return;
@@ -31,5 +34,29 @@ class Perf {
   static void log(String tag, String message) {
     if (!enabled) return;
     debugPrint('[perf] $tag :: $message');
+  }
+}
+
+/// Measures from screen state creation to the first populated Flutter frame.
+class FirstContentTiming {
+  FirstContentTiming() : _watch = Perf.enabled ? (Stopwatch()..start()) : null;
+
+  Stopwatch? _watch;
+  bool _scheduled = false;
+
+  void submit(String tag, BuildContext context) {
+    final watch = _watch;
+    if (watch == null || _scheduled) return;
+    final route = ModalRoute.of(context);
+    if (route?.isCurrent == false) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (!context.mounted || route?.isCurrent == false) return;
+      _watch = null;
+      watch.stop();
+      Perf.log(
+          'frame:$tag', 'first populated frame submitted = ${watch.elapsedMilliseconds}ms');
+    });
   }
 }

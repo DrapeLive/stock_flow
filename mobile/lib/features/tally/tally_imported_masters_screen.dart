@@ -2,9 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/perf.dart';
 import '../../data/repositories.dart';
+import '../items/catalogue_sync.dart';
+import 'tally_sync_control.dart';
 import 'tally_ui.dart';
+import 'tally_workspace_screen.dart';
 
 class TallyImportedMastersScreen extends StatefulWidget {
   const TallyImportedMastersScreen({super.key});
@@ -16,6 +21,7 @@ class TallyImportedMastersScreen extends StatefulWidget {
 
 class _TallyImportedMastersScreenState
     extends State<TallyImportedMastersScreen> {
+  final _firstContent = FirstContentTiming();
   static const _catalogProfiles = {
     'TALLY_XML_CUSTOMER_CATALOG_V1',
     'TALLY_XML_INVOICE_SETUP_V1',
@@ -29,8 +35,10 @@ class _TallyImportedMastersScreenState
   int? _connectionId;
   int _stockTotal = 0;
   int _groupTotal = 0;
+  int _request = 0;
   bool _loading = true;
   String? _error;
+  int? _section;
   bool get _ledgerOnly => _connections.whereType<Map>().any((row) =>
       row['id'] == _connectionId &&
       row['master_profile'] == 'TALLY_XML_CUSTOMERS_V1');
@@ -38,32 +46,60 @@ class _TallyImportedMastersScreenState
   @override
   void initState() {
     super.initState();
+    SyncSignals.instance.customers.addListener(_refreshCustomers);
+    CatalogueSync.ledgerGroups.directoryRevision.addListener(_refreshGroups);
     _load();
   }
 
   @override
   void dispose() {
+    SyncSignals.instance.customers.removeListener(_refreshCustomers);
+    CatalogueSync.ledgerGroups.directoryRevision.removeListener(_refreshGroups);
     _search.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
+  void _refreshCustomers() => _load(background: true);
+
+  Future<void> _refreshGroups() async {
+    final connection = _connectionId;
+    final revision = ApiClient.commercialReadRevision.value;
+    if (connection == null || _loading) return;
+    final rows = await CatalogueSync.ledgerGroups
+        .accountingPage(connectionId: connection, page: 1, pageSize: 500);
+    if (!mounted ||
+        rows == null ||
+        connection != _connectionId ||
+        revision != ApiClient.commercialReadRevision.value) return;
     setState(() {
-      _loading = true;
-      _error = null;
+      _groups = rows['results'] as List;
+      _groupTotal = rows['count'] as int;
     });
+  }
+
+  Future<void> _load({bool background = false}) async {
+    final request = ++_request;
+    if (!background) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final connections = await repos.tally.connections();
-      final selected = _connectionId ??
-          (connections.isNotEmpty ? connections.first['id'] as int : null);
+      if (!mounted || request != _request) return;
+      final selected = connections.whereType<Map>().firstOrNull?['id'] as int?;
       if (selected == null) {
-        if (!mounted) return;
         setState(() {
           _connections = connections;
+          _connectionId = null;
           _stock = [];
           _units = [];
           _groups = [];
           _customers = [];
+          _stockTotal = 0;
+          _groupTotal = 0;
+          _error = null;
           _loading = false;
         });
         return;
@@ -75,10 +111,11 @@ class _TallyImportedMastersScreenState
         repos.tally.customerGroups(connectionId: selected),
         repos.tally.stockMasters(
             connectionId: selected, pageSize: 500, catalog: catalog),
-        repos.tally.groups(connectionId: selected, pageSize: 500),
+        repos.tally.groups(
+            connectionId: selected, pageSize: 500, preferRetained: true),
         repos.tally.units(connectionId: selected, catalog: catalog),
       ]);
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       final customerGroups = results[0];
       final stock = results[1];
       final groups = results[2];
@@ -102,10 +139,11 @@ class _TallyImportedMastersScreenState
         _groups = groups['results'] as List<dynamic>? ?? [];
         _stockTotal = tallyInt(stock['count'] ?? _stock.length);
         _groupTotal = tallyInt(groups['count'] ?? _groups.length);
+        _error = null;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _request) return;
       setState(() {
         _error = ApiClient.mapError(e).message;
         _loading = false;
@@ -121,8 +159,21 @@ class _TallyImportedMastersScreenState
     );
   }
 
+  Future<void> _switchCompany() async {
+    final switched = await context.push<bool>(tallyWorkspacesPath);
+    if (!mounted || switched != true) return;
+    setState(() {
+      _section = null;
+      _search.clear();
+    });
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (!_loading && _error == null && _connectionId != null) {
+      _firstContent.submit('imported-masters', context);
+    }
     final customers = _customers
         .whereType<Map>()
         .where(
@@ -145,84 +196,330 @@ class _TallyImportedMastersScreenState
         .whereType<Map>()
         .where((row) => _matches(row, ['name', 'formal_name']))
         .toList();
-    return DefaultTabController(
-      length: 4,
+    final company = _connections.whereType<Map>().firstOrNull ?? {};
+    final sections = [
+      (
+        Icons.people_outline,
+        'Customers',
+        'View imported customers and their ledgers',
+        customers.length,
+        _customers.length
+      ),
+      (
+        Icons.inventory_2_outlined,
+        'Stock Items',
+        'View imported stock items',
+        stock.length,
+        _stockTotal
+      ),
+      (
+        Icons.account_tree_outlined,
+        'Groups',
+        'View and manage ledger groups',
+        groups.length,
+        _groupTotal
+      ),
+      (
+        Icons.straighten,
+        'Units',
+        'View imported units of measure',
+        units.length,
+        _units.length
+      ),
+    ];
+    final section = _section;
+    final searching = _search.text.trim().isNotEmpty;
+    final search = TextField(
+      controller: _search,
+      onChanged: (_) => setState(() {}),
+      decoration: InputDecoration(
+        hintText: section == null
+            ? 'Search master data…'
+            : switch (section) {
+                0 => 'Search customers, GSTIN or group',
+                1 => 'Search stock items, unit or group',
+                2 => 'Search groups or assignments',
+                _ => 'Search units',
+              },
+        prefixIcon: const Icon(Icons.search),
+        suffixIcon: searching
+            ? IconButton(
+                tooltip: 'Clear search',
+                onPressed: () => setState(_search.clear),
+                icon: const Icon(Icons.close),
+              )
+            : null,
+      ),
+    );
+    void back() {
+      if (_section != null) {
+        setState(() => _section = null);
+      } else if (context.canPop()) {
+        context.pop();
+      } else {
+        context.go('/admin/profile/tally');
+      }
+    }
+
+    return PopScope(
+      canPop: _section == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _section != null) back();
+      },
       child: TallyPage(
-        title: 'Imported Masters',
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => context.canPop()
-              ? context.pop()
-              : context.go('/admin/profile/tally'),
-        ),
+        title: section == null ? 'Imported Masters' : sections[section].$2,
+        leading: BackButton(onPressed: back),
+        backgroundColor: section == null ? null : const Color(0xFFFFF8F4),
         actions: [
           IconButton(
-            tooltip: 'Refresh',
-            onPressed: _loading ? null : _load,
-            icon: const Icon(Icons.refresh),
-          ),
+              tooltip: 'Refresh',
+              onPressed: _loading ? null : _load,
+              icon: const Icon(Icons.refresh)),
         ],
-        tabs: const TabBar(
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          tabs: [
-            Tab(text: 'Customers'),
-            Tab(text: 'Stock Items'),
-            Tab(text: 'Groups'),
-            Tab(text: 'Units'),
-          ],
-        ),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
-            : Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                    child: Column(
+            : section != null
+                ? Column(
+                    children: [
+                      if (_error != null) TallyErrorBox(_error!),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                        child: _companyBanner(company),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                        child: search,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                        child: _sectionSummary(section),
+                      ),
+                      Expanded(
+                        child: switch (section) {
+                          0 => _customerList(customers),
+                          1 => _stockList(stock),
+                          2 => _groupList(groups),
+                          _ => _unitList(units),
+                        },
+                      ),
+                    ],
+                  )
+                : RefreshIndicator(
+                    onRefresh: _load,
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(16),
                       children: [
                         if (_error != null) TallyErrorBox(_error!),
-                        TallyConnectionDropdown(
-                          connections: _connections,
-                          value: _connectionId,
-                          onChanged: (value) {
-                            if (value == null) return;
-                            setState(() => _connectionId = value);
-                            _load();
-                          },
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: _search,
-                          onChanged: (_) => setState(() {}),
-                          decoration: InputDecoration(
-                            hintText: 'Search imported masters',
-                            prefixIcon: const Icon(Icons.search),
-                            suffixIcon: _search.text.isEmpty
-                                ? null
-                                : IconButton(
-                                    onPressed: () {
-                                      _search.clear();
-                                      setState(() {});
-                                    },
-                                    icon: const Icon(Icons.close),
-                                  ),
-                          ),
-                        ),
+                        TallyCompanyCard(
+                            company: company, onTap: _switchCompany),
+                        if (company.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          TallyCard(
+                              child: TallySyncControl(
+                            key: ValueKey(company['id']),
+                            connection: Map<String, dynamic>.from(company),
+                            compact: true,
+                            onCompleted: _load,
+                          )),
+                        ],
+                        const SizedBox(height: 12),
+                        search,
+                        const SizedBox(height: 12),
+                        TallyMetricGrid(maxColumns: 2, children: [
+                          for (final (index, (icon, title, _, matches, total))
+                              in sections.indexed)
+                            TallyMetricCard(
+                              icon: icon,
+                              horizontal: MediaQuery.sizeOf(context).width /
+                                      MediaQuery.textScalerOf(context)
+                                          .scale(1) >=
+                                  340,
+                              label: title,
+                              value: tallyCount(searching ? matches : total),
+                              onTap: () => setState(() => _section = index),
+                            ),
+                        ]),
+                        const SizedBox(height: 12),
+                        TallyCard(
+                            padding: EdgeInsets.zero,
+                            child: Column(children: [
+                              for (final (
+                                    index,
+                                    (icon, title, caption, matches, _)
+                                  ) in sections.indexed) ...[
+                                if (index > 0)
+                                  const Divider(
+                                      height: 1, indent: 16, endIndent: 16),
+                                TallyHubRow(
+                                  icon: icon,
+                                  title: title,
+                                  subtitle:
+                                      searching ? '$matches matches' : caption,
+                                  onTap: () => setState(() => _section = index),
+                                ),
+                              ],
+                            ])),
                       ],
                     ),
                   ),
+      ),
+    );
+  }
+
+  Widget _companyBanner(Map company) {
+    final year = tallyFinancialYear(company);
+    return TallyCard(
+      color: const Color(0xFFFFF0E3),
+      padding: EdgeInsets.zero,
+      child: ListTile(
+        minVerticalPadding: 10,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+        leading: const TallyHubIcon(Icons.storage_outlined, size: 44),
+        title: Text(
+          tallyText(company['name'], 'Choose a Tally company'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+        subtitle: year == null
+            ? null
+            : Text(year, style: Theme.of(context).textTheme.bodySmall),
+        trailing: const Icon(Icons.expand_more),
+        onTap: _switchCompany,
+      ),
+    );
+  }
+
+  Widget _sectionSummary(int section) {
+    final unassignedCustomers = _customers.whereType<Map>().where((customer) {
+      final groupName = customer['group_name']?.toString();
+      final groupId = customer['group']?.toString();
+      return (groupName == null || groupName.isEmpty) &&
+          (groupId == null || groupId.isEmpty || groupId == '0');
+    }).length;
+    final metrics = switch (section) {
+      0 => [
+          (
+            Icons.people_outline,
+            tallyCount(_customers.length),
+            'customers',
+            AppColors.primary
+          ),
+          (Icons.layers_outlined, 'All', 'imported', AppColors.primary),
+          (Icons.check_circle_outline, 'Active', null, AppColors.dispatched),
+        ],
+      1 => [
+          (
+            Icons.inventory_2_outlined,
+            tallyCount(_stockTotal),
+            'items',
+            AppColors.primary
+          ),
+          (Icons.layers_outlined, 'Catalog', 'only', AppColors.primary),
+          (
+            Icons.people_outline,
+            tallyCount(_groupTotal),
+            'groups',
+            AppColors.primary
+          ),
+        ],
+      2 => [
+          (
+            Icons.account_tree_outlined,
+            tallyCount(_groupTotal),
+            'groups',
+            AppColors.primary
+          ),
+          (
+            Icons.person_off_outlined,
+            tallyCount(unassignedCustomers),
+            'unassigned',
+            AppColors.primary
+          ),
+          (Icons.layers_outlined, 'All', 'imported', AppColors.primary),
+        ],
+      _ => [
+          (
+            Icons.straighten,
+            tallyCount(_units.length),
+            'units',
+            AppColors.primary
+          ),
+          (Icons.layers_outlined, 'Imported', null, AppColors.primary),
+          (Icons.check_circle_outline, 'Available', null, AppColors.dispatched),
+        ],
+    };
+
+    return Row(
+      children: [
+        for (final (index, (icon, value, label, color)) in metrics.indexed) ...[
+          if (index > 0) const SizedBox(width: 8),
+          Expanded(
+            child: TallyCard(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+              child: Row(
+                children: [
+                  Icon(icon, size: 19, color: color),
+                  const SizedBox(width: 7),
+                  Container(width: 1, height: 30, color: AppColors.cardBorder),
+                  const SizedBox(width: 7),
                   Expanded(
-                    child: TabBarView(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _customerList(customers),
-                        _stockList(stock),
-                        _groupList(groups),
-                        _unitList(units),
+                        Text(
+                          value,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: color == AppColors.dispatched
+                                ? color
+                                : AppColors.heading,
+                          ),
+                        ),
+                        if (label != null)
+                          Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 10,
+                              color: AppColors.grayFg,
+                            ),
+                          ),
                       ],
                     ),
                   ),
                 ],
               ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _statusPill(String label, {bool active = false}) {
+    final foreground = active ? const Color(0xFF168027) : AppColors.primary;
+    final background =
+        active ? const Color(0xFFE5F7E5) : const Color(0xFFFFEFE0);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: foreground,
+        ),
       ),
     );
   }
@@ -237,27 +534,26 @@ class _TallyImportedMastersScreenState
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
         itemCount: rows.length,
         itemBuilder: (context, index) {
           final row = rows[index];
           final ledgerId = tallyInt(row['ledger']);
+          final importStatus = tallyText(row['import_status']).toUpperCase();
+          final active = row['is_active'] == true || importStatus == 'ACTIVE';
+          final inactive =
+              row['is_active'] == false || importStatus == 'INACTIVE';
+          final status = active
+              ? 'Active'
+              : inactive
+                  ? 'Inactive'
+                  : tallyText(row['import_status'], 'Imported');
           return Container(
-            margin: const EdgeInsets.only(bottom: 8),
+            margin: const EdgeInsets.only(bottom: 9),
             child: TallyCard(
               padding: EdgeInsets.zero,
-              child: ListTile(
-                title: Text(tallyText(row['name'])),
-                subtitle: Text([
-                  'GSTIN ${tallyText(row['gst'])} • ${tallyText(row['group_name'])}',
-                  tallyText(row['import_status'], 'Unknown'),
-                  if (row['is_active'] == false) 'Inactive',
-                ].join(' · ')),
-                trailing: ledgerId > 0
-                    ? const Tooltip(
-                        message: 'Open Tally ledger',
-                        child: Icon(Icons.chevron_right))
-                    : null,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
                 onTap: ledgerId > 0
                     ? () => context.push('/admin/tally/ledger', extra: {
                           'ledger': {
@@ -267,6 +563,46 @@ class _TallyImportedMastersScreenState
                           },
                         })
                     : null,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              tallyText(row['name']),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'GSTIN ${tallyText(row['gst'], 'Not provided')} • ${tallyText(row['group_name'], 'Unassigned')}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.grayFg,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            _statusPill(status, active: active),
+                          ],
+                        ),
+                      ),
+                      const Tooltip(
+                        message: 'Open Tally ledger',
+                        child:
+                            Icon(Icons.chevron_right, color: AppColors.grayFg),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           );
@@ -287,11 +623,11 @@ class _TallyImportedMastersScreenState
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
         children: [
           if (_stockTotal > _stock.length)
             const Padding(
-              padding: EdgeInsets.only(bottom: 8),
+              padding: EdgeInsets.only(bottom: 9),
               child: Text(
                 'Showing the first 500 imported items. Use search to narrow the list.',
                 style: TextStyle(fontSize: 11, color: AppColors.textMuted),
@@ -299,46 +635,59 @@ class _TallyImportedMastersScreenState
             ),
           for (final row in rows)
             Container(
-              margin: const EdgeInsets.only(bottom: 8),
+              margin: const EdgeInsets.only(bottom: 9),
               child: TallyCard(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            tallyText(row['name']),
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
+                padding: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              tallyText(row['name']),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
-                          ),
+                            const SizedBox(height: 2),
+                            Text(
+                              row['catalog_only'] == true
+                                  ? 'Unit ${tallyText(row['unit'], 'Not provided')}'
+                                  : 'Unit ${tallyText(row['unit'], 'Not provided')} • HSN ${tallyText(row['hsn'], 'Not provided')}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.grayFg,
+                              ),
+                            ),
+                            Text(
+                              'Group ${tallyText(row['parent_group'], 'Not provided')}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.grayFg,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            if (row['catalog_only'] == true)
+                              _statusPill('Catalog only')
+                            else if (row['verified_at'] != null)
+                              const TallyStatusPill('VERIFIED'),
+                          ],
                         ),
-                        if (row['verified_at'] != null)
-                          const TallyStatusPill('VERIFIED'),
-                      ],
-                    ),
-                    Text(
-                      row['catalog_only'] == true
-                          ? 'Unit ${tallyText(row['unit'])}'
-                          : 'HSN ${tallyText(row['hsn'])} • Unit ${tallyText(row['unit'])}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: AppColors.textMuted,
                       ),
-                    ),
-                    Text(
-                      row['catalog_only'] == true
-                          ? 'Group ${tallyText(row['parent_group'])} • Catalog only'
-                          : 'Group ${tallyText(row['parent_group'])} • GST ${tallyText(row['gst_classification'])}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: AppColors.textMuted,
-                      ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      const Icon(Icons.chevron_right, color: AppColors.grayFg),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -358,84 +707,77 @@ class _TallyImportedMastersScreenState
         (a, b) => tallyText(a['path'], tallyText(a['name']))
             .compareTo(tallyText(b['path'], tallyText(b['name']))),
       );
+    final hasMore = _groupTotal > _groups.length;
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView(
+      child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-        children: [
-          if (_groupTotal > _groups.length)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
+        itemCount: sorted.length + (hasMore ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (hasMore && index == 0) {
+            return const Padding(
+              padding: EdgeInsets.only(bottom: 9),
               child: Text(
                 'Showing the first 500 imported groups. Use search to narrow the list.',
                 style: TextStyle(fontSize: 11, color: AppColors.textMuted),
               ),
-            ),
-          for (final row in sorted)
-            Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: TallyCard(
-                padding: const EdgeInsets.all(12),
-                child: InkWell(
-                  onTap: () => context.push('/admin/tally/group/${row['id']}'),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            );
+          }
+          final row = sorted[index - (hasMore ? 1 : 0)];
+          final assigned = (row['assigned_agents'] as List<dynamic>? ?? [])
+              .map((agent) => (agent['agent_display_name'] ??
+                      agent['agent_name'] ??
+                      'Agent')
+                  .toString())
+              .toList();
+          return Container(
+            margin: const EdgeInsets.only(bottom: 9),
+            child: TallyCard(
+              padding: EdgeInsets.zero,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => context.push('/admin/tally/group/${row['id']}'),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+                  child: Row(
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
                               tallyText(row['path'], tallyText(row['name'])),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
-                          ),
-                          Text(
-                            '${row['customer_count'] ?? 0} customers',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: AppColors.textMuted,
+                            const SizedBox(height: 3),
+                            Text(
+                              assigned.isEmpty
+                                  ? 'Unassigned'
+                                  : assigned.join(', '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.grayFg,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: 4),
-                      Wrap(
-                        spacing: 4,
-                        runSpacing: 4,
-                        children: [
-                          for (final agent
-                              in (row['assigned_agents'] as List<dynamic>? ??
-                                  []))
-                            Chip(
-                              visualDensity: VisualDensity.compact,
-                              label: Text(
-                                (agent['agent_display_name'] ??
-                                        agent['agent_name'] ??
-                                        'Agent')
-                                    .toString(),
-                                style: const TextStyle(fontSize: 10),
-                              ),
-                            ),
-                          if ((row['assigned_agents'] as List<dynamic>? ?? [])
-                              .isEmpty)
-                            const Text(
-                              'Unassigned',
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: AppColors.textMuted,
-                              ),
-                            ),
-                        ],
-                      ),
+                      const SizedBox(width: 8),
+                      _countPill('${row['customer_count'] ?? 0} customers'),
                     ],
                   ),
                 ),
               ),
             ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -452,39 +794,69 @@ class _TallyImportedMastersScreenState
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
         itemCount: rows.length,
         itemBuilder: (context, index) {
           final row = rows[index];
           return Container(
-            margin: const EdgeInsets.only(bottom: 8),
+            margin: const EdgeInsets.only(bottom: 9),
             child: TallyCard(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  const Icon(Icons.straighten, size: 18),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      tallyText(row['name']),
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+              padding: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+                child: Row(
+                  children: [
+                    const TallyHubIcon(Icons.straighten, size: 42),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tallyText(row['name']),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          if (tallyText(row['formal_name']).isNotEmpty &&
+                              tallyText(row['formal_name']) !=
+                                  tallyText(row['name']))
+                            Text(
+                              tallyText(row['formal_name']),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.grayFg,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  ),
-                  Text(
-                    tallyText(row['formal_name'], ''),
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: AppColors.textMuted,
-                    ),
-                  ),
-                ],
+                    const Icon(Icons.chevron_right, color: AppColors.grayFg),
+                  ],
+                ),
               ),
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _countPill(String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF4EFED),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(fontSize: 11, color: AppColors.grayFg),
       ),
     );
   }

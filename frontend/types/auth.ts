@@ -8,10 +8,12 @@ export interface LoginRequest {
 }
 
 export interface LoginResponse {
-  access: string;
-  refresh: string;
+  access?: string;
+  refresh?: string;
+  browserSession?: string;
   role: Role;
   user_id: number;
+  brand_id?: number | null;
   username?: string;
   email?: string;
   business?: Business | null;
@@ -20,6 +22,7 @@ export interface LoginResponse {
 
 export interface AuthUser {
   id: number;
+  brand_id?: number | null;
   role: Role;
   username?: string;
   email?: string;

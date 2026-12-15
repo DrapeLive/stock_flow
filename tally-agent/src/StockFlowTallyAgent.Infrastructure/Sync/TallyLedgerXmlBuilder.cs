@@ -36,7 +36,7 @@ public sealed class TallyLedgerXmlBuilder
             writer.WriteStartElement("BODY");
             writer.WriteStartElement("IMPORTDATA");
             writer.WriteStartElement("REQUESTDESC");
-            writer.WriteElementString("REPORTNAME", "Ledgers");
+            writer.WriteElementString("REPORTNAME", "All Masters");
             writer.WriteStartElement("STATICVARIABLES");
             writer.WriteElementString("SVCURRENTCOMPANY", companyName);
             writer.WriteEndElement();
@@ -44,6 +44,7 @@ public sealed class TallyLedgerXmlBuilder
             writer.WriteStartElement("REQUESTDATA");
             writer.WriteStartElement("TALLYMESSAGE");
             writer.WriteStartElement("LEDGER");
+            writer.WriteAttributeString("NAME", ledger.Name);
             writer.WriteAttributeString("ACTION", "Create");
             writer.WriteElementString("NAME", ledger.Name);
             writer.WriteElementString("PARENT", ledger.Group);

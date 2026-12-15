@@ -15,7 +15,7 @@ from .company_observations import credential_fingerprint
 from .connection_lifecycle import guid, normalized_guid
 from .models import (
     TallyAgent, TallyCustomerOutstanding, TallyLedger, TallyLedgerSyncJob, TallyManagementAudit,
-    TallyMasterCheckpoint, TallyOutstandingSnapshot, TallySyncBatch, TallySyncRun,
+    TallyMasterCheckpoint, TallyOutstandingSnapshot, TallySyncBatch, TallySyncRun, TallyVoucher,
 )
 from .operating_scope import operational_connections, require_operational_connection
 from .stock_mapping import completed_master_runs
@@ -47,7 +47,7 @@ def capture_contract(connection, agent, data):
     capture = data[FINANCIAL]
     actual = capture["protocol"] == actual_financial.PROTOCOL
     if not actual:
-        if "voucher_scope" in capture or "base_currency" in capture:
+        if capture.keys() & {"voucher_scope", "base_currency", "movement_base", "movement_balances"}:
             raise ValidationError("Posted movements require an approved actual financial capture.")
         _require_disposable_database(financial=True)
     incremental = accounting_incremental.WINDOW in capture
@@ -236,12 +236,15 @@ def restored_financial_ledgers(context, *, agent_id=None):
 
 
 def financial_ledger_authority(company, ledger, technical, native_id):
-    return Q(customer__source="TALLY") | Q(
-        customer__tally_ledger_jobs__company=company, customer__tally_ledger_jobs__connection_id=F(technical),
-        customer__tally_ledger_jobs__status="SYNCED_VERIFIED", customer__tally_ledger_jobs__verified_at__isnull=False,
-        customer__tally_ledger_jobs__tally_ledger_identifier=F(native_id),
-        customer__tally_ledger_jobs__ledger_id=F(ledger),
-    ) | Q(**{f"{ledger}__in": restored_financial_ledgers(operating_context(company.pk)).values("pk")})
+    # A verified job grants membership to the exact pair. Multiple matching job
+    # rows must not multiply the financial rows that use this authority.
+    creation = TallyLedgerSyncJob.objects.filter(
+        company=company, customer_id=OuterRef("customer_id"), connection_id=OuterRef(technical),
+        status="SYNCED_VERIFIED", verified_at__isnull=False,
+        tally_ledger_identifier=OuterRef(native_id), ledger_id=OuterRef(ledger),
+    )
+    restored = restored_financial_ledgers(operating_context(company.pk)).filter(pk=OuterRef(ledger))
+    return Q(customer__source="TALLY") | Q(Exists(creation)) | Q(Exists(restored))
 
 
 def _verified_customer(run, ledger):
@@ -391,16 +394,24 @@ def finalize_financial_capture(run, snapshot, actor):
     if (set(run.batches.values_list("batch_index", flat=True)) != set(range(run.expected_batches))
         or len(rows) != run.total_ledger_count or (totals["records"] or 0) != len(rows)):
         raise SyncConflict("Financial transport batches or counts are incomplete.")
+    scoped_customers = (verified_capture_customers(run, (row.ledger for row in rows if row.ledger.is_customer))
+                        if capture.get("ledger_report") else None)
     for row in rows:
         if capture["capture_type"] == SUPPLIER_PAYABLES:
             continue
-        if actual and capture["capture_type"] == actual_financial.LEDGER_BALANCE and not row.ledger.is_customer:
+        if (actual and (capture["capture_type"] == actual_financial.LEDGER_BALANCE or capture.get("ledger_report")
+                        or capture.get("initial_paged")) and not row.ledger.is_customer):
+            if capture.get("ledger_report"):
+                from .supplier_finance import require_supplier
+
+                require_supplier(row.ledger)
             if row.customer_id is not None:
                 raise SyncConflict("A non-customer ledger balance has customer attribution.")
             continue
-        if _verified_customer(run, row.ledger).pk != row.customer_id:
+        customer = scoped_customers[row.ledger_id] if scoped_customers is not None else _verified_customer(run, row.ledger)
+        if customer.pk != row.customer_id:
             raise SyncConflict("Financial customer attribution changed during capture.")
-    if actual and capture["capture_type"] == OUTSTANDING:
+    if actual and capture["capture_type"] == OUTSTANDING and not capture.get("ledger_report"):
         actual_financial.require_outstanding_coverage(run, rows)
     if actual and capture["capture_type"] == actual_financial.LEDGER_BALANCE:
         actual_financial.require_ledger_coverage(run, rows)
@@ -409,11 +420,20 @@ def finalize_financial_capture(run, snapshot, actor):
         status="COMPLETE", reconciliation__financial_capture__capture_type=capture["capture_type"],
         reconciliation__financial_capture__protocol=capture["protocol"],
     )
+    if capture.get("ledger_report"):
+        scope = scope.filter(reconciliation__financial_capture__ledger_report=True)
+    else:
+        scope = scope.filter(reconciliation__financial_capture__ledger_report__isnull=True)
     if scope.filter(snapshot_at__gte=run.source_snapshot_at).exists():
         raise SyncConflict("A newer financial capture is already published.")
     published = {}
     if capture["capture_type"] == HISTORY:
-        published = actual_financial.publish_vouchers(run, capture) if actual else publish_financial_vouchers(run, snapshot, capture)
+        if actual and capture.get("initial_paged"):
+            published = actual_financial.publish_vouchers(run, capture, rows)
+        elif actual:
+            published = actual_financial.publish_vouchers(run, capture)
+        else:
+            published = publish_financial_vouchers(run, snapshot, capture)
     elif capture["capture_type"] == SUPPLIER_PAYABLES:
         from .supplier_finance import reconcile_supplier_capture
 
@@ -424,7 +444,8 @@ def finalize_financial_capture(run, snapshot, actor):
     now = timezone.now()
     snapshot.status = "COMPLETE"
     snapshot.completed_at = now
-    retained = {"fleet_owner": snapshot.reconciliation["fleet_owner"]} if actual and "fleet_owner" in snapshot.reconciliation else {}
+    retained = {key: snapshot.reconciliation[key] for key in ("fleet_owner", "provider_window")
+                if actual and key in snapshot.reconciliation}
     snapshot.reconciliation = {**retained, FINANCIAL: capture, "verified": True, "record_count": len(rows), **published}
     snapshot.save(update_fields=["status", "completed_at", "reconciliation"])
     run.status = "COMPLETED"
@@ -433,7 +454,34 @@ def finalize_financial_capture(run, snapshot, actor):
     from apps.sync.events import record_change
     from .incidents import enqueue_work
 
-    record_change(run.company_id, "financial", 0, "invalidated", dataset_id=run.connection.dataset_id)
+    if capture.get("ledger_report"):
+        targets = {row.customer_id for row in rows if row.customer_id}
+        for row in rows:
+            if row.customer_id is None:
+                record_change(run.company_id, "supplier", row.ledger_id, "invalidated",
+                              scope="administrators", dataset_id=run.connection.dataset_id)
+    elif actual and capture.get("movement_base") and published.get("movements_verified"):
+        from django.db.models.functions import Lower
+
+        native = set(published.get("outstanding_affected", ()))
+        native.update(row["ledger_guid"] for row in capture.get("movement_balances", ()))
+        affected = TallyLedger.objects.filter(company_id=run.company_id, connection_id=run.connection_id
+            ).alias(native=Lower("external_id")).filter(native__in=native)
+        targets = set(affected.exclude(customer_id=None).values_list("customer_id", flat=True))
+        for supplier in affected.filter(party_type="SUPPLIER", is_customer=False, customer_id=None).order_by("pk").values_list("pk", flat=True):
+            record_change(run.company_id, "supplier", supplier, "invalidated", "administrators", dataset_id=run.connection.dataset_id)
+    else:
+        targets = {0}
+    for customer_id in sorted(targets):
+        record_change(run.company_id, "financial", customer_id, "invalidated", dataset_id=run.connection.dataset_id)
+    if actual and capture["capture_type"] == HISTORY and published.get("movements_verified"):
+        # Resolve held rows against the retained identity too. Their current client summary must be withdrawn.
+        changed = run.voucher_versions.filter(disposition__in=("VERIFIED", "HELD")).values("external_id")
+        voucher_ids = list(TallyVoucher.objects.filter(company_id=run.company_id, connection_id=run.connection_id,
+            external_id__in=changed).order_by("pk").values_list("pk", flat=True)[:201])
+        for voucher_id in voucher_ids if len(voucher_ids) <= 200 else (0,):
+            record_change(run.company_id, "voucher_summary", voucher_id, "invalidated", "administrators",
+                          dataset_id=run.connection.dataset_id)
     if capture["capture_type"] == HISTORY and not actual:
         enqueue_work(run.company_id, "financial_period", f"{capture['period_start']}/{capture['period_end']}")
     return run

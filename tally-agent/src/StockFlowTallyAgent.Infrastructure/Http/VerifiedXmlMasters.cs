@@ -23,7 +23,7 @@ public partial class XmlTallyDataSource
         ["units"] = "UNIT", ["stock_masters"] = "STOCKITEM", ["voucher_types"] = "VOUCHERTYPE",
         ["gst_registrations"] = "TAXUNIT",
     };
-    internal IFileLogger? QualificationLog { private get; init; }
+    internal IFileLogger? QualificationLog { get; init; }
 
     internal static HttpClient LocalReadOnlyClient(string endpoint)
         => LocalXmlClient(endpoint, null);
@@ -93,7 +93,8 @@ public partial class XmlTallyDataSource
     internal async Task<MasterSourceWindow> ReadFullMastersAsync(string endpoint, string name, Guid company, Guid epoch,
         JsonElement reference, CancellationToken ct, bool customersOnly = false, IProgress<SyncProgress>? progress = null,
         bool catalog = false, bool invoiceSetup = false, bool ledgerAdditions = false, bool readBooksOpening = false,
-        bool observeVoucherClasses = false, bool refreshInvoiceCatalog = false, bool customerStatistics = false)
+        bool observeVoucherClasses = false, bool refreshInvoiceCatalog = false, bool customerStatistics = false,
+        bool readLedgerRevisions = false, bool allowEmptyRegistrations = false)
     {
         if (customerStatistics && (!customersOnly || !ledgerAdditions))
             throw new InvalidDataException("Tally Statistics applies only to the qualified routine customer profile.");
@@ -116,6 +117,7 @@ public partial class XmlTallyDataSource
         var observedAt = DateTimeOffset.UtcNow;
         var booksFrom = await ObserveScopeAsync();
         var openingAmounts = new Dictionary<string, string>();
+        var revisions = new Dictionary<string, LedgerRevision>();
         Dictionary<string, Dictionary<string, JsonElement?>>? voucherClasses = null;
         var catalogDiffers = false;
         var firstStats = customerStatistics ? await ReadCustomerStatisticsAsync(endpoint, name, ct) : ((int Groups, int Ledgers)?)null;
@@ -124,6 +126,10 @@ public partial class XmlTallyDataSource
         var result = await NormalizeMastersAsync(name, company, async (component, request) =>
         {
             var document = await PostXmlAsync(endpoint, request, ct);
+            if (readLedgerRevisions && component == "ledgers")
+                foreach (var row in MasterObjects(document, "LEDGER"))
+                    if (ReadLedgerRevision(row) is { } revision)
+                        revisions.Add(NativeIdentity(row, company), revision);
             if (observeVoucherClasses && component == "voucher_types" && document is not null)
                 voucherClasses = ReadSalesVoucherClasses(document, company);
             if (component == "ledgers" && booksFrom is not null && document is not null)
@@ -152,7 +158,8 @@ public partial class XmlTallyDataSource
             progress?.Report(new($"Reading Tally masters · {component.Replace('_', ' ')} verified", verified, total));
         }, customersOnly: customersOnly || ledgerAdditions && !readInvoiceCatalog, catalog: catalog, invoiceSetup: invoiceSetup,
             includeLedgerOpening: booksFrom is not null, includeVoucherClasses: observeVoucherClasses,
-            invoiceRegistrations: invoiceRegistrations);
+            invoiceRegistrations: invoiceRegistrations, includeLedgerRevisions: readLedgerRevisions,
+            allowEmptyRegistrations: allowEmptyRegistrations, includeLedgerBillTracking: allowEmptyRegistrations);
         if (catalogDiffers)
             foreach (var component in invoiceCatalog)
                 result.Remove(component);
@@ -181,7 +188,8 @@ public partial class XmlTallyDataSource
         var booksFromAfter = await ObserveScopeAsync();
         var openings = booksFrom is DateOnly date && date == booksFromAfter && openingAmounts.Count is > 0 and <= 10000
             ? new LedgerBooksOpening(date, openingAmounts) : null;
-        return new(company, epoch, Guid.NewGuid(), observedAt, result, censusDigest, openings, voucherClasses, customerCensus);
+        return new(company, epoch, Guid.NewGuid(), observedAt, result, censusDigest, openings, voucherClasses, customerCensus,
+            readLedgerRevisions ? revisions : null);
 
         async Task<DateOnly?> ObserveScopeAsync()
         {
@@ -189,6 +197,64 @@ public partial class XmlTallyDataSource
             if (observation.Guid != company)
                 throw new CompanyMismatchException("Approved isolated company", "Different company GUID");
             return readBooksOpening ? observation.BooksFrom : null;
+        }
+    }
+
+    private static LedgerRevision? ReadLedgerRevision(XElement row)
+        => uint.TryParse(DirectValue(row, "MASTERID"), NumberStyles.None, CultureInfo.InvariantCulture, out var master)
+            && master > 0 && long.TryParse(DirectValue(row, "ALTERID"), NumberStyles.None, CultureInfo.InvariantCulture, out var alter)
+            && alter is > 0 and < 9_007_199_254_740_992 ? new(master, alter) : null;
+
+    internal async Task<LedgerObservation?> ReadNamedLedgerAsync(string endpoint, string companyName, Guid company,
+        string identity, JsonElement candidate, LedgerRevision revision, IReadOnlySet<string> approvedFields, CancellationToken ct)
+    {
+        var name = candidate.GetProperty("name").GetString()!;
+        var request = $"""
+            <ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Object</TYPE>
+            <SUBTYPE>Ledger</SUBTYPE><ID TYPE="Name">{XmlEscape(name)}</ID></HEADER><BODY><DESC><STATICVARIABLES>
+            <SVCURRENTCOMPANY>{XmlEscape(companyName)}</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+            </STATICVARIABLES><FETCHLIST><FETCH>GUID</FETCH><FETCH>MasterID</FETCH><FETCH>AlterID</FETCH><FETCH>Name</FETCH>
+            <FETCH>Parent</FETCH><FETCH>LedgerMobile</FETCH><FETCH>LedgerPhone</FETCH><FETCH>Email</FETCH><FETCH>Address</FETCH>
+            <FETCH>LedMailingDetails</FETCH><FETCH>LedgerState</FETCH><FETCH>StateName</FETCH>
+            <FETCH>LedGSTRegDetails</FETCH><FETCH>PartyGSTIN</FETCH><FETCH>GSTRegistrationType</FETCH>
+            <FETCH>BillCreditPeriod</FETCH>
+            </FETCHLIST></DESC></BODY></ENVELOPE>
+            """;
+        var reply = await PostXmlAsync(endpoint, request, ct);
+        ThrowIfTallyFailed(reply);
+        if (MasterObjects(reply, "LEDGER").ToArray() is not [var row] || NativeIdentity(row, company) != identity
+            || ReadLedgerRevision(row) != revision || !identity.EndsWith($"-{revision.MasterId:x8}", StringComparison.Ordinal)
+            || (row.Attribute("NAME")?.Value ?? DirectValue(row, "NAME")) != name)
+            return null;
+
+        var fields = new Dictionary<string, string>();
+        if (approvedFields.Contains("name")) fields.Add("name", name);
+        if (approvedFields.Contains("group_external_id") && row.Elements("PARENT").ToArray() is [var parent])
+            fields.Add("group_external_id", parent.Value.Trim());
+        foreach (var (field, tag) in new[] { ("mobile", "LEDGERMOBILE"), ("phone", "LEDGERPHONE"), ("email", "EMAIL") })
+            if (approvedFields.Contains(field) && row.Elements(tag).ToArray() is [var value]
+                && value.Value.Trim() == candidate.GetProperty(field).GetString())
+                fields.Add(field, value.Value.Trim());
+        if (approvedFields.Overlaps(["address", "state", "gstin", "gst_registration_type", "bill_credit_period"]))
+        {
+            var mailing = LatestRecordedDetails(row, "LEDMAILINGDETAILS.LIST");
+            var registration = LatestRecordedDetails(row, "LEDGSTREGDETAILS.LIST");
+            var data = new Ledger();
+            ReadVerifiedLedgerDetails(data, row);
+            Observe("address", data.Address, (mailing ?? row).Elements().Any(value => value.Name.LocalName is "ADDRESS" or "ADDRESS.LIST"));
+            Observe("state", data.State, (mailing ?? row).Elements().Any(value => value.Name.LocalName is "STATE" or "STATENAME" or "LEDGERSTATE"));
+            Observe("gstin", data.Gstin, registration?.Elements("GSTIN").Take(2).Count() == 1
+                || registration is null && row.Elements("PARTYGSTIN").Take(2).Count() == 1);
+            Observe("gst_registration_type", data.GstRegistrationType,
+                (registration ?? row).Elements("GSTREGISTRATIONTYPE").Take(2).Count() == 1);
+            Observe("bill_credit_period", data.BillCreditPeriod, row.Elements("BILLCREDITPERIOD").Take(2).Count() == 1);
+        }
+        return fields.Count == 0 ? null : new(revision.MasterId, revision.AlterId, fields);
+
+        void Observe(string field, string value, bool present)
+        {
+            if (present && approvedFields.Contains(field) && candidate.GetProperty(field).GetString() == value)
+                fields.Add(field, value);
         }
     }
 
@@ -249,6 +315,9 @@ public partial class XmlTallyDataSource
     }
 
     private async Task<(int Groups, int Ledgers)> ReadCustomerStatisticsAsync(string endpoint, string name, CancellationToken ct)
+        => ReadCustomerStatistics(await ReadStatisticsAsync(endpoint, name, ct));
+
+    private async Task<XDocument> ReadStatisticsAsync(string endpoint, string name, CancellationToken ct)
     {
         var request = $"""
             <ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST>
@@ -256,11 +325,16 @@ public partial class XmlTallyDataSource
             <SVCURRENTCOMPANY>{XmlEscape(name)}</SVCURRENTCOMPANY><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
             </STATICVARIABLES></DESC></BODY></ENVELOPE>
             """;
-        return ReadCustomerStatistics(await PostXmlAsync(endpoint, request, ct)
-            ?? throw new InvalidDataException("Tally did not return the Statistics report."));
+        return await PostXmlAsync(endpoint, request, ct);
     }
 
     internal static (int Groups, int Ledgers) ReadCustomerStatistics(XDocument document)
+    {
+        var counts = ReadMasterStatistics(document, ["Groups", "Ledgers"]);
+        return (counts["Groups"], counts["Ledgers"]);
+    }
+
+    private static Dictionary<string, int> ReadMasterStatistics(XDocument document, string[] labels)
     {
         ThrowIfTallyFailed(document);
         var rows = document.Root?.Elements().Where(row => row.Name.LocalName is "STATNAME" or "STATVALUE").ToArray()
@@ -271,13 +345,14 @@ public partial class XmlTallyDataSource
             if (i + 1 >= rows.Length || rows[i].Name != "STATNAME" || rows[i + 1].Name != "STATVALUE")
                 throw new InvalidDataException("The Tally Statistics report has an unexpected row shape.");
             var label = rows[i].Value.Trim();
-            if (label is not ("Groups" or "Ledgers")) continue;
+            if (!labels.Contains(label, StringComparer.Ordinal)) continue;
             if (!int.TryParse(rows[i + 1].Value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var count)
                 || !counts.TryAdd(label, count))
                 throw new InvalidDataException("The Tally Statistics report has ambiguous master totals.");
         }
-        return counts.TryGetValue("Groups", out var groups) && counts.TryGetValue("Ledgers", out var ledgers)
-            ? (groups, ledgers) : throw new InvalidDataException("The Tally Statistics report omitted master totals.");
+        if (counts.Count != labels.Length)
+            throw new InvalidDataException("The Tally Statistics report omitted master totals.");
+        return counts;
     }
 
     internal async Task<Dictionary<string, object>> NormalizeIndependentMasterReferenceAsync(XDocument export, JsonElement counts)
@@ -384,7 +459,7 @@ public partial class XmlTallyDataSource
     }
 
     internal async Task<XDocument> CaptureInvoiceLedgersAsync(string endpoint, CompanyXmlObservation company,
-        IReadOnlyList<string> identities, CancellationToken ct, bool setupCheckOnly = false)
+        IReadOnlyList<string> identities, CancellationToken ct, bool setupCheckOnly = false, bool companyAlreadyVerified = false)
     {
         var targets = identities.Select(identity => MasterCaptureSync.RecordIdentity(identity, company.Guid)).ToHashSet();
         if (targets.Count != identities.Count || targets.Count is < 1 or > 8)
@@ -392,9 +467,10 @@ public partial class XmlTallyDataSource
         var names = string.Join(" OR ", targets.Select(identity => $"$GUID = \"{identity}\""));
         string[] fields = setupCheckOnly ? ["Name", "GUID", "Parent"] :
             ["Name", "GUID", "Parent", "GSTRegistrationType", "PartyGSTIN", "LedGSTRegDetails", "StateName",
-                "CountryName", "CountryOfResidence", "IsBillWiseOn"];
+                "CountryName", "CountryOfResidence", "IsBillWiseOn", "BillCreditPeriod"];
         var request = BuildCollectionRequest("StockFlowInvoiceLedgers", "Ledger", company.Company, fields);
-        await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
+        if (!companyAlreadyVerified)
+            await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
         var result = await PostXmlAsync(endpoint, WithVoucherFilter(request, names), ct);
         await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
         var rows = MasterObjects(result, "LEDGER").ToArray();
@@ -473,7 +549,7 @@ public partial class XmlTallyDataSource
     }
 
     private static Dictionary<string, string> MasterRequests(string name, bool includeLedgerBalances = false,
-        bool includeLedgerOpening = false) => new()
+        bool includeLedgerOpening = false, bool includeLedgerRevisions = false, bool includeLedgerBillTracking = false) => new()
     {
         ["ledger_groups"] = BuildGroupCollectionRequest(name),
         ["ledgers"] = BuildCollectionRequest("StockFlowLedgers", "Ledger", name, [
@@ -482,6 +558,8 @@ public partial class XmlTallyDataSource
             "LedgerPhone", "PhoneNumber", "ContactDetails", "LedgerMobile", "MobileNumber", "Email", "IncomeTaxNumber",
             "PartyGSTIN", "GSTRegistrationType", "LedGSTRegDetails", "BillCreditPeriod", "BankName", "BankBranch",
             "BankAccountNumber", "IFSCODE", "IFSCCODE", "PaymentDetails", "SWIFTCode", "BankAccountHolder",
+            ..(includeLedgerBillTracking ? new[] { "ISBILLWISEON" } : Array.Empty<string>()),
+            ..(includeLedgerRevisions ? new[] { "MasterID", "AlterID" } : Array.Empty<string>()),
             ..(includeLedgerBalances ? new[] { "OpeningBalance", "ClosingBalance" }
                 : includeLedgerOpening ? new[] { "OpeningBalance" } : Array.Empty<string>())]),
         ["stock_groups"] = BuildStockGroupCollectionRequest(name),
@@ -497,10 +575,12 @@ public partial class XmlTallyDataSource
         Func<string, string, Task<XDocument?>> readDocument, Action<string, MasterSourceComponent> compare,
         Action<string, string>? onIncomplete = null, bool customersOnly = false, bool catalog = false,
         bool invoiceSetup = false, bool includeLedgerOpening = false, bool includeVoucherClasses = false,
-        bool invoiceRegistrations = false)
+        bool invoiceRegistrations = false, bool includeLedgerRevisions = false, bool allowEmptyRegistrations = false,
+        bool includeLedgerBillTracking = false)
     {
         var result = new Dictionary<string, MasterSourceComponent>();
-        var requests = MasterRequests(name, includeLedgerOpening: includeLedgerOpening);
+        var requests = MasterRequests(name, includeLedgerOpening: includeLedgerOpening, includeLedgerRevisions: includeLedgerRevisions,
+            includeLedgerBillTracking: includeLedgerBillTracking);
         if (includeVoucherClasses)
             requests["voucher_types"] = BuildVoucherTypeCollectionRequest(name, includeClasses: true);
         if (catalog)
@@ -515,6 +595,7 @@ public partial class XmlTallyDataSource
         var byName = groups.ToDictionary(row => row.Name, StringComparer.OrdinalIgnoreCase);
         var byId = groups.ToDictionary(row => row.ExternalId, StringComparer.OrdinalIgnoreCase);
         var roots = new HashSet<string>();
+        var billTracking = new Dictionary<string, bool>(StringComparer.Ordinal);
         await Read("ledgers", "LEDGER", xml =>
         {
             if (company is Guid scoped)
@@ -524,7 +605,14 @@ public partial class XmlTallyDataSource
             {
                 var ledgerNodes = xml.Descendants("LEDGER").ToDictionary(node => NativeIdentity(node, company));
                 foreach (var ledger in ledgers)
-                    ReadVerifiedLedgerDetails(ledger, ledgerNodes[MasterCaptureSync.RecordIdentity(ledger.ExternalId, company)]);
+                {
+                    var identity = MasterCaptureSync.RecordIdentity(ledger.ExternalId, company);
+                    var node = ledgerNodes[identity];
+                    ReadVerifiedLedgerDetails(ledger, node);
+                    if (includeLedgerBillTracking && node.Elements("ISBILLWISEON").Take(2).ToArray() is [var field]
+                        && field.Value.Trim() is "Yes" or "No")
+                        billTracking.Add(identity, field.Value.Trim() == "Yes");
+                }
             }
             return ledgers;
         }, row => row.ExternalId, row =>
@@ -546,6 +634,8 @@ public partial class XmlTallyDataSource
             data.Remove("party_type"); // The backend derives party type from the verified group hierarchy.
             if (!company.HasValue)
                 return;
+            if (billTracking.TryGetValue(MasterCaptureSync.RecordIdentity(row.ExternalId, company), out var billWise))
+                data["bill_wise"] = billWise;
             if (roots.Contains(MasterCaptureSync.RecordIdentity(row.ExternalId, company)))
                 data["group_external_id"] = "";
             foreach (var field in new[] { "signed_closing_balance", "opening_balance", "closing_balance",
@@ -639,7 +729,7 @@ public partial class XmlTallyDataSource
                 ThrowIfTallyFailed(document);
                 var objects = MasterObjects(document, objectName).ToArray();
                 if (invoiceRegistrations && component == "gst_registrations")
-                    objects = InvoiceRegistrationUnits(objects, company);
+                    objects = InvoiceRegistrationUnits(objects, company, allowEmptyRegistrations);
                 var xml = new XDocument(new XElement("RESPONSE", objects.Select(row => new XElement(row))));
                 var source = objects.Select(node => NativeIdentity(node, company)).ToList();
                 var rows = parse(xml);
@@ -684,7 +774,7 @@ public partial class XmlTallyDataSource
         document.Descendants(objectName).Where(node => node.Parent?.Name != "CMPINFO" || node.HasAttributes
             || node.HasElements || !node.Value.Trim().All(char.IsAsciiDigit));
 
-    private static XElement[] InvoiceRegistrationUnits(XElement[] units, Guid? company)
+    private static XElement[] InvoiceRegistrationUnits(XElement[] units, Guid? company, bool allowEmpty = false)
     {
         if (units.Select(unit => NativeIdentity(unit, company)).Distinct(StringComparer.Ordinal).Count() != units.Length)
             throw new InvalidDataException("The tax unit census contains duplicate identities.");
@@ -707,7 +797,7 @@ public partial class XmlTallyDataSource
                     .Any(detail => !string.IsNullOrWhiteSpace(detail.Value)))
                 throw new InvalidDataException("A tax unit has registration details without an explicit GST purpose.");
         }
-        if (registrations.Count == 0)
+        if (registrations.Count == 0 && !allowEmpty)
             throw new InvalidDataException("The invoice setup profile contains no explicit GST registrations.");
         return registrations.ToArray();
     }

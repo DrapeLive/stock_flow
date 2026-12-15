@@ -15,12 +15,23 @@ class TallySyncStatusScreen extends StatefulWidget {
 }
 
 class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
+  static const _scheduleLabels = {
+    'master': 'Customer and master sync',
+    'voucher_history': 'Voucher sync',
+    'ledger_balance': 'Ledger balance sync',
+    'outstanding': 'Outstanding balances sync',
+  };
+  final _scheduleForm = GlobalKey<FormState>();
+  final _scheduleEdits = <String, String>{};
   List<dynamic> _connections = [];
   Map<String, dynamic> _requests = {};
   Map<String, dynamic> _runs = {};
+  Map<String, dynamic> _schedule = {};
   int? _connectionId;
   bool _loading = true;
+  bool _savingSchedule = false;
   String? _error;
+  String? _scheduleError;
 
   @override
   void initState() {
@@ -35,13 +46,20 @@ class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
     });
     try {
       final connections = await repos.tally.connections();
-      final selected = _connectionId ??
-          (connections.isNotEmpty ? connections.first['id'] as int : null);
+      final selected = connections.any((row) => row['id'] == _connectionId)
+          ? _connectionId
+          : connections.firstOrNull?['id'] as int?;
+      String? scheduleError;
       final results = await Future.wait([
         if (selected != null)
           repos.tally.syncRequests(connectionId: selected, pageSize: 10),
         if (selected != null)
           repos.tally.syncRuns(connectionId: selected, pageSize: 20),
+        if (selected != null)
+          repos.tally.syncSchedule(selected).catchError((Object error) {
+            scheduleError = ApiClient.mapError(error).message;
+            return <String, dynamic>{};
+          }),
       ]);
       if (!mounted) return;
       setState(() {
@@ -49,6 +67,9 @@ class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
         _connectionId = selected;
         _requests = selected == null ? {} : results[0];
         _runs = selected == null ? {} : results[1];
+        _schedule = selected == null ? {} : results[2];
+        _scheduleError = scheduleError;
+        _scheduleEdits.clear();
         _loading = false;
       });
     } catch (e) {
@@ -60,24 +81,147 @@ class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
     }
   }
 
-  Future<void> _syncNow() async {
+  Future<void> _saveSchedule() async {
     final id = _connectionId;
-    if (id == null) return;
+    final scope = _schedule['workspace'];
+    if (id == null ||
+        scope is! Map ||
+        _scheduleEdits.isEmpty ||
+        _scheduleForm.currentState?.validate() != true) return;
+    final workspace = '${scope['company_id']}:${scope['workspace']}';
+    setState(() {
+      _savingSchedule = true;
+      _scheduleError = null;
+    });
     try {
-      await repos.tally.requestSync(connectionId: id);
+      await repos.tally.saveSyncSchedule(id, workspace, {
+        for (final entry in _scheduleEdits.entries)
+          entry.key: int.tryParse(entry.value.trim()),
+      });
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Sync requested. The connector will pick it up.')),
+        const SnackBar(content: Text('Sync settings saved.')),
       );
       await _load();
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(ApiClient.mapError(e).message)),
-      );
+      if (mounted)
+        setState(() => _scheduleError = ApiClient.mapError(e).message);
+    } finally {
+      if (mounted) setState(() => _savingSchedule = false);
     }
   }
+
+  Widget _scheduleCard() {
+    final minimums = _schedule['minimums'] as Map? ?? const {};
+    final intervals = _schedule['intervals'] as Map? ?? const {};
+    final master = _requests['scheduling'] as Map? ?? const {};
+    final maximum = _schedule['maximum'] as int?;
+    final operations = _scheduleLabels.keys.where(minimums.containsKey);
+    final nextDue = master['next_due_at'];
+    return TallyCard(
+      child: Form(
+        key: _scheduleForm,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const TallySectionTitle('Sync Settings'),
+            if (_scheduleError != null) TallyErrorBox(_scheduleError!),
+            if (master['action'] case final String action) Text(action),
+            if (nextDue != null)
+              Text('Next master sync: ${tallyDate(nextDue)}'),
+            if (operations.isEmpty && _scheduleError == null)
+              const Text(
+                  'Automatic sync is awaiting qualification for this company.'),
+            if (operations.isNotEmpty) ...[
+              if (nextDue == null && minimums.containsKey('master'))
+                Text(intervals['master'] == null
+                    ? 'Automatic master sync is off.'
+                    : 'No master sync is currently scheduled.'),
+              const Text('Leave an interval blank to turn it off.'),
+              for (final operation in operations)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: TextFormField(
+                    initialValue: intervals[operation]?.toString() ?? '',
+                    enabled: !_savingSchedule,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: '${_scheduleLabels[operation]} (seconds)',
+                      hintText: 'Off',
+                    ),
+                    onChanged: (value) =>
+                        setState(() => _scheduleEdits[operation] = value),
+                    validator: (raw) {
+                      final value = raw?.trim() ?? '';
+                      if (value.isEmpty) return null;
+                      final seconds = int.tryParse(value);
+                      final minimum = minimums[operation] as int;
+                      if (seconds == null ||
+                          seconds < minimum ||
+                          (maximum != null && seconds > maximum)) {
+                        return 'Enter $minimum–$maximum seconds.';
+                      }
+                      return null;
+                    },
+                  ),
+                ),
+              const SizedBox(height: 8),
+              FilledButton(
+                onPressed: _savingSchedule || _scheduleEdits.isEmpty
+                    ? null
+                    : _saveSchedule,
+                child: Text(_savingSchedule ? 'Saving…' : 'Save sync settings'),
+              ),
+            ],
+            if (operations.isNotEmpty &&
+                operations.every((operation) => operation == 'master'))
+              const Text(
+                  'Automatic accounting sync is awaiting provider qualification.'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _componentCard(Map components) => TallyCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const TallySectionTitle('Synchronization coverage'),
+            for (final (key, title) in const [
+              ('master', 'Masters'),
+              ('voucher_history', 'Vouchers'),
+              ('ledger_balance', 'Ledger balances'),
+              ('outstanding', 'Outstanding'),
+            ])
+              if (components[key] case final Map component)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(title),
+                  subtitle: Text([
+                    if (component['last_success'] != null)
+                      'Last synced ${tallyDate(component['last_success'])}'
+                    else
+                      'No verified synchronization yet',
+                    if (component['as_of'] case final String date)
+                      'Data through $date',
+                    if (component['records'] case final int count)
+                      '${tallyCount(count)} records',
+                    if (component['changes'] case final Map counts)
+                      for (final (name, label) in const [
+                        ('records_added', 'added'),
+                        ('records_updated', 'updated'),
+                        ('records_retired', 'retired'),
+                      ])
+                        if (counts[name] case final int count)
+                          '${tallyCount(count)} $label',
+                    if (component['automatic'] == false)
+                      'Routine sync awaiting qualification',
+                  ].join(' · ')),
+                ),
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -139,13 +283,6 @@ class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
                                 (connection['status'] ?? 'PENDING').toString()),
                           ),
                           const SizedBox(height: 6),
-                          Text(
-                            'Last successful sync: ${tallyDate(connection['last_successful_sync_at'])}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppColors.textMuted,
-                            ),
-                          ),
                           if ((connection['last_error'] ?? '')
                               .toString()
                               .isNotEmpty)
@@ -158,18 +295,22 @@ class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
                             ),
                           const SizedBox(height: 10),
                           TallySyncControl(
+                            key: ValueKey(connection['id']),
                             connection: Map<String, dynamic>.from(connection),
-                            onCompleted: _load,
-                          ),
-                          const SizedBox(height: 8),
-                          OutlinedButton.icon(
-                            onPressed: _syncNow,
-                            icon: const Icon(Icons.sync, size: 18),
-                            label: const Text('Sync now'),
+                            compact: true,
+                            onCompleted: () async {
+                              if (_scheduleEdits.isEmpty && !_savingSchedule) {
+                                await _load();
+                              }
+                            },
                           ),
                         ],
                       ),
                     ),
+                  const SizedBox(height: 14),
+                  if (_requests['components'] case final Map components)
+                    _componentCard(components),
+                  if (connection != null) _scheduleCard(),
                   const SizedBox(height: 14),
                   if (latestRequest != null)
                     TallyCard(
@@ -202,6 +343,12 @@ class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
                               'Ledgers ${progress['received_ledgers'] ?? 0}/${progress['total_ledgers'] ?? 0} • ${progress['status'] ?? ''}',
                               style: const TextStyle(fontSize: 12),
                             ),
+                            if (progress['records_added'] != null)
+                              Text(
+                                  'Master records added: ${tallyCount(progress['records_added'])}'),
+                            if (progress['records_updated'] != null)
+                              Text(
+                                  'Master records updated: ${tallyCount(progress['records_updated'])}'),
                           ],
                           if ((latestRequest['error_message'] ?? '')
                               .toString()

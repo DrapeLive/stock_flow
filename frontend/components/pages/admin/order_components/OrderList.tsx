@@ -1,18 +1,19 @@
 "use client";
 import { useAuth } from "@/context/AuthContext";
 import { orderApi } from "@/lib/api/order";
-import { syncClient } from "@/lib/sync/syncClient";
+import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
+import { useOrderDirectory } from "@/lib/sync/useCatalogue";
+import { retainedOrderCard } from "@/components/order/orderCardData";
 import { OrderAllResponse } from "@/types/order";
 import { Info } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { OrderCard } from "@/components/order";
 import { OrderFilters } from "./types";
 import {
     markOrderAsViewed,
     getUnreadIds,
-    fetchViewedOrderIds,
-    clearViewedCache,
+    watchViewedOrderIds,
 } from "@/lib/viewedOrders";
 import Pagination from "@/components/ui/Pagination";
 import useSessionStorage from "@/hooks/useSessionStorage";
@@ -54,12 +55,13 @@ const OrderList: React.FC<Props> = ({
     onTotalCountChange,
     onPageChange,
 }) => {
-    const { isAuthenticated } = useAuth();
+    const { isAuthenticated, user } = useAuth();
     const router = useRouter();
     const key = status.charAt(0) + status.slice(1).toLowerCase(); // "All", "Pending", etc.
 
     const [data, setData] = useState<OrderAllResponse>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [currentPage, setCurrentPage] = useSessionStorage(
         `admin_${key}_currentPage`,
         1,
@@ -71,17 +73,26 @@ const OrderList: React.FC<Props> = ({
         50,
     );
     const [viewedIds, setViewedIds] = useState<Set<number>>(new Set());
+    const queryKey = JSON.stringify([user?.id, status, filters, search, currentPage, pageSize]);
+    const liveQuery = useRef(queryKey);
+    const retained = useOrderDirectory(user, status === "ALL" ? ["PENDING", "PACKED", "DISPATCHED", "EDITING"] : [status],
+        isAuthenticated && currentPage === 1 && !search && !showUnreadOnly && !Object.values(filters ?? {}).some(Boolean));
 
     useEffect(() => {
-        fetchViewedOrderIds().then(setViewedIds).catch(console.error);
-        return () => clearViewedCache();
-    }, []);
+        setViewedIds(new Set());
+        if (isAuthenticated) return watchViewedOrderIds(setViewedIds);
+    }, [isAuthenticated, user?.id]);
 
     useEffect(() => {
         let request = 0;
-        const fetchData = async () => {
+        const fetchData = async (loadingPage = false) => {
             const current = ++request;
-            setLoading(true);
+            if (loadingPage) {
+                if (liveQuery.current !== queryKey) setData([]);
+                liveQuery.current = queryKey;
+                setLoadError(false);
+                setLoading(true);
+            }
             try {
                 const response: PaginatedResponse<OrderAllResponse[number]> =
                     await orderApi.getAll({
@@ -98,6 +109,7 @@ const OrderList: React.FC<Props> = ({
                 );
 
                 setData(results);
+                setLoadError(false);
                 setTotalCount(response.count);
                 setTotalPages(Math.ceil(response.count / pageSize));
                 onTotalCountChange?.(
@@ -111,18 +123,18 @@ const OrderList: React.FC<Props> = ({
                         : response.count,
                 );
             } catch (error) {
-                if (current === request) console.error("Error fetching data:", error);
+                if (current === request) setLoadError(true);
             } finally {
                 if (current === request) setLoading(false);
             }
         };
-        void fetchData();
-        const unsubscribe = syncClient.onResync(() => {
+        void fetchData(true);
+        const unsubscribe = subscribeSyncRefresh((event) => event.entity === "order", fetchData, () => {
+            request++;
             setData([]);
             setTotalCount(0);
             setTotalPages(1);
             onTotalCountChange?.(0);
-            void fetchData();
         });
         return () => {
             request++;
@@ -140,6 +152,7 @@ const OrderList: React.FC<Props> = ({
         showUnreadOnly,
         onTotalCountChange,
         status,
+        queryKey,
     ]);
 
     // Restore and save scroll position
@@ -182,9 +195,12 @@ const OrderList: React.FC<Props> = ({
         setCurrentPage(1);
     };
 
-    if (loading) return <PageLoading text={`Loading ${LABELS[status]}...`} />;
+    const showingSaved = !data.length && (loading || loadError) && !!retained?.orders.length;
+    const displayed = showingSaved ? retained!.orders.map(retainedOrderCard) : filtered;
+    if (!displayed.length && loading) return <PageLoading text={`Loading ${LABELS[status]}...`} />;
+    if (!displayed.length && loadError) return <p role="status">Order data is unavailable. Waiting for a connection.</p>;
 
-    if (filtered.length === 0)
+    if (displayed.length === 0)
         return (
             <div className="flex flex-col items-center justify-center py-20 text-gray-300">
                 <Info size={40} className="mb-4 opacity-20" />
@@ -200,9 +216,12 @@ const OrderList: React.FC<Props> = ({
 
     return (
         <div className="space-y-3 pb-20">
-            {filtered.map((order) => (
+            <p role="status" className={showingSaved ? "text-sm text-gray-600" : "hidden"}>
+              {showingSaved && `Last synced orders · ${new Date(retained!.checkpoint.savedAt).toLocaleString("en-IN")}`}
+            </p>
+            {displayed.map((order) => (
                 <OrderCard
-                    key={`${order.id}-${refreshKey}`}
+                    key={order.id}
                     order={order}
                     viewed={
                         order.status === "DISPATCHED"
@@ -215,14 +234,14 @@ const OrderList: React.FC<Props> = ({
                     }}
                 />
             ))}
-            <Pagination
+            {!showingSaved && <Pagination
                 currentPage={currentPage}
                 totalPages={totalPages}
                 totalCount={totalCount}
                 pageSize={pageSize}
                 onPageChange={handlePageChange}
                 onPageSizeChange={handlePageSizeChange}
-            />
+            />}
         </div>
     );
 };

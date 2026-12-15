@@ -5,46 +5,72 @@ import StockFlowButton from "@/components/ui/custom/stockFlowButton";
 import { PageLoading } from "@/components/ui/Loading";
 import { useAuth } from "@/context/AuthContext";
 import { agentApi } from "@/lib/api/agents";
+import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
+import type { DirectoryAgent } from "@/lib/sync/catalogueStore";
+import { syncClient } from "@/lib/sync/syncClient";
+import { useNamedDirectory } from "@/lib/sync/useCatalogue";
+import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
 import { AgentAllResponse } from "@/types/agent";
+import { isAxiosError } from "axios";
 import { Info, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 const AgentsList: React.FC = () => {
-    const { isAuthenticated } = useAuth();
+    const { isAuthenticated, user } = useAuth();
+    const workspace = useSyncExternalStore(syncClient.subscribeWorkspace, captureCommercialWorkspace, () => null);
 
-    const [data, setData] = useState<AgentAllResponse>([]);
-    const [loading, setLoading] = useState(true);
+    const [live, setLive] = useState<{ key: string; data?: AgentAllResponse; denied?: boolean }>();
     const [search, setSearch] = useState("");
+    const [page, setPage] = useState(1);
+    const key = JSON.stringify([user?.id, workspace]);
+    const data = live?.key === key ? live.data : undefined;
+    const denied = live?.key === key && live.denied;
+    const saved = useNamedDirectory<DirectoryAgent>(user, "agents", isAuthenticated && !denied, search, page, 50);
 
     const router = useRouter();
 
     useEffect(() => {
-        setLoading(true);
+        if (!isAuthenticated) return;
+        let active = true;
 
         const fetchData = async () => {
             try {
                 const response = await agentApi.getAll();
-                setData(response);
+                if (active && workspace === captureCommercialWorkspace()) setLive({ key, data: response });
             } catch (error) {
-                console.error("Error fetching data:", error);
-            } finally {
-                setLoading(false);
+                if (active && workspace === captureCommercialWorkspace()) {
+                    const status = isAxiosError(error) && error.response?.status;
+                    setLive({ key, denied: status === 401 || status === 403 });
+                }
             }
         };
 
-        fetchData();
-    }, [isAuthenticated]);
+        void fetchData();
+        const stop = subscribeSyncRefresh((event) => event.entity === "agent" || event.entity === "customer", fetchData);
+        return () => { active = false; stop(); };
+    }, [isAuthenticated, key, workspace]);
 
-    const filteredData = data.filter((item) =>
+    const filteredData = data?.filter((item) =>
         (item.user.display_name || item.user.username)
             .toLowerCase()
             .includes(search.toLowerCase()),
-    );
+    ) ?? [];
 
-    if (loading) {
-        return <PageLoading />;
+    if (denied) return <p role="status">Agent directory access is unavailable for this session.</p>;
+    if (!data && (saved || live?.key === key)) {
+        return <section className="space-y-3">
+            <p role="status">{saved ? `Last synced agents · ${new Date(saved.checkpoint.savedAt).toLocaleString()}`
+                : "Could not load agents. Reconnect to refresh the directory."}</p>
+            <input className="w-full rounded-xl border px-4 py-2" placeholder="Search agents..." value={search}
+                onChange={(event) => { setPage(1); setSearch(event.target.value); }} />
+            {saved?.rows.length === 0 && <p>No matching agents</p>}
+            {saved?.rows.map((row) => <p className="rounded-xl border p-3" key={row.id}>{row.name}</p>)}
+            {page > 1 && <button onClick={() => setPage(page - 1)}>Previous</button>}
+            {saved && page * 50 < saved.count && <button onClick={() => setPage(page + 1)}>Next</button>}
+        </section>;
     }
+    if (!data) return <PageLoading />;
 
     if (data.length === 0) {
         return (

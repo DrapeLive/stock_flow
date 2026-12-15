@@ -5,6 +5,7 @@ SECURE_SSL_REDIRECT = False
 CHANNEL_LAYERS = {
     "default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}
 }
+CACHES["realtime"] = {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
 SYNC_REALTIME_ENABLED = True
 TALLY_RULE_ENGINE_ENABLED = False
 
