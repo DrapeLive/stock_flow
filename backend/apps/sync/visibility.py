@@ -29,7 +29,7 @@ def visible_changes(queryset, user, agent_id, context=None):
     if admin and not business:
         return queryset.filter(permanent | commercial)
 
-    from apps.orders.views import tenant_orders
+    from apps.orders.views import readable_orders, tenant_orders
     from apps.tally.customer_workflow import authorized_customers
 
     object_id = Case(
@@ -37,6 +37,9 @@ def visible_changes(queryset, user, agent_id, context=None):
         output_field=BigIntegerField(),
     )
     queryset = queryset.alias(commercial_object_id=object_id)
+    renamed_customer_orders = readable_orders(user, tenant_orders(user)).filter(customer_id=OuterRef("commercial_object_id"))
+    queryset = queryset.alias(commercial_order_customer_visible=Exists(renamed_customer_orders))
+    order_label = commercial & Q(entity="order_customer_label", commercial_order_customer_visible=True)
     orders = tenant_orders(user).filter(pk=OuterRef("commercial_object_id"))
     if admin:
         orders = orders.filter(Q(status="DRAFT", created_by=user) | (~Q(status="DRAFT") & Q(items__item_type=business)))
@@ -53,4 +56,4 @@ def visible_changes(queryset, user, agent_id, context=None):
                     | Q(action__in=("deleted", "invalidated")))
         commercial &= Q(scope=f"agent:{agent_id}")
     queryset = queryset.alias(commercial_order_visible=Exists(orders))
-    return queryset.filter(permanent | financial_invalidation | master_invalidation | own_read_status | (commercial & eligible))
+    return queryset.filter(permanent | financial_invalidation | master_invalidation | own_read_status | order_label | (commercial & eligible))

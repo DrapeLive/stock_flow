@@ -99,16 +99,17 @@ def customer_pre_save(sender, instance, raw=False, **kwargs):
         return
     locked = instance.__dict__.pop("_sync_before_publication", None)
     if locked is not None:
-        instance._sync_old_agent_id, instance._sync_old_company_id = locked
+        instance._sync_old_agent_id, instance._sync_old_company_id, instance._sync_old_name = locked
         return
-    old = sender.objects.filter(pk=instance.pk).values("agent_id", "company_id").first()
+    old = sender.objects.filter(pk=instance.pk).values("agent_id", "company_id", "name").first()
     if old:
         instance._sync_old_agent_id = old["agent_id"]
         instance._sync_old_company_id = old["company_id"]
+        instance._sync_old_name = old["name"]
 
 
 @receiver(post_save, sender="customers.Customer")
-def customer_post_save(sender, instance, created, raw=False, **kwargs):
+def customer_post_save(sender, instance, created, raw=False, update_fields=None, **kwargs):
     if raw:
         return
     scope = _customer_scope(instance)
@@ -121,6 +122,9 @@ def customer_post_save(sender, instance, created, raw=False, **kwargs):
         # MISSING imported customers remain eligible under the existing access rule.
         action = "invalidated"
     _emit(company, "customer", instance.pk, action, scope, dataset_id=instance.dataset_id)
+    if (not created and (update_fields is None or "name" in update_fields)
+            and getattr(instance, "_sync_old_name", instance.name) != instance.name):
+        _emit(company, "order_customer_label", instance.pk, "updated", dataset_id=instance.dataset_id)
     old_agent = getattr(instance, "_sync_old_agent_id", instance.agent_id)
     old_company = getattr(instance, "_sync_old_company_id", instance.company_id)
     old_scope = f"agent:{old_agent}" if old_agent else "company"
@@ -320,14 +324,32 @@ def agent_post_delete(sender, instance, **kwargs):
     _emit(instance.user.brand_id or 0, "agent", instance.pk, "deleted", "administrators")
 
 
+@receiver(pre_save, sender="accounts.User")
+def agent_account_before_save(sender, instance, update_fields=None, raw=False, **kwargs):
+    if raw or not instance.pk or instance.role != "AGENT":
+        return
+    if update_fields is None or {"is_active", "username", "display_name"}.intersection(update_fields):
+        instance._sync_old_agent_account = sender.objects.filter(pk=instance.pk).values_list(
+            "username", "display_name", "is_active",
+        ).first()
+
+
 @receiver(post_save, sender="accounts.User")
 def agent_account_updated(sender, instance, created, update_fields=None, raw=False, **kwargs):
-    if raw or created or not update_fields or not {"is_active", "username", "display_name"}.intersection(update_fields):
+    previous = instance.__dict__.pop("_sync_old_agent_account", None)
+    if raw or created or previous is None:
+        return
+    username_changed = (update_fields is None or "username" in update_fields) and previous[0] != instance.username
+    if not (username_changed
+            or ((update_fields is None or "display_name" in update_fields) and previous[1] != instance.display_name)
+            or ((update_fields is None or "is_active" in update_fields) and previous[2] != instance.is_active)):
         return
     from apps.agents.models import Agent
 
     agent_id = Agent.objects.filter(user=instance).values_list("pk", flat=True).first()
     _emit(instance.brand_id or 0, "agent", agent_id, "updated", "administrators")
+    if username_changed and agent_id:
+        _emit(instance.brand_id or 0, "agent_label", agent_id, "updated", f"agent:{agent_id}")
 
 
 @receiver(post_save, sender="agents.AgentItem")

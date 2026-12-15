@@ -4,6 +4,8 @@
 
 The user confirmed that complete supported offline operation and application-wide automatic freshness are mandatory release requirements. The [release-gate register](OFFLINE_REALTIME_RELEASE_GATES.md) now records that decision in the project. This audit starts the implementation work and identifies what still prevents acceptance.
 
+The [laptop follow-up](OFFLINE_REALTIME_LAPTOP_VERIFICATION.md) records PostgreSQL and Samsung verification and closes the bounded customer and agent rename propagation gap. The other release requirements below remain tracked in the register.
+
 ## Scope and provenance
 
 Reviewed `DrapeLive/stock_flow`, branch `tally-integration`, at source commit `77a4dec7c43afe64ee98f571c8d11ca13b10e10c`. Backend, Flutter and Next.js/PWA entry points were reviewed in parallel, with independent review of the web and native corrections. Source files were obtained from the connected repository at that pinned commit. This hosted source snapshot does not contain uncommitted changes from the user's Windows laptop.

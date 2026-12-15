@@ -320,9 +320,11 @@ export class SyncClient {
         const changes = data.changes ?? [];
         if (retainOrderDetails && company && workspace) {
           const scope = `${company}:${workspace}`;
-          const revoke = changes.some((event) => event.entity === "customer" && ["invalidated", "deleted"].includes(event.action));
+          const invalidateAll = changes.some((event) => event.entity === "order_customer_label" ||
+            event.entity === "agent_label" ||
+            (event.entity === "customer" && ["invalidated", "deleted"].includes(event.action)));
           const orders = new Set(changes.filter((event) => event.entity === "order").map((event) => Number(event.entity_id)));
-          if (revoke || orders.size) await invalidateOrderDetails(scope, revoke ? undefined : orders).catch(() => {});
+          if (invalidateAll || orders.size) await invalidateOrderDetails(scope, invalidateAll ? undefined : orders).catch(() => {});
           if (!this.started || generation !== this.sessionGeneration || workspace !== this.workspace || company !== this.companyId) return;
         }
         for (const change of changes) {

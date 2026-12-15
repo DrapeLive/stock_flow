@@ -413,6 +413,23 @@ class SyncClient with WidgetsBindingObserver {
         );
       }
       notify(SyncSignals.instance.orders);
+    } else if (event.entity == 'order_customer_label' ||
+        event.entity == 'agent_label') {
+      if (CatalogueSync.ordersEnabled) {
+        await CatalogueSync.orders.invalidateOrderDetail();
+        unawaited(CatalogueSync.orders.refreshDirectory());
+      }
+      for (final namespace in const ['orders', 'order', 'unpacked']) {
+        await AppCache.invalidate(namespace);
+      }
+      notify(SyncSignals.instance.orders);
+      if (event.entity == 'agent_label') {
+        await AppCache.invalidate('customers');
+        if (CatalogueSync.directoryEnabled) {
+          unawaited(CatalogueSync.directory.refreshDirectory());
+        }
+        notify(SyncSignals.instance.customers);
+      }
     } else if (event.entity == 'agent') {
       await AppCache.invalidate('agents');
       notify(SyncSignals.instance.agents);
@@ -421,8 +438,9 @@ class SyncClient with WidgetsBindingObserver {
     } else if (event.entity == 'financial') {
       notify(SyncSignals.instance.financial);
       unawaited(CatalogueSync.finance.refreshDirectory());
-      if (event.entityId == 0)
+      if (event.entityId == 0) {
         unawaited(CatalogueSync.supplierFinance.refreshDirectory());
+      }
     } else if (event.entity == 'supplier') {
       unawaited(CatalogueSync.supplierFinance.refreshDirectory());
     } else if (event.entity == 'voucher_summary') {
@@ -550,12 +568,14 @@ class SyncClient with WidgetsBindingObserver {
           for (final raw in changes) {
             if (raw is! Map) continue;
             final event = SyncEvent.tryParse(raw.cast<String, dynamic>());
-            if (event != null)
+            if (event != null) {
               latest['${event.entity}:${event.entityId}'] = event;
+            }
           }
           for (final event in latest.values) {
-            if (generation != _generation || expectedWorkspace != _workspace)
+            if (generation != _generation || expectedWorkspace != _workspace) {
               return;
+            }
             if (_store.refreshing || _store.hasSeen(event.eventId)) continue;
             await _apply(event, notifications.add);
             if (event.entity == 'order' && event.entityId != null) {

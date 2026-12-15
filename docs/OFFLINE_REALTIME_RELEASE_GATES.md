@@ -8,6 +8,10 @@ Baseline reviewed: `77a4dec7c43afe64ee98f571c8d11ca13b10e10c` on `tally-integrat
 
 The [OF-01 source audit and first corrections](OFFLINE_REALTIME_AUDIT.md) records the exact fixes, executed checks, unresolved dependencies and laptop continuation. Its verification record distinguishes new evidence from the earlier installed-build reports.
 
+The [laptop follow-up](OFFLINE_REALTIME_LAPTOP_VERIFICATION.md) adds PostgreSQL, Flutter and one-device evidence, including bounded rename propagation, restart, lost-response recovery and ticket-503 fallback. Two installed devices and the remaining release gates still need qualifying evidence.
+
+The 15 December laptop run left three specific blockers. The first offline restart immediately after upgrading could not load Orders. Forcing realtime on across the Flutter suite produced 24 pending-timer failures. The simultaneous update test still requires a second physical device.
+
 ## 1. Product contract
 
 ### Offline operation

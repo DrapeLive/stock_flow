@@ -182,7 +182,9 @@ function useDirectoryProjection(user: AuthUser | null, enabled: boolean, entity:
     };
     const refresh = () => wake();
     const unsubscribe = syncClient.subscribe((event) => {
-      if (event.entity === entity.slice(0, -1)) wake(120);
+      if (event.entity === entity.slice(0, -1) ||
+          (event.entity === "agent_label" && (entity === "customers" || entity === "orders")) ||
+          (event.entity === "order_customer_label" && entity === "orders")) wake(120);
       if (entity === "orders" && event.entity === "customer" && ["invalidated", "deleted"].includes(event.action)) {
         void wipeCatalogue(owner).then(refresh, refresh);
       }

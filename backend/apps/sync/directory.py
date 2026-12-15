@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from django.db.models import F, Value
+from django.db.models import F, Q, Value
 from django.db.models.functions import Coalesce, Lower, NullIf, Replace
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
@@ -17,7 +17,7 @@ from apps.tally.operating_scope import operational_connections
 from apps.tally.supplier_finance import _population
 
 from .events import flush_publication_changes
-from .projection import numeric_targets, projection_page
+from .projection import DELTA_LIMIT, numeric_targets, projection_page
 from .visibility import visible_changes
 
 
@@ -30,17 +30,31 @@ def _workspace_projection(request, agent, limit, entity, queryset, serialize):
     workspace = context.event_scope
     scope = f"{company}:{user.pk}:{user.role}:{admin_business(user) or ''}:{agent or 0}:{workspace}"
     if entity == "order":
-        scope += ":card-summary-2"
+        scope += ":card-summary-3"
+    elif entity == "customer":
+        scope += ":labels-1"
     rows = queryset(user, context)
     flush_publication_changes(company)
 
     def affected(changes):
-        ids = {pk for _, pk in numeric_targets(changes)}
-        return ids, ids
+        targets = numeric_targets(changes)
+        ids = {pk for kind, pk in targets if kind == entity}
+        labels = Q(agent_id__in=[pk for kind, pk in targets if kind == "agent_label"])
+        if entity == "order":
+            labels |= Q(customer_id__in=[pk for kind, pk in targets if kind == "order_customer_label"])
+        related = set()
+        if entity in ("customer", "order"):
+            related = set(rows.filter(labels).order_by("pk").values_list("pk", flat=True).distinct()[:DELTA_LIMIT + 1])
+        return ids | related, ids
+
+    topics = {
+        "customer": ("customer", "agent_label"),
+        "order": ("order", "agent_label", "order_customer_label"),
+    }.get(entity, (entity,))
 
     response = projection_page(
         request, rows, company=company, scope=scope, limit=limit, serialize=serialize,
-        visible=lambda changes: visible_changes(changes.filter(entity=entity), user, agent, context),
+        visible=lambda changes: visible_changes(changes.filter(entity__in=topics), user, agent, context),
         affected=affected, minutes=15 if agent else 30, salt=f"stockflow.{entity}s.snapshot.v2",
         row_key="rows", removal_key="removed_ids", metadata={"workspace": workspace},
     )

@@ -247,7 +247,7 @@ def _publish_customers(run, *, ledger_ids=None, prior_fields=None):
                                      or (connection.dataset_id and ledger.customer_id not in (None, customer.pk))):
             raise ValidationError("Invalid published customer ownership.")
         if customer is not None:
-            customer._sync_before_publication = (customer.agent_id, customer.company_id)
+            customer._sync_before_publication = (customer.agent_id, customer.company_id, customer.name)
         parent = ledger.parent_group_id
         if parent not in group_assignments:
             parents = ancestry(groups.get(parent), groups)

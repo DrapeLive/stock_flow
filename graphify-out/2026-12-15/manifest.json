@@ -840,9 +840,9 @@
     "semantic_hash": ""
   },
   "backend/apps/orders/views.py": {
-    "mtime": 1797281043.3326702,
-    "seen": 1797282611.2084095,
-    "ast_hash": "53e7e9d32f383bb3c3775d24b0f2a6e9",
+    "mtime": 1797301900.8148804,
+    "seen": 1797303743.518602,
+    "ast_hash": "d3ee0ff0b49ccc14fd7e59e0eeb760c8",
     "semantic_hash": ""
   },
   "backend/config/__init__.py": {
@@ -864,9 +864,9 @@
     "semantic_hash": "67b73625f58d87258c3c58fba348950d"
   },
   "backend/config/settings.py": {
-    "mtime": 1797282712.5570507,
-    "seen": 1797284539.8812623,
-    "ast_hash": "78ab47752eb265e599a51a1360a0d6f4",
+    "mtime": 1797301278.0774887,
+    "seen": 1797303743.545612,
+    "ast_hash": "3a4b17b08b77d7ba5e9a950fb041dda1",
     "semantic_hash": ""
   },
   "backend/config/settings_local_test.py": {
@@ -4230,9 +4230,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/services.py": {
-    "mtime": 1797282865.261814,
-    "seen": 1797284539.869496,
-    "ast_hash": "9021b1b32a17271b2d4d02f14df05476",
+    "mtime": 1797301900.8066578,
+    "seen": 1797303743.5376072,
+    "ast_hash": "b552c1b1b635f1bf4ad9c6e521ecf8c0",
     "semantic_hash": ""
   },
   "backend/apps/tally/tests.py": {
@@ -5196,9 +5196,9 @@
     "semantic_hash": ""
   },
   "docs/realtime-sync-deployment.md": {
-    "mtime": 1797284417.1916118,
-    "seen": 1797284540.038791,
-    "ast_hash": "2f34c3f931927ccd219c2d33ad059191",
+    "mtime": 1797284639.4013283,
+    "seen": 1797303743.6455722,
+    "ast_hash": "f920e50bed32bf8fb3a7ef8c70d14870",
     "semantic_hash": ""
   },
   "backend/scripts/load_sync_check.py": {
@@ -7716,9 +7716,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/test_compound_lifecycle.py": {
-    "mtime": 1797281671.0574417,
-    "seen": 1797282611.238226,
-    "ast_hash": "a8d4c4d021d970a4afefe39d25348fce",
+    "mtime": 1797301421.9240203,
+    "seen": 1797303743.5396075,
+    "ast_hash": "12e1e937c375199a9ba54df96cba37be",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_12C_COMPLETE_LIFECYCLE_AND_SECURITY_VERIFICATION_REPORT.md": {
@@ -7818,9 +7818,9 @@
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_PRODUCTION_MIGRATION_AND_PROVIDER_VERIFICATION_GAP_ANALYSIS.md": {
-    "mtime": 1797284417.1981905,
-    "seen": 1797284540.0478148,
-    "ast_hash": "30c3ce3a9153c5c574d2000bfc699a5e",
+    "mtime": 1797284639.4043264,
+    "seen": 1797303743.651766,
+    "ast_hash": "1b00425560fee722a7ad3303da69a04f",
     "semantic_hash": ""
   },
   "docs/tally/examples/PHASE_12D3_LARGE_SCALE_PERFORMANCE_AND_FINAL_INTEGRATION.json": {
@@ -7836,9 +7836,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/contention_rehearsal.py": {
-    "mtime": 1797281055.10675,
-    "seen": 1797282611.2149293,
-    "ast_hash": "148ce5f49bd3771a017a74fb149e49b6",
+    "mtime": 1797301421.9240203,
+    "seen": 1797303743.5226026,
+    "ast_hash": "6166409f44160739f85dd5441bd92c2b",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13A1_COMMERCIAL_WRITER_CONTENTION_REPORT.md": {
@@ -8022,9 +8022,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/test_actual_financial.py": {
-    "mtime": 1797282865.2638125,
-    "seen": 1797284539.872503,
-    "ast_hash": "ab03058c674df71dcee417b273115abc",
+    "mtime": 1797303607.9396791,
+    "seen": 1797303743.5396075,
+    "ast_hash": "582eb17e6c76b8e0b1da274aca618797",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/App.g.cs": {
@@ -8754,9 +8754,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/sales_rules.py": {
-    "mtime": 1797054896.849286,
-    "seen": 1797056012.4060166,
-    "ast_hash": "f947ef371217cdbae2d281bd9d1f4ac3",
+    "mtime": 1797301900.8066578,
+    "seen": 1797303743.5376072,
+    "ast_hash": "7e6e41905118ba6735c89b98b3f9fa9c",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_sales_rules.py": {
@@ -9480,9 +9480,9 @@
     "semantic_hash": ""
   },
   "frontend/lib/sync/useCatalogue.ts": {
-    "mtime": 1797281485.8668356,
-    "seen": 1797282611.2975192,
-    "ast_hash": "6d091faea713a2d2d25b978cfba48f4b",
+    "mtime": 1797301606.7896504,
+    "seen": 1797303743.5860112,
+    "ast_hash": "3d543608252b884c5a8561e52d2eddb5",
     "semantic_hash": ""
   },
   "frontend/tests/lib/catalogueStore.test.ts": {
@@ -9612,15 +9612,15 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/report_admission.py": {
-    "mtime": 1797281055.1057522,
-    "seen": 1797282611.2342267,
-    "ast_hash": "c678a7cb2b40bb03df29a06070d7801b",
+    "mtime": 1797301278.0805697,
+    "seen": 1797303743.5376072,
+    "ast_hash": "3048e9f77f40c5ad0958df2166c09387",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_report_admission.py": {
-    "mtime": 1797279079.0297985,
-    "seen": 1797279343.923897,
-    "ast_hash": "02c229de136d9fcd8efb7e7af7022f06",
+    "mtime": 1797301510.833899,
+    "seen": 1797303743.5426078,
+    "ast_hash": "18f7dfc95f7e174c6d7accd2689ca8d4",
     "semantic_hash": ""
   },
   "frontend/lib/api/browserSession.ts": {
@@ -9633,6 +9633,12 @@
     "mtime": 1797281591.174135,
     "seen": 1797282611.3005283,
     "ast_hash": "9fcaa3b0b5da18b64596861c1c2cd560",
+    "semantic_hash": ""
+  },
+  "frontend/tests/lib/catalogueScope.test.ts": {
+    "mtime": 1797301674.8258672,
+    "seen": 1797303743.5880086,
+    "ast_hash": "cdfeb7b923f1cab320111c024b04d8a5",
     "semantic_hash": ""
   }
 }

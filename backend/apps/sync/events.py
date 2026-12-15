@@ -15,9 +15,9 @@ from .models import PendingPublicationChanges, SyncChange, SyncSequence
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
-COMMERCIAL_ENTITIES = ("customer", "order", "invoice", "financial", "tally_status", "supplier", "ledger_group", "ledger_master",
+COMMERCIAL_ENTITIES = ("customer", "order", "order_customer_label", "invoice", "financial", "tally_status", "supplier", "ledger_group", "ledger_master",
                        "voucher_summary", "tally_configuration", "order_read")
-TRANSACTIONAL_ENTITIES = (*COMMERCIAL_ENTITIES, "agent", "item", "item_variant", "inventory", "catalogue_access", "workspace",
+TRANSACTIONAL_ENTITIES = (*COMMERCIAL_ENTITIES, "agent", "agent_label", "item", "item_variant", "inventory", "catalogue_access", "workspace",
                           "item_category", "transport")
 _publication_changes = ContextVar("published_customer_changes", default=None)
 _deferred_changes = ContextVar("deferred_publication_changes", default=None)
@@ -215,7 +215,7 @@ def record_change(company_id, entity, entity_id, action, scope="company", versio
         entry = {"event_id": str(uuid.uuid4()), "entity": entity, "entity_id": str(entity_id), "action": action,
                  "version": version, "scope": scope or "company", "commercial_scope": commercial_scope}
         batch = _publication_changes.get()
-        if batch is not None and entity == "customer" and batch[:2] == (company_id, dataset_id):
+        if batch is not None and entity in ("customer", "order_customer_label") and batch[:2] == (company_id, dataset_id):
             batch[2].append(entry)
             return None
         return _record_changes(company_id, [entry])

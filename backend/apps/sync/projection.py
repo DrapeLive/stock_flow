@@ -55,6 +55,10 @@ def projection_page(request, queryset, *, company, scope, limit, serialize, visi
         if any((entity, key) == reset_on or entity in reset_entities for _, entity, key in changes):
             return respond(mode="reset")
         ids, possible_removals = affected(changes)
+        if len(ids) > delta_limit:
+            # A single dependency event can affect more rows than the event window.
+            # Rebuild through signed snapshot pages instead of acknowledging a partial delta.
+            return respond(mode="reset")
         rows = serialize(queryset.filter(pk__in=ids), delta_limit) if ids else []
         return respond(mode="delta", cursor=str(changes[-1][0] if more else boundary), has_more=more,
                        **{row_key: rows, removal_key: sorted(possible_removals - {row["id"] for row in rows})})

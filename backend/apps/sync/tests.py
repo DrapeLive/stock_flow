@@ -205,6 +205,81 @@ class CustomerDirectoryTests(SyncTestBase):
         self.assertEqual([row["name"] for row in delta["rows"]], ["Imported directory customer"])
 
 
+class DirectoryLabelTests(SyncTestBase):
+    def page(self, entity, **params):
+        response = self.client.get("/api/sync/snapshot/", {"entity": entity, "protocol": 2, **params})
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data
+
+    def delta(self, entity, checkpoint):
+        return self.page(entity, scope=checkpoint["scope"], since=checkpoint["cursor"])
+
+    def rebuilt_rows(self, entity, snapshot):
+        rows = list(snapshot["rows"])
+        while continuation := snapshot["next_snapshot"]:
+            snapshot = self.page(entity, snapshot=continuation)
+            rows.extend(snapshot["rows"])
+        return rows
+
+    def test_customer_rename_refreshes_only_authorized_orders_even_after_reassignment(self):
+        owner = User.objects.create_user(username="new-owner", role="AGENT", brand=self.brand)
+        other_agent = Agent.objects.create(user=owner)
+        customer = Customer.objects.create(company=self.brand, name="Before", agent=other_agent)
+        first = Order.objects.create(customer=customer, agent=self.agent, status="PENDING")
+        second = Order.objects.create(customer=customer, agent=other_agent, status="PENDING")
+        self.client.force_authenticate(self.agent_user)
+        checkpoint = self.page("orders")
+        self.assertEqual([row["id"] for row in checkpoint["rows"]], [first.pk])
+
+        customer.name = "After"
+        customer.save(update_fields=["name"])
+        delta = self.delta("orders", checkpoint)
+        self.assertEqual([(row["id"], row["name"]) for row in delta["rows"]], [(first.pk, "After")])
+        self.assertEqual(delta["removed_ids"], [])
+        changes = self.client.get("/api/sync/changes/", {"cursor": checkpoint["cursor"]}).data["changes"]
+        self.assertEqual([(event["entity"], event["entity_id"]) for event in changes],
+                         [("order_customer_label", str(customer.pk))])
+
+        self.client.force_authenticate(owner)
+        other = self.page("orders")
+        self.assertEqual([row["id"] for row in other["rows"]], [second.pk])
+
+    def test_renames_over_the_delta_window_rebuild_complete_authorized_projections(self):
+        count = 105
+        customers = Customer.objects.bulk_create([
+            Customer(company=self.brand, name=f"Buyer {index}", agent=self.agent) for index in range(count)
+        ])
+        source = customers[0]
+        orders = Order.objects.bulk_create([
+            Order(customer=source, agent=self.agent, status="PENDING") for _ in range(count)
+        ])
+        other_brand = Brand.objects.create(name="Isolated outsider")
+        outsider = Customer.objects.create(name="Private", company=other_brand)
+        Order.objects.create(customer=outsider, status="PENDING")
+        self.client.force_authenticate(self.admin)
+        checkpoints = {entity: self.page(entity) for entity in ("customers", "orders")}
+
+        source.name = "Renamed customer"
+        source.save()
+        self.assertEqual(self.delta("orders", checkpoints["orders"])["mode"], "reset")
+        self.agent_user.username = "renamed-agent"
+        self.agent_user.save()
+        for entity, expected in (("customers", customers), ("orders", orders)):
+            with self.subTest(entity=entity):
+                reset = self.delta(entity, checkpoints[entity])
+                self.assertEqual(reset["mode"], "reset")
+                self.assertNotIn("removed_ids", reset)
+                self.assertNotIn("cursor", reset)
+                first = self.page(entity)
+                self.assertEqual(len(first["rows"]), 100)
+                rows = self.rebuilt_rows(entity, first)
+                self.assertEqual([row["id"] for row in rows], [record.pk for record in expected])
+                self.assertEqual({row["agent_name"] for row in rows}, {"renamed-agent"})
+                if entity == "orders":
+                    self.assertEqual({row["name"] for row in rows}, {"Renamed customer"})
+                self.assertEqual(self.delta(entity, first)["rows"], [])
+
+
 class NamedDirectoryTests(SyncTestBase):
     def test_agents_are_admin_only_and_deactivation_removes_the_retained_row(self):
         path = "/api/sync/snapshot/"
