@@ -1,5 +1,7 @@
 # Phase 13 — Production migration and provider verification gap analysis
 
+**Additional mandatory release policy · 15 December 2026:** Complete supported offline operation and application-wide automatic freshness must pass the [offline and realtime release gates](../OFFLINE_REALTIME_RELEASE_GATES.md). Production remains **NO-GO**. These requirements supplement the commercial/accounting concurrency, provider, lifecycle and migration gates below; the earlier evidence and measured results remain unchanged.
+
 6 December 2026 · Prerequisites and implementation plan · **Production NO-GO**
 
 Phases 13B.1 through 13B.3, 13C and 13D require separate authorization. The installed qualification build is TallyPrime Series A 7.1.0 Build 29327. Production configurations and the complete incremental contract remain unqualified. Phase 12 verified StockFlow's synthetic contracts and disposable database protections. Production acceptance requires evidence for the exact provider, deployment and company configuration. [Phase 12 gap analysis](PHASE_12_COMPLETE_INTEGRATION_AND_PERFORMANCE_GAP_ANALYSIS.md) · [Phase 12D3 report](PHASE_12D3_LARGE_SCALE_PERFORMANCE_AND_FINAL_INTEGRATION_REPORT.md)

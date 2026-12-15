@@ -113,7 +113,14 @@ def customer_post_save(sender, instance, created, raw=False, **kwargs):
         return
     scope = _customer_scope(instance)
     company = _customer_company(instance)
-    _emit(company, "customer", instance.pk, "created" if created else "updated", scope, dataset_id=instance.dataset_id)
+    action = "created" if created else "updated"
+    if not created and (not instance.is_active or (
+        instance.source == "TALLY" and instance.import_status not in ("ACTIVE", "MISSING")
+    )):
+        # Reach the previous agent even when the current row is no longer visible.
+        # MISSING imported customers remain eligible under the existing access rule.
+        action = "invalidated"
+    _emit(company, "customer", instance.pk, action, scope, dataset_id=instance.dataset_id)
     old_agent = getattr(instance, "_sync_old_agent_id", instance.agent_id)
     old_company = getattr(instance, "_sync_old_company_id", instance.company_id)
     old_scope = f"agent:{old_agent}" if old_agent else "company"

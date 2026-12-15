@@ -154,6 +154,10 @@ export class SyncClient {
       if (!this.hasCursor) {
         this.cursor = res.data.cursor ?? 0;
         this.hasCursor = true;
+      } else {
+        // The HTTP API can remain available while a proxy rejects WebSockets.
+        // Recover from the last applied cursor without waiting for sync.ready.
+        this.requestCatchUp(res.data.cursor);
       }
     } catch {
       // Workspace discovery also works when the server has realtime disabled.

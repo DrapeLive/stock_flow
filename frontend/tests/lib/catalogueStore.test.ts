@@ -32,6 +32,37 @@ it("preserves unsent scoped drafts across rebaseline and rejects stale tab write
   expect(await readLocalDraft(owner, 700)).toBeUndefined();
 });
 
+it("does not let an old tab overwrite a new draft with the same customer and revision", async () => {
+  const owner = "draft-replacement-editor";
+  const previous = { owner, customer: 701, operation: "submitted-operation", revision: 1, pending: false, items: [] };
+  expect(await saveLocalDraft(previous, 0)).toBe(true);
+  const submission = { ...previous, revision: 2, pending: true };
+  expect(await saveLocalDraft(submission, 1)).toBe(true);
+  expect(await saveLocalDraft(submission, 2, true)).toBe(true);
+
+  const replacement = { ...previous, operation: "new-operation" };
+  expect(await saveLocalDraft(replacement, 0)).toBe(true);
+  expect(await saveLocalDraft({ ...previous, revision: 2, pending: true }, 1)).toBe(false);
+  expect(await readLocalDraft(owner, 701)).toEqual(replacement);
+});
+
+it("does not delete a new draft when an earlier submission is confirmed late", async () => {
+  const owner = "draft-replacement-confirmation";
+  const previous = { owner, customer: 702, operation: "submitted-operation", revision: 1, pending: false, items: [] };
+  expect(await saveLocalDraft(previous, 0)).toBe(true);
+  const submission = { ...previous, revision: 2, pending: true };
+  expect(await saveLocalDraft(submission, 1)).toBe(true);
+  expect(await saveLocalDraft(submission, 2, true)).toBe(true);
+
+  const replacement = { ...previous, operation: "new-operation" };
+  expect(await saveLocalDraft(replacement, 0)).toBe(true);
+  const edited = { ...replacement, revision: 2 };
+  expect(await saveLocalDraft(edited, 1)).toBe(true);
+  expect(await saveLocalDraft(submission, 2, true)).toBe(false);
+  expect(await readLocalDraft(owner, 702)).toEqual(edited);
+  expect(await saveLocalDraft({ ...edited, revision: 3 }, 2)).toBe(true);
+});
+
 it("publishes staged rows and the cursor together, and reads the indexed QR", async () => {
   const stage = await beginCatalogue(owner, current);
   await writeCatalogue(owner, stage, current, [item(1, "Unpublished")], []);

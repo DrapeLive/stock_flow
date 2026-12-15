@@ -1,0 +1,290 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-15",
+  "project": "XL Apparals / StockFlow",
+  "branch": "tally-integration",
+  "audited_base_commit": "77a4dec7c43afe64ee98f571c8d11ca13b10e10c",
+  "production_decision": "NO-GO",
+  "scope": "Initial source audit and focused corrections; no deployment or installed-client acceptance",
+  "source_identity_note": "Results qualify the listed modified file hashes on the audited base. They do not qualify uncommitted laptop work or older installed APKs.",
+  "source_files": [
+    {
+      "path": "backend/apps/sync/events.py",
+      "baseline_blob_sha": "b88b77e5e9f12150db1ef40a48337ae5a347b9f2",
+      "sha256": "df13db0cf0d124322ca9fe23d44fc5626610bd8725756fee9caf6770141af5d8",
+      "git_blob_sha": "e6e0d498bd0ce8a95246f23d09728535799db405",
+      "bytes": 8779
+    },
+    {
+      "path": "backend/apps/sync/signals.py",
+      "baseline_blob_sha": "65dec3f7d87d4b149e772b523a9102bec19baf8c",
+      "sha256": "3ed911d269f49c8cb74050bad2900331143d6d84abb17c4113c93e427b5f3e77",
+      "git_blob_sha": "e34a07aa265290432f7fc8ddcf6262ec26283c2a",
+      "bytes": 14041
+    },
+    {
+      "path": "backend/apps/sync/views.py",
+      "baseline_blob_sha": "645071f1d79b082e48eb4f93994c1638cb699676",
+      "sha256": "4737916524b0ca4ec2d0897935eed9455f52cf54f403a7df805e6ba8504f7548",
+      "git_blob_sha": "74ba2f37093a4e03f2eb0d968f4279b4841c8c90",
+      "bytes": 10175
+    },
+    {
+      "path": "backend/apps/sync/tests.py",
+      "baseline_blob_sha": "4f6e03d75ddb585f3db928fa92330c20e46f5089",
+      "sha256": "22d87447a979cb0c535c516d3568efaab7ba8ddcd4df29c01fdff73f95232745",
+      "git_blob_sha": "80b84f0faf0685f5970056e3b87b724727a258b9",
+      "bytes": 44751
+    },
+    {
+      "path": "frontend/lib/sync/catalogueStore.ts",
+      "baseline_blob_sha": "ee92aa7462514b2e37b02a7239cd24e230cbc5e4",
+      "sha256": "ac83a3fcaaf20fcb0fa0f4fde21f46e64df7607201ad9d131f08468948f3e8dc",
+      "git_blob_sha": "5de5a551a5f77f7a9bedef2c92c34de445d0b222",
+      "bytes": 16440
+    },
+    {
+      "path": "frontend/lib/sync/syncClient.ts",
+      "baseline_blob_sha": "91484f304c1c3c6b2946eb66c3eec1d4ab126079",
+      "sha256": "551c888fee2192f6e776630e69e825d754fe3089e26f074e8470557942b96ba1",
+      "git_blob_sha": "d5a5f2f004188dc81424ee2acff2632859325772",
+      "bytes": 12126
+    },
+    {
+      "path": "frontend/tests/lib/catalogueStore.test.ts",
+      "baseline_blob_sha": "fe9daa590881984ea778e28c6125936d4cf5cd5d",
+      "sha256": "9dd01d9e883c09abbb2e2c1e42006a018064500c2f1b0521b3ffab1817ef650b",
+      "git_blob_sha": "92f78984cc0ecc0ac777feae35ce95ececb15e50",
+      "bytes": 10923
+    },
+    {
+      "path": "frontend/tests/lib/syncClient.test.ts",
+      "baseline_blob_sha": "cf238ef399ff6a546c6adbf5270f3aef803101a7",
+      "sha256": "8201c2770dfcc50baec74196eedcf921d20cb703db451fbe1c259eff81aedd6c",
+      "git_blob_sha": "3835e330a2489c307968a7aabe23a7646aca3654",
+      "bytes": 9501
+    },
+    {
+      "path": "frontend/tests/lib/qr-label-parity.test.ts",
+      "baseline_blob_sha": "eeed108d878368c731ebb679d38839a5a87bbd0c",
+      "sha256": "d8a9dd25af7f6e28d02ac51009332b9238779d9635a5b5194704adfa101b7e51",
+      "git_blob_sha": "22d18d8caafe373ad4725d719d0d0292cdeb6daa",
+      "bytes": 3964
+    },
+    {
+      "path": "mobile/lib/core/sync/sync_client.dart",
+      "baseline_blob_sha": "b6f07e41d7b7a2b78315d621534332d0f3b74979",
+      "sha256": "1cd01a119499385c7d816d1d4a4406c884c3d7077fbe6ffaa45cf63a62d1a623",
+      "git_blob_sha": "4216dd8a75d25d495186f9728784f3767ebd6f6e",
+      "bytes": 22676
+    },
+    {
+      "path": "mobile/test/sync_http_fallback_test.dart",
+      "baseline_blob_sha": null,
+      "sha256": "130e071e70537b277cf50ea208ab05da30b23abe1a49b9faa4acad3b27e62a62",
+      "git_blob_sha": "49a12403375c632e3e2427104cca91f8fa07ad91",
+      "bytes": 6862
+    }
+  ],
+  "frontend": {
+    "environment": {
+      "node": "v24.24.0",
+      "pnpm": "11.9.0",
+      "source_commit": "77a4dec7c43afe64ee98f571c8d11ca13b10e10c",
+      "source_lock_blob_sha": "231ea23cdbcad7da17e74f278b5407ea889fbc03",
+      "installed_versions": {
+        "vitest": "4.1.9",
+        "typescript": "5.9.3",
+        "jsdom": "29.1.1",
+        "react": "19.2.3",
+        "react-dom": "19.2.3",
+        "qrcode": "1.5.4",
+        "next": "16.2.2",
+        "fake-indexeddb": "6.2.5",
+        "zxing-wasm": "3.1.0"
+      },
+      "wasm": {
+        "relative_package_path": "zxing-wasm/dist/full/zxing_full.wasm",
+        "size_bytes": 1535097,
+        "sha256": "f516b088ccd90e353c2bedf7e19d69ce323264ddc288e20a5258a1eae69148ba"
+      },
+      "notes": [
+        "Installed with --frozen-lockfile --ignore-scripts",
+        "No package.json or lockfile edits",
+        "No build or browser/phone acceptance performed"
+      ]
+    },
+    "command": "pnpm exec vitest run",
+    "test_files": 23,
+    "attempted": 124,
+    "passed": 124,
+    "failed": 0,
+    "skipped": 0,
+    "elapsed_seconds": 8.24,
+    "typecheck": {
+      "command": "pnpm exec tsc --noEmit --incremental false",
+      "exit_code": 0
+    },
+    "focused": {
+      "attempted": 20,
+      "passed": 20,
+      "failed": 0,
+      "note": "Earlier focused scratch run used declared lower-bound Vitest4.1.4/jsdom29.0.2; the final full run used the frozen lockfile."
+    },
+    "retained_failed_attempts": [
+      {
+        "passed": 121,
+        "failed": 3,
+        "reason": "Two exact binary PNG fixtures not yet materialized; QR decoder cold initialization exceeded original timeout."
+      },
+      {
+        "passed": 123,
+        "failed": 1,
+        "reason": "After restoring fixtures, QR test still fetched WASM from CDN. Harness now uses installed pinned bytes and asserts zero network fetches; assertions and5s timeout unchanged."
+      }
+    ],
+    "warning": "Non-failing duplicate React key warning in the existing incident-administration test; retained in log and not investigated in this pass.",
+    "not_run": [
+      "optimized build",
+      "signed-in browser",
+      "installed PWA",
+      "camera/scanner device acceptance"
+    ]
+  },
+  "backend": {
+    "environment": {
+      "python": "3.12.16",
+      "django": "5.2.20",
+      "sqlite": "3.55.0",
+      "settings": "config.test_settings_sqlite",
+      "database": "in-memory SQLite",
+      "channels": "in-memory",
+      "cache": "local-memory",
+      "application_migrations_enabled": false,
+      "provider_writes_enabled": false
+    },
+    "focused": {
+      "attempted": 5,
+      "passed": 5,
+      "failed": 0,
+      "elapsed_seconds": 2.42
+    },
+    "suite": {
+      "command": "python manage.py test apps.sync.tests --settings=config.test_settings_sqlite --noinput",
+      "attempted": 39,
+      "passed": 38,
+      "failures": 0,
+      "errors": 1,
+      "elapsed_seconds": 16.41
+    },
+    "remaining_error": {
+      "case": "apps.sync.tests.NamedDirectoryTests.test_supplier_directory_uses_current_published_master_coverage",
+      "reason": "Commercial relationship establishment requires PostgreSQL integrity guards.",
+      "reproduced_on_original_source": true,
+      "guard_bypassed": false
+    },
+    "baseline": {
+      "retention_and_customer_access_attempted": 4,
+      "expected_failures": 3,
+      "valid_boundary_passed": 1,
+      "batch_append_expected_failures": 1
+    },
+    "not_run": [
+      "PostgreSQL constraints and concurrency",
+      "application migrations",
+      "real WSS",
+      "financial/commercial load",
+      "installed Tally"
+    ]
+  },
+  "mobile": {
+    "command": "flutter test --dart-define=REALTIME_SYNC=true test/sync_http_fallback_test.dart",
+    "new_cases": 3,
+    "status": "NOT_RUN",
+    "attempt_exit_code": 127,
+    "reason": "Flutter and Dart SDKs unavailable in hosted workspace.",
+    "flag_requirement": "Cases skip without REALTIME_SYNC=true.",
+    "source_review": "Root and independent backend review found no apparent regression in narrow fallback diff; runtime unqualified.",
+    "physical_device_access": false
+  },
+  "graphify": {
+    "query_attempted": true,
+    "update_attempted": true,
+    "status": "UNAVAILABLE",
+    "graph_rebuilt": false
+  },
+  "evidence_path_normalization": "Hosted absolute source/runtime prefixes replaced by repository-relative paths or <audit-runtime>/<python-runtime>; no test result, assertion or traceback reason removed.",
+  "evidence": [
+    {
+      "path": "docs/evidence/offline-realtime/backend-baseline-tests.log",
+      "sha256": "144e9310cdfde6c5414bb9843b5bc49c15735ef9861f29f1f420c9a51c066d04",
+      "bytes": 8046
+    },
+    {
+      "path": "docs/evidence/offline-realtime/backend-batch-baseline-tests.log",
+      "sha256": "6ba5e789f1c5c058d32a49c401f9f52f2791636f7eb5dbc5d145e57bbba400fd",
+      "bytes": 8049
+    },
+    {
+      "path": "docs/evidence/offline-realtime/backend-final-focused-tests.log",
+      "sha256": "397b1a11ccbac5e33afab41cff76fd64b59564b95761af0154fefe83f2d8650a",
+      "bytes": 6132
+    },
+    {
+      "path": "docs/evidence/offline-realtime/backend-sync-suite.log",
+      "sha256": "e202cfdbbd63d3c596b950241cc793bef493e5e590a569404fdfad89fc3fd2a4",
+      "bytes": 12620
+    },
+    {
+      "path": "docs/evidence/offline-realtime/backend-supplier-baseline-tests.log",
+      "sha256": "d2dec2fe37edd254215883089195c1f28e7121c07a2d689cc0e31b2de03bcef3",
+      "bytes": 6625
+    },
+    {
+      "path": "docs/evidence/offline-realtime/backend-test-dependencies.txt",
+      "sha256": "7a2ae33bfb9ba2155c324777e1d5039bfcdcc9faa3fdb596d3d35bda388e096f",
+      "bytes": 1859
+    },
+    {
+      "path": "docs/evidence/offline-realtime/web-full-results.json",
+      "sha256": "fc745106794281db696781dee8005d9996dc94ce9d3e63b40b6a1025c059d4e4",
+      "bytes": 38667
+    },
+    {
+      "path": "docs/evidence/offline-realtime/web-full-tests.log",
+      "sha256": "c3b654a664889552098aa76de13fe6922ec624dc853b05e3715a674627a85ef7",
+      "bytes": 2957
+    },
+    {
+      "path": "docs/evidence/offline-realtime/web-typecheck-status.json",
+      "sha256": "395a87c2b390029ded7c62ba6a79e83151ea2c367558eea717ed260745780085",
+      "bytes": 121
+    },
+    {
+      "path": "docs/evidence/offline-realtime/web-validation-environment.json",
+      "sha256": "0d93cb5fddefaec2580945b466138fd44a5b32c625d18d86f0554f5bf801682e",
+      "bytes": 797
+    },
+    {
+      "path": "docs/evidence/offline-realtime/initial-web-full-tests.log",
+      "sha256": "fdc254c53272fdbe52f986c9f65341c83e514853f27874992c832045a559138f",
+      "bytes": 5399
+    },
+    {
+      "path": "docs/evidence/offline-realtime/fixture-restored-web-full-tests.log",
+      "sha256": "2aaa7661551e4968a8d8ff436f9a899168802bba1ad75c67ea1d25d3eddb8d24",
+      "bytes": 3754
+    }
+  ],
+  "open_release_areas": [
+    "cross-entity customer/agent label propagation",
+    "retained linked detail and summaries",
+    "PWA route and media coverage",
+    "native finance full HTTP capacity and permission lifecycle",
+    "physical Android and installed Android/iPhone PWA",
+    "reporting-date rollover",
+    "loaded commit-to-visible and existing financial p95",
+    "provider lifecycle, migration and rollback",
+    "commercial/accounting independence qualification"
+  ]
+}

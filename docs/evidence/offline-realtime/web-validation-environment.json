@@ -1,0 +1,27 @@
+{
+  "node": "v24.24.0",
+  "pnpm": "11.9.0",
+  "source_commit": "77a4dec7c43afe64ee98f571c8d11ca13b10e10c",
+  "source_lock_blob_sha": "231ea23cdbcad7da17e74f278b5407ea889fbc03",
+  "installed_versions": {
+    "vitest": "4.1.9",
+    "typescript": "5.9.3",
+    "jsdom": "29.1.1",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "qrcode": "1.5.4",
+    "next": "16.2.2",
+    "fake-indexeddb": "6.2.5",
+    "zxing-wasm": "3.1.0"
+  },
+  "wasm": {
+    "relative_package_path": "zxing-wasm/dist/full/zxing_full.wasm",
+    "size_bytes": 1535097,
+    "sha256": "f516b088ccd90e353c2bedf7e19d69ce323264ddc288e20a5258a1eae69148ba"
+  },
+  "notes": [
+    "Installed with --frozen-lockfile --ignore-scripts",
+    "No package.json or lockfile edits",
+    "No build or browser/phone acceptance performed"
+  ]
+}

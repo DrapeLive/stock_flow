@@ -139,6 +139,65 @@ describe("SyncClient", () => {
     client.stop();
   });
 
+  it("recovers through HTTP when ticket requests work but socket handshakes keep failing", async () => {
+    vi.useFakeTimers();
+    const client = new SyncClient();
+    try {
+      const workspace = "dataset:7@1";
+      post.mockResolvedValueOnce({ data: { ticket: "first", cursor: 4, company_id: 1, workspace } } as never)
+        .mockResolvedValue({ data: { ticket: "reconnect", cursor: 6, company_id: 1, workspace } } as never);
+      get.mockResolvedValue({ data: { changes: [event(5), event(6)], next_cursor: 6 } } as never);
+      const seen: number[] = [];
+      client.subscribe((item) => seen.push(item.sequence));
+      const socket = await connect(client);
+      // No sync.ready or heartbeat is delivered when the proxy rejects the upgrade.
+      socket.close();
+
+      await vi.advanceTimersByTimeAsync(1600);
+
+      expect(FakeSocket.instances).toHaveLength(2);
+      expect(seen).toEqual([5, 6]);
+      expect(get).toHaveBeenCalledWith("/api/sync/changes/", {
+        params: { cursor: 4, limit: 200, workspace },
+      });
+    } finally {
+      client.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps HTTP recovery running with bounded retries when realtime tickets return 503", async () => {
+    vi.useFakeTimers();
+    const client = new SyncClient();
+    try {
+      const workspace = "dataset:7@1";
+      let stateReads = 0;
+      post.mockRejectedValue({ response: { status: 503 } });
+      get.mockImplementation(async (url) => {
+        if (url === "/api/sync/state/") {
+          return { data: { cursor: ++stateReads === 1 ? 4 : 6, company_id: 1, workspace } } as never;
+        }
+        return { data: { changes: [event(5), event(6)], next_cursor: 6 } } as never;
+      });
+      const seen: number[] = [];
+      client.subscribe((item) => seen.push(item.sequence));
+      client.start();
+
+      await vi.advanceTimersByTimeAsync(1600);
+
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(stateReads).toBe(2);
+      expect(FakeSocket.instances).toHaveLength(0);
+      expect(seen).toEqual([5, 6]);
+      expect(get).toHaveBeenCalledWith("/api/sync/changes/", {
+        params: { cursor: 4, limit: 200, workspace },
+      });
+    } finally {
+      client.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("resets the replay cursor when the authorized workspace changes", async () => {
     post.mockResolvedValue({ data: { ticket: "abc", cursor: 8, company_id: 2, workspace: "legacy" } } as never);
     const client = new SyncClient();

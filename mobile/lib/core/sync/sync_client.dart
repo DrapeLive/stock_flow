@@ -143,15 +143,38 @@ class SyncClient with WidgetsBindingObserver {
         cancelOnError: true,
       );
     } on DioException catch (e) {
+      if (!_running || generation != _generation) return;
       if (e.response?.statusCode == 503) {
-        await stop();
+        // The WebSocket kill switch must not disable authorized HTTP recovery.
+        // A first connection may not have confirmed a workspace yet.
+        await _recoverWithoutSocket(generation);
+        if (!_running || generation != _generation) return;
+        _scheduleReconnect(minimumDelay: const Duration(seconds: 30));
       } else {
         _scheduleReconnect();
       }
     } catch (_) {
-      _scheduleReconnect();
+      if (generation == _generation) _scheduleReconnect();
     } finally {
       _connecting = false;
+    }
+  }
+
+  Future<void> _recoverWithoutSocket(int generation) async {
+    try {
+      if (_workspace == null ||
+          _store.refreshing ||
+          ApiClient.commercialRefreshPending) {
+        final state =
+            await ApiClient.dio.get<Map<String, dynamic>>('/api/sync/state/');
+        if (!_running || generation != _generation) return;
+        await _adoptWorkspace(state.data);
+      }
+      if (!_running || generation != _generation || _workspace == null) return;
+      await _catchUp();
+    } catch (_) {
+      // Keep the lifecycle active. The next bounded retry can verify the
+      // workspace, and the existing HTTP timer recovers an established one.
     }
   }
 
@@ -177,14 +200,15 @@ class SyncClient with WidgetsBindingObserver {
     _scheduleReconnect();
   }
 
-  void _scheduleReconnect() {
+  void _scheduleReconnect({Duration minimumDelay = Duration.zero}) {
     if (!_running) return;
     _reconnect?.cancel();
     final seconds = min(30, 1 << min(_attempt, 5));
     _attempt++;
     final jitter = _random.nextInt(1000);
     _reconnect = Timer(
-      Duration(seconds: seconds, milliseconds: jitter),
+      Duration(
+          milliseconds: max(seconds * 1000, minimumDelay.inMilliseconds) + jitter),
       _connect,
     );
   }

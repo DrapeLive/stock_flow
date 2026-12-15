@@ -20,7 +20,10 @@ from apps.items.models import Item, ItemVariant, ItemVariantSize
 from apps.orders.models import Order
 from apps.tally.models import TallyLedger, TallyLedgerGroup, TallyMasterCheckpoint, TallySyncRun
 
-from .events import audience_groups, defer_publication_changes, flush_publication_changes, record_change, tail_cursor
+from .events import (
+    audience_groups, batch_customer_publication_changes, cursor_bounds, defer_publication_changes,
+    flush_publication_changes, record_change, tail_cursor,
+)
 from .models import PendingPublicationChanges, SyncChange, SyncSequence
 from .tasks import prune_sync_changes_task
 from .tickets import redeem_ticket, resolve_ticket
@@ -99,6 +102,72 @@ class CustomerDirectoryTests(SyncTestBase):
         revoked = self.directory(scope=original["scope"], since=original["cursor"])
         self.assertEqual(revoked["rows"], [])
         self.assertEqual(revoked["removed_ids"], [customer.id])
+
+    def test_deactivated_customer_is_removed_and_reactivation_restores_access(self):
+        customer = Customer.objects.create(company=self.brand, agent=self.agent, name="Assigned")
+        self.client.force_authenticate(self.agent_user)
+        original = self.directory()
+        self.assertEqual([row["id"] for row in original["rows"]], [customer.id])
+
+        customer.is_active = False
+        customer.save(update_fields=["is_active"])
+        removed = self.directory(scope=original["scope"], since=original["cursor"])
+        self.assertEqual(removed["rows"], [])
+        self.assertEqual(removed["removed_ids"], [customer.id])
+        events = self.client.get("/api/sync/changes/", {"cursor": original["cursor"]}).data["changes"]
+        self.assertEqual([(event["entity_id"], event["action"], event["scope"]) for event in events],
+                         [(str(customer.id), "invalidated", f"agent:{self.agent.id}")])
+
+        customer.is_active = True
+        customer.save(update_fields=["is_active"])
+        restored = self.directory(scope=removed["scope"], since=removed["cursor"])
+        self.assertEqual([row["id"] for row in restored["rows"]], [customer.id])
+        self.assertEqual(restored["removed_ids"], [])
+
+    def test_imported_customer_review_revokes_agent_row_without_hiding_admin_row(self):
+        from apps.tally.models import TallyAgentGroupAssignment, TallyCompanyConnection
+
+        connection = TallyCompanyConnection.objects.create(company=self.brand)
+        group = TallyLedgerGroup.objects.create(company=self.brand, connection=connection,
+                                               external_id="assigned", name="Assigned")
+        ledger = TallyLedger.objects.create(company=self.brand, connection=connection,
+                                           external_id="imported", name="Imported", parent_group=group)
+        TallyAgentGroupAssignment.objects.create(company=self.brand, group=group, agent=self.agent)
+        customer = Customer.objects.create(company=self.brand, agent=self.agent, name="Imported",
+                                           source="TALLY", tally_ledger=ledger, tally_ancestry=[group.pk],
+                                           import_status="ACTIVE")
+        outsider = User.objects.create_user(username="unassigned", email="unassigned@example.com",
+                                            role="AGENT", brand=self.brand)
+        Agent.objects.create(user=outsider)
+        self.client.force_authenticate(self.admin)
+        admin_checkpoint = self.directory()
+        self.client.force_authenticate(self.agent_user)
+        original = self.directory()
+        self.assertEqual([row["id"] for row in original["rows"]], [customer.id])
+
+        customer.import_status = "REVIEW"
+        customer.save(update_fields=["import_status"])
+        removed = self.directory(scope=original["scope"], since=original["cursor"])
+        self.assertEqual(removed["rows"], [])
+        self.assertEqual(removed["removed_ids"], [customer.id])
+        events = self.client.get("/api/sync/changes/", {"cursor": original["cursor"]}).data["changes"]
+        self.assertEqual([(event["entity_id"], event["action"], event["scope"]) for event in events],
+                         [(str(customer.id), "invalidated", f"agent:{self.agent.id}")])
+        self.client.force_authenticate(outsider)
+        self.assertEqual(self.client.get("/api/sync/changes/", {"cursor": original["cursor"]}).data["changes"], [])
+        self.assertEqual(self.directory()["rows"], [])
+        self.client.force_authenticate(self.admin)
+        visible = self.directory(scope=admin_checkpoint["scope"], since=admin_checkpoint["cursor"])
+        self.assertEqual([row["id"] for row in visible["rows"]], [customer.id])
+        self.assertEqual(visible["removed_ids"], [])
+
+        self.client.force_authenticate(self.agent_user)
+        for import_status in ("MISSING", "ACTIVE"):
+            customer.import_status = import_status
+            customer.save(update_fields=["import_status"])
+            removed = self.directory(scope=removed["scope"], since=removed["cursor"])
+            self.assertEqual([row["id"] for row in removed["rows"]], [customer.id])
+            self.assertEqual(removed["removed_ids"], [])
 
     def test_workspace_switch_rejects_previous_projection_even_on_return(self):
         self.client.force_authenticate(self.admin)
@@ -447,6 +516,26 @@ class ChangeLogTests(SyncTestBase):
         self.assertFalse(Customer.objects.filter(name="Unpublished").exists())
         self.assertEqual(tail_cursor(self.brand.id), 0)
 
+    def test_batched_customer_write_rolls_back_when_change_append_fails(self):
+        with patch("apps.sync.events._record_changes", side_effect=DatabaseError("append failed")):
+            with self.assertRaisesMessage(DatabaseError, "append failed"), transaction.atomic():
+                with batch_customer_publication_changes(self.brand.id, None):
+                    Customer.objects.create(name="Unpublished batch", company=self.brand, agent=self.agent)
+
+        self.assertFalse(Customer.objects.filter(name="Unpublished batch").exists())
+        self.assertEqual(tail_cursor(self.brand.id), 0)
+        self.assertFalse(SyncChange.objects.exists())
+
+        with transaction.atomic(), batch_customer_publication_changes(self.brand.id, None):
+            first = Customer.objects.create(name="Published first", company=self.brand, agent=self.agent)
+            second = Customer.objects.create(name="Published second", company=self.brand, agent=self.agent)
+
+        self.assertEqual(Customer.objects.filter(pk__in=[first.pk, second.pk]).count(), 2)
+        self.assertEqual(list(SyncChange.objects.values_list("seq", "entity", "entity_id", "scope")), [
+            (1, "customer", str(first.pk), f"agent:{self.agent.pk}"),
+            (2, "customer", str(second.pk), f"agent:{self.agent.pk}"),
+        ])
+
     def test_item_and_inventory_changes_use_item_brand(self):
         item = Item.objects.create(
             name="Sync Shirt", price="100.00", type="gents", brand=self.brand
@@ -532,6 +621,46 @@ class SyncApiTests(SyncTestBase):
         response = self.client.get("/api/sync/changes/?cursor=1")
         self.assertTrue(response.data["resync_required"])
         self.assertEqual(response.data["changes"], [])
+
+    @override_settings(SYNC_RETENTION_EVENTS=2)
+    def test_pruning_between_cursor_check_and_read_requires_resync(self):
+        for i in range(5):
+            record_change(self.brand.id, "customer", i, "created")
+        self.client.force_authenticate(self.admin)
+
+        def prune_after_bounds(company_id):
+            bounds = cursor_bounds(company_id)
+            prune_sync_changes_task()
+            return bounds
+
+        with patch("apps.sync.views.cursor_bounds", side_effect=prune_after_bounds):
+            response = self.client.get("/api/sync/changes/?cursor=0&limit=2")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["resync_required"])
+        self.assertEqual(response.data["changes"], [])
+        self.assertFalse(response.data["has_more"])
+        self.assertEqual(response.data["next_cursor"], 5)
+
+    @override_settings(SYNC_RETENTION_EVENTS=2)
+    def test_pruning_through_requested_cursor_keeps_complete_delta(self):
+        for i in range(5):
+            record_change(self.brand.id, "customer", i, "created")
+        self.client.force_authenticate(self.admin)
+
+        def prune_after_bounds(company_id):
+            bounds = cursor_bounds(company_id)
+            prune_sync_changes_task()
+            return bounds
+
+        with patch("apps.sync.views.cursor_bounds", side_effect=prune_after_bounds):
+            response = self.client.get("/api/sync/changes/?cursor=3&limit=2")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(response.data["resync_required"])
+        self.assertEqual([change["sequence"] for change in response.data["changes"]], [4, 5])
+        self.assertFalse(response.data["has_more"])
+        self.assertEqual(response.data["next_cursor"], 5)
 
     def test_cursor_pagination(self):
         for i in range(5):

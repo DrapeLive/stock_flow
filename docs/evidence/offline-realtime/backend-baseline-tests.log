@@ -1,0 +1,159 @@
+Creating test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...
+Found 4 test(s).
+Operations to perform:
+  Synchronize unmigrated apps: accounts, admins, agents, business, channels, corsheaders, customers, daphne, dashboard, django_extensions, drf_spectacular, items, messages, notification, orders, rest_framework, rest_framework_simplejwt, staticfiles, sync, tally, transports
+  Apply all migrations: admin, auth, contenttypes, django_rest_passwordreset, sessions
+Synchronizing apps without migrations:
+  Creating tables...
+    Creating table accounts_user
+    Creating table accounts_passwordresettoken
+    Creating table accounts_sessionmarker
+    Creating table agents_agent
+    Creating table agents_agentitem
+    Creating table customers_customer
+    Creating table items_item
+    Creating table items_itemvariant
+    Creating table items_itemvariantsize
+    Creating table items_itemcategory
+    Creating table orders_order
+    Creating table orders_localordersubmission
+    Creating table orders_orderlog
+    Creating table orders_orderitem
+    Creating table orders_userviewedorder
+    Creating table orders_dispatchinvoice
+    Creating table orders_dispatchinvoiceaudit
+    Creating table business_brand
+    Creating table business_commercialdataset
+    Creating table notification_pushsubscription
+    Creating table notification_devicetoken
+    Creating table tally_tallycompanyconnection
+    Creating table tally_tallyagent
+    Creating table tally_companyidentitychallenge
+    Creating table tally_companyidentityevidence
+    Creating table tally_tallyconnectorapikey
+    Creating table tally_tallyregistrationkey
+    Creating table tally_tallyledgergroup
+    Creating table tally_tallyledger
+    Creating table tally_tallystockgroup
+    Creating table tally_tallyunitofmeasure
+    Creating table tally_tallycustomersalesledger
+    Creating table tally_tallyvouchertype
+    Creating table tally_tallygstregistration
+    Creating table tally_tallystockmaster
+    Creating table tally_tallystockmasterconfiguration
+    Creating table tally_tallymappingrule
+    Creating table tally_tallytaxledgerrule
+    Creating table tally_tallygstrate
+    Creating table tally_tallystockdeductionauthorization
+    Creating table tally_tallyagentgroupassignment
+    Creating table tally_tallymanagementaudit
+    Creating table tally_tallyoutstandingsnapshot
+    Creating table tally_tallycustomeroutstanding
+    Creating table tally_tallybilloutstanding
+    Creating table tally_tallyvoucher
+    Creating table tally_tallyvoucherentry
+    Creating table tally_tallyvoucherbillallocation
+    Creating table tally_tallyvoucherbatch
+    Creating table tally_tallyvoucherversion
+    Creating table tally_tallysyncrun
+    Creating table tally_tallysyncrequest
+    Creating table tally_tallyfleetstate
+    Creating table tally_tallyinvoicesyncjob
+    Creating table tally_tallyinvoicesyncaction
+    Creating table tally_tallyledgersyncjob
+    Creating table tally_tallyledgersyncaction
+    Creating table tally_tallysyncbatch
+    Creating table tally_tallymastercheckpoint
+    Creating table tally_tallyfinancialcheckpoint
+    Creating table tally_diagnosticincident
+    Creating table tally_diagnosticrevision
+    Creating table tally_diagnosticacknowledgment
+    Creating table tally_diagnosticnotice
+    Creating table tally_diagnosticdelivery
+    Creating table tally_diagnosticwork
+    Creating table sync_sequence
+    Creating table sync_pendingpublicationchanges
+    Creating table sync_change
+    Creating table transports_transport
+    Running deferred SQL...
+Running migrations:
+  Applying contenttypes.0001_initial... OK
+  Applying admin.0001_initial... OK
+  Applying admin.0002_logentry_remove_auto_add... OK
+  Applying admin.0003_logentry_add_action_flag_choices... OK
+  Applying contenttypes.0002_remove_content_type_name... OK
+  Applying auth.0001_initial... OK
+  Applying auth.0002_alter_permission_name_max_length... OK
+  Applying auth.0003_alter_user_email_max_length... OK
+  Applying auth.0004_alter_user_username_opts... OK
+  Applying auth.0005_alter_user_last_login_null... OK
+  Applying auth.0006_require_contenttypes_0002... OK
+  Applying auth.0007_alter_validators_add_error_messages... OK
+  Applying auth.0008_alter_user_username_max_length... OK
+  Applying auth.0009_alter_user_last_name_max_length... OK
+  Applying auth.0010_alter_group_name_max_length... OK
+  Applying auth.0011_update_proxy_permissions... OK
+  Applying auth.0012_alter_user_first_name_max_length... OK
+  Applying django_rest_passwordreset.0001_initial... OK
+  Applying django_rest_passwordreset.0002_pk_migration... OK
+  Applying django_rest_passwordreset.0003_allow_blank_and_null_fields... OK
+  Applying django_rest_passwordreset.0004_alter_resetpasswordtoken_user_agent... OK
+  Applying sessions.0001_initial...test_pruning_between_cursor_check_and_read_requires_resync (apps.sync.tests.SyncApiTests.test_pruning_between_cursor_check_and_read_requires_resync) ... <audit-runtime>/backend-venv/lib/python3.12/site-packages/django/core/handlers/base.py:61: UserWarning: No directory at: backend/staticfiles/
+  mw_instance = middleware(adapted_handler)
+FAIL
+test_pruning_through_requested_cursor_keeps_complete_delta (apps.sync.tests.SyncApiTests.test_pruning_through_requested_cursor_keeps_complete_delta) ... ok
+test_deactivated_customer_is_removed_and_reactivation_restores_access (apps.sync.tests.CustomerDirectoryTests.test_deactivated_customer_is_removed_and_reactivation_restores_access) ... FAIL
+test_imported_customer_review_revokes_agent_row_without_hiding_admin_row (apps.sync.tests.CustomerDirectoryTests.test_imported_customer_review_revokes_agent_row_without_hiding_admin_row) ... FAIL
+
+======================================================================
+FAIL: test_pruning_between_cursor_check_and_read_requires_resync (apps.sync.tests.SyncApiTests.test_pruning_between_cursor_check_and_read_requires_resync)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<audit-runtime>/backend-venv/lib/python3.12/site-packages/django/test/utils.py", line 456, in inner
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "backend/apps/sync/tests.py", line 629, in test_pruning_between_cursor_check_and_read_requires_resync
+    self.assertTrue(response.data["resync_required"])
+AssertionError: False is not true
+
+======================================================================
+FAIL: test_deactivated_customer_is_removed_and_reactivation_restores_access (apps.sync.tests.CustomerDirectoryTests.test_deactivated_customer_is_removed_and_reactivation_restores_access)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "backend/apps/sync/tests.py", line 116, in test_deactivated_customer_is_removed_and_reactivation_restores_access
+    self.assertEqual(removed["removed_ids"], [customer.id])
+AssertionError: Lists differ: [] != [1]
+
+Second list contains 1 additional elements.
+First extra element 0:
+1
+
+- []
++ [1]
+?  +
+
+
+======================================================================
+FAIL: test_imported_customer_review_revokes_agent_row_without_hiding_admin_row (apps.sync.tests.CustomerDirectoryTests.test_imported_customer_review_revokes_agent_row_without_hiding_admin_row)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "backend/apps/sync/tests.py", line 152, in test_imported_customer_review_revokes_agent_row_without_hiding_admin_row
+    self.assertEqual(removed["removed_ids"], [customer.id])
+AssertionError: Lists differ: [] != [1]
+
+Second list contains 1 additional elements.
+First extra element 0:
+1
+
+- []
++ [1]
+?  +
+
+
+----------------------------------------------------------------------
+Ran 4 tests in 1.424s
+
+FAILED (failures=3)
+Destroying test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...
+ OK
+System check identified no issues (0 silenced).

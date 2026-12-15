@@ -1,9 +1,9 @@
 // @vitest-environment node
-import { describe, it, expect } from 'vitest'
+import { afterAll, beforeAll, describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import QRCode from 'qrcode'
-import { readBarcodes } from '../../node_modules/.pnpm/zxing-wasm@3.1.0_@types+emscripten@1.41.5/node_modules/zxing-wasm/dist/es/full/index.js'
+import { prepareZXingModule, readBarcodes } from '../../node_modules/.pnpm/zxing-wasm@3.1.0_@types+emscripten@1.41.5/node_modules/zxing-wasm/dist/es/full/index.js'
 
 /**
  * Cross-platform QR parity — DOCUMENTED DIVERGENCE (kept as-is).
@@ -37,8 +37,24 @@ describe('qr-code parity (web encoder)', () => {
 });
 
 describe('qr decode-equality (offline ZXing WASM)', () => {
+  const networkFetch = vi.fn(() => Promise.reject(new Error('QR parity tests must not fetch from the network')));
+
+  beforeAll(() => {
+    vi.stubGlobal('fetch', networkFetch);
+    // ZXing defaults to a CDN even in Node. Use the installed, lockfile-pinned
+    // binary so these offline assertions cannot depend on CDN availability.
+    const wasm = readFileSync(fileURLToPath(new URL(
+      '../../node_modules/.pnpm/zxing-wasm@3.1.0_@types+emscripten@1.41.5/node_modules/zxing-wasm/dist/full/zxing_full.wasm',
+      import.meta.url,
+    )));
+    prepareZXingModule({ overrides: { wasmBinary: new Uint8Array(wasm).buffer } });
+  });
+
+  afterAll(() => { vi.unstubAllGlobals(); });
+
   async function decodeText(pngBytes: Uint8Array): Promise<string> {
     const results = await readBarcodes(pngBytes);
+    expect(networkFetch).not.toHaveBeenCalled();
     const text = results.map((r) => r.text).find((t) => t != null);
     expect(text).toBeDefined();
     return text!;

@@ -144,7 +144,9 @@ export function saveLocalDraft(draft: LocalDraft, previous: number, confirmed = 
     const drafts = tx.objectStore("localOrderDrafts");
     const key = [draft.owner, draft.customer];
     const current = await result<LocalDraft | undefined>(drafts.get(key));
-    if ((current?.revision ?? 0) !== previous) return false;
+    // Revisions restart for a new order. An old tab or late confirmation must
+    // not overwrite or delete that replacement draft for the same customer.
+    if ((current?.revision ?? 0) !== previous || (current && current.operation !== draft.operation)) return false;
     await (confirmed ? result(drafts.delete(key)) : result(drafts.put(draft)));
     return true;
   });

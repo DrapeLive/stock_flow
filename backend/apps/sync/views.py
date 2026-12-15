@@ -17,7 +17,9 @@ from apps.orders.views import readable_orders, recent_orders, tenant_orders
 from apps.tally.customer_workflow import authorized_customers
 
 from .directory import agent_directory, customer_directory, order_directory, supplier_directory
-from .events import COMMERCIAL_ENTITIES, cursor_bounds, event_payload, flush_publication_changes, tail_cursor
+from .events import (
+    COMMERCIAL_ENTITIES, cursor_bounds, event_payload, flush_publication_changes, pruned_through, tail_cursor,
+)
 from .finance import customer_finance, ledger_masters, supplier_finance, voucher_summaries
 from .models import SyncChange
 from .tickets import issue_ticket
@@ -87,6 +89,11 @@ class SyncChangesView(APIView):
             if not resync:
                 agent = _agent_id(request.user) if request.user.role == "AGENT" else None
                 rows = list(visible_changes(qs, request.user, agent, context).order_by("seq")[: limit + 1])
+                # Retention may advance between the bounds check and the row read.
+                # Never acknowledge a window that may have lost unseen changes.
+                if cursor < pruned_through(company):
+                    resync = True
+                    rows = []
         has_more = len(rows) > limit
         rows = rows[:limit]
         next_cursor = rows[-1].seq if has_more else tail

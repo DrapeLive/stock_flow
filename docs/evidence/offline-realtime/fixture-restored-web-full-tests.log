@@ -1,0 +1,65 @@
+
+ RUN  v4.1.9 frontend
+
+ ✓ tests/lib/tallySupplierPayables.test.tsx (2 tests) 309ms
+ ✓ tests/lib/tallyInvoiceSetup.test.tsx (1 test) 311ms
+   ✓ pages imported catalog items and saves only the configured format and item in the active workspace  308ms
+ ✓ tests/lib/tallyInvoiceReview.test.tsx (6 tests) 378ms
+stdout | tests/lib/financialPanel.test.tsx > discards late customer and workspace responses and clears finance on logout
+PHASE9C_BROWSER {"firstRequestAborted":true,"newWorkspace":"8:dataset:20@2","oldCustomerVisible":false,"previousWorkspaceVisible":false,"loggedOutBalanceVisible":false}
+
+ ✓ tests/lib/syncClient.test.ts (10 tests) 815ms
+stderr | tests/lib/tallyIncidentAdministration.test.tsx > shows scoped synchronization evidence independently of the most recent failure
+Encountered two children with the same key, `8:dataset:10@1`. Keys should be unique so that components maintain their identity across updates. Non-unique keys may cause children to be duplicated and/or omitted — the behavior is unsupported and could change in a future version.
+
+stdout | tests/lib/financialPanel.test.tsx > keeps an agent report unavailable until the restored generation publishes
+PHASE9D_BROWSER {"restoredWorkspace":"8:dataset:10@5","oldAmountVisible":false,"freshAmountVisible":true,"archiveLinkVisible":false}
+
+ ✓ tests/lib/tallyIncidentAdministration.test.tsx (5 tests) 474ms
+ ✓ tests/lib/financialPanel.test.tsx (8 tests) 800ms
+ ✓ tests/lib/orderWorkspace.test.tsx (4 tests) 445ms
+ ✓ tests/lib/browserSession.test.ts (3 tests) 35ms
+ ✓ tests/lib/tallyAccountingPreferences.test.tsx (2 tests) 367ms
+ ✓ tests/lib/form-utils.test.ts (12 tests) 13ms
+ ✓ tests/items/editDisplayOrder.test.tsx (3 tests) 260ms
+ ✓ tests/lib/catalogueScope.test.ts (1 test) 60ms
+ ✓ tests/lib/catalogueStore.test.ts (9 tests) 46ms
+ ✓ tests/lib/item-api.test.ts (3 tests) 10ms
+ ✓ tests/lib/sortVariants.test.ts (4 tests) 7ms
+ ✓ tests/lib/image-resize.test.ts (8 tests) 7ms
+ ✓ tests/lib/utils.test.ts (7 tests) 20ms
+ ✓ tests/lib/incidentPush.test.ts (2 tests) 8ms
+ ✓ tests/lib/orderItemSort.test.ts (10 tests) 6ms
+ ✓ tests/lib/orderFlow.test.ts (9 tests) 6ms
+ ✓ tests/lib/colorLabel.test.ts (5 tests) 5ms
+ ✓ tests/lib/archiveLabel.test.ts (4 tests) 4ms
+ ❯ tests/lib/qr-label-parity.test.ts (6 tests | 1 failed) 7526ms
+     ✓ error correction L uses version 2 (25×25) 9ms
+     ✓ error correction M uses version 3 (29×29) 3ms
+     × web qrcode EC L (25×25, single label) decodes to the UUID 5008ms
+     ✓ web qrcode EC M (29×29, print-all label) decodes to the UUID  2397ms
+     ✓ Dart qr EC L fixture (29×29, mobile single label) decodes to the UUID 56ms
+     ✓ Dart qr EC M fixture (29×29, mobile print-all label) decodes to the UUID 49ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/lib/qr-label-parity.test.ts > qr decode-equality (offline ZXing WASM) > web qrcode EC L (25×25, single label) decodes to the UUID
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ tests/lib/qr-label-parity.test.ts:47:3
+     45|   }
+     46|
+     47|   it('web qrcode EC L (25×25, single label) decodes to the UUID', asyn…
+       |   ^
+     48|     const png = (await QRCode.toBuffer(SAMPLE_UUID, {
+     49|       errorCorrectionLevel: 'L',
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 22 passed (23)
+      Tests  1 failed | 123 passed (124)
+   Start at  12:40:01
+   Duration  8.39s (transform 2.52s, setup 3.06s, import 5.00s, tests 11.91s, environment 21.35s)
+
+JSON report written to <audit-runtime>/web-full-results.json

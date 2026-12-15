@@ -185,7 +185,10 @@ def batch_customer_publication_changes(company_id, dataset_id):
     try:
         _record_changes(company_id, entries)
     except Exception:
-        # The single-event path has always treated sync delivery bookkeeping as best effort.
+        if connection.in_atomic_block:
+            # Match record_change: publication and its durable changes must commit together.
+            raise
+        # Autocommit callers can only attempt the existing best-effort fallback.
         logger.exception("Failed to append batched customer changes for %s", company_id)
         for entry in entries:
             try:

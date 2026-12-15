@@ -1,0 +1,128 @@
+Creating test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...
+Found 1 test(s).
+Operations to perform:
+  Synchronize unmigrated apps: accounts, admins, agents, business, channels, corsheaders, customers, daphne, dashboard, django_extensions, drf_spectacular, items, messages, notification, orders, rest_framework, rest_framework_simplejwt, staticfiles, sync, tally, transports
+  Apply all migrations: admin, auth, contenttypes, django_rest_passwordreset, sessions
+Synchronizing apps without migrations:
+  Creating tables...
+    Creating table accounts_user
+    Creating table accounts_passwordresettoken
+    Creating table accounts_sessionmarker
+    Creating table agents_agent
+    Creating table agents_agentitem
+    Creating table customers_customer
+    Creating table items_item
+    Creating table items_itemvariant
+    Creating table items_itemvariantsize
+    Creating table items_itemcategory
+    Creating table orders_order
+    Creating table orders_localordersubmission
+    Creating table orders_orderlog
+    Creating table orders_orderitem
+    Creating table orders_userviewedorder
+    Creating table orders_dispatchinvoice
+    Creating table orders_dispatchinvoiceaudit
+    Creating table business_brand
+    Creating table business_commercialdataset
+    Creating table notification_pushsubscription
+    Creating table notification_devicetoken
+    Creating table tally_tallycompanyconnection
+    Creating table tally_tallyagent
+    Creating table tally_companyidentitychallenge
+    Creating table tally_companyidentityevidence
+    Creating table tally_tallyconnectorapikey
+    Creating table tally_tallyregistrationkey
+    Creating table tally_tallyledgergroup
+    Creating table tally_tallyledger
+    Creating table tally_tallystockgroup
+    Creating table tally_tallyunitofmeasure
+    Creating table tally_tallycustomersalesledger
+    Creating table tally_tallyvouchertype
+    Creating table tally_tallygstregistration
+    Creating table tally_tallystockmaster
+    Creating table tally_tallystockmasterconfiguration
+    Creating table tally_tallymappingrule
+    Creating table tally_tallytaxledgerrule
+    Creating table tally_tallygstrate
+    Creating table tally_tallystockdeductionauthorization
+    Creating table tally_tallyagentgroupassignment
+    Creating table tally_tallymanagementaudit
+    Creating table tally_tallyoutstandingsnapshot
+    Creating table tally_tallycustomeroutstanding
+    Creating table tally_tallybilloutstanding
+    Creating table tally_tallyvoucher
+    Creating table tally_tallyvoucherentry
+    Creating table tally_tallyvoucherbillallocation
+    Creating table tally_tallyvoucherbatch
+    Creating table tally_tallyvoucherversion
+    Creating table tally_tallysyncrun
+    Creating table tally_tallysyncrequest
+    Creating table tally_tallyfleetstate
+    Creating table tally_tallyinvoicesyncjob
+    Creating table tally_tallyinvoicesyncaction
+    Creating table tally_tallyledgersyncjob
+    Creating table tally_tallyledgersyncaction
+    Creating table tally_tallysyncbatch
+    Creating table tally_tallymastercheckpoint
+    Creating table tally_tallyfinancialcheckpoint
+    Creating table tally_diagnosticincident
+    Creating table tally_diagnosticrevision
+    Creating table tally_diagnosticacknowledgment
+    Creating table tally_diagnosticnotice
+    Creating table tally_diagnosticdelivery
+    Creating table tally_diagnosticwork
+    Creating table sync_sequence
+    Creating table sync_pendingpublicationchanges
+    Creating table sync_change
+    Creating table transports_transport
+    Running deferred SQL...
+Running migrations:
+  Applying contenttypes.0001_initial... OK
+  Applying admin.0001_initial... OK
+  Applying admin.0002_logentry_remove_auto_add... OK
+  Applying admin.0003_logentry_add_action_flag_choices... OK
+  Applying contenttypes.0002_remove_content_type_name... OK
+  Applying auth.0001_initial... OK
+  Applying auth.0002_alter_permission_name_max_length... OK
+  Applying auth.0003_alter_user_email_max_length... OK
+  Applying auth.0004_alter_user_username_opts... OK
+  Applying auth.0005_alter_user_last_login_null... OK
+  Applying auth.0006_require_contenttypes_0002... OK
+  Applying auth.0007_alter_validators_add_error_messages... OK
+  Applying auth.0008_alter_user_username_max_length... OK
+  Applying auth.0009_alter_user_last_name_max_length... OK
+  Applying auth.0010_alter_group_name_max_length... OK
+  Applying auth.0011_update_proxy_permissions... OK
+  Applying auth.0012_alter_user_first_name_max_length... OK
+  Applying django_rest_passwordreset.0001_initial... OK
+  Applying django_rest_passwordreset.0002_pk_migration... OK
+  Applying django_rest_passwordreset.0003_allow_blank_and_null_fields... OK
+  Applying django_rest_passwordreset.0004_alter_resetpasswordtoken_user_agent... OK
+  Applying sessions.0001_initial...test_supplier_directory_uses_current_published_master_coverage (apps.sync.tests.NamedDirectoryTests.test_supplier_directory_uses_current_published_master_coverage) ... ERROR
+
+======================================================================
+ERROR: test_supplier_directory_uses_current_published_master_coverage (apps.sync.tests.NamedDirectoryTests.test_supplier_directory_uses_current_published_master_coverage)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "baseline/backend/apps/sync/tests.py", line 173, in test_supplier_directory_uses_current_published_master_coverage
+    bind(self.brand, dataset, connection, observation)
+  File "baseline/backend/apps/business/test_commercial_relationships.py", line 42, in bind
+    return bind_verified_connection(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "baseline/backend/apps/tally/dataset_identity.py", line 69, in bind_verified_connection
+    with commercial_relationship_write(), commercial_operation(brand_id):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<python-runtime>/lib/python3.12/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "baseline/backend/apps/business/datasets.py", line 293, in commercial_relationship_write
+    raise ValidationError("Commercial relationship establishment requires PostgreSQL integrity guards.")
+django.core.exceptions.ValidationError: ['Commercial relationship establishment requires PostgreSQL integrity guards.']
+
+----------------------------------------------------------------------
+Ran 1 test in 0.315s
+
+FAILED (errors=1)
+Destroying test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...
+ OK
+System check identified no issues (0 silenced).

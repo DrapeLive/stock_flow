@@ -1,5 +1,7 @@
 # Stock Flow
 
+**Release status: Production NO-GO.** Complete supported offline operation and application-wide automatic freshness are mandatory. See the [offline and realtime release gates](docs/OFFLINE_REALTIME_RELEASE_GATES.md) for required coverage, evidence and the remaining acceptance work.
+
 **Stock Flow** is a comprehensive B2B order management platform designed specifically for apparel and textile businesses. It bridges the gap between warehouse inventory managers, field sales agents, and retail customers—streamlining the entire order-to-delivery workflow through a modern, mobile-first interface.
 
 ---

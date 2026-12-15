@@ -1,5 +1,7 @@
 # Realtime sync deployment
 
+**Current release policy · 15 December 2026:** Complete supported offline operation and application-wide automatic freshness are mandatory [release gates](OFFLINE_REALTIME_RELEASE_GATES.md). Production remains **NO-GO**. The chronological implementation and test evidence below retains its original build, platform and workload limits; it does not by itself establish complete release acceptance.
+
 The backend publishes a durable change log and exposes it over HTTP plus a
 WebSocket. Clients can poll `/api/sync/changes/` or subscribe for instant
 pushes. The mobile app keeps the WebSocket behind a build flag.
