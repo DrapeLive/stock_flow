@@ -3714,8 +3714,8 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Core/obj/Debug/net8.0/StockFlowTallyAgent.Core.AssemblyInfo.cs": {
-    "mtime": 1797157063.2974963,
-    "seen": 1797158031.085256,
+    "mtime": 1797346064.6035,
+    "seen": 1797346574.0028794,
     "ast_hash": "b7bf0227e4d19a1b75e05f321fb20a7a",
     "semantic_hash": ""
   },
@@ -3726,8 +3726,8 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Core/obj/Debug/net8.0/StockFlowTallyAgent.Core.sourcelink.json": {
-    "mtime": 1797157063.324648,
-    "seen": 1797158031.0862553,
+    "mtime": 1797346064.6074982,
+    "seen": 1797346574.0028794,
     "ast_hash": "d555ef91d0fe73d48a02484d27031a11",
     "semantic_hash": ""
   },
@@ -3990,8 +3990,8 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Debug/net8.0/StockFlowTallyAgent.Infrastructure.AssemblyInfo.cs": {
-    "mtime": 1797157065.9776454,
-    "seen": 1797158031.3588834,
+    "mtime": 1797346064.6265,
+    "seen": 1797346574.0213943,
     "ast_hash": "6975e316bb8dd85748d6bbd642701f17",
     "semantic_hash": ""
   },
@@ -4002,8 +4002,8 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Debug/net8.0/StockFlowTallyAgent.Infrastructure.sourcelink.json": {
-    "mtime": 1797157066.0253212,
-    "seen": 1797158031.3598878,
+    "mtime": 1797346064.6415043,
+    "seen": 1797346574.0213943,
     "ast_hash": "d555ef91d0fe73d48a02484d27031a11",
     "semantic_hash": ""
   },
@@ -8022,9 +8022,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/test_actual_financial.py": {
-    "mtime": 1797303607.9396791,
-    "seen": 1797303743.5396075,
-    "ast_hash": "582eb17e6c76b8e0b1da274aca618797",
+    "mtime": 1797346244.5540183,
+    "seen": 1797346573.880542,
+    "ast_hash": "79f51c08f95dba7c488f997027eb717b",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/App.g.cs": {
@@ -8532,9 +8532,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/test_company_onboarding.py": {
-    "mtime": 1797195069.3980947,
-    "seen": 1797195147.8280613,
-    "ast_hash": "88e31c3ebca23d9408c20e2e6166282e",
+    "mtime": 1797346129.4551551,
+    "seen": 1797346573.8815434,
+    "ast_hash": "f73acee43dac05ed27bbd8a72aabd528",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0057_same_guid_source_reviews.py": {
@@ -9120,9 +9120,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/ledger_outstandings.py": {
-    "mtime": 1797191930.8503084,
-    "seen": 1797192099.866464,
-    "ast_hash": "2da9025f27e98a8e6fff1ac89ba7fb1b",
+    "mtime": 1797346244.551023,
+    "seen": 1797346573.859533,
+    "ast_hash": "f034d81d32a4413c60f2476194cafba1",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.83efd106f4.txt": {
@@ -9672,15 +9672,15 @@
     "semantic_hash": ""
   },
   "docs/OFFLINE_REALTIME_AUDIT.md": {
-    "mtime": 1797339430.1238902,
-    "seen": 1797342521.8376493,
-    "ast_hash": "4baeb38d5e78b2fb41bd53eebc2f75b7",
+    "mtime": 1797342971.6044257,
+    "seen": 1797346574.044394,
+    "ast_hash": "2ec836c5ed2270dcdfc6cd164653f7db",
     "semantic_hash": ""
   },
   "docs/OFFLINE_REALTIME_RELEASE_GATES.md": {
-    "mtime": 1797339430.1249623,
-    "seen": 1797342521.8376493,
-    "ast_hash": "1ebab5603e83c154b28e7bb46eaefa03",
+    "mtime": 1797346442.3339145,
+    "seen": 1797346574.044394,
+    "ast_hash": "18846541fdc424b6310299c850c88660",
     "semantic_hash": ""
   },
   "docs/evidence/offline-realtime/backend-test-dependencies.txt": {
@@ -9690,9 +9690,21 @@
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_FINAL_OPTIMIZATION_CLOSURE.md": {
-    "mtime": 1797312851.7095764,
-    "seen": 1797342521.8466403,
-    "ast_hash": "167f113dbfb9d66b026edd63de22d31e",
+    "mtime": 1797346442.3349254,
+    "seen": 1797346574.0543888,
+    "ast_hash": "43a20e939e05199836a1550f4cc25b07",
+    "semantic_hash": ""
+  },
+  "docs/OFFLINE_REALTIME_LAPTOP_VERIFICATION.md": {
+    "mtime": 1797344265.0123882,
+    "seen": 1797346574.044394,
+    "ast_hash": "acea7b9ee90aa53cf31b2e43e3a19dca",
+    "semantic_hash": ""
+  },
+  "docs/tally/PHASE_13_FINANCIAL_YEAR_CONTINUATION.md": {
+    "mtime": 1797346483.5124853,
+    "seen": 1797346574.0543888,
+    "ast_hash": "198bf3e103a7ff79dacae352bb7b5906",
     "semantic_hash": ""
   }
 }

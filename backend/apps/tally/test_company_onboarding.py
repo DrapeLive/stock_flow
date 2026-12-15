@@ -935,7 +935,14 @@ class DurableOnboardingTests(TransactionTestCase):
         self.assertEqual(active_scope(second)["epoch"], successor["epoch"])
         self.assertEqual(CommercialDataset.objects.filter(brand=self.brand, status="ACTIVE").count(), 1)
         self.assertEqual(self.post(first_connector, self.fleet_url, action="open").status_code, 403)
-        self.assertEqual(self.post(connector, self.fleet_url, action="claim_optional_invoice").data, {"claim": None})
+        self.assertEqual(self.post(connector, self.fleet_url, action="claim_optional_invoice").status_code, 403)
+        opened = self.post(connector, self.fleet_url, action="open")
+        self.assertEqual(opened.status_code, 200, opened.data)
+        claim = connector.post(self.fleet_url, {"action": "claim_optional_invoice"}, format="json",
+            HTTP_X_TALLY_OPTIONAL_CONTRACT="3", HTTP_X_TALLY_PROVIDER_WINDOW=opened.data["window"], **headers(self.brand))
+        self.assertEqual((claim.status_code, claim.data), (200, {"claim": None}))
+        self.assertEqual(self.post(connector, self.fleet_url, action="close", window=opened.data["window"],
+                                   completion=self.idle).status_code, 200)
         queue = TallySyncRequest.objects.get(company=self.brand, connection=second, status="QUEUED")
         self.assertEqual(queue.workspace_revision, operating_context(self.brand.pk).provenance)
         self.assertFalse(TallyFinancialCheckpoint.objects.filter(connection=second).exists())

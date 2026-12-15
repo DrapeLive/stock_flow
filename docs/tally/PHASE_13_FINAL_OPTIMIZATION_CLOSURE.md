@@ -78,3 +78,5 @@ No schema migration is introduced. Keep `TALLY_REPORT_SHARE_INFLIGHT=False` and 
 Raw traces, summaries, screenshots and source hashes use the `final-optimization-` prefix in `D:\dev-cache\stockflow-development-builds\local-catalogue-acceptance`. The Android evidence includes `android-84-frames.json` and screenshots for each verified screen. Graphify was rebuilt after the source and test edits.
 
 The subsequent [offline and realtime laptop verification](../OFFLINE_REALTIME_LAPTOP_VERIFICATION.md) records the build 85 device checks and the open offline restart, Flutter timer and two-device gates.
+
+The [financial-year continuation](PHASE_13_FINANCIAL_YEAR_CONTINUATION.md) records the recovered predecessor and successor checkpoint, the first reconciled successor capture and the remaining installed activation and publication evidence.

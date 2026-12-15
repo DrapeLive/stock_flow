@@ -12,6 +12,8 @@ The [laptop follow-up](OFFLINE_REALTIME_LAPTOP_VERIFICATION.md) adds PostgreSQL,
 
 The 15 December laptop run left three specific blockers. The first offline restart immediately after upgrading could not load Orders. Forcing realtime on across the Flutter suite produced 24 pending-timer failures. The simultaneous update test still requires a second physical device.
 
+Installed financial company switching is also a mandatory production gate. The genuine fiscal successor has a reconciled read-only capture. The installed A → B → A transition and client isolation on Android, web and PWA still require qualifying evidence. [Financial-year continuation](tally/PHASE_13_FINANCIAL_YEAR_CONTINUATION.md)
+
 ## 1. Product contract
 
 ### Offline operation

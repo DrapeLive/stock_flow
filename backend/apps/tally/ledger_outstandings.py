@@ -147,6 +147,42 @@ def fully_settled(rows):
                     and (item["bill_type"] != "Agst Ref" or amount * principal < 0) for item, day, amount in rows))
 
 
+def eligible_carry_in_zeros(connection, identities):
+    """A split's empty opening allocations alone cannot prove gross carry-in was zero."""
+    identities = set(identities)
+    if not identities or not connection.successor_review_id:
+        return identities
+
+    from .source_reviews import qualified_successor
+
+    review = connection.successor_review
+    split = qualified_successor(review)
+    if not split:
+        return set()
+    cutoff = (date.fromisoformat(split["books_from"]) - timedelta(days=1)).isoformat()
+    closed = TallyCustomerOutstanding.objects.filter(
+        company_id=connection.company_id, ledger__connection_id=review.connection_id,
+        ledger__external_id__in=identities, snapshot__connection_id=review.connection_id,
+        snapshot__sync_run__workspace_revision=review.details["source_revision"],
+        snapshot__sync_run__status__in=("COMPLETED", "SUPERSEDED"),
+        snapshot__status__in=("COMPLETE", "SUPERSEDED"), snapshot__reconciliation__verified=True,
+        snapshot__reconciliation__financial_capture__protocol=finance.PROTOCOL,
+        snapshot__reconciliation__financial_capture__source_epoch=split["predecessor_epoch"],
+        snapshot__reconciliation__financial_capture__capture_type=finance.OUTSTANDING,
+        snapshot__reconciliation__financial_capture__accounting_date=cutoff,
+        snapshot__reconciliation__financial_capture__completeness="COMPLETE",
+    ).exclude(source_evidence__has_key="report_scope")
+    # Inspect the latest complete evidence per currency before testing its amounts.
+    rows = closed.order_by("ledger__external_id", "currency", "-snapshot__snapshot_at", "-pk").distinct(
+        "ledger__external_id", "currency",
+    ).values_list("ledger__external_id", "receivable_amount", "credit_amount", "signed_balance", "source_evidence")
+    zero, unresolved = set(), set()
+    for key, receivable, credit, net, evidence in rows:
+        explicit = evidence.get("on_account_receivable") == evidence.get("on_account_credit") == "0.00"
+        (zero if explicit and receivable == credit == net == 0 else unresolved).add(key)
+    return zero - unresolved
+
+
 def latest_inactivity(requests):
     request_id, evidence = requests.filter(scheduling__has_key=INACTIVE).order_by("-pk").values_list(
         "pk", f"scheduling__{INACTIVE}").first() or (None, {})
@@ -269,6 +305,10 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
         if previous_proofs.get("verified"):
             prior, recovered = previous_proofs, True
     prior_inactive = prior.get("verified", {})
+    if state.connection.successor_review_id:
+        eligible = eligible_carry_in_zeros(state.connection, inactive | prior_inactive.keys())
+        inactive.intersection_update(eligible)
+        prior_inactive = {key: record for key, record in prior_inactive.items() if key in eligible}
     if progress:
         carried = {key: record for key, record in prior_inactive.items()
                    if (key not in affected or prior.get("publication") == latest.pk) and revisions.get(key) == record["revision"]
@@ -599,8 +639,9 @@ def publish_inactive(state, scope, terminal, checkpoint, plan, raw):
 
     blocked = conflicting_outstanding(state.connection.company_id, state.connection_id, state.workspace_revision,
                                       scope["epoch"], plan["as_of"], observations)
-    verified = {key: {**value, **({"basis": "SETTLED"} if assigned[key].get("basis") == "SETTLED" else {})}
-                for key, value in observations.items() if key not in blocked}
+    eligible = eligible_carry_in_zeros(state.connection, observations.keys() - blocked)
+    verified = {key: {**observations[key], **({"basis": "SETTLED"} if assigned[key].get("basis") == "SETTLED" else {})}
+                for key in sorted(eligible)}
     acknowledge_progress(terminal, verified)
     save_inactive(state, terminal, checkpoint, scope["epoch"], plan, {**plan.get("carry_inactive", {}), **verified})
     if PROGRESS in plan and verified:
@@ -696,7 +737,9 @@ def verified_inactive(company, connection_id, revision, identities):
 
     checkpoint = TallyFinancialCheckpoint.objects.filter(connection_id=connection_id, connection__company=company,
         workspace_revision=revision, publication__status="COMPLETED", publication__snapshot__status="COMPLETE",
-        publication__snapshot__reconciliation__movements_verified=True).select_related("publication__snapshot").first()
+        publication__snapshot__reconciliation__movements_verified=True).select_related(
+            "publication__snapshot", "connection__successor_review",
+        ).first()
     if not checkpoint or not (epoch := checkpoint.source.get("epoch")):
         return set(), None
     master = TallyMasterCheckpoint.objects.filter(connection_id=connection_id, workspace_revision=revision,
@@ -713,6 +756,9 @@ def verified_inactive(company, connection_id, revision, identities):
     if not verified:
         return verified, None
     verified.difference_update(conflicting_outstanding(company.pk, connection_id, revision, epoch, evidence["as_of"], verified))
+    verified = eligible_carry_in_zeros(checkpoint.connection, verified)
+    if not verified:
+        return verified, None
     now = timezone.now()
     observed_at = parse_datetime(evidence["at"])
     source = provenance(checkpoint.publication.snapshot, now, observed_at=observed_at)

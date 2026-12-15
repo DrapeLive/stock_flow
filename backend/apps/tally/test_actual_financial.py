@@ -654,6 +654,48 @@ class ActualFinancialTests(ActivationFixture):
         verified, source = verified_inactive(self.brand, self.first.pk, revision, [key])
         self.assertEqual((verified, source["zero_basis"]), ({key}, "SETTLED"))
 
+    def test_split_carry_in_zeros_require_verified_predecessor_gross_zero(self):
+        from .ledger_outstandings import eligible_carry_in_zeros
+        from .models import TallyCustomerOutstanding
+        from .source_reviews import SPLIT_CONTRACT
+
+        revision, epoch = (self.scope[key] for key in ("workspace_revision", "epoch"))
+        predecessors = {
+            key: TallyLedger.objects.create(company=self.brand, connection=self.first, name=key,
+                external_id=f"{self.company}-{number:08x}")
+            for number, key in enumerate(("zero", "gross pair", "named only", "missing", "unproven zero"), 50)
+        }
+        run = TallySyncRun.objects.create(company=self.brand, connection=self.first, agent=self.first.agent,
+            workspace_revision=revision, source_snapshot_at=self.clock, completed_at=self.clock, status="COMPLETED")
+        snapshot = TallyOutstandingSnapshot.objects.create(
+            company=self.brand, connection=self.first, sync_run=run, snapshot_at=self.clock, status="COMPLETE",
+            reconciliation={"verified": True, FINANCIAL: {
+                "protocol": actual.PROTOCOL, "source_epoch": epoch, "capture_type": actual.OUTSTANDING,
+                "accounting_date": "2027-03-31", "completeness": "COMPLETE",
+            }},
+        )
+        on_account_zero = {"on_account_receivable": "0.00", "on_account_credit": "0.00"}
+        for key, amount, evidence in (("zero", 0, on_account_zero), ("gross pair", 1000, on_account_zero),
+                                       ("named only", 0, {"report_scope": "NAMED_BILLS_ONLY"}), ("unproven zero", 0, {})):
+            TallyCustomerOutstanding.objects.create(
+                company=self.brand, snapshot=snapshot, ledger=predecessors[key], currency="INR",
+                signed_balance=0, receivable_amount=amount, credit_amount=amount,
+                last_synced_at=self.clock, source_evidence=evidence,
+            )
+        review = SimpleNamespace(connection_id=self.first.pk, details={
+            "finding": "split_verified", "source_revision": revision,
+            "successor": {"contract": SPLIT_CONTRACT, "predecessor_epoch": epoch, "books_from": "2027-04-01",
+                          "provider_version": "fixture", "provider_edition": "Fixture", "qualification_digest": "c" * 64},
+        })
+        successor = SimpleNamespace(company_id=self.brand.pk, successor_review_id=1, successor_review=review)
+        candidates = {ledger.external_id for ledger in predecessors.values()}
+        self.assertEqual(eligible_carry_in_zeros(successor, candidates), set())
+        with self.settings(TALLY_SPLIT_SUCCESSOR_QUALIFICATIONS={
+            "fixture": {"edition": "Fixture", "evidence_digest": "c" * 64},
+        }):
+            self.assertEqual(eligible_carry_in_zeros(successor, candidates), {predecessors["zero"].external_id})
+            self.assertEqual(eligible_carry_in_zeros(self.first, candidates), candidates)
+
     def test_change_driven_outstanding_persists_affected_work_without_rescanning_unrelated_ledgers(self):
         from .ledger_outstandings import ATTEMPTS, PLAN, PROGRESS, SUBMIT, connector_action, scoped_report_date
 
