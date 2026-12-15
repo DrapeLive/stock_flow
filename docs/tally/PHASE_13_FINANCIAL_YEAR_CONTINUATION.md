@@ -126,3 +126,23 @@ The authenticated customer endpoint returned 1,423 customers. A synchronization 
 Private evidence in `D:\dev-cache\stockflow-development-builds\phase13-fiscal-installed-20261215` includes `roundtrip-after.log`, `roundtrip-blocked-preview.log`, the two candidate preflight directories, `roundtrip-blocked-web.png` and `roundtrip-android-blocked-controls.png`. The screenshot hashes are `634eff488717529c2aac8d0c7553507fcc718a32a4ca201e3a1903ca80f1d300` and `8fe2e42650937758b69c742e9d249c3efc0dd6d24d628de4f92bc8a93ad448ae`, respectively.
 
 Installed A → B → A remains open. The first publication and scheduled cycle under a new active revision, historical Tally access after archiving, post-confirmation recovery, and Android, browser and installed PWA cache, stale-response and offline-draft checks across the handoff still require the permitted switch. Annual carry-forward is a separate gate. The missing ₹1,000 receivable and ₹1,000 advance and the unverified ₹350 credit classification remain unresolved. Production remains **NO-GO**.
+
+## Optional voucher readback and independent fixture preparation · 16 December 2026
+
+Windows matched the live port 9000 process to the numbered restore `D:\dev-cache\stockflow-development-builds\phase13-tally-testing\100005-restore-verification\100005` before any XML request. The provider listed only XL APPARAL - 26-27 with the enrolled GUID, confirmed INR and 1 April 2026 books, then returned the exact voucher object. Windows verified the same runtime after the read. Four read-only XML requests succeeded. The provider logged a 26 ms voucher-object request.
+
+| Field | Result |
+| --- | --- |
+| Identity | `FY2627INT283`, 26 October 2026, MasterID `34326`, AlterID `81638` |
+| Source type and state | `INTERSTAE SALE`, Item Invoice, Optional, uncancelled |
+| Party and amount | DX Mens Kids Hub Poovar, ₹12,500.00. One line for Chilly Boys Juniour Shirt, 50 Nos at ₹250.00. The party and sales allocation agree on ₹12,500.00. No separate tax ledger, bill allocation or reference was present in the object. |
+| Origin | Tally supplies entry and alteration user fields and reports the last alteration on 15 November 2026. The creation source field is blank. The isolated database received this voucher through financial import in run 485. The audit found zero dispatch invoices in dataset 15 and no matching StockFlow invoice, outbound job or outbound action across Brand 11. |
+| Accounting impact | Financial checkpoint 6 classifies it as `NON_ACCOUNTING`, with zero posted entries. Sales and customer amounts in the Optional document are proposed allocations. Physical Tally stock impact was not independently measured. |
+
+The current switch guard requires resolution of the non-cancelled Optional voucher. Leaving it as Optional preserves the voucher and keeps the switch blocked. If the accounting operator confirms it is an unused draft, cancellation of the exact isolated voucher can retain its history and requires separate authorization and a subsequent readback and sync. If it represents a real sale, an authorized operator would need to confirm tax and stock treatment before posting it. The source object shows no separate tax entry. No Tally write, company switch or accounting decision occurred during this readback. The restore remains active in StockFlow at `dataset:15@3`, with the installed fleet drained and paused.
+
+The empty isolated data parent for **StockFlow Company Switch Test** is prepared at `D:\dev-cache\stockflow-development-builds\phase13-tally-testing\independent-company-switch`. The requested creation settings are INR, Books Beginning and Financial Year Beginning on 1 April 2026, and GST disabled. The company name and its Tally-assigned directory, separate GUID, exact runtime, dates and GST unit evidence must all pass the existing checks before signed enrollment. No company files were created. Company creation and any accounting test data require separate operator authorization. The first signed preparation, complete A → B → A round trip and installed client handoff remain pending.
+
+The original annual split evidence remains in place. The native pre-split backup and the lineage review candidate still match the previously recorded SHA-256 digests. An authorized fiscal fixture correction or a new genuine native split must qualify independently, preserving the missing ₹1,000 receivable, missing ₹1,000 advance and unresolved ₹350 credit classification in the existing record.
+
+The private evidence is in the acceptance directory under `optional-fy2627int283` and `optional-fy2627int283-db.log`. Voucher object SHA-256 `d3b267698d7656ff0a1d88c3ea8e0c41c26c491bd59403d2e0f6b5417db5807c`. Production remains **NO-GO**.
