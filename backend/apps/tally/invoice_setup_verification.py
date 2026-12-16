@@ -580,18 +580,17 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
         raise ValidationError("Verify the configured supplier GST registration for the invoice date.")
     customer = order.customer
     party = customer.tally_ledger
-    place, code, supply, treatment, errors = validate_customer_gst(customer)
-    registration_type = normalize_gst_registration_type(customer.gst_registration_type)
-    imported_registration = normalize_gst_registration_type(getattr(party, "gst_registration_type", ""))
-    if (not registration_type and not customer.gst and imported_registration in {"UNREGISTERED", "CONSUMER"}
-            and not party.gstin and party.country == "India"
-            and _checkpoint_ledger_observed_at(party, connection, checkpoints)):
-        registration_type = imported_registration
-    unregistered = registration_type in {"UNREGISTERED", "CONSUMER"}
     if not customer_association_ready(customer, connection):
         raise ValidationError("Link this customer to its ledger in the active Tally company.")
     if not _checkpoint_ledger_observed_at(party, connection, checkpoints):
         raise InvoiceMastersRequired("Refresh the linked customer ledger from the active Tally company.")
+    place, code, supply, treatment, errors = validate_customer_gst(customer)
+    registration_type = normalize_gst_registration_type(customer.gst_registration_type)
+    imported_registration = normalize_gst_registration_type(party.gst_registration_type)
+    if (not registration_type and not customer.gst and imported_registration in {"UNREGISTERED", "CONSUMER"}
+            and not party.gstin and party.country == "India"):
+        registration_type = imported_registration
+    unregistered = registration_type in {"UNREGISTERED", "CONSUMER"}
     if (errors or not place or not code or supply != "DOMESTIC"
             # A taxable Consumer sale still attracts GST without a customer GSTIN.
             or (unregistered and bool(customer.gst))
@@ -927,7 +926,7 @@ def close_interrupted(state, owner, window):
 def _shared_invoice_setup(state, owner, expected):
     if not expected.get("sales_rule"):
         return None
-    customer_fields = {"order", "party", "party_fingerprint"}
+    customer_fields = {"order", "party", "party_fingerprint", "customer_registration_type"}
     fields = {key: value for key, value in expected.items() if key not in customer_fields}
     requests = TallyManagementAudit.objects.filter(
         company_id=state.scope["brand"], connection_id=state.connection_id, action=REQUEST,

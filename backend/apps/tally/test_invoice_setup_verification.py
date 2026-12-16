@@ -34,6 +34,9 @@ class InvoiceSetupEvidenceTests(TestCase):
             self.assertEqual(checkpoint_observed_at(master, checkpoint, identity), publication.source_snapshot_at)
             self.assertEqual(lookup.call_args.kwargs["run__workspace_revision"], 8)
             self.assertEqual(lookup.call_args.kwargs["run__snapshot__reconciliation__master_capture__source__epoch"], "source-epoch")
+            self.assertEqual(lookup.call_args.kwargs["master_page__records__contains"], [
+                {"identity": identity, "operation": "UPSERT"},
+            ])
             retained["data"] = {"name": "Changed Sale"}
             self.assertIsNone(checkpoint_observed_at(master, checkpoint, identity))
 
@@ -593,7 +596,8 @@ class InvoiceVerificationPollingTests(TransactionTestCase):
         scope = {"brand": brand.pk, "revision": 3, "epoch": "source"}
         common = {"sales_rule": {"id": 1}, "checkpoints": {"units": "current"}, "date": "2026-12-12"}
         first = {**common, "order": 1, "party": {"name": "First"}, "party_fingerprint": "first"}
-        second = {**common, "order": 2, "party": {"name": "Second"}, "party_fingerprint": "second"}
+        second = {**common, "order": 2, "party": {"name": "Second"}, "party_fingerprint": "second",
+                  "customer_registration_type": "UNREGISTERED"}
         evidence = {"item_invoice_layout": {"allocation": {"batch": "Primary Batch"}}}
         checked_at = verification.timezone.now()
 

@@ -94,6 +94,7 @@ def checkpoint_observed_at(master, checkpoint, identity):
         run__snapshot__reconciliation__master_capture__source__company_guid=source["company_guid"],
         run__snapshot__reconciliation__master_capture__source__epoch=source["epoch"],
         master_page__component=checkpoint.component,
+        master_page__records__contains=[{"identity": identity, "operation": "UPSERT"}],
     ).values_list("master_page", flat=True)
     for page in pages:
         for entry in page["records"]:
