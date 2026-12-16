@@ -73,13 +73,11 @@ void main() {
 
   testWidgets('an open financial record resumes in its original workspace only',
       (tester) async {
+    await resetTestInfra();
+    seedAdminSession();
+    ApiClient.setToken('fixture');
     const workspace = '8:dataset:10@1';
-    await tester.runAsync(() async {
-      await resetTestInfra();
-      await _seedFinanceSession();
-      ApiClient.setToken('fixture');
-      await SyncStore.instance.setWorkspace(workspace);
-    });
+    await SyncStore.instance.setWorkspace(workspace);
     await tester.pumpWidget(
       const MaterialApp(
         home: TallyFinancialDetailScope(child: Text('Retained invoice')),
@@ -104,6 +102,7 @@ void main() {
     ApiClient.setWorkspace('8:dataset:10@3');
     await tester.pump();
     expect(find.text('Retained invoice'), findsNothing);
+    ApiClient.setToken(null);
   });
 
   testWidgets('shows an official bill with a snapshot identity', (tester) async {
