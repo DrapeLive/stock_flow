@@ -53,20 +53,26 @@ class TallyFinancialDetailScope extends StatefulWidget {
 }
 
 class _TallyFinancialDetailScopeState extends State<TallyFinancialDetailScope> {
-  final int _openedScope = ApiClient.commercialReadRevision.value;
+  final int _openedReadRevision = ApiClient.commercialReadRevision.value;
+  final String? _openedSession = LedgerMirror.sessionScope();
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<int>(
         valueListenable: ApiClient.commercialReadRevision,
-        builder: (context, value, child) => value == _openedScope &&
-                !ApiClient.commercialRefreshPending
-            ? child!
-            : TallyPage(
-                title: 'Financial details',
-                body: const Center(
-                    child:
-                        Text('Reopen this record in the current workspace.')),
-              ),
+        builder: (context, value, child) {
+          final sameWorkspace = _openedSession == null
+              ? value == _openedReadRevision
+              : LedgerMirror.sessionScope() == _openedSession;
+          if (sameWorkspace && !ApiClient.commercialRefreshPending) {
+            return child!;
+          }
+          return TallyPage(
+            title: 'Financial details',
+            body: const Center(
+              child: Text('Reopen this record in the current workspace.'),
+            ),
+          );
+        },
         child: widget.child,
       );
 }

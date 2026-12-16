@@ -71,6 +71,41 @@ void main() {
     ApiClient.setToken(null);
   }, skip: !LedgerMirror.enabled);
 
+  testWidgets('an open financial record resumes in its original workspace only',
+      (tester) async {
+    const workspace = '8:dataset:10@1';
+    await tester.runAsync(() async {
+      await resetTestInfra();
+      await _seedFinanceSession();
+      ApiClient.setToken('fixture');
+      await SyncStore.instance.setWorkspace(workspace);
+    });
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: TallyFinancialDetailScope(child: Text('Retained invoice')),
+      ),
+    );
+    expect(ApiClient.workspace, isNull);
+    expect(find.text('Retained invoice'), findsOneWidget);
+
+    ApiClient.commercialRefreshPending = true;
+    await tester.pump();
+    expect(find.text('Retained invoice'), findsNothing);
+    ApiClient.setWorkspace(workspace);
+    ApiClient.commercialRefreshPending = false;
+    await tester.pump();
+    expect(find.text('Retained invoice'), findsOneWidget);
+
+    ApiClient.setWorkspace('8:dataset:20@2');
+    await tester.pump();
+    expect(find.text('Retained invoice'), findsNothing);
+    expect(find.text('Reopen this record in the current workspace.'),
+        findsOneWidget);
+    ApiClient.setWorkspace('8:dataset:10@3');
+    await tester.pump();
+    expect(find.text('Retained invoice'), findsNothing);
+  });
+
   testWidgets('shows an official bill with a snapshot identity', (tester) async {
     await resetTestInfra();
     await _seedFinanceSession();
