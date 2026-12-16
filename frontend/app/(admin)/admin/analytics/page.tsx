@@ -51,6 +51,15 @@ export default function AdminAnalyticsPage() {
       setView((previous) => ({ key, session, loading: false,
         denied: previous?.key === key && previous.session === session && previous.denied }));
     };
+    const checkExpiry = () => {
+      const remaining = sessionExpiry(session) - Date.now();
+      if (remaining <= 0) {
+        disconnect();
+        return;
+      }
+      // A standard JWT can outlast the browser's signed 32-bit timer.
+      expiry = setTimeout(checkExpiry, Math.min(remaining, 0x7fffffff));
+    };
     const read = async () => {
       if (workspace !== captureCommercialWorkspace() || session !== sessionIdentity()) return;
       if (!navigator.onLine) { disconnect(); return; }
@@ -64,10 +73,9 @@ export default function AdminAnalyticsPage() {
       try {
         const data = await dashboardApi.getAnalytics(from, to, workspace, request.signal);
         if (current()) {
-          const remaining = sessionExpiry(session) - Date.now();
-          if (remaining <= 0) { disconnect(); return; }
+          if (sessionExpiry(session) <= Date.now()) { disconnect(); return; }
           clearTimeout(expiry);
-          expiry = setTimeout(disconnect, remaining);
+          checkExpiry();
           setView({ key, session, data, loading: false });
         }
       } catch (error) {

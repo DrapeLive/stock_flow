@@ -119,6 +119,15 @@ test("shows only matching saved order counts offline and refreshes on reconnect"
   expect(await screen.findByText("Order count 6")).toBeTruthy();
 });
 
+test("a session longer than the browser timer limit keeps live Analytics visible", async () => {
+  api.expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+  api.read.mockResolvedValueOnce(report(5));
+  render(<AdminAnalyticsPage />);
+  expect(await screen.findByText("Order count 5")).toBeTruthy();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 25)); });
+  expect(screen.getByText("Order count 5")).toBeTruthy();
+});
+
 test("clears a prior workspace and refuses to display its retained rows", async () => {
   const oldWorkspace = api.workspace;
   api.retained.mockReturnValue({
