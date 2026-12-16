@@ -69,7 +69,8 @@ def customer_finance(request, limit):
         )
         master_epoch = masters.values_list("source__epoch", flat=True).first()
         generation = canonical_hash([connection_id, checkpoint.get("epoch"), master_epoch,
-                                     checkpoint.get("period_start"), checkpoint.get("period_end")])
+                                     checkpoint.get("period_start"), checkpoint.get("period_end"),
+                                     "ledger-history-1"])
         scope = f"{scope}:{generation}"
 
         def serialize(customers, count):
