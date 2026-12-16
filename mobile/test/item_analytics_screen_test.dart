@@ -126,7 +126,7 @@ void main() {
   });
 
   group('ItemAnalyticsScreen', () {
-    testWidgets('renders summary, category and fabric reports', (tester) async {
+    testSessionWidgets('renders summary, category and fabric reports', (tester) async {
       useTallSurface(tester);
       mockPost('/api/auth/verify-pin/');
       mockGet(
@@ -158,7 +158,7 @@ void main() {
       expect(find.text('Total'), findsNWidgets(2));
     });
 
-    testWidgets('hides sales figures until the PIN is verified',
+    testSessionWidgets('hides sales figures until the PIN is verified',
         (tester) async {
       useTallSurface(tester);
       mockGet(
@@ -190,7 +190,7 @@ void main() {
       expect(find.text('Tap to unlock'), findsOneWidget);
     });
 
-    testWidgets('keeps sales hidden after a failed PIN', (tester) async {
+    testSessionWidgets('keeps sales hidden after a failed PIN', (tester) async {
       useTallSurface(tester);
       dioAdapter.onPost(
         '/api/auth/verify-pin/',
@@ -216,7 +216,7 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     });
 
-    testWidgets('sorts both reports by sales amount or pieces sold',
+    testSessionWidgets('sorts both reports by sales amount or pieces sold',
         (tester) async {
       useTallSurface(tester);
       mockGet(
@@ -245,7 +245,7 @@ void main() {
       );
     });
 
-    testWidgets('shows a retryable error when item analytics is missing',
+    testSessionWidgets('shows a retryable error when item analytics is missing',
         (tester) async {
       useTallSurface(tester);
       mockGet(
@@ -266,7 +266,7 @@ void main() {
       expect(find.text('Retry'), findsOneWidget);
     });
 
-    testWidgets('applies a range, refreshes reports and collapses the picker',
+    testSessionWidgets('applies a range, refreshes reports and collapses the picker',
         (tester) async {
       useTallSurface(tester);
       mockGet(
@@ -315,7 +315,7 @@ void main() {
       expect(find.text('2026-09-20'), findsOneWidget);
     });
 
-    testWidgets('an unapplied range change is discarded on collapse',
+    testSessionWidgets('an unapplied range change is discarded on collapse',
         (tester) async {
       useTallSurface(tester);
       mockGet(
@@ -355,7 +355,7 @@ void main() {
       expect(find.text('2026-09-15'), findsNothing);
     });
 
-    testWidgets('Apply is disabled while a request is in flight',
+    testSessionWidgets('Apply is disabled while a request is in flight',
         (tester) async {
       useTallSurface(tester);
       dioAdapter.onGet(

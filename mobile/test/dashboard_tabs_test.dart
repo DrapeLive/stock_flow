@@ -69,7 +69,7 @@ void main() {
     return text.style?.color;
   }
 
-  testWidgets('all four tabs always render with equal-width active state',
+  testSessionWidgets('all four tabs always render with equal-width active state',
       (tester) async {
     useTallSurface(tester);
     seedAdminSession();
@@ -88,7 +88,7 @@ void main() {
     expect(tabTextColor(tester, 'All'), const Color(0xFF6B7280));
   });
 
-  testWidgets('each tab becomes active when tapped and switches back',
+  testSessionWidgets('each tab becomes active when tapped and switches back',
       (tester) async {
     useTallSurface(tester);
     seedAdminSession();
@@ -113,7 +113,7 @@ void main() {
     expect(tabColor(tester, 'Dispatched'), Colors.transparent);
   });
 
-  testWidgets('active tab stays visible even with zero orders for that status',
+  testSessionWidgets('active tab stays visible even with zero orders for that status',
       (tester) async {
     useTallSurface(tester);
     seedAdminSession();

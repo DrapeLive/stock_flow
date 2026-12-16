@@ -98,7 +98,7 @@ void main() {
     });
   });
 
-  testWidgets('imported masters shows customers, stock, groups and units',
+  testSessionWidgets('imported masters shows customers, stock, groups and units',
       (tester) async {
     final container = makeTestContainer();
     addTearDown(container.dispose);
@@ -126,7 +126,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('search filters imported stock', (tester) async {
+  testSessionWidgets('search filters imported stock', (tester) async {
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(tester, const TallyImportedMastersScreen(), container);
@@ -141,7 +141,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('imported master sections fit a phone width with company context',
+  testSessionWidgets('imported master sections fit a phone width with company context',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -178,7 +178,7 @@ void main() {
   });
 
   for (final linked in [true, false]) {
-    testWidgets(
+    testSessionWidgets(
         'opens the exact customer ledger when the link is current ($linked)',
         (tester) async {
       useTallSurface(tester);
@@ -304,7 +304,7 @@ void main() {
     });
   }
 
-  testWidgets('explains empty stock and units in ledger-only qualification',
+  testSessionWidgets('explains empty stock and units in ledger-only qualification',
       (tester) async {
     mockGet('/api/tally/connections/', body: [
       {'id': 41, 'name': 'Tally A', 'master_profile': 'TALLY_XML_CUSTOMERS_V1'}
@@ -339,7 +339,7 @@ void main() {
         findsOneWidget);
   });
 
-  testWidgets('shows the verified catalog without stock tax fields',
+  testSessionWidgets('shows the verified catalog without stock tax fields',
       (tester) async {
     mockGet('/api/tally/connections/', body: [
       {

@@ -199,7 +199,7 @@ void main() {
           (server) => server.replyCallback(200, (_) => draftsBody(drafts)));
     }
 
-    testWidgets('banner shows the count + oldest expiry above the tab strip',
+    testSessionWidgets('banner shows the count + oldest expiry above the tab strip',
         (tester) async {
       useTallSurface(tester);
       // List order mirrors the server (oldest first): #7 is closest to
@@ -232,7 +232,7 @@ void main() {
           reason: 'the banner sits ABOVE the tab strip');
     });
 
-    testWidgets('tapping the banner opens the Drafts tab',
+    testSessionWidgets('tapping the banner opens the Drafts tab',
         (tester) async {
       useTallSurface(tester);
       mockDashboard(drafts: [draftOrderJson(id: 7)]);
@@ -254,7 +254,7 @@ void main() {
       expect(find.text('ID #7'), findsOneWidget);
     });
 
-    testWidgets(
+    testSessionWidgets(
         'Drafts tab lists cards with countdown + Accept/Reject, expands items '
         'inline and never navigates', (tester) async {
       useTallSurface(tester);
@@ -294,7 +294,7 @@ void main() {
           reason: 'still on the dashboard, not navigated away');
     });
 
-    testWidgets('Reject asks for the PIN before firing any request; Cancel does nothing',
+    testSessionWidgets('Reject asks for the PIN before firing any request; Cancel does nothing',
         (tester) async {
       useTallSurface(tester);
       final drafts = [draftOrderJson(id: 7)];
@@ -340,7 +340,7 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     });
 
-    testWidgets('Accept asks for the PIN, places the order and removes the card',
+    testSessionWidgets('Accept asks for the PIN, places the order and removes the card',
         (tester) async {
       useTallSurface(tester);
       final drafts = [
@@ -379,7 +379,7 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     });
 
-    testWidgets('a server rejection shows its message and keeps the list truthful',
+    testSessionWidgets('a server rejection shows its message and keeps the list truthful',
         (tester) async {
       useTallSurface(tester);
       mockDashboard(drafts: [draftOrderJson(id: 7)]);
@@ -409,7 +409,7 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     });
 
-    testWidgets('background drafts cannot hide an orders load failure',
+    testSessionWidgets('background drafts cannot hide an orders load failure',
         (tester) async {
       useTallSurface(tester);
       mockDashboard();
@@ -426,7 +426,7 @@ void main() {
       expect(find.text('No Pending Orders'), findsNothing);
     });
 
-    testWidgets('no drafts: no banner, empty state on the tab',
+    testSessionWidgets('no drafts: no banner, empty state on the tab',
         (tester) async {
       useTallSurface(tester);
       mockDashboard();

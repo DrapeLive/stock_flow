@@ -67,7 +67,7 @@ void main() {
   };
 
   for (final entry in names.entries) {
-    testWidgets('${entry.key} customer name opens the order without a popup',
+    testSessionWidgets('${entry.key} customer name opens the order without a popup',
         (tester) async {
       tester.view.physicalSize = const Size(360, 1600);
       tester.view.devicePixelRatio = 1;

@@ -94,7 +94,7 @@ void main() {
       w.painter!.runtimeType.toString().contains('TrendPainter'));
 
   group('Orders Trend card', () {
-    testWidgets('draws a real (non-zero sized) chart when trend data exists',
+    testSessionWidgets('draws a real (non-zero sized) chart when trend data exists',
         (tester) async {
       useTallSurface(tester);
       final now = DateTime.now();
@@ -121,7 +121,7 @@ void main() {
       expect(find.text('No order activity in this period'), findsNothing);
     });
 
-    testWidgets('shows an explicit empty-state instead of a blank box when '
+    testSessionWidgets('shows an explicit empty-state instead of a blank box when '
         'trend is empty', (tester) async {
       useTallSurface(tester);
       final response = _analyticsPayload(trend: <Map<String, dynamic>>[]);
@@ -135,7 +135,7 @@ void main() {
       expect(trendPaintFinder, findsNothing);
     });
 
-    testWidgets('Today (single-day) range still paints a flat chart without '
+    testSessionWidgets('Today (single-day) range still paints a flat chart without '
         'NaN errors', (tester) async {
       useTallSurface(tester);
       final today = DateFormat('y-MM-dd').format(DateTime.now());

@@ -114,7 +114,7 @@ void main() {
   });
 
   group('ItemsScreen Ordered tab', () {
-    testWidgets('tapping a live item pushes the OrderItem id, not the Item id',
+    testSessionWidgets('tapping a live item pushes the OrderItem id, not the Item id',
         (tester) async {
       useTallSurface(tester);
       await pumpItemsRouter(tester, container,
@@ -129,7 +129,7 @@ void main() {
       expect(lastOrderedLocation, '/admin/items/ordered/21');
     });
 
-    testWidgets(
+    testSessionWidgets(
         'deleted-item group stays tappable; the no-longer-available hint is '
         'left to the detail screen', (tester) async {
       useTallSurface(tester);
@@ -163,7 +163,7 @@ void main() {
   });
 
   group('OrderedItemsScreen error states', () {
-    testWidgets('404 renders a friendly state, not a raw DioException',
+    testSessionWidgets('404 renders a friendly state, not a raw DioException',
         (tester) async {
       useTallSurface(tester);
       mockGet('/api/items/customer-requirements/',
@@ -180,7 +180,7 @@ void main() {
       expect(find.textContaining('DioException'), findsNothing);
     });
 
-    testWidgets('server error surfaces the backend detail with Retry + Go back',
+    testSessionWidgets('server error surfaces the backend detail with Retry + Go back',
         (tester) async {
       useTallSurface(tester);
       mockGet('/api/items/customer-requirements/',
@@ -198,7 +198,7 @@ void main() {
       expect(find.textContaining('DioException'), findsNothing);
     });
 
-    testWidgets('Retry reloads and keeps the friendly error state',
+    testSessionWidgets('Retry reloads and keeps the friendly error state',
         (tester) async {
       useTallSurface(tester);
       mockGet('/api/items/customer-requirements/',
@@ -216,7 +216,7 @@ void main() {
       expect(find.textContaining('DioException'), findsNothing);
     });
 
-    testWidgets('success renders customers, summary and item title',
+    testSessionWidgets('success renders customers, summary and item title',
         (tester) async {
       useTallSurface(tester);
       mockGet('/api/items/customer-requirements/',

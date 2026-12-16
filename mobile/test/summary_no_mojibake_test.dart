@@ -31,7 +31,7 @@ void _expectNoMojibake(Iterable<String> texts) {
 }
 
 void main() {
-  testWidgets('Summary screen renders no UTF-8 mojibake in any text',
+  testSessionWidgets('Summary screen renders no UTF-8 mojibake in any text',
       (tester) async {
     await resetTestInfra();
     final container = makeTestContainer();
@@ -56,7 +56,7 @@ void main() {
     _expectNoMojibake(_allRenderedTexts(tester));
   });
 
-  testWidgets('Summary stat cards render the shared INR symbol, not "â"',
+  testSessionWidgets('Summary stat cards render the shared INR symbol, not "â"',
       (tester) async {
     await resetTestInfra();
     final container = makeTestContainer();

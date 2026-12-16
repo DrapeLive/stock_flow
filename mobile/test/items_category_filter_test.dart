@@ -74,7 +74,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets(
+  testSessionWidgets(
       'tapping Stock In from another tab activates it without a selector',
       (tester) async {
     await pumpInventory(tester);
@@ -90,7 +90,7 @@ void main() {
     expect(find.text('ITEM-A'), findsOneWidget);
   });
 
-  testWidgets('second Stock In tap filters by category and All restores',
+  testSessionWidgets('second Stock In tap filters by category and All restores',
       (tester) async {
     await pumpInventory(tester);
 
@@ -125,7 +125,7 @@ void main() {
     expect(find.text('NO-CAT'), findsOneWidget);
   });
 
-  testWidgets('category filter combines with search', (tester) async {
+  testSessionWidgets('category filter combines with search', (tester) async {
     await pumpInventory(tester);
     await tester.tap(find.textContaining('Stock In'));
     await tester.pumpAndSettle();
@@ -151,7 +151,7 @@ void main() {
     expect(widgetText('ITEM-B'), findsOneWidget);
   });
 
-  testWidgets(
+  testSessionWidgets(
       'Stock Out ignores the selected category and Stock In preserves it',
       (tester) async {
     await pumpInventory(tester);
@@ -173,7 +173,7 @@ void main() {
     expect(find.text('PANTS-OUT'), findsNothing);
   });
 
-  testWidgets('selector shows loading before categories arrive',
+  testSessionWidgets('selector shows loading before categories arrive',
       (tester) async {
     useTallSurface(tester);
     seedAdminSession();
@@ -203,7 +203,7 @@ void main() {
     expect(find.text('Shirts'), findsOneWidget);
   });
 
-  testWidgets('selector shows empty state when there are no categories',
+  testSessionWidgets('selector shows empty state when there are no categories',
       (tester) async {
     await pumpInventory(tester, categories: const []);
 
@@ -214,7 +214,7 @@ void main() {
     expect(find.text('All Categories'), findsNothing);
   });
 
-  testWidgets('selector error offers Retry', (tester) async {
+  testSessionWidgets('selector error offers Retry', (tester) async {
     useTallSurface(tester);
     seedAdminSession();
     seedItemStore(entries);

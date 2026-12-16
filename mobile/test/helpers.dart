@@ -12,7 +12,9 @@ import 'package:http_mock_adapter/http_mock_adapter.dart' as mock;
 
 import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/core/cache/app_cache.dart';
+import 'package:stock_flow_admin/core/sync/sync_client.dart';
 import 'package:stock_flow_admin/core/theme/app_theme.dart';
+import 'package:stock_flow_admin/features/items/item_sync_service.dart';
 import 'package:stock_flow_admin/models/models.dart';
 import 'package:stock_flow_admin/providers.dart';
 
@@ -186,6 +188,20 @@ void useTallSurface(WidgetTester tester) {
     tester.platformDispatcher.textScaleFactorTestValue = 1.5;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   }
+}
+
+/// Close the widget tree and its authenticated background work before Flutter
+/// checks the test's fake clock for leaked timers.
+void testSessionWidgets(String description, WidgetTesterCallback callback) {
+  testWidgets(description, (tester) async {
+    try {
+      await callback(tester);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await SyncClient.instance.stop();
+      ItemSyncService.instance.detach();
+    }
+  });
 }
 
 /// Pumps [child] inside a ProviderScope backed by [container].

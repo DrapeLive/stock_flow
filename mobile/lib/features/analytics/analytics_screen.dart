@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -14,6 +15,7 @@ import '../../core/utils/perf.dart';
 import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../providers.dart';
 import '../../shared/admin_shell.dart';
 import '../../shared/widgets.dart';
 
@@ -57,6 +59,8 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   String _draftFrom = '';
   String _draftTo = '';
   AnalyticsData? _data;
+  DateTime? _retainedAt;
+  Timer? _retainedExpiry;
   bool _loading = true;
   bool _refetching = false;
   bool _valueUnlocked = false;
@@ -66,8 +70,6 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   bool _analyticsDirty = false;
   bool _fetching = false;
   int _requestRevision = 0;
-  String? _workspace;
-  bool _pendingWorkspace = false;
 
   void _invalidate() {
     _analyticsDirty = true;
@@ -82,30 +84,28 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   }
 
   void _workspaceChanged() {
-    final current = ApiClient.workspace;
-    final pending = ApiClient.commercialRefreshPending;
-    if ((current == null && _workspace == null) ||
-        (current == _workspace && pending == _pendingWorkspace)) return;
-    _workspace = current;
-    _pendingWorkspace = pending;
     _requestRevision++;
     _fetching = false;
+    _retainedExpiry?.cancel();
     scheduleMicrotask(() {
       if (!mounted) return;
       setState(() {
         _data = null;
+        _retainedAt = null;
+        _valueUnlocked = false;
         _loading = false;
         _refetching = false;
       });
-      if (!ApiClient.commercialRefreshPending) _invalidate();
+      if (ApiClient.hasToken && !ApiClient.commercialRefreshPending) {
+        _invalidate();
+      }
     });
   }
 
   @override
   void initState() {
     super.initState();
-    _workspace = ApiClient.workspace;
-    _pendingWorkspace = ApiClient.commercialRefreshPending;
+    ref.read(sessionProvider);
     final now = DateTime.now();
     if (widget.from.isNotEmpty || widget.to.isNotEmpty) {
       _to =
@@ -127,6 +127,11 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     SyncSignals.instance.agents.addListener(_invalidate);
     SyncSignals.instance.catalogue.addListener(_invalidate);
     ApiClient.commercialReadRevision.addListener(_workspaceChanged);
+    ref.listenManual(connectivityProvider, (previous, next) {
+      if (previous?.valueOrNull == false && next.valueOrNull == true) {
+        _invalidate();
+      }
+    });
     Perf.start('analytics');
     _fetch(_from, _to);
   }
@@ -141,6 +146,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   @override
   void dispose() {
     _liveRefresh?.cancel();
+    _retainedExpiry?.cancel();
     SyncSignals.instance.orders.removeListener(_invalidate);
     SyncSignals.instance.customers.removeListener(_invalidate);
     SyncSignals.instance.agents.removeListener(_invalidate);
@@ -397,24 +403,43 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     _fetching = true;
     if (!background) setState(() => _refetching = true);
     try {
-      final data = await repos.dashboard.analytics(
+      final report = await repos.dashboard.overview(
         from,
         to,
         forceRefresh: forceRefresh,
       );
       if (!mounted || revision != _requestRevision) return false;
+      _retainedExpiry?.cancel();
       setState(() {
-        _data = data;
+        _data = report.data;
+        _retainedAt = report.savedAt;
         _dataFrom = from;
         _dataTo = to;
         _loading = false;
         _refetching = false;
       });
+      final expiresAt = report.expiresAt;
+      if (expiresAt != null) {
+        _retainedExpiry = Timer(expiresAt.difference(DateTime.now()), () {
+          if (mounted) {
+            setState(() {
+              _data = null;
+              _retainedAt = null;
+            });
+          }
+        });
+      }
       Perf.end('analytics', 'TTC');
       return true;
-    } catch (_) {
+    } catch (error) {
       if (mounted && revision == _requestRevision) {
         setState(() {
+          final status = error is DioException ? error.response?.statusCode : null;
+          if (status == 401 || status == 403 || status == 404) {
+            _retainedExpiry?.cancel();
+            _data = null;
+            _retainedAt = null;
+          }
           _loading = false;
           _refetching = false;
         });
@@ -430,13 +455,14 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
 
   Future<void> _unlockValues() async {
     if (_valueUnlocked) return;
+    final revision = ApiClient.commercialReadRevision.value;
     final pin = await PinDialog.show(context,
         title: 'Unlock Analytics',
         message: 'Enter your 6-digit PIN to view the totals');
-    if (pin == null) return;
+    if (pin == null || revision != ApiClient.commercialReadRevision.value) return;
     try {
       await repos.auth.verifyPin(pin.trim());
-      if (!mounted) return;
+      if (!mounted || revision != ApiClient.commercialReadRevision.value) return;
       setState(() => _valueUnlocked = true);
     } catch (e) {
       if (mounted) {
@@ -467,8 +493,11 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   }
 
   Widget _body() {
-    if ((_loading || _refetching) && _data == null) return const PageLoading();
-    final data = _data;
+    final retainedAt = _retainedAt;
+    final data = retainedAt != null && (_dataFrom != _from || _dataTo != _to)
+        ? null
+        : _data;
+    if ((_loading || _refetching) && data == null) return const PageLoading();
     if (data == null) {
       return EmptyState(
         icon: Icons.bar_chart,
@@ -489,13 +518,21 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
         padding: const EdgeInsets.fromLTRB(4, 0, 4, 40),
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
+          if (retainedAt != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Text(
+                'Last synced ${DateFormat.yMMMd().add_jm().format(retainedAt)} · '
+                'Order counts and dispatch metrics',
+              ),
+            ),
           _donutCard(data.kpis),
-          _valueCards(data.kpis),
+          if (retainedAt == null) _valueCards(data.kpis),
           _trendCard(data.trend),
           _timeMetricsCard(data.timeMetrics),
-          _topCard('Top Customers',
+          if (retainedAt == null) _topCard('Top Customers',
               rows: data.topCustomers, color: const Color(0xFF3B82F6)),
-          _topCard(
+          if (retainedAt == null) _topCard(
             'Top Agents',
             rows: data.topAgents,
             color: const Color(0xFF3B82F6),
@@ -503,7 +540,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
               '/admin/analytics/agents?from=$_dataFrom&to=$_dataTo',
             ),
           ),
-          _topItemsCard(
+          if (retainedAt == null) _topItemsCard(
             data.topItems,
             onTap: () => context.push(
               '/admin/analytics/items?from=$_dataFrom&to=$_dataTo',

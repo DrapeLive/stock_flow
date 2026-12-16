@@ -84,7 +84,7 @@ void main() {
   }
 
   group('create flow variant image', () {
-    testWidgets('offers both Take Photo and Choose from Gallery',
+    testSessionWidgets('offers both Take Photo and Choose from Gallery',
         (tester) async {
       await pumpVariantEditor(tester);
       await openChooserFromVariantEditor(tester);
@@ -95,7 +95,7 @@ void main() {
       expect(pickedSources, isEmpty);
     });
 
-    testWidgets('Take Photo picks with ImageSource.camera', (tester) async {
+    testSessionWidgets('Take Photo picks with ImageSource.camera', (tester) async {
       await pumpVariantEditor(tester);
       await openChooserFromVariantEditor(tester);
 
@@ -109,7 +109,7 @@ void main() {
       expect(find.text('Remove'), findsOneWidget);
     });
 
-    testWidgets('Choose from Gallery keeps ImageSource.gallery',
+    testSessionWidgets('Choose from Gallery keeps ImageSource.gallery',
         (tester) async {
       await pumpVariantEditor(tester);
       await openChooserFromVariantEditor(tester);
@@ -122,7 +122,7 @@ void main() {
       expect(find.text('Remove'), findsOneWidget);
     });
 
-    testWidgets('dismissing the chooser picks nothing', (tester) async {
+    testSessionWidgets('dismissing the chooser picks nothing', (tester) async {
       await pumpVariantEditor(tester);
       await openChooserFromVariantEditor(tester);
 
@@ -171,7 +171,7 @@ void main() {
       expect(find.text('Choose from Gallery'), findsOneWidget);
     }
 
-    testWidgets('Take Photo picks with ImageSource.camera', (tester) async {
+    testSessionWidgets('Take Photo picks with ImageSource.camera', (tester) async {
       await pumpEditScreen(tester);
       await openChooserFromThumbnail(tester);
 
@@ -181,7 +181,7 @@ void main() {
       expect(pickedSources, [ImageSource.camera]);
     });
 
-    testWidgets('Choose from Gallery picks with ImageSource.gallery',
+    testSessionWidgets('Choose from Gallery picks with ImageSource.gallery',
         (tester) async {
       await pumpEditScreen(tester);
       await openChooserFromThumbnail(tester);

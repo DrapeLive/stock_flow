@@ -44,7 +44,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('null display_order renders the display-order field at a normal size',
+  testSessionWidgets('null display_order renders the display-order field at a normal size',
       (tester) async {
     await pumpEditScreen(tester, displayOrder: null);
 
@@ -80,7 +80,7 @@ void main() {
     expect(stockWidths, greaterThanOrEqualTo(3));
   });
 
-  testWidgets('a stored display_order renders with the same bounded field',
+  testSessionWidgets('a stored display_order renders with the same bounded field',
       (tester) async {
     await pumpEditScreen(tester, displayOrder: '7');
 

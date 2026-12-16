@@ -77,10 +77,17 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   bool _loading = true;
   String? _error;
   bool _hasMoreCatalogue = false;
+  bool _hasRetainedCatalogue = false;
   String? _displayedCatalogueOwner;
   int _catalogueRead = 0;
   Timer? _catalogueExpiry;
   Timer? _catalogueSearch;
+
+  bool get _showingRetainedStock =>
+      AppConfig.localCatalogue &&
+      _tab != StockTab.ordered &&
+      _hasRetainedCatalogue &&
+      _displayedCatalogueOwner == CatalogueSync.owner();
 
   List<ItemStockEntry> _itemRows = const [];
   List<ItemStockEntry> get _items => !AppConfig.localCatalogue ||
@@ -144,6 +151,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     final category = _tab == StockTab.inStock ? _category?.name ?? '' : '';
     List<ItemStockEntry> items = const [];
     var more = false;
+    var hasRetainedCatalogue = false;
     try {
       final cached = await CatalogueDatabase.instance.read(owner,
           limit: _visibleCount + 40,
@@ -172,6 +180,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
             Duration(
                 milliseconds: expires - DateTime.now().millisecondsSinceEpoch),
             () => unawaited(_readCatalogue()));
+        hasRetainedCatalogue = true;
       }
     } catch (_) {
       // Use the current authorized API when SQLite is unavailable.
@@ -188,7 +197,8 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       _displayedCatalogueOwner = owner;
       _items = items;
       _hasMoreCatalogue = more;
-      if (items.isNotEmpty) _loading = false;
+      _hasRetainedCatalogue = hasRetainedCatalogue;
+      if (items.isNotEmpty || _showingRetainedStock) _loading = false;
     });
   }
 
@@ -580,7 +590,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      '${ItemSyncService.instance.lastError.value!}${AppConfig.localCatalogue && _items.isNotEmpty ? ' Showing last synced stock.' : ''}',
+                      '${ItemSyncService.instance.lastError.value!}${_showingRetainedStock ? ' Showing last synced stock.' : ''}',
                       style: const TextStyle(
                           fontSize: 11, color: Color(0xFFB45309)),
                     ),
@@ -602,7 +612,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
           Expanded(
             child: _loading && _items.isEmpty
                 ? const PageLoading()
-                : _error != null && _items.isEmpty
+                : _error != null && _items.isEmpty && !_showingRetainedStock
                     ? EmptyState(
                         icon: Icons.cloud_off,
                         title: 'Could not load items',

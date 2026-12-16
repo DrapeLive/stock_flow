@@ -89,7 +89,7 @@ void main() {
   });
 
   group('AgentAnalyticsScreen', () {
-    testWidgets('asks for a PIN before showing agent analytics',
+    testSessionWidgets('asks for a PIN before showing agent analytics',
         (tester) async {
       useTallSurface(tester);
 
@@ -115,7 +115,7 @@ void main() {
       expect(find.text('agent1'), findsNothing);
     });
 
-    testWidgets('unlocks with the correct PIN and renders summary and rows',
+    testSessionWidgets('unlocks with the correct PIN and renders summary and rows',
         (tester) async {
       useTallSurface(tester);
       mockPost('/api/auth/verify-pin/');
@@ -145,7 +145,7 @@ void main() {
       expect(find.textContaining('1,200'), findsOneWidget);
     });
 
-    testWidgets('ignores a cached payload that predates agent_analytics',
+    testSessionWidgets('ignores a cached payload that predates agent_analytics',
         (tester) async {
       useTallSurface(tester);
       final stale = Map<String, dynamic>.from(_analyticsPayload())
@@ -177,7 +177,7 @@ void main() {
       expect(find.textContaining('11,500'), findsOneWidget);
     });
 
-    testWidgets('shows a retryable error when agent_analytics is missing',
+    testSessionWidgets('shows a retryable error when agent_analytics is missing',
         (tester) async {
       useTallSurface(tester);
       final payload = Map<String, dynamic>.from(_analyticsPayload())
@@ -205,7 +205,7 @@ void main() {
       expect(find.text('Retry'), findsOneWidget);
     });
 
-    testWidgets('renders the empty state for a valid empty result',
+    testSessionWidgets('renders the empty state for a valid empty result',
         (tester) async {
       useTallSurface(tester);
       final payload = Map<String, dynamic>.from(_analyticsPayload());

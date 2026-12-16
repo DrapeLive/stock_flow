@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show min;
 
 import 'package:dio/dio.dart';
 
@@ -1498,6 +1499,122 @@ class TransportRepo {
 // ---------------------------------------------------------------------------
 
 class DashboardRepo {
+  Future<({AnalyticsData data, DateTime? savedAt, DateTime? expiresAt})> overview(
+    String from,
+    String to, {
+    bool forceRefresh = false,
+  }) async {
+    if (!LedgerMirror.enabled) {
+      return (
+        data: await analytics(from, to, forceRefresh: forceRefresh),
+        savedAt: null,
+        expiresAt: null,
+      );
+    }
+    final workspace = ApiClient.workspace;
+    final revision = ApiClient.commercialReadRevision.value;
+    final session = LedgerMirror.sessionScope();
+    final owner = CatalogueSync.owner();
+    final scope = session == null || owner == null
+        ? null
+        : LedgerMirror.reportScope(session, ['dashboard', owner, from, to]);
+    final store = LedgerMirror.instance;
+    bool current() =>
+        revision == ApiClient.commercialReadRevision.value &&
+        !ApiClient.commercialRefreshPending &&
+        LedgerMirror.sessionScope() == session &&
+        CatalogueSync.owner() == owner;
+
+    Future<({AnalyticsData data, DateTime savedAt, DateTime expiresAt})?>
+        retained() async {
+      if (scope == null || session == null || !current()) return null;
+      try {
+        final saved = await store.readDocument(scope, session);
+        if (saved == null || !current()) return null;
+        return (
+          data: AnalyticsData.fromJson(saved),
+          savedAt:
+              DateTime.fromMillisecondsSinceEpoch(saved['_retained_at'] as int),
+          expiresAt: DateTime.fromMillisecondsSinceEpoch(
+            min(saved['_retained_until'] as int, CatalogueSync.sessionExpiry()),
+          ),
+        );
+      } catch (_) {
+        return null;
+      }
+    }
+
+    if (workspace == null) {
+      final saved = await retained();
+      if (saved != null) return saved;
+    }
+
+    try {
+      final response = await ApiClient.getCommercial<Map<String, dynamic>>(
+        '/api/dashboard/analytics/',
+        workspace: workspace,
+        queryParameters: {'from': from, 'to': to},
+      );
+      final payload = _asMap(response.data);
+      final data = AnalyticsData.fromJson(payload);
+      final kpis = payload['kpis'];
+      final metrics = payload['time_metrics'];
+      if (workspace != null &&
+          session != null &&
+          scope != null &&
+          kpis is Map &&
+          current()) {
+        try {
+          await store.saveDocument(scope, session, {
+            'kpis': {
+              for (final status in const [
+                'draft',
+                'pending',
+                'editing',
+                'packed',
+                'dispatched',
+              ])
+                if (kpis[status] is int) status: kpis[status],
+            },
+            'trend': [
+              for (final point in data.trend)
+                {'day': point.day, 'count': point.count},
+            ],
+            if (metrics is Map)
+              'time_metrics': {
+                for (final metric in const [
+                  'avg_dispatch_hours',
+                  'median_dispatch_hours',
+                  'dispatched_within_24h_pct',
+                ])
+                  if (metrics[metric] is num) metric: metrics[metric],
+              },
+          });
+        } catch (_) {
+          // A live report can still be rendered when the retained store is unavailable.
+        }
+      }
+      if (!current()) {
+        throw ApiException('Refresh the commercial workspace before retrying.',
+            statusCode: 409);
+      }
+      return (data: data, savedAt: null, expiresAt: null);
+    } on DioException catch (error) {
+      if (AppCache.isNetworkFailure(error)) {
+        final saved = await retained();
+        if (saved != null) return saved;
+      } else if (scope != null &&
+          {401, 403, 404}.contains(error.response?.statusCode)) {
+        try {
+          await store.forgetDocument(scope);
+        } catch (_) {
+          // Keep the server denial even when local storage is unavailable.
+        }
+      }
+      rethrow;
+    }
+  }
+
   Future<AnalyticsData> analytics(String from, String to,
       {bool forceRefresh = false}) async {
     Future<dynamic> fetch() async {

@@ -85,7 +85,7 @@ void main() {
       .evaluate()
       .length;
 
-  testWidgets('assigned items list is built lazily, not eagerly',
+  testSessionWidgets('assigned items list is built lazily, not eagerly',
       (tester) async {
     useTallSurface(tester);
     mockAgentDetail();
@@ -112,7 +112,7 @@ void main() {
     );
   });
 
-  testWidgets('switching to the Assigned tab stays lazy and scrolls cleanly',
+  testSessionWidgets('switching to the Assigned tab stays lazy and scrolls cleanly',
       (tester) async {
     useTallSurface(tester);
     mockAgentDetail();

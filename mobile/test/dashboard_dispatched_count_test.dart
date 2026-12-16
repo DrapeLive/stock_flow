@@ -206,7 +206,7 @@ void main() {
       return counts.single!;
     }
 
-  testWidgets('shows the dispatched count, not 0, with a matching list',
+  testSessionWidgets('shows the dispatched count, not 0, with a matching list',
       (tester) async {
     useTallSurface(tester);
     mockOrdersDashboard(kOrderIds);
@@ -225,7 +225,7 @@ void main() {
     expect(find.text('ID #1'), findsNothing);
   });
 
-    testWidgets('Pending count still reflects only PENDING orders',
+    testSessionWidgets('Pending count still reflects only PENDING orders',
         (tester) async {
       useTallSurface(tester);
       mockOrdersDashboard(kOrderIds);
@@ -236,7 +236,7 @@ void main() {
       expect(headerCount(tester, 'Pending'), '3');
     });
 
-    testWidgets('All and Packed counts are unaffected', (tester) async {
+    testSessionWidgets('All and Packed counts are unaffected', (tester) async {
       useTallSurface(tester);
       mockOrdersDashboard(kOrderIds, includeAllTab: true);
 

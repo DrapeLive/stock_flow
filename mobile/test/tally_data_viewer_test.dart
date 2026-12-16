@@ -60,7 +60,7 @@ void main() {
         body: financialSummary ?? {'availability': 'UNAVAILABLE'});
   }
 
-  testWidgets('outstanding shows verified zero by currency and the failed latest attempt',
+  testSessionWidgets('outstanding shows verified zero by currency and the failed latest attempt',
       (tester) async {
     useTallSurface(tester);
     mockTabs(financialSummary: {
@@ -85,7 +85,7 @@ void main() {
     expect(find.text('Bill-wise information unavailable'), findsOneWidget);
   });
 
-  testWidgets('customer mapping includes nested customer ledger without GSTIN',
+  testSessionWidgets('customer mapping includes nested customer ledger without GSTIN',
       (tester) async {
     useTallSurface(tester);
     mockGet('/api/tally/customer-mapping/', query: {
@@ -138,7 +138,7 @@ void main() {
     expect(find.text('Review & link'), findsOneWidget);
   });
 
-  testWidgets('voucher detail shows entries and bill allocations',
+  testSessionWidgets('voucher detail shows entries and bill allocations',
       (tester) async {
     useTallSurface(tester);
     mockGet('/api/tally/vouchers/9/', body: {
@@ -167,7 +167,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('verified receipt keeps on-account and bill allocations separate',
+  testSessionWidgets('verified receipt keeps on-account and bill allocations separate',
       (tester) async {
     useTallSurface(tester);
     mockGet('/api/tally/vouchers/19/', body: {
@@ -203,7 +203,7 @@ void main() {
     expect(find.text('USD -100.25'), findsOneWidget);
   });
 
-  testWidgets('ledgers remain visible when another Tally endpoint fails',
+  testSessionWidgets('ledgers remain visible when another Tally endpoint fails',
       (tester) async {
     useTallSurface(tester);
     mockTabs(failGroups: true);
@@ -217,7 +217,7 @@ void main() {
     expect(find.byTooltip('Refresh Tally data'), findsOneWidget);
   });
 
-  testWidgets('company selection uses its backend ID instead of list position',
+  testSessionWidgets('company selection uses its backend ID instead of list position',
       (tester) async {
     useTallSurface(tester);
     mockTabs();
@@ -237,7 +237,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('refreshes visible ledgers when the connector completes a sync',
+  testSessionWidgets('refreshes visible ledgers when the connector completes a sync',
       (tester) async {
     useTallSurface(tester);
     ApiClient.setToken('test-access');
@@ -269,7 +269,7 @@ void main() {
     expect(find.text('Synced ledger'), findsNothing);
   });
 
-  testWidgets('load more appends the next ledger page', (tester) async {
+  testSessionWidgets('load more appends the next ledger page', (tester) async {
     useTallSurface(tester);
     mockTabs(moreLedgers: true);
     mockGet('/api/tally/ledgers/', query: {'page': 2, 'page_size': 50}, body: {

@@ -60,7 +60,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('filter panel labels fields and Apply collapses on success',
+  testSessionWidgets('filter panel labels fields and Apply collapses on success',
       (tester) async {
     useTallSurface(tester);
     seedAdminSession();
@@ -91,7 +91,7 @@ void main() {
     expect(find.text('agent_alpha'), findsOneWidget);
   });
 
-  testWidgets('Hide filters collapses without clearing applied filters',
+  testSessionWidgets('Hide filters collapses without clearing applied filters',
       (tester) async {
     useTallSurface(tester);
     seedAdminSession();
@@ -113,7 +113,7 @@ void main() {
     expect(find.text('agent_alpha'), findsOneWidget);
   });
 
-  testWidgets('failed Apply keeps panel open with selections', (tester) async {
+  testSessionWidgets('failed Apply keeps panel open with selections', (tester) async {
     useTallSurface(tester);
     seedAdminSession();
     mockDashboard(failApplied: true);
@@ -132,7 +132,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('Clear resets applied filters and collapses', (tester) async {
+  testSessionWidgets('Clear resets applied filters and collapses', (tester) async {
     useTallSurface(tester);
     seedAdminSession();
     mockDashboard();
@@ -154,7 +154,7 @@ void main() {
     expect(find.text('agent_alpha'), findsNothing);
   });
 
-  testWidgets('filter panel fits a narrow phone without overflow',
+  testSessionWidgets('filter panel fits a narrow phone without overflow',
       (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;

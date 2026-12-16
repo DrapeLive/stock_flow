@@ -41,7 +41,7 @@ void main() {
     );
   }
 
-  testWidgets('business admin has no Type selector', (tester) async {
+  testSessionWidgets('business admin has no Type selector', (tester) async {
     await pumpWizard(tester, business: 'kids');
 
     expect(find.text('Type *'), findsNothing);
@@ -52,7 +52,7 @@ void main() {
     expect(find.byType(StockFlowTextField), findsNWidgets(4));
   });
 
-  testWidgets('business admin: Next/Back keeps step-1 text', (tester) async {
+  testSessionWidgets('business admin: Next/Back keeps step-1 text', (tester) async {
     await pumpWizard(tester, business: 'kids');
 
     await typeInto(tester, 0, 'Classic Round-Neck Tee');
@@ -79,7 +79,7 @@ void main() {
     expect(step1Field(tester, 3).controller!.text, '499');
   });
 
-  testWidgets('no-business admin must explicitly pick a Type',
+  testSessionWidgets('no-business admin must explicitly pick a Type',
       (tester) async {
     await pumpWizard(tester, business: null);
 

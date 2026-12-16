@@ -87,7 +87,7 @@ void main() {
     seedAdminSession();
   });
 
-  testWidgets('tapping a breakdown row pushes ItemEditScreen with that item id',
+  testSessionWidgets('tapping a breakdown row pushes ItemEditScreen with that item id',
       (tester) async {
     mockGet('/api/items/stock-list/', body: [stockEntryJson()]);
     mockGet('/api/items/10/', body: itemJson());
@@ -116,7 +116,7 @@ void main() {
     expect(find.text('ITEM-A'), findsOneWidget);
   });
 
-  testWidgets('the tapped row decides the id, not the first row',
+  testSessionWidgets('the tapped row decides the id, not the first row',
       (tester) async {
     mockGet('/api/items/stock-list/', body: manyStockEntries(4));
     mockItemOneFor(1000, 4);
@@ -134,7 +134,7 @@ void main() {
     expect(find.text('ID #1001'), findsOneWidget);
   });
 
-  testWidgets('breakdown scroll offset survives a push/pop round trip',
+  testSessionWidgets('breakdown scroll offset survives a push/pop round trip',
       (tester) async {
     mockGet('/api/items/stock-list/', body: manyStockEntries(60));
     mockGet('/api/items/1002/', body: itemJson());
@@ -163,7 +163,7 @@ void main() {
     expect(controller.offset, before);
   });
 
-  testWidgets('tapping a row then returning keeps the scroll offset and refreshes the row',
+  testSessionWidgets('tapping a row then returning keeps the scroll offset and refreshes the row',
       (tester) async {
     final before_ = manyStockEntries(60);
     // Item 1002's price and stock change in the edit screen: the fixture row is

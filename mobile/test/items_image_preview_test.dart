@@ -43,7 +43,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  testWidgets('tapping item thumbnail opens full-screen preview',
+  testSessionWidgets('tapping item thumbnail opens full-screen preview',
       (tester) async {
     useTallSurface(tester);
     await pumpItems(tester, [itemWithImageJson()]);
@@ -55,7 +55,7 @@ void main() {
     expect(find.byTooltip('Close'), findsOneWidget);
   });
 
-  testWidgets('preview closes via close button and Android back',
+  testSessionWidgets('preview closes via close button and Android back',
       (tester) async {
     useTallSurface(tester);
     await pumpItems(tester, [itemWithImageJson()]);
@@ -79,7 +79,7 @@ void main() {
     expect(find.byType(ItemsScreen), findsOneWidget);
   });
 
-  testWidgets('tapping variant image in an expanded item opens the preview',
+  testSessionWidgets('tapping variant image in an expanded item opens the preview',
       (tester) async {
     useTallSurface(tester);
     await pumpItems(tester, [stockEntryWithVariantImageJson()]);
@@ -96,7 +96,7 @@ void main() {
     expect(find.byTooltip('Close'), findsOneWidget);
   });
 
-  testWidgets('variant without image stays non-tappable while item thumbnail opens preview',
+  testSessionWidgets('variant without image stays non-tappable while item thumbnail opens preview',
       (tester) async {
     useTallSurface(tester);
     await pumpItems(tester, [itemWithImageJson()]);
@@ -114,7 +114,7 @@ void main() {
     expect(find.byTooltip('Close'), findsOneWidget);
   });
 
-  testWidgets('placeholder associated with an item without image is not tappable',
+  testSessionWidgets('placeholder associated with an item without image is not tappable',
       (tester) async {
     useTallSurface(tester);
     await pumpItems(tester, [stockEntryJson()]);

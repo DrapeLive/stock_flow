@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http_mock_adapter/http_mock_adapter.dart';
 
+import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/features/analytics/analytics_screen.dart';
 
@@ -49,7 +50,7 @@ void main() {
     addTearDown(container.dispose);
   });
 
-  testWidgets('keeps the selected report visible during a burst of changes',
+  testSessionWidgets('keeps the selected report visible during a burst of changes',
       (tester) async {
     useTallSurface(tester);
     mockGet('/api/dashboard/analytics/',
@@ -68,10 +69,33 @@ void main() {
     expect(_kpiTiles, findsNWidgets(5));
   });
 
+  testSessionWidgets('hides the previous report while the workspace changes',
+      (tester) async {
+    useTallSurface(tester);
+    mockGet('/api/dashboard/analytics/',
+        query: {'from': Matchers.any, 'to': Matchers.any},
+        body: _analyticsPayload());
+    await pumpScreen(tester, const AnalyticsScreen(), container);
+    await tester.pumpAndSettle();
+    expect(find.text('TOTAL ORDER VALUE'), findsOneWidget);
+
+    ApiClient.commercialRefreshPending = true;
+    await tester.pumpAndSettle();
+    expect(find.text('TOTAL ORDER VALUE'), findsNothing);
+    expect(find.text('ORDER STATUS'), findsNothing);
+
+    ApiClient.setWorkspace('7:dataset:9@2');
+    ApiClient.commercialRefreshPending = false;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(find.text('TOTAL ORDER VALUE'), findsOneWidget);
+  });
+
   group('KPI value cards (Total Order Value / Total Sets Ordered)', () {
     const masked = '\u2022\u2022\u2022\u2022';
 
-    testWidgets('render both labels but lock totals behind a PIN by default',
+    testSessionWidgets('render both labels but lock totals behind a PIN by default',
         (tester) async {
       useTallSurface(tester);
       mockGet('/api/dashboard/analytics/',
@@ -93,7 +117,7 @@ void main() {
       expect(_kpiTiles, findsNWidgets(5));
     });
 
-    testWidgets('entering the correct PIN unlocks and reveals the totals',
+    testSessionWidgets('entering the correct PIN unlocks and reveals the totals',
         (tester) async {
       useTallSurface(tester);
       mockGet('/api/dashboard/analytics/',
@@ -117,7 +141,7 @@ void main() {
       expect(_kpiTiles, findsNWidgets(5));
     });
 
-    testWidgets(
+    testSessionWidgets(
         'stay aligned (same size) and never overflow at long values '
         'with a 1.3x text scale', (tester) async {
       useTallSurface(tester);

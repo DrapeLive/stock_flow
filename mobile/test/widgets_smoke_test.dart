@@ -41,7 +41,7 @@ void main() {
   }
 
   group('login', () {
-    testWidgets('renders and validates empty fields', (tester) async {
+    testSessionWidgets('renders and validates empty fields', (tester) async {
       useTallSurface(tester);
       await pumpScreen(tester, const LoginScreen(), container);
       await settle(tester);
@@ -56,7 +56,7 @@ void main() {
       expect(find.text('Password is required'), findsOneWidget);
     });
 
-    testWidgets('successful admin login updates the session', (tester) async {
+    testSessionWidgets('successful admin login updates the session', (tester) async {
       useTallSurface(tester);
       mockPost('/api/auth/login/', body: loginResponseJson());
 
@@ -75,7 +75,7 @@ void main() {
   });
 
   group('admin screens render with mocked data', () {
-    testWidgets('UsersScreen customers tab', (tester) async {
+    testSessionWidgets('UsersScreen customers tab', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       mockGet('/api/customers/', query: const {
@@ -95,7 +95,7 @@ void main() {
       expect(find.text('XL Fashions'), findsOneWidget);
     });
 
-    testWidgets('Agents shows current client counts after assignment changes',
+    testSessionWidgets('Agents shows current client counts after assignment changes',
         (tester) async {
       useTallSurface(tester);
       seedAdminSession();
@@ -122,7 +122,7 @@ void main() {
       expect(find.text('74'), findsNothing);
     });
 
-    testWidgets('SummaryScreen computes and renders stats', (tester) async {
+    testSessionWidgets('SummaryScreen computes and renders stats', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       mockGet('/api/items/stock-list/', body: [stockEntryJson()]);
@@ -134,7 +134,7 @@ void main() {
       expect(find.text('ITEM-A'), findsOneWidget);
     });
 
-    testWidgets('AnalyticsScreen renders KPI cards', (tester) async {
+    testSessionWidgets('AnalyticsScreen renders KPI cards', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       mockGet('/api/dashboard/analytics/',
@@ -147,7 +147,7 @@ void main() {
       expect(find.text('Analytics'), findsOneWidget);
     });
 
-    testWidgets('ItemsScreen renders inventory', (tester) async {
+    testSessionWidgets('ItemsScreen renders inventory', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       seedItemStore([stockEntryJson()]);
@@ -162,7 +162,7 @@ void main() {
       expect(find.text('ITEM-A'), findsWidgets);
     });
 
-    testWidgets('DashboardScreen loads orders + side lists', (tester) async {
+    testSessionWidgets('DashboardScreen loads orders + side lists', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       _mockDashboard();
@@ -176,7 +176,7 @@ void main() {
       expect(find.text('Unpacked'), findsWidgets);
     });
 
-    testWidgets('OrderStatusScreen loads order + transports', (tester) async {
+    testSessionWidgets('OrderStatusScreen loads order + transports', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       mockGet('/api/orders/1/', body: orderJson());
@@ -190,7 +190,7 @@ void main() {
       expect(find.text('XL Fashions'), findsWidgets);
     });
 
-    testWidgets('OrderStatusScreen coalesces overlapping refresh signals',
+    testSessionWidgets('OrderStatusScreen coalesces overlapping refresh signals',
         (tester) async {
       useTallSurface(tester);
       seedAdminSession();
@@ -219,7 +219,7 @@ void main() {
       expect(requests, 2);
     });
 
-    testWidgets('CustomerDetailScreen loads customer + orders', (tester) async {
+    testSessionWidgets('CustomerDetailScreen loads customer + orders', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       mockGet('/api/customers/3/', body: customerJson());
@@ -238,7 +238,7 @@ void main() {
       expect(find.text('REGULAR'), findsOneWidget);
     });
 
-    testWidgets(
+    testSessionWidgets(
         'customer and linked ledger stay visible when order history is held',
         (tester) async {
       useTallSurface(tester);
@@ -263,7 +263,7 @@ void main() {
       expect(find.text('Customer not found.'), findsNothing);
     });
 
-    testWidgets('only a missing customer response shows customer not found',
+    testSessionWidgets('only a missing customer response shows customer not found',
         (tester) async {
       seedAdminSession();
       mockGet('/api/customers/3/', status: 403);
@@ -278,7 +278,7 @@ void main() {
       expect(find.text('Customer not found.'), findsOneWidget);
     });
 
-    testWidgets('AgentDetailScreen loads agent + variants', (tester) async {
+    testSessionWidgets('AgentDetailScreen loads agent + variants', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       mockGet('/api/agents/2/', body: agentJson());
@@ -291,7 +291,7 @@ void main() {
       expect(find.text('Agent Profile'), findsOneWidget);
     });
 
-    testWidgets('AgentDetailScreen renders real payloads', (tester) async {
+    testSessionWidgets('AgentDetailScreen renders real payloads', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       mockGet('/api/agents/2/', body: agentDetailJson());
@@ -305,7 +305,7 @@ void main() {
       expect(find.textContaining('00001'), findsWidgets);
     });
 
-    testWidgets('ProfileScreen renders from session', (tester) async {
+    testSessionWidgets('ProfileScreen renders from session', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
 
@@ -316,7 +316,7 @@ void main() {
       expect(find.text('ADMIN'), findsOneWidget);
     });
 
-    testWidgets('BulkImportScreen renders upload UI', (tester) async {
+    testSessionWidgets('BulkImportScreen renders upload UI', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
 
@@ -327,7 +327,7 @@ void main() {
       expect(find.textContaining('Download Template'), findsOneWidget);
     });
 
-    testWidgets('ItemWizardScreen renders step 1', (tester) async {
+    testSessionWidgets('ItemWizardScreen renders step 1', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       mockGet('/api/items/size-ranges', body: sizeRangesJson());
@@ -338,7 +338,7 @@ void main() {
       expect(find.text('Item Details'), findsOneWidget);
     });
 
-    testWidgets('OrderedItemsScreen renders item requirements', (tester) async {
+    testSessionWidgets('OrderedItemsScreen renders item requirements', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       mockGet('/api/items/customer-requirements/',
@@ -350,7 +350,7 @@ void main() {
       expect(find.text('ITEM-A'), findsWidgets);
     });
 
-    testWidgets('QrPrintSelectScreen renders item picker', (tester) async {
+    testSessionWidgets('QrPrintSelectScreen renders item picker', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       mockGet('/api/items/stock-list/', body: [stockEntryJson()]);
@@ -362,7 +362,7 @@ void main() {
       expect(find.text('ITEM-A'), findsWidgets);
     });
 
-    testWidgets('OrderEditScreen (editOrderId) renders edit cart',
+    testSessionWidgets('OrderEditScreen (editOrderId) renders edit cart',
         (tester) async {
       useTallSurface(tester);
       seedAdminSession();
@@ -378,7 +378,7 @@ void main() {
   });
 
   group('admin create-order flow', () {
-    testWidgets('OrderCreateCustomerScreen lists customers', (tester) async {
+    testSessionWidgets('OrderCreateCustomerScreen lists customers', (tester) async {
       useTallSurface(tester);
       seedAdminSession();
       mockGet('/api/customers/', query: const {
@@ -398,7 +398,7 @@ void main() {
       expect(find.text('XL Fashions'), findsOneWidget);
     });
 
-    testWidgets('OrderCreateScreen shows draft details + items',
+    testSessionWidgets('OrderCreateScreen shows draft details + items',
         (tester) async {
       useTallSurface(tester);
       seedAdminSession();
@@ -418,7 +418,7 @@ void main() {
       expect(find.text('Place Order'), findsOneWidget);
     });
 
-    testWidgets('OrderCreateScreen shows expired state without a session',
+    testSessionWidgets('OrderCreateScreen shows expired state without a session',
         (tester) async {
       useTallSurface(tester);
       seedAdminSession();
@@ -432,7 +432,7 @@ void main() {
       expect(find.text('Start new order'), findsOneWidget);
     });
 
-    testWidgets('OrderCreateItemScreen opens in edit mode when item exists',
+    testSessionWidgets('OrderCreateItemScreen opens in edit mode when item exists',
         (tester) async {
       useTallSurface(tester);
       seedAdminSession();
