@@ -6,11 +6,31 @@ import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/core/cache/app_cache.dart';
 import 'package:stock_flow_admin/core/sync/sync_client.dart';
 import 'package:stock_flow_admin/core/sync/sync_signals.dart';
+import 'package:stock_flow_admin/data/repositories.dart';
 import 'package:stock_flow_admin/features/users/customer_detail_screen.dart';
 
 import 'helpers.dart';
 
 void main() {
+  test('offline customer selections include profile fields and keep fresher details', () {
+    final row = <String, dynamic>{
+      'id': 7,
+      'name': 'Fixture customer',
+      'agent_id': 3,
+      'profile': {
+        'address': 'Projected address',
+        'contact': '0000000100',
+        'gst_registration_type': 'CONSUMER',
+      },
+    };
+    final projected = CustomerRepo.fromSelection(row);
+    expect(projected.address, 'Projected address');
+    expect(projected.gstRegistrationType, 'CONSUMER');
+    expect(projected.agent, 3);
+    final newer = CustomerRepo.fromSelection({...row, 'address': 'Updated address'});
+    expect(newer.address, 'Updated address');
+  });
+
   testWidgets('customer publication updates mounted details and keeps the ID',
       (tester) async {
     await resetTestInfra();

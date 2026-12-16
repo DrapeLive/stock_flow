@@ -1148,6 +1148,7 @@ class ItemRepo {
 
 class CustomerRepo {
   static Customer fromSelection(Map<String, dynamic> row) => Customer.fromJson({
+        if (row['profile'] case final Map<String, dynamic> profile) ...profile,
         ...row,
         'agent': row['agent_id'],
         'tally_ledger': row['tally_ledger_id']

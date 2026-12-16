@@ -83,6 +83,43 @@ class CustomerDirectoryTests(SyncTestBase):
         self.assertEqual([(row["id"], row["name"]) for row in delta["rows"]], [(first.id, "Updated"), (third.id, "Third")])
         self.assertEqual(self.directory(scope=page["scope"], since=delta["cursor"])["rows"], [])
 
+    def test_native_profiles_page_and_update_only_authorized_records(self):
+        from datetime import datetime, timedelta
+
+        customer = Customer.objects.create(company=self.brand, agent=self.agent, name="Assigned",
+            contact="123456", address="Originally retained", gst_registration_type="CONSUMER",
+            email="private@example.invalid", pan="PRIVATE")
+        Customer.objects.create(company=self.brand, name="Unassigned", address="Outside agent scope")
+        Customer.objects.create(company=Brand.objects.create(name="Other"), name="Other",
+                                address="Outside business scope")
+        self.client.force_authenticate(self.agent_user)
+        default = self.directory()
+        profile = self.directory(profile="native-v1", limit=1)
+        self.assertNotEqual(profile["scope"], default["scope"])
+        self.assertNotIn("profile", default["rows"][0])
+        self.assertEqual(profile["profile"], "native-v1")
+        self.assertIsNone(profile["next_snapshot"])
+        self.assertEqual(datetime.fromisoformat(profile["authorized_until"]) -
+                         datetime.fromisoformat(profile["server_time"]), timedelta(minutes=15))
+        row, = profile["rows"]
+        self.assertEqual(row["id"], customer.pk)
+        self.assertEqual(row["profile"]["address"], "Originally retained")
+        self.assertEqual(row["profile"]["contact"], "123456")
+        self.assertEqual(row["profile"]["gst_registration_type"], "CONSUMER")
+        self.assertNotIn("pan", row["profile"])
+        self.assertNotIn("email", row["profile"])
+        self.assertEqual(self.directory(scope=profile["scope"], since=profile["cursor"])["mode"], "reset")
+
+        customer.address = "Updated profile"
+        customer.save(update_fields=["address"])
+        delta = self.directory(profile="native-v1", scope=profile["scope"], since=profile["cursor"])
+        self.assertEqual(delta["rows"][0]["profile"]["address"], "Updated profile")
+        customer.agent = None
+        customer.save(update_fields=["agent"])
+        revoked = self.directory(profile="native-v1", scope=profile["scope"], since=delta["cursor"])
+        self.assertEqual(revoked["rows"], [])
+        self.assertEqual(revoked["removed_ids"], [customer.pk])
+
     def test_reassigned_customer_is_revoked_and_cursors_are_personal(self):
         second_user = User.objects.create_user(username="second", email="second@example.com", role="AGENT", brand=self.brand)
         second_agent = Agent.objects.create(user=second_user, contact="2")

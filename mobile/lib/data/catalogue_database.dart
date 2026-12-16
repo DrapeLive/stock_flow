@@ -230,7 +230,7 @@ class CatalogueDatabase {
         where: 'owner = ? AND customer = ?', whereArgs: [owner, customer]);
   }
 
-  Future<({CatalogueRow row, int expiresAt})?> directoryRecord(
+  Future<({CatalogueRow row, int savedAt, int expiresAt})?> directoryRecord(
       String owner, int id) async {
     final db = await _db();
     return db.transaction((tx) async {
@@ -246,6 +246,7 @@ class CatalogueDatabase {
           ? null
           : (
               row: jsonDecode(rows.single['payload'] as String) as CatalogueRow,
+              savedAt: active['saved_at'] as int,
               expiresAt: active['expires_at'] as int,
             );
     });

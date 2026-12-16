@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from django.db.models import F, Q, Value
+from django.db.models import Case, F, Q, Value, When
 from django.db.models.functions import Coalesce, Lower, NullIf, Replace
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
@@ -21,7 +21,14 @@ from .projection import DELTA_LIMIT, numeric_targets, projection_page
 from .visibility import visible_changes
 
 
-def _workspace_projection(request, agent, limit, entity, queryset, serialize):
+NATIVE_CUSTOMER_PROFILE = "native-v1"
+CUSTOMER_PROFILE_FIELDS = (
+    "address", "contact", "gst", "state_code", "country", "pincode", "gst_registration_type",
+    "place_of_supply", "place_of_supply_code", "supply_classification", "gst_treatment",
+)
+
+
+def _workspace_projection(request, agent, limit, entity, queryset, serialize, *, profile=None):
     user = request.user
     company = user.brand_id
     if not company or user.role not in ("ADMIN", "AGENT") or (user.role == "AGENT" and not agent):
@@ -33,6 +40,8 @@ def _workspace_projection(request, agent, limit, entity, queryset, serialize):
         scope += ":card-summary-3"
     elif entity == "customer":
         scope += ":labels-1"
+        if profile:
+            scope += f":{profile}"
     rows = queryset(user, context)
     flush_publication_changes(company)
 
@@ -55,8 +64,9 @@ def _workspace_projection(request, agent, limit, entity, queryset, serialize):
     response = projection_page(
         request, rows, company=company, scope=scope, limit=limit, serialize=serialize,
         visible=lambda changes: visible_changes(changes.filter(entity__in=topics), user, agent, context),
-        affected=affected, minutes=15 if agent else 30, salt=f"stockflow.{entity}s.snapshot.v2",
-        row_key="rows", removal_key="removed_ids", metadata={"workspace": workspace},
+        affected=affected, minutes=15 if agent or profile else 30, salt=f"stockflow.{entity}s.snapshot.v2",
+        row_key="rows", removal_key="removed_ids",
+        metadata={"workspace": workspace, **({"profile": profile} if profile else {})},
     )
     if actor_context(user).event_scope != workspace:
         return Response({"detail": "Commercial workspace changed."}, status=409)
@@ -64,14 +74,31 @@ def _workspace_projection(request, agent, limit, entity, queryset, serialize):
 
 
 def customer_directory(request, agent, limit):
+    profile = request.query_params.get("profile") == NATIVE_CUSTOMER_PROFILE
+
     def serialize(customers, count):
-        return list(customers.order_by("pk").values(
+        group = {}
+        if profile:
+            group["group_path"] = Case(When(
+                tally_ledger__company_id=request.user.brand_id,
+                tally_ledger__connection__company_id=request.user.brand_id,
+                tally_ledger__connection__dataset_id=F("dataset_id"),
+                then=F("tally_ledger__group_path"),
+            ))
+        rows = list(customers.order_by("pk").values(
             "id", "name", "state", "is_active", "agent_id", "tally_ledger_id", "preferred_transport_id",
+            *(CUSTOMER_PROFILE_FIELDS if profile else ()),
             group_id=F("tally_ledger__parent_group_id"), agent_name=F("agent__user__username"),
+            **group,
         )[:count])
+        if profile:
+            for row in rows:
+                row["profile"] = {field: row.pop(field) for field in (*CUSTOMER_PROFILE_FIELDS, "group_path")}
+        return rows
 
     return _workspace_projection(request, agent, limit, "customer",
-                                 lambda user, _: authorized_customers(user, hide_superseded=True), serialize)
+        lambda user, _: authorized_customers(user, hide_superseded=True), serialize,
+        profile=NATIVE_CUSTOMER_PROFILE if profile else None)
 
 
 def agent_directory(request, agent, limit):

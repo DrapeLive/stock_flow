@@ -369,6 +369,9 @@ class SyncClient with WidgetsBindingObserver {
         SyncSignals.instance.orderDetails.value = {};
       }
       if (CatalogueSync.directoryEnabled) {
+        if (event.isRemoval) {
+          await CatalogueSync.directory.forgetCustomerDetail(event.entityId!);
+        }
         CatalogueSync.directory.refreshDirectory();
       } else {
         await _refresh(

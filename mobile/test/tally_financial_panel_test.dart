@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,19 +18,27 @@ import 'package:stock_flow_admin/providers.dart';
 
 import 'helpers.dart';
 
-Future<void> _seedFinanceSession() async {
+Future<void> _seedFinanceSession(WidgetTester tester) async {
   seedAdminSession();
   if (!LedgerMirror.enabled) return;
   FlutterSecureStorage.setMockInitialValues({});
+  const sqlCipher = MethodChannel('com.davidmartos96.sqflite_sqlcipher');
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(sqlCipher, (_) async {
+    throw PlatformException(code: 'unavailable', message: 'Device storage is covered by Android acceptance.');
+  });
   final expiry = DateTime.now().add(const Duration(minutes: 10));
   final claims = base64Url.encode(
       utf8.encode(jsonEncode({'exp': expiry.millisecondsSinceEpoch ~/ 1000})));
-  await AppCache.saveSession({
+  await tester.runAsync(() => AppCache.saveSession({
     'access': 'fixture.$claims.signature',
     'refresh': 'fixture',
     'user': {...(AppCache.sessionBox.get('user') as Map), 'brand_id': 8},
+  }));
+  addTearDown(() {
+    messenger.setMockMethodCallHandler(sqlCipher, null);
+    ItemSyncService.instance.detach();
   });
-  addTearDown(ItemSyncService.instance.detach);
 }
 
 void main() {
@@ -37,7 +46,7 @@ void main() {
       'uses retained finance without a live workspace and clears it on resync',
       (tester) async {
     await resetTestInfra();
-    await _seedFinanceSession();
+    await _seedFinanceSession(tester);
     useTallSurface(tester);
     const workspace = '8:dataset:10@1';
     await SyncStore.instance.setWorkspace(workspace);
@@ -105,9 +114,9 @@ void main() {
     ApiClient.setToken(null);
   });
 
-  testWidgets('shows an official bill with a snapshot identity', (tester) async {
+  testSessionWidgets('shows an official bill with a snapshot identity', (tester) async {
     await resetTestInfra();
-    await _seedFinanceSession();
+    await _seedFinanceSession(tester);
     useTallSurface(tester);
     const workspace = '8:dataset:10@1';
     ApiClient.setWorkspace(workspace);
@@ -173,10 +182,10 @@ void main() {
     await rejected;
   });
 
-  testWidgets('archive displays original generation and clears on restoration',
+  testSessionWidgets('archive displays original generation and clears on restoration',
       (tester) async {
     await resetTestInfra();
-    await _seedFinanceSession();
+    await _seedFinanceSession(tester);
     final container = makeTestContainer();
     addTearDown(container.dispose);
     useTallSurface(tester);
@@ -285,10 +294,10 @@ void main() {
     await SyncClient.instance.stop();
   });
 
-  testWidgets('clears finance during scope changes and ignores late responses',
+  testSessionWidgets('clears finance during scope changes and ignores late responses',
       (tester) async {
     await resetTestInfra();
-    await _seedFinanceSession();
+    await _seedFinanceSession(tester);
     final container = makeTestContainer();
     addTearDown(container.dispose);
     useTallSurface(tester);

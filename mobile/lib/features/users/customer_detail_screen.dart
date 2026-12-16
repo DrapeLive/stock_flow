@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/sync/sync_signals.dart';
@@ -68,6 +69,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   Timer? _retainedLease;
   int _read = 0;
   bool _retained = false;
+  int? _retainedSavedAt;
+  String? _retainedGroup;
   bool _customerRefreshPending = false;
 
   @override
@@ -122,6 +125,11 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       _retained = false;
       _retainedLedgerId = null;
       _isEditing = false;
+      _orders = const [];
+      _totalOrders = 0;
+      _page = 1;
+      _loadingOrders = true;
+      _orderHistoryUnavailable = false;
     });
     if (!ApiClient.commercialRefreshPending) _load();
   }
@@ -158,8 +166,17 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         setState(() {
           _customer = CustomerRepo.fromSelection(saved.row);
           _retained = true;
+          _retainedSavedAt = saved.savedAt;
+          _retainedGroup = saved.row['group_path'] as String?;
           _retainedLedgerId = ledger?.ledger;
           _loading = false;
+        });
+      } else if (_retained) {
+        _retainedLease?.cancel();
+        setState(() {
+          _customer = null;
+          _retained = false;
+          _retainedLedgerId = null;
         });
       }
     }
@@ -205,20 +222,25 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   }
 
   Future<void> _loadOrders() async {
+    final workspace = ApiClient.commercialReadRevision.value;
+    final pageNumber = _page;
+    final customer = widget.customerId;
+    bool current() => mounted && workspace == ApiClient.commercialReadRevision.value &&
+        pageNumber == _page && customer == widget.customerId;
     setState(() {
       _loadingOrders = true;
       _orderHistoryUnavailable = false;
     });
     try {
-      final page = await repos.order.byCustomer(widget.customerId, page: _page);
-      if (!mounted) return;
+      final page = await repos.order.byCustomer(customer, page: pageNumber);
+      if (!current()) return;
       setState(() {
         _orders = page.results.where((o) => o.status != 'DRAFT').toList();
         _totalOrders = page.count;
         _loadingOrders = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!current()) return;
       setState(() {
         _orderHistoryUnavailable = true;
         _loadingOrders = false;
@@ -334,7 +356,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         children: [
           const SizedBox(height: 16),
           Text(saved.name, style: Theme.of(context).textTheme.titleLarge),
-          const Text('Last synced customer details'),
+          if (_retainedSavedAt case final int savedAt)
+            Text('Last synced ${DateFormat.yMMMd().add_jm().format(DateTime.fromMillisecondsSinceEpoch(savedAt))}'),
           if (saved.address?.isNotEmpty == true)
             ListTile(title: const Text('Address'), subtitle: Text(saved.address!)),
           if (saved.contact?.isNotEmpty == true)
@@ -344,6 +367,14 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
             ListTile(title: const Text('PIN code'), subtitle: Text(saved.pincode!)),
           if (saved.gst?.isNotEmpty == true)
             ListTile(title: const Text('GSTIN'), subtitle: Text(saved.gst!)),
+          if (saved.gstRegistrationType?.isNotEmpty == true)
+            ListTile(title: const Text('GST registration'), subtitle: Text(saved.gstRegistrationType!)),
+          if (saved.placeOfSupply?.isNotEmpty == true)
+            ListTile(title: const Text('Place of supply'), subtitle: Text(saved.placeOfSupply!)),
+          if (_retainedGroup?.isNotEmpty == true)
+            ListTile(title: const Text('Customer group'), subtitle: Text(_retainedGroup!)),
+          if (saved.agentName?.isNotEmpty == true)
+            ListTile(title: const Text('Agent'), subtitle: Text(saved.agentName!)),
           TallyFinancialPanel(customerId: saved.id),
         ],
       );

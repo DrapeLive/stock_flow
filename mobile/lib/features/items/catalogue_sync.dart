@@ -130,16 +130,26 @@ class CatalogueSync {
     if (identity == null) return null;
     final result = await _store.directoryPage(identity,
         limit: limit, offset: offset, search: search);
-    return _owner() == identity ? result : null;
+    if (_owner() != identity) return null;
+    if (result == null || entity != 'customers' || _revokingCustomers.isEmpty) {
+      return result;
+    }
+    final permitted = result.rows
+        .where((row) => !_revokingCustomers.contains(row['id']))
+        .toList(growable: false);
+    return (rows: permitted, count: result.count - (result.rows.length - permitted.length),
+        expiresAt: result.expiresAt);
   }
 
-  Future<({CatalogueRow row, int expiresAt})?> retainedCustomer(int id) async {
+  Future<({CatalogueRow row, int savedAt, int expiresAt})?> retainedCustomer(int id) async {
     final identity = _owner();
     if (entity != 'customers' ||
         identity == null ||
-        ApiClient.commercialRefreshPending) return null;
+        ApiClient.commercialRefreshPending ||
+        _revokingCustomers.contains(id)) return null;
     final saved = await _store.directoryRecord(identity, id);
-    return identity == _owner() && !ApiClient.commercialRefreshPending
+    return identity == _owner() && !ApiClient.commercialRefreshPending &&
+            !_revokingCustomers.contains(id)
         ? saved
         : null;
   }
@@ -147,7 +157,7 @@ class CatalogueSync {
   Future<int?> customerLease(int id) async =>
       (await retainedCustomer(id))?.expiresAt;
 
-  Future<({CatalogueRow row, int expiresAt})?> retainedCustomerDetail(int id) async {
+  Future<({CatalogueRow row, int savedAt, int expiresAt})?> retainedCustomerDetail(int id) async {
     final owner = _owner();
     final revision = ApiClient.commercialReadRevision.value;
     final detailRevision = _detailRevision;
@@ -159,10 +169,19 @@ class CatalogueSync {
         revision != ApiClient.commercialReadRevision.value ||
         detailRevision != _detailRevision ||
         ApiClient.commercialRefreshPending) return null;
-    return saved == null
-        ? selection
-        : (row: {...selection.row, ...saved.payload},
-            expiresAt: min(selection.expiresAt, saved.expiresAt));
+    final profile = selection.row['profile'] as Map<String, dynamic>?;
+    if (saved == null || (profile != null && selection.savedAt >= saved.savedAt)) {
+      return (
+        row: profile == null ? selection.row : {...selection.row, ...profile},
+        savedAt: selection.savedAt,
+        expiresAt: selection.expiresAt,
+      );
+    }
+    return (
+      row: {...selection.row, ...?profile, ...saved.payload},
+      savedAt: saved.savedAt,
+      expiresAt: min(selection.expiresAt, saved.expiresAt),
+    );
   }
 
   Future<void> saveCustomerDetail(
@@ -192,7 +211,15 @@ class CatalogueSync {
   Future<void> forgetCustomerDetail(int id) async {
     _detailRevision++;
     final owner = _owner();
-    if (owner != null) await _store.removeRetainedDetail('customer:$owner', id);
+    if (owner == null) return;
+    _generation++;
+    _revokingCustomers.add(id);
+    try {
+      await _store.forgetDirectoryRecord(owner, id);
+      await _store.removeRetainedDetail('customer:$owner', id);
+    } catch (_) {
+      // Keep the record hidden until an authorized delta succeeds.
+    }
   }
 
   int get customerDetailRevision => _detailRevision;
@@ -328,6 +355,7 @@ class CatalogueSync {
     final generation = _generation;
     final work = synchronize(identity, (_) {}).then((_) {
       if (generation == _generation && identity == _owner()) {
+        if (entity == 'customers') _revokingCustomers.clear();
         if (_customerFinance) {
           _revokingCustomers.clear();
           onHistoryReady?.call();
@@ -576,6 +604,7 @@ class CatalogueSync {
         queryParameters: {
           'protocol': 2,
           if (isDirectory) 'entity': entity,
+          if (entity == 'customers') 'profile': 'native-v1',
           ...params
         },
         options: ApiClient.pinWorkspace(
