@@ -117,9 +117,16 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   void _changeScope() {
     _read++;
     _retainedLease?.cancel();
-    setState(() { _customer = null; _retained = false; _isEditing = false; });
+    setState(() {
+      _customer = null;
+      _retained = false;
+      _retainedLedgerId = null;
+      _isEditing = false;
+    });
     if (!ApiClient.commercialRefreshPending) _load();
   }
+
+  int? _retainedLedgerId;
 
   Future<void> _load({bool customerOnly = false}) async {
     final read = ++_read;
@@ -132,15 +139,26 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       final saved = await CatalogueSync.directory
           .retainedCustomerDetail(widget.customerId)
           .catchError((Object _) => null);
+      final ledger = saved == null
+          ? null
+          : await CatalogueSync.finance.retainedLedger(widget.customerId)
+              .catchError((Object _) => null);
       if (!current()) return;
       if (saved != null) {
         _retainedLease?.cancel();
         _retainedLease = Timer(Duration(milliseconds: saved.expiresAt - DateTime.now().millisecondsSinceEpoch), () {
-          if (mounted && _retained) setState(() { _customer = null; _retained = false; });
+          if (mounted && _retained) {
+            setState(() {
+              _customer = null;
+              _retained = false;
+              _retainedLedgerId = null;
+            });
+          }
         });
         setState(() {
           _customer = CustomerRepo.fromSelection(saved.row);
           _retained = true;
+          _retainedLedgerId = ledger?.ledger;
           _loading = false;
         });
       }
@@ -152,6 +170,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       setState(() {
         _customer = c;
         _retained = false;
+        _retainedLedgerId = null;
         _agent = c.agent == 0 ? null : c.agent;
         _gstRegistrationType = c.gstRegistrationType;
         _nameCtrl.text = c.name;
@@ -176,6 +195,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           _customerError = failure;
           if (CatalogueSync.directoryEnabled) _customer = null;
           _retained = false;
+          _retainedLedgerId = null;
         }
         _loading = false;
       });
@@ -275,7 +295,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_customer?.tallyLedgerId case final int ledgerId
+    final linkedLedger = _retained ? _retainedLedgerId : _customer?.tallyLedgerId;
+    if (linkedLedger case final int ledgerId
         when !widget.profileOnly && _customerError == null) {
       return TallyFinancialDetailScope(
         child: CustomerLedgerScreen(
@@ -443,7 +464,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           ),
         ),
         const SizedBox(height: 16),
-        if (c.tallyLedgerId case final int id)
+        if ((c.tallyLedgerId ?? _retainedLedgerId) case final int id)
           OutlinedButton.icon(
             icon: const Icon(Icons.receipt_long_outlined),
             label: const Text('Open Tally ledger'),
