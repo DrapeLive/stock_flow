@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
@@ -306,7 +307,7 @@ void main() {
     expect(find.text('Review and confirm'), findsOneWidget);
   });
 
-  testWidgets('set as active opens switch review and confirmation',
+  testWidgets('routine switch submits the PIN with the exact preview',
       (tester) async {
     useTallSurface(tester);
     ApiClient.setWorkspace('8:dataset:2@3');
@@ -338,7 +339,22 @@ void main() {
       'destination_customers': 1,
       'blockers': [],
       'confirmation': 'signed switch preview',
+      'pin_required': true,
     });
+    const path = '/api/tally/workspaces/3/';
+    final requests = <RequestOptions>[];
+    final interceptor = InterceptorsWrapper(onRequest: (request, handler) {
+      if (request.path == path && request.method == 'POST') requests.add(request);
+      handler.next(request);
+    });
+    ApiClient.dio.interceptors.add(interceptor);
+    addTearDown(() => ApiClient.dio.interceptors.remove(interceptor));
+    dioAdapter.onPost(path, (server) => server.reply(403, {'error': 'Incorrect PIN.'}),
+        data: const JsonBody({
+      'confirmation': 'signed switch preview',
+      'archive_current': true,
+      'pin': '123456',
+    }));
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(tester, const TallyWorkspaceScreen(), container);
@@ -351,6 +367,13 @@ void main() {
     await tester.tap(setActive);
     await tester.pumpAndSettle();
     expect(find.text('Make Another company active?'), findsOneWidget);
+    expect(requests, isEmpty);
+    await tester.enterText(find.byType(TextField), '123456');
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(requests.single.headers['X-StockFlow-Workspace'], '8:dataset:2@3');
+    expect(find.text('Incorrect PIN.'), findsOneWidget);
+    expect(setActive, findsOneWidget);
   });
 
   testWidgets('pausing the fleet sends a separate request before confirmation',

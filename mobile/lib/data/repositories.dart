@@ -1537,10 +1537,14 @@ class TallyRepo {
   }
 
   Future<void> switchWorkspace(
-      int datasetId, String workspace, String confirmation) async {
+      int datasetId, String workspace, String confirmation, {String? pin}) async {
     await ApiClient.dio.post(
       '/api/tally/workspaces/$datasetId/',
-      data: {'confirmation': confirmation, 'archive_current': true},
+      data: {
+        'confirmation': confirmation,
+        'archive_current': true,
+        if (pin != null) 'pin': pin,
+      },
       options: ApiClient.pinWorkspace(workspace),
     );
   }

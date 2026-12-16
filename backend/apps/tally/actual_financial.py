@@ -604,6 +604,17 @@ def publish_vouchers(run, capture, ledger_rows=()):
     chunks = batched(rows.iterator(chunk_size=200), 200) if paged else (rows,)
     for chunk in chunks:
         targets = _find_vouchers(run, [row.external_id for row in chunk])
+        archived = {}
+        if initial and targets:
+            archived = {version.voucher_id: version for version in TallyVoucherVersion.objects.filter(
+                voucher_id__in=[target.pk for target in targets.values() if target.source_transport == VERIFIED_SOURCE],
+                disposition="VERIFIED", run_id=F("voucher__sync_run_id"), run__connection_id=run.connection_id,
+                run__workspace_revision__lt=run.workspace_revision, run__status__in=("COMPLETED", "SUPERSEDED"),
+                run__snapshot__status__in=("COMPLETE", "SUPERSEDED"), run__snapshot__reconciliation__verified=True,
+                run__snapshot__reconciliation__financial_capture__protocol=PROTOCOL,
+                run__snapshot__reconciliation__financial_capture__source_epoch=capture["source_epoch"],
+                run__snapshot__reconciliation__financial_capture__company_guid=capture["company_guid"],
+            )}
         keys = {post["ledger_guid"] for row in chunk for post in row.evidence["postings"]}
         keys.update(row.evidence["party_ledger_guid"] for row in chunk if row.evidence["party_ledger_guid"])
         ledgers = _ledgers(run, keys, capture["company_guid"])
@@ -647,6 +658,12 @@ def publish_vouchers(run, capture, ledger_rows=()):
                 raise SyncConflict("A voucher identity or payload changed without a valid newer revision.")
             row.disposition = "HELD" if evidence["accounting_effect"] == "UNKNOWN" else "VERIFIED"
             target = targets.get(row.external_id)
+            prior_revision = archived.get(target.pk) if target else None
+            # The native projection belongs to the company, while financial versions belong to a workspace revision.
+            # A verified reactivation can reuse the projection and publish a new version without changing history.
+            reactivating = (prior_revision and prior_revision.external_id == row.external_id
+                and prior_revision.evidence["master_id"] == evidence["master_id"]
+                and (evidence["alter_id"] > prior_revision.evidence["alter_id"] or evidence == prior_revision.evidence))
             reference = evidence["reference_number"]
             # Link the independently verified financial version without changing the original execution projection.
             preserve_execution = (
@@ -656,7 +673,8 @@ def publish_vouchers(run, capture, ledger_rows=()):
             )
             if not preserve_execution and (
                 row.external_id in protected_ids or row.external_id in execution_ids or reference in references
-                or (target and target.source_transport != BROWSING_SOURCE and (not old or target.source_transport != VERIFIED_SOURCE))):
+                or (target and target.source_transport != BROWSING_SOURCE
+                    and (target.source_transport != VERIFIED_SOURCE or not (old or reactivating)))):
                 if row.disposition != "HELD":
                     raise SyncConflict("The approved voucher overlaps protected execution or reconciliation evidence.")
                 target = None

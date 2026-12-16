@@ -13,7 +13,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.business.test_phase_one_cutover import headers
-from apps.business.datasets import operating_context
+from apps.business.datasets import advance_workspace_revision, operating_context
 from . import actual_financial as actual, routine_financial
 from .contention_rehearsal import commit_while_held
 from .financial_capture import FINANCIAL
@@ -294,6 +294,9 @@ class ActualFinancialTests(ActivationFixture):
                 self.check_initial_connected_finance(with_voucher)
                 transaction.set_rollback(True)
 
+    def test_reactivated_company_publishes_existing_voucher_in_new_revision(self):
+        self.check_initial_connected_finance(True, reactivation=True)
+
     def test_initial_finance_stages_and_replays_a_company_above_the_single_packet_limits(self):
         revision = self.scope["workspace_revision"]
         voucher_type = TallyVoucherType.objects.create(company=self.brand, connection=self.first,
@@ -396,12 +399,20 @@ class ActualFinancialTests(ActivationFixture):
         self.assertNotIn("postings", rows[0])
         self.assertEqual(self.admin_api(self.agent.user).get("/api/sync/snapshot/", params, **headers(self.brand)).status_code, 403)
 
-    def check_initial_connected_finance(self, with_voucher):
+    def check_initial_connected_finance(self, with_voucher, *, reactivation=False):
         from rest_framework.exceptions import PermissionDenied, ValidationError
 
+        archived_revision = self.scope["workspace_revision"]
+        if reactivation:
+            self.check_initial_connected_finance(True)
+            old_version = TallyVoucherVersion.objects.get(run__connection=self.first, run__workspace_revision=archived_revision,
+                                                          disposition="VERIFIED")
+            advance_workspace_revision(tenant=self.brand, expected_revision=archived_revision)
+            self.scope["workspace_revision"] = operating_context(self.brand.pk).provenance
+            self.clock += timedelta(seconds=1)
         revision = self.scope["workspace_revision"]
-        voucher_type = TallyVoucherType.objects.create(company=self.brand, connection=self.first,
-            external_id=self.company + "-00000010", name="Journal")
+        voucher_type, _ = TallyVoucherType.objects.get_or_create(company=self.brand, connection=self.first,
+            external_id=self.company + "-00000010", defaults={"name": "Journal"})
         master_run = TallySyncRun.objects.create(company=self.brand, connection=self.first, agent=self.first.agent,
             workspace_revision=revision, source_snapshot_at=self.clock, status="COMPLETED")
         catalog = {"ledgers": (self.ledger.external_id, self.counter.external_id),
@@ -411,7 +422,7 @@ class ActualFinancialTests(ActivationFixture):
                 baseline=master_run, publication=master_run, source={"epoch": self.scope["epoch"]}, cursor=0,
                 evidence={"records": dict.fromkeys(identities, {})}, digest="a" * 64)
         self.assertTrue(routine_financial.initial_basis(self.first, self.scope)["Initial"])
-        self.assertFalse(TallyFinancialCheckpoint.objects.exists())
+        self.assertFalse(TallyFinancialCheckpoint.objects.filter(connection=self.first, workspace_revision=revision).exists())
         today = timezone.localdate()
         voucher = {**self.voucher_row(), "voucher_date": today.isoformat()}
         for posting in voucher["postings"]:
@@ -462,10 +473,24 @@ class ActualFinancialTests(ActivationFixture):
                 if not good:
                     with self.assertRaises(SyncConflict):
                         finalize_sync(run, actor=self.first.agent)
-                    self.assertFalse(TallyFinancialCheckpoint.objects.exists())
-                    self.assertFalse(TallyVoucher.objects.filter(connection=self.first).exists())
+                    self.assertFalse(TallyFinancialCheckpoint.objects.filter(connection=self.first, workspace_revision=revision).exists())
+                    self.assertEqual(TallyVoucher.objects.filter(connection=self.first).count(), int(reactivation))
+            if reactivation:
+                staged = run.voucher_versions.get()
+                with transaction.atomic():
+                    run.voucher_versions.update(evidence={**staged.evidence, "reference_number": "changed at same AlterID"})
+                    with self.assertRaisesMessage(SyncConflict, "overlaps protected execution or reconciliation evidence"):
+                        finalize_sync(run, actor=self.first.agent)
+                    transaction.set_rollback(True)
             self.assertEqual(finalize_sync(run, actor=self.first.agent).status, "COMPLETED")
             self.assertEqual(finalize_sync(run, actor=self.first.agent).status, "COMPLETED")
+        if reactivation:
+            published = run.voucher_versions.get()
+            self.assertEqual((published.voucher_id, published.disposition), (old_version.voucher_id, "VERIFIED"))
+            self.assertEqual(published.evidence, old_version.evidence)
+            self.assertEqual(TallyVoucher.objects.filter(connection=self.first).count(), 1)
+            old_version.refresh_from_db()
+            self.assertEqual((old_version.run.workspace_revision, old_version.disposition), (archived_revision, "VERIFIED"))
         checkpoint = TallyFinancialCheckpoint.objects.get(connection=self.first, workspace_revision=revision)
         self.assertEqual((checkpoint.publication_id, checkpoint.record_count, checkpoint.cursor),
                          (run.pk, int(with_voucher), 0))

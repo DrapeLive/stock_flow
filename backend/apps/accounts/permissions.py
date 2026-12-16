@@ -1,3 +1,5 @@
+from re import fullmatch
+
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
@@ -47,16 +49,21 @@ def admin_business(user):
     return user.business if user.business in ("gents", "kids") else None
 
 
-def check_admin_pin(request):
-    if request.user.is_superuser:
-        return None
-    if request.user.role == "AGENT":
-        return None
-    if request.user.role != "ADMIN":
-        return Response({"error": "Forbidden"}, status=403)
+def check_admin_pin(request, *, required=False):
+    user = request.user
+    if required:
+        if not user.is_authenticated or not user.is_active or user.role != "ADMIN":
+            return Response({"error": "An active administrator is required."}, status=403)
+    else:
+        if user.is_superuser or user.role == "AGENT":
+            return None
+        if user.role != "ADMIN":
+            return Response({"error": "Forbidden"}, status=403)
     raw_pin = request.data.get("pin")
+    if required and (not isinstance(raw_pin, str) or not fullmatch(r"[0-9]{6}", raw_pin)):
+        return Response({"error": "Enter your six-digit security PIN."}, status=403)
     if not raw_pin:
         return Response({"error": "PIN is required to delete."}, status=403)
-    if not request.user.check_pin(raw_pin):
+    if not user.check_pin(raw_pin):
         return Response({"error": "Incorrect PIN."}, status=403)
     return None

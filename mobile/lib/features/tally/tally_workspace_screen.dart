@@ -256,24 +256,32 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
   }
 
   Future<void> _switch(int destination, String name, String confirmation,
-      String? scope, bool initialMigration, bool tallyCompany) async {
-    final accepted = await confirmDialog(
+      String? scope, bool initialMigration, bool tallyCompany,
+      {required bool pinRequired}) async {
+    const message = 'Customers and orders in your current workspace will move '
+        'out of the active view. Items, stock and agents are shared.';
+    String? pin;
+    if (pinRequired) {
+      pin = await PinDialog.show(context,
+          title: 'Make $name active?', message: message);
+      if (pin == null) return;
+    } else if (!await confirmDialog(
       context,
       title: initialMigration
           ? 'Migrate data and activate $name?'
           : tallyCompany
               ? 'Make $name active?'
               : 'Switch to $name?',
-      message: 'Customers and orders in your current workspace will move out '
-          'of the active view. You can choose that workspace again here. '
-          'Items, stock and agents are shared.',
+      message: message,
       confirmLabel: initialMigration
           ? 'Archive and activate'
           : tallyCompany
               ? 'Set as active'
               : 'Archive and switch',
-    );
-    if (!accepted || !mounted || _busy) return;
+    )) {
+      return;
+    }
+    if (!mounted || _busy) return;
     if (scope == null ||
         ApiClient.workspace != scope ||
         ApiClient.commercialRefreshPending) {
@@ -285,7 +293,7 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
       _error = null;
     });
     try {
-      await repos.tally.switchWorkspace(destination, scope, confirmation);
+      await repos.tally.switchWorkspace(destination, scope, confirmation, pin: pin);
       _workspaceNeedsRefresh = true;
       await SyncClient.instance.refreshAfterWorkspaceSwitch();
       if (mounted) Navigator.of(context).pop(true);
@@ -297,7 +305,7 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
       }
       if (!mounted) return;
       setState(() {
-        _preview = null;
+        if (!pinRequired || mapped.statusCode != 403) _preview = null;
         _error = _workspaceNeedsRefresh
             ? '${mapped.message} Reload the active workspace before trying again.'
             : mapped.message;
@@ -458,7 +466,8 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
               onPressed: _busy
                   ? null
                   : () => _switch(destination['id'] as int, name, confirmation,
-                      _scope(workspace), initialMigration, tallyCompany),
+                      _scope(workspace), initialMigration, tallyCompany,
+                      pinRequired: preview['pin_required'] == true),
               child: Text(initialMigration
                   ? 'Review data migration'
                   : tallyCompany

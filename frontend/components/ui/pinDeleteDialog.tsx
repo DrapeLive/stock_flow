@@ -9,6 +9,7 @@ interface PinDeleteDialogProps {
   onConfirm: (pin: string) => Promise<void>;
   title?: string;
   description?: string;
+  confirmLabel?: string;
 }
 
 export default function PinDeleteDialog({
@@ -17,6 +18,7 @@ export default function PinDeleteDialog({
   onConfirm,
   title = "Confirm Delete",
   description = "This action cannot be undone.",
+  confirmLabel,
 }: PinDeleteDialogProps) {
   const [pin, setPin] = useState(["", "", "", "", "", ""]);
   const [error, setError] = useState("");
@@ -94,6 +96,7 @@ export default function PinDeleteDialog({
   };
 
   const handleConfirm = async () => {
+    if (loading) return;
     const fullPin = pin.join("");
     if (fullPin.length < 6) {
       setError("Please enter all 6 digits.");
@@ -108,6 +111,8 @@ export default function PinDeleteDialog({
       const msg =
         e?.response?.data?.error ||
         e?.response?.data?.detail ||
+        (Array.isArray(e?.response?.data) ? e.response.data[0] : undefined) ||
+        (confirmLabel ? e?.message : undefined) ||
         "Incorrect PIN. Try again.";
       setError(msg);
       // Shake + clear PIN on wrong PIN
@@ -219,14 +224,14 @@ export default function PinDeleteDialog({
             <button
               onClick={handleConfirm}
               disabled={loading || filledCount < 6}
-              className="flex-1 h-12 rounded-2xl bg-red-500 text-sm font-bold text-white flex items-center justify-center gap-2 hover:bg-red-600 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shadow-lg shadow-red-500/20"
+              className={`flex-1 h-12 rounded-2xl text-sm font-bold text-white flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shadow-lg ${confirmLabel ? "bg-primary hover:opacity-90" : "bg-red-500 hover:bg-red-600 shadow-red-500/20"}`}
             >
               {loading ? (
                 <span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
               ) : (
                 <>
-                  <Trash2 className="w-4 h-4" />
-                  Delete
+                  {!confirmLabel && <Trash2 className="w-4 h-4" />}
+                  {confirmLabel ?? "Delete"}
                 </>
               )}
             </button>

@@ -7,13 +7,15 @@ from hashlib import sha256
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import signing
+from django.core.cache import caches
 from django.db import IntegrityError, connection
 from django.db.models import F, Q
 from django.utils import timezone
-from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied, Throttled, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.permissions import check_admin_pin
 from apps.business.commercial_views import check_workspace
 from apps.business.datasets import COMMERCIAL_PROTOCOL, _load_operating_context, commercial_operation
 from apps.business.historical_ownership import ORDER_SWITCH_REASONS
@@ -39,6 +41,9 @@ from .switching_readiness import _readiness_in_snapshot
 
 
 SALT = "stockflow.mobile-workspace-switch"
+PIN_PREVIEW_AGE = 120
+PIN_ATTEMPT_AGE = 300
+PIN_ATTEMPT_LIMIT = 5
 SWITCHED = "MOBILE_WORKSPACE_SWITCHED"
 PRIVATE = {"Cache-Control": "private, no-store"}
 
@@ -155,7 +160,7 @@ def _legacy_archive_preview(brand_id, actor_id, destination):
     return json.loads(payload) if payload else None
 
 
-def _year_destination(context, destination, prepared, blockers):
+def _year_destination(context, destination, prepared, blockers, *, pin_required=False):
     from .company_onboarding import enabled
 
     if not enabled():
@@ -164,9 +169,10 @@ def _year_destination(context, destination, prepared, blockers):
         except APIException:
             blockers["FINANCIAL_YEAR_APPROVAL_REQUIRED"] += 1
             return None, None, None
-    approval = financial_year_baseline(context.brand_id, destination.pk, 1 if context.legacy else context.revision + 2)
+    approval = (prepared if pin_required else
+                financial_year_baseline(context.brand_id, destination.pk, 1 if context.legacy else context.revision + 2))
     if not approval or destination.mode != CommercialDataset.Mode.TALLY:
-        blockers["FINANCIAL_YEAR_APPROVAL_REQUIRED"] += 1
+        blockers["VERIFIED_LEDGER_SYNC_REQUIRED" if pin_required else "FINANCIAL_YEAR_APPROVAL_REQUIRED"] += 1
         return None, None, None
     states = list(TallyFleetState.objects.filter(connection_id=approval.get("connection"),
         connection__company_id=context.brand_id, connection__dataset=destination,
@@ -238,7 +244,9 @@ def _year_destination(context, destination, prepared, blockers):
         blockers["VERIFIED_LEDGER_SYNC_REQUIRED"] += 1
         return None, None, None
     proof = _hash({"approval": approval, "enrollment": evidence})
-    if approval.get("onboarding_decision"):
+    if pin_required:
+        proof = {"digest": proof, "pin_preparation": prepared["preparation_decision"]}
+    elif approval.get("onboarding_decision"):
         proof = {"digest": proof, "decision": approval["onboarding_decision"]}
     return masters, state, proof
 
@@ -285,9 +293,11 @@ def _preview(context, destination, scopes, actor_id):
     customers = context.scope(company_customers(brand_id))
     orders = context.scope(Order.objects.filter(customer__in=customers))
     source = {"id": None, "name": "Existing StockFlow data", "mode": context.mode, "status": "ACTIVE"}
+    source_dataset = None
     if context.dataset_id:
-        source = _describe(CommercialDataset.objects.select_related("tally_successor_review").get(
-            pk=context.dataset_id, brand_id=brand_id))
+        source_dataset = CommercialDataset.objects.select_related("tally_successor_review").get(
+            pk=context.dataset_id, brand_id=brand_id)
+        source = _describe(source_dataset)
     blockers = Counter()
     retained_count = 0
     source_fingerprint = None
@@ -298,6 +308,7 @@ def _preview(context, destination, scopes, actor_id):
     destination_proof = None
     year_switch = (context.managed and financial_year_switch_configured(brand_id)
                    and context.mode == destination.mode == CommercialDataset.Mode.TALLY)
+    pin_required = bool(year_switch and enabled() and _routine_switch(source_dataset, destination))
     managed_destination = year_switch or (enabled() and destination.mode == CommercialDataset.Mode.TALLY
                                           and context.mode == CommercialDataset.Mode.STANDALONE)
     archive = {"customers": customers.count(), "orders": orders.count()}
@@ -358,7 +369,8 @@ def _preview(context, destination, scopes, actor_id):
 
     scope = next((row for row in scopes if row["dataset"] == destination.pk), None)
     if managed_destination:
-        masters, destination_state, destination_proof = _year_destination(context, destination, scope, blockers)
+        masters, destination_state, destination_proof = _year_destination(
+            context, destination, scope, blockers, pin_required=pin_required)
     else:
         masters = _masters(destination, scope) if scope and destination.mode == CommercialDataset.Mode.TALLY else None
     if not managed_destination and destination.mode == CommercialDataset.Mode.TALLY and masters is None:
@@ -386,6 +398,8 @@ def _preview(context, destination, scopes, actor_id):
         "pending_sync": pending_sync_count,
         "blockers": [{"code": code, "count": count} for code, count in sorted(blockers.items())],
     }
+    if pin_required:
+        preview["pin_required"] = True
     proof = {"source": source_fingerprint, "run": masters[0].pk if masters else None}
     if scope and scope.get("preparation_decision") and destination.status == CommercialDataset.Status.PREPARING:
         preview["initial_sync"] = initial_sync_status(brand_id, scope["connection"], scope["preparation_decision"])
@@ -405,6 +419,47 @@ def _preview(context, destination, scopes, actor_id):
                                                                                   destination_state.connection)):
             preview["accounting_suggestions"] = suggestions
     return preview, proof, masters, destination_state
+
+
+def _routine_switch(source, destination):
+    if (source is None or source.tally_successor_review_id or destination.tally_successor_review_id
+            or not source.verified_tally_company_guid or not destination.verified_tally_company_guid
+            or source.verified_tally_company_guid == destination.verified_tally_company_guid):
+        return False
+    return CommercialDataset.objects.filter(brand_id=source.brand_id, mode="TALLY",
+        verified_tally_company_guid__in=(source.verified_tally_company_guid, destination.verified_tally_company_guid),
+    ).count() == 2
+
+
+def _approve_pin_switch(request, context, state, proof, confirmation):
+    from .company_onboarding import ACTIVATE, REQUEST
+
+    attempts = caches["realtime"]
+    key = f"workspace-switch-pin:{context.brand_id}:{request.user.pk}"
+    failures = attempts.get(key, 0)
+    if failures >= PIN_ATTEMPT_LIMIT:
+        raise Throttled(wait=PIN_ATTEMPT_AGE)
+    error = check_admin_pin(request, required=True)
+    if error is not None:
+        attempts.set(key, failures + 1, timeout=PIN_ATTEMPT_AGE)
+        error["Cache-Control"] = PRIVATE["Cache-Control"]
+        return error
+
+    audit = TallyManagementAudit.objects.filter(company_id=context.brand_id, connection=state.connection)
+    request_row = audit.filter(action=REQUEST, details__source_revision=context.revision,
+                               actor=request.user).order_by("-pk").first()
+    if request_row is None:
+        request_row = audit.create(company_id=context.brand_id, connection=state.connection, actor=request.user,
+                                   action=REQUEST, details={"source_revision": context.revision})
+    enrollment = proof["destination_enrollment"]
+    decision = audit.create(company_id=context.brand_id, connection=state.connection, actor=request.user,
+        action=ACTIVATE, details={"source_revision": context.revision, "target_revision": context.revision + 2,
+            "source_dataset": context.dataset_id, "request": request_row.pk,
+            "preparation": enrollment["pin_preparation"], "pin_preview_sha256": sha256(confirmation.encode()).hexdigest(),
+            "adopt_active": False})
+    enrollment["decision"] = decision.pk
+    attempts.delete(key)
+    return None
 
 
 def _apply_switch(context, destination, preview, proof, masters, destination_state, actor):
@@ -530,6 +585,8 @@ class WorkspaceSwitchView(APIView):
         try:
             confirmation = request.data.get("confirmation")
             approved = signing.loads(confirmation if isinstance(confirmation, str) else "", salt=SALT, max_age=300)
+            if approved.get("preview", {}).get("pin_required"):
+                signing.loads(confirmation, salt=SALT, max_age=PIN_PREVIEW_AGE)
         except signing.BadSignature as exc:
             raise ValidationError("The switch preview expired. Review it again.") from exc
         with commercial_operation(brand) as context:
@@ -539,6 +596,10 @@ class WorkspaceSwitchView(APIView):
             preview, proof, masters, destination_state = _preview(context, destination, approved_baselines(brand), request.user.pk)
             if preview["blockers"] or approved != {"actor": request.user.pk, "preview": preview, "proof": proof}:
                 raise ValidationError("Workspace readiness changed. Review the archive preview again.")
+            if preview.get("pin_required"):
+                error = _approve_pin_switch(request, context, destination_state, proof, confirmation)
+                if error is not None:
+                    return error
             return Response(_apply_switch(context, destination, preview, proof, masters, destination_state, request.user),
                             headers=PRIVATE)
 

@@ -4,12 +4,12 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import sleep
+from time import sleep, time
 from unittest import mock, skipUnless
 from uuid import uuid4
 
 from django.conf import settings
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.core import signing
 from django.db import IntegrityError, close_old_connections, connection, transaction
 from django.test import TransactionTestCase, override_settings
@@ -36,15 +36,18 @@ from .source_reviews import REVIEW
 @skipUnless("tally_authority" in settings.DATABASES, "requires a separate PostgreSQL review login")
 @override_settings(TALLY_DISCOVERY_PAIRING_ENABLED=True, TALLY_ACTUAL_MASTER_BASELINE=None,
                    TALLY_PREPARED_LEDGER_BASELINE=None, TALLY_FINANCIAL_YEAR_MASTER_BASELINES=[],
-                   TALLY_DURABLE_ONBOARDING_ENABLED=True, SECURE_SSL_REDIRECT=False)
+                   TALLY_DURABLE_ONBOARDING_ENABLED=True, SECURE_SSL_REDIRECT=False,
+                   CACHES={**settings.CACHES, "realtime": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
 class DurableOnboardingTests(TransactionTestCase):
     databases = {"default", "tally_authority"}
     prepared_url = "/api/tally/connector/prepared-masters/"
     fleet_url = "/api/tally/connector/fleet/"
     idle = {"provider_idle": True, "ledger": "CLEAR", "invoice": "CLEAR"}
+    pin = "724605"
 
     def setUp(self):
         cache.clear()
+        caches["realtime"].clear()
         reviewer_login = connection.ops.quote_name(settings.DATABASES["tally_authority"]["USER"])
         with connection.cursor() as cursor:
             cursor.execute("GRANT EXECUTE ON FUNCTION public.sf_tally_record_year_decision(bigint,bigint,bigint,text,jsonb)"
@@ -56,6 +59,8 @@ class DurableOnboardingTests(TransactionTestCase):
         CommercialDataset.objects.filter(pk=standalone.pk).update(status="ACTIVE")
         advance_workspace_revision(tenant=self.brand, expected_revision=0)
         self.admin_user = user(self.brand, "onboarding-admin", "ADMIN")
+        self.admin_user.set_pin(self.pin)
+        self.admin_user.save(update_fields=["pin"])
         self.reviewer_user = user(self.brand, "onboarding-reviewer", "ADMIN")
         self.reviewer_user.is_staff = self.reviewer_user.is_superuser = True
         self.reviewer_user.save(update_fields=["is_staff", "is_superuser"])
@@ -300,7 +305,7 @@ class DurableOnboardingTests(TransactionTestCase):
     def url(company, ending=""):
         return f"/api/tally/workspaces/{company.dataset_id}/{ending}"
 
-    def approve(self, company, manifest, rows, connector):
+    def approve(self, company, manifest, rows, connector, *, activate=True):
         review = self.url(company, "onboarding/")
         self.assertEqual(self.post(self.admin, review, action="request").status_code, 204)
         self.assertEqual(self.post(self.admin, review, action="prepare", **manifest).status_code, 403)
@@ -309,8 +314,9 @@ class DurableOnboardingTests(TransactionTestCase):
         result = self.post(self.reviewer, review, action="prepare", **manifest)
         self.assertEqual(result.status_code, 204, result.data)
         self.publish_prepared(company, rows, connector)
-        approval = self.post(self.reviewer, review, action="activate")
-        self.assertEqual(approval.status_code, 204, approval.data)
+        if activate:
+            approval = self.post(self.reviewer, review, action="activate")
+            self.assertEqual(approval.status_code, 204, approval.data)
 
     def publish_prepared(self, company, rows, connector):
         self.assertTrue(self.post(connector, self.prepared_url, action="status").data["initial_automatic"])
@@ -391,7 +397,7 @@ class DurableOnboardingTests(TransactionTestCase):
                 self.assertEqual(self.admin.get(path, **headers(self.brand)).status_code, 200)
             self.assertEqual(self.post(connector, self.fleet_url, action="claim_optional_invoice").data, {"claim": None})
 
-    def switch(self, company, outgoing=None):
+    def switch(self, company, outgoing=None, *, check_pin=False):
         path = self.url(company)
         if outgoing:
             opened = self.post(outgoing, self.fleet_url, action="open")
@@ -407,8 +413,23 @@ class DurableOnboardingTests(TransactionTestCase):
             self.assertEqual(ack.data["state"], "DRAINED", ack.data)
         preview = self.admin.get(path)
         self.assertEqual(preview.data["blockers"], [], preview.data)
-        result = self.post(self.admin, path, archive_current=True, confirmation=preview.data["confirmation"])
+        body = {"archive_current": True, "confirmation": preview.data["confirmation"]}
+        workspace = headers(self.brand)
+        if check_pin:
+            self.assertTrue(preview.data["pin_required"])
+            self.assertEqual(self.post(self.admin, path, **body).status_code, 403)
+            self.assertEqual(self.post(self.admin, path, **body, pin="000000").status_code, 403)
+            self.assertEqual(self.post(self.reviewer, path, **body, pin=self.pin).status_code, 400)
+            with mock.patch("django.core.signing.time.time", return_value=time() + 121):
+                self.assertEqual(self.post(self.admin, path, **body, pin=self.pin).status_code, 400)
+            self.assertFalse(TallyManagementAudit.objects.filter(connection=company, action=ACTIVATE,
+                details__has_key="pin_preview_sha256").exists())
+        if preview.data.get("pin_required"):
+            body["pin"] = self.pin
+        result = self.post(self.admin, path, **body)
         self.assertEqual(result.status_code, 200, result.data)
+        if check_pin:
+            self.assertEqual(self.admin.post(path, body, format="json", **workspace).status_code, 409)
 
     def test_first_company_handoff_return_and_revocation_use_durable_decisions(self):
         item = Item.objects.create(brand=self.brand, name="Shared item", price="25.00", type="gents")
@@ -440,7 +461,7 @@ class DurableOnboardingTests(TransactionTestCase):
         self.assertEqual(reserved.status_code, 201, reserved.data)
         self.assertEqual(self.post(agent_api, prior_order_url + "place-order/").status_code, 200)
         second, second_connector, manifest, rows = self.enroll("Company B")
-        self.approve(second, manifest, rows, second_connector)
+        self.approve(second, manifest, rows, second_connector, activate=False)
         self.assertIsNone(active_scope(second))
         unrelated, _, _, _ = self.enroll("Unrelated standby company")
         pending = TallySyncRequest.objects.create(company=self.brand, connection=unrelated,
@@ -457,7 +478,7 @@ class DurableOnboardingTests(TransactionTestCase):
                 live_preview = executor.submit(read_preview).result(timeout=10)
         self.assertEqual(live_preview.status_code, 200, live_preview.data)
         self.assertEqual(live_preview.data["pending_sync"], 0)
-        self.switch(second, first_connector)
+        self.switch(second, first_connector, check_pin=True)
         pending.refresh_from_db()
         self.assertEqual(pending.status, "QUEUED")
         self.assertEqual(self.admin.get(prior_order_url).status_code, 404)
@@ -486,8 +507,6 @@ class DurableOnboardingTests(TransactionTestCase):
         self.assertEqual(dispatched.status_code, 200, dispatched.data)
         self.assertFalse(TallyInvoiceSyncJob.objects.filter(connection=second).exists())
         review = self.url(first, "onboarding/")
-        self.assertEqual(self.post(self.admin, review, action="request").status_code, 204)
-        self.assertEqual(self.post(self.reviewer, review, action="activate").status_code, 204)
         self.switch(first, second_connector)
         self.assertEqual(self.admin.get(order_url).status_code, 404)
         self.assertEqual(self.admin.get(prior_order_url).status_code, 200)

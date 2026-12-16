@@ -78,9 +78,9 @@
     "semantic_hash": ""
   },
   "backend/apps/accounts/permissions.py": {
-    "mtime": 1794727795.38759,
-    "seen": 1794729185.5039525,
-    "ast_hash": "7d39fe3b4263b6d81fbb9cd01d95f2ca",
+    "mtime": 1797392950.2295644,
+    "seen": 1797393170.6329105,
+    "ast_hash": "f093f46f0e4b96a3acc3819fd16b8b0a",
     "semantic_hash": ""
   },
   "backend/apps/accounts/serializers.py": {
@@ -2010,10 +2010,10 @@
     "semantic_hash": "54182f15eaa11b2f35bc2ff903e2557b"
   },
   "frontend/components/ui/pinDeleteDialog.tsx": {
-    "mtime": 1791282569.27647,
-    "seen": 1792683374.1158068,
-    "ast_hash": "a88c91fd68d7a8553b24d584c893e75c",
-    "semantic_hash": "a88c91fd68d7a8553b24d584c893e75c"
+    "mtime": 1797390613.2775025,
+    "seen": 1797393170.783783,
+    "ast_hash": "b656eb2601865d1115f93248b93157de",
+    "semantic_hash": ""
   },
   "frontend/components/ui/popover.tsx": {
     "mtime": 1791282569.2791474,
@@ -2622,9 +2622,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/data/repositories.dart": {
-    "mtime": 1797274294.2319548,
-    "seen": 1797274504.9311347,
-    "ast_hash": "8daa46cc328dc37bcd36d49974c4481d",
+    "mtime": 1797390528.705467,
+    "seen": 1797393170.808674,
+    "ast_hash": "44a7edcc549ebf3d7c7c316114de04ec",
     "semantic_hash": ""
   },
   "mobile/lib/features/analytics/analytics_screen.dart": {
@@ -7656,9 +7656,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(admin)/admin/tally/page.tsx": {
-    "mtime": 1797274052.916895,
-    "seen": 1797274504.7400987,
-    "ast_hash": "c5b564140a68034af011da626818d138",
+    "mtime": 1797390577.1771913,
+    "seen": 1797393170.753543,
+    "ast_hash": "024cb69b2e41990eebd5ca16101e7615",
     "semantic_hash": ""
   },
   "frontend/tests/lib/tallyIncidentAdministration.test.tsx": {
@@ -8016,15 +8016,15 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/actual_financial.py": {
-    "mtime": 1797189766.6137393,
-    "seen": 1797189792.4835591,
-    "ast_hash": "b9eb8ad672b4d33dac8cd94715d53ae7",
+    "mtime": 1797393483.0747256,
+    "seen": 1797393780.3583462,
+    "ast_hash": "e7918d23c8f99441d3ea6f1c62339b72",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_actual_financial.py": {
-    "mtime": 1797346244.5540183,
-    "seen": 1797346573.880542,
-    "ast_hash": "79f51c08f95dba7c488f997027eb717b",
+    "mtime": 1797393644.954607,
+    "seen": 1797393780.4162455,
+    "ast_hash": "611d054e5e4ca038d99019a028d72d4f",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/App.g.cs": {
@@ -8364,21 +8364,21 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/workspace_switch.py": {
-    "mtime": 1797194527.291812,
-    "seen": 1797194865.8180218,
-    "ast_hash": "df9861013efe00f0d2113bcc35710da8",
+    "mtime": 1797390613.2523327,
+    "seen": 1797393170.722536,
+    "ast_hash": "4af94faaad5794e49c0b2f6c4e657bd4",
     "semantic_hash": ""
   },
   "mobile/lib/features/tally/tally_workspace_screen.dart": {
-    "mtime": 1797195135.2265782,
-    "seen": 1797195147.9068341,
-    "ast_hash": "7af9484568efcab2b47a8a3e26d0eedd",
+    "mtime": 1797390528.732813,
+    "seen": 1797393170.8206751,
+    "ast_hash": "cabbf93cea7fa5c8680b9c7fd1add7ed",
     "semantic_hash": ""
   },
   "mobile/test/tally_workspace_test.dart": {
-    "mtime": 1797195154.8315,
-    "seen": 1797195298.9811323,
-    "ast_hash": "703f2068e219c5b4d765163eba08881b",
+    "mtime": 1797391520.6107469,
+    "seen": 1797393170.8325572,
+    "ast_hash": "86db74ab07439210f7dc96b839cc85bb",
     "semantic_hash": ""
   },
   "backend/apps/business/restored_archive_sql.py": {
@@ -8532,9 +8532,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/test_company_onboarding.py": {
-    "mtime": 1797346129.4551551,
-    "seen": 1797346573.8815434,
-    "ast_hash": "f73acee43dac05ed27bbd8a72aabd528",
+    "mtime": 1797390704.9819665,
+    "seen": 1797393170.7145367,
+    "ast_hash": "e79b9d6577bb3be64cd791c383849d04",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0057_same_guid_source_reviews.py": {
@@ -9702,9 +9702,15 @@
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_FINANCIAL_YEAR_CONTINUATION.md": {
-    "mtime": 1797346483.5124853,
-    "seen": 1797346574.0543888,
-    "ast_hash": "198bf3e103a7ff79dacae352bb7b5906",
+    "mtime": 1797389237.5445526,
+    "seen": 1797393170.895065,
+    "ast_hash": "8476de0c4b531745ff534897de82bf9c",
+    "semantic_hash": ""
+  },
+  "backend/apps/tally/migrations/0066_pin_workspace_activation.py": {
+    "mtime": 1797390429.798768,
+    "seen": 1797393170.7068455,
+    "ast_hash": "45942cc8768e983dbab408c96fa78084",
     "semantic_hash": ""
   }
 }

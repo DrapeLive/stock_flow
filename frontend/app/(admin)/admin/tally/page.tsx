@@ -5,6 +5,7 @@ import { useState } from "react";
 import { api } from "@/lib/api/axios";
 import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commercialWorkspace";
 import FinancialPanel from "@/components/pages/agent/FinancialPanel";
+import PinDeleteDialog from "@/components/ui/pinDeleteDialog";
 import { opaqueIncidentId, useTallyRead } from "./health";
 import DevicePairing from "./DevicePairing";
 import InvoiceSetup from "./InvoiceSetup";
@@ -52,6 +53,7 @@ type SwitchPreview = Workspace & {
   fleet?: { state: string; guidance: string[] } | null;
   blockers: { code: string; count: number }[];
   confirmation?: string;
+  pin_required?: boolean;
   can_pause_for_switch?: boolean;
   accounting_suggestions?: { matches: { field: string; name: string; status: string }[] };
 };
@@ -103,6 +105,7 @@ export default function TallyHealthPage() {
   const [selection, setSelection] = useState<{ id: number; scope: string }>();
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState("");
+  const [pinSwitch, setPinSwitch] = useState<{ id: number; scope: string; confirmation: string; name: string }>();
   const [manifest, setManifest] = useState<File>();
   const filters = new URLSearchParams({ page: String(page) });
   if (history) filters.set("history", "true");
@@ -128,20 +131,30 @@ export default function TallyHealthPage() {
   const schedule = data?.scheduling;
   const discovery = health?.discovery;
 
-  async function switchCompany(pause = false) {
-    const scope = workspaces.scope;
-    const confirmation = preview.data?.confirmation;
-    if (!selectedId || !scope || captureCommercialWorkspace() !== scope ||
-        (pause ? !preview.data?.can_pause_for_switch : !confirmation)) return;
+  async function switchCompany(pause = false, pin?: string) {
+    const approval = pin === undefined ? undefined : pinSwitch;
+    const scope = approval?.scope ?? workspaces.scope;
+    const id = approval?.id ?? selectedId;
+    const confirmation = approval?.confirmation ?? preview.data?.confirmation;
+    if (!id || !scope || captureCommercialWorkspace() !== scope ||
+        (pause ? !preview.data?.can_pause_for_switch : !confirmation)) {
+      if (approval) throw new Error("The workspace changed. Review it again.");
+      return;
+    }
+    if (!pause && !approval && preview.data?.pin_required && confirmation) {
+      setPinSwitch({ id, scope, confirmation, name: preview.data.destination.name });
+      return;
+    }
     setSwitching(true);
     setSwitchError("");
     try {
-      await api.post(`/api/tally/workspaces/${selectedId}/`, pause ? {action: "pause_for_switch"} : {
-        confirmation, archive_current: true,
+      await api.post(`/api/tally/workspaces/${id}/`, pause ? {action: "pause_for_switch"} : {
+        confirmation, archive_current: true, ...(approval ? {pin} : {}),
       }, commercialRequest(scope));
       if (pause) setRefresh((value) => value + 1);
       else window.location.reload();
-    } catch {
+    } catch (error) {
+      if (approval) throw error;
       setSwitchError(pause ? "The connector fleet could not be paused. Check the latest workspace status."
         : "The company could not be switched. Review the latest workspace status and try again.");
       setRefresh((value) => value + 1);
@@ -173,6 +186,13 @@ export default function TallyHealthPage() {
 
   return (
     <main className="mx-auto max-w-5xl space-y-6 p-6">
+      <PinDeleteDialog open={Boolean(pinSwitch)} onClose={() => {
+        setPinSwitch(undefined);
+        setRefresh((value) => value + 1);
+      }} onConfirm={(pin) => switchCompany(false, pin)}
+        title={`Make ${pinSwitch?.name ?? "this company"} active?`}
+        description="Customers and orders in your current workspace will move out of the active view. Items, stock and agents are shared."
+        confirmLabel="Set as active" />
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">Tally integration health</h1>
         <button type="button" className="rounded border px-3 py-2" onClick={() => setRefresh(refresh + 1)}>Refresh</button>
