@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { AxiosError, AxiosHeaders } from "axios";
+import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import AdminAnalyticsPage from "@/app/(admin)/admin/analytics/page";
 import type { AnalyticsResponse } from "@/types/dashboard";
+import { proxy } from "@/proxy";
 
 const api = vi.hoisted(() => ({
   read: vi.fn(),
@@ -181,4 +183,25 @@ test("uses the reporting time zone and split order date for saved range boundari
   expect(screen.getByText("Order count 1")).toBeTruthy();
   expect(screen.getByText(/Saved orders for 2026-04-01 to 2026-04-30/)).toBeTruthy();
   expect(api.read).not.toHaveBeenCalled();
+});
+
+test("only admits the authorized unfiltered Analytics shell to offline caching", () => {
+  vi.stubEnv("NEXT_PUBLIC_LOCAL_CATALOGUE", "true");
+  vi.stubEnv("NEXT_PUBLIC_LOCAL_DIRECTORY", "true");
+  vi.stubEnv("NEXT_PUBLIC_LOCAL_ORDERS", "true");
+  vi.stubEnv("NEXT_PUBLIC_BROWSER_SESSION", "false");
+  try {
+    const token = `fixture.${Buffer.from(JSON.stringify({ exp: Date.now() / 1000 + 60 })).toString("base64url")}.fixture`;
+    const header = "X-StockFlow-Offline-Shell";
+    const visit = (path: string, cookie?: string) => proxy(new NextRequest(`http://localhost${path}`, {
+      headers: { accept: "text/html", ...(cookie && { cookie }) },
+    }));
+    expect(visit("/admin/analytics", `token=${token}; role=ADMIN`).headers.get(header)).toBe("analytics-summary");
+    expect(visit("/admin/analytics?from=2026-04-01", `token=${token}; role=ADMIN`).headers.has(header)).toBe(false);
+    expect(visit("/admin/analytics", `token=${token}; role=AGENT`).headers.has(header)).toBe(false);
+    expect(visit("/admin/analytics").headers.has(header)).toBe(false);
+    expect(visit("/admin/tally", `token=${token}; role=ADMIN`).headers.has(header)).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

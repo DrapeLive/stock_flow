@@ -61,7 +61,8 @@ if (offlineCatalogue) self.addEventListener("fetch", (event) => {
     ["/admin/items", "/agent/items"].includes(url.pathname) ? "catalogue" :
       offlineDirectory && ["/admin/order/new", "/agent/order/new"].includes(url.pathname) ? "customer-picker" :
         offlineOrders && ["/admin", "/agent", "/agent/history"].includes(url.pathname) ? "order-list" :
-          offlineOrders && isOrderDetail(url.pathname) ? "order-detail" : false
+          offlineOrders && url.pathname === "/admin/analytics" ? "analytics-summary" :
+            offlineOrders && isOrderDetail(url.pathname) ? "order-detail" : false
   );
   const asset = catalogueAsset(url);
   if (!shell && !asset) return;

@@ -55,6 +55,9 @@ export function proxy(request: NextRequest) {
         (pathname === "/admin/order/new" || pathname === "/agent/order/new")) {
       response.headers.set("X-StockFlow-Offline-Shell", "customer-picker");
     } else if (process.env.NEXT_PUBLIC_LOCAL_DIRECTORY === "true" && process.env.NEXT_PUBLIC_LOCAL_ORDERS === "true" &&
+        role === "ADMIN" && pathname === "/admin/analytics") {
+      response.headers.set("X-StockFlow-Offline-Shell", "analytics-summary");
+    } else if (process.env.NEXT_PUBLIC_LOCAL_DIRECTORY === "true" && process.env.NEXT_PUBLIC_LOCAL_ORDERS === "true" &&
         ["/admin", "/agent", "/agent/history"].includes(pathname)) {
       response.headers.set("X-StockFlow-Offline-Shell", "order-list");
     } else if (process.env.NEXT_PUBLIC_LOCAL_DIRECTORY === "true" && process.env.NEXT_PUBLIC_LOCAL_ORDERS === "true" &&
