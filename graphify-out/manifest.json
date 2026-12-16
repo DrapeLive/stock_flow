@@ -816,9 +816,9 @@
     "semantic_hash": ""
   },
   "backend/apps/orders/serializers.py": {
-    "mtime": 1797444564.6620107,
-    "seen": 1797444889.9434917,
-    "ast_hash": "468deec5fd49cb7bff952bc83c548eae",
+    "mtime": 1797448352.448011,
+    "seen": 1797448584.3267715,
+    "ast_hash": "e88a0803c625ad16b9541445cd9a8fb5",
     "semantic_hash": ""
   },
   "backend/apps/orders/tests.py": {
@@ -840,9 +840,9 @@
     "semantic_hash": ""
   },
   "backend/apps/orders/views.py": {
-    "mtime": 1797444226.4128945,
-    "seen": 1797444889.9444993,
-    "ast_hash": "16fdd3828b9c269ed462407f9cf1abff",
+    "mtime": 1797447293.9385667,
+    "seen": 1797448584.3267715,
+    "ast_hash": "f7ebdce49d12c45d67ccaf699aed3867",
     "semantic_hash": ""
   },
   "backend/config/__init__.py": {
@@ -2622,9 +2622,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/data/repositories.dart": {
-    "mtime": 1797429284.515223,
-    "seen": 1797429327.032746,
-    "ast_hash": "9facb32a559246626aa4b8fbbd0b27c3",
+    "mtime": 1797447046.7154586,
+    "seen": 1797448584.446156,
+    "ast_hash": "b9ecac02c51df34aec00b18998e21138",
     "semantic_hash": ""
   },
   "mobile/lib/features/analytics/analytics_screen.dart": {
@@ -4230,9 +4230,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/services.py": {
-    "mtime": 1797444268.576761,
-    "seen": 1797444889.9856863,
-    "ast_hash": "66b75d4fa6edcec3ac422178cb22112b",
+    "mtime": 1797447021.5966725,
+    "seen": 1797448584.3565333,
+    "ast_hash": "e52bac13c1a09e8f512ce28392ca8ea6",
     "semantic_hash": ""
   },
   "backend/apps/tally/tests.py": {
@@ -4674,9 +4674,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/orders/dispatch_invoice_review_screen.dart": {
-    "mtime": 1797443669.7309666,
-    "seen": 1797444890.080544,
-    "ast_hash": "fb43929c215c6d4416226df793f7fa9b",
+    "mtime": 1797447092.8206217,
+    "seen": 1797448584.4501562,
+    "ast_hash": "549e83dab304791813a400307a98c56a",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0015_tallycompanyconnection_accounting_config.py": {
@@ -4968,9 +4968,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/gst.py": {
-    "mtime": 1797054922.4371376,
-    "seen": 1797056012.3911982,
-    "ast_hash": "846f706e5c2a11242624f04d73676ae5",
+    "mtime": 1797446634.0550873,
+    "seen": 1797448584.3365276,
+    "ast_hash": "80ab7a4c7d87cb7a730515b38e190e6f",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_gst.py": {
@@ -7026,15 +7026,15 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/dispatch_readiness.py": {
-    "mtime": 1797444877.7669802,
-    "seen": 1797444889.9585006,
-    "ast_hash": "de369fd7170d352aa4440db1990a78ba",
+    "mtime": 1797447046.713455,
+    "seen": 1797448584.3355272,
+    "ast_hash": "f74dad0a5ffdcb697d85d6eac47e5d45",
     "semantic_hash": ""
   },
   "backend/apps/tally/stock_mapping.py": {
-    "mtime": 1796874971.5584912,
-    "seen": 1796875038.7588053,
-    "ast_hash": "78eed7ae70a472d30ea48b6b2cde8a30",
+    "mtime": 1797446166.195219,
+    "seen": 1797448584.3565333,
+    "ast_hash": "32464287589708b6d547d352ae2304c7",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_dispatch_readiness.py": {
@@ -8118,9 +8118,9 @@
     "semantic_hash": ""
   },
   "frontend/components/pages/admin/order-item/TallyInvoiceReview.tsx": {
-    "mtime": 1797443656.791086,
-    "seen": 1797444890.043535,
-    "ast_hash": "ba1336f1357f0e0d7363fb4fee5e38f4",
+    "mtime": 1797447204.2237518,
+    "seen": 1797448584.4120648,
+    "ast_hash": "a56ed147f2f78f048efb683e34a74d0e",
     "semantic_hash": ""
   },
   "frontend/tests/lib/tallyInvoiceReview.test.tsx": {
@@ -8412,15 +8412,15 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/invoice_setup_verification.py": {
-    "mtime": 1797444564.658335,
-    "seen": 1797444889.9645007,
-    "ast_hash": "0c3b979b9d00de6a3e02369fae2c650f",
+    "mtime": 1797448077.4780984,
+    "seen": 1797448584.3385277,
+    "ast_hash": "fb24e48f967db5e840b86df657b42caa",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_invoice_setup_verification.py": {
-    "mtime": 1797429284.457798,
-    "seen": 1797429326.931208,
-    "ast_hash": "ca2118dc7dec956af9d548b1b25d7a1d",
+    "mtime": 1797448508.0818114,
+    "seen": 1797448584.3646817,
+    "ast_hash": "259f7f9daea2be57261472a5fe77b8c4",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.5137eadd8b.txt": {
@@ -8646,9 +8646,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/orders/tally_invoice_preparation_screen.dart": {
-    "mtime": 1797444412.1099024,
-    "seen": 1797444890.081545,
-    "ast_hash": "da2a2802b30b64b0cc16eda39a56bba4",
+    "mtime": 1797447204.2227523,
+    "seen": 1797448584.4511614,
+    "ast_hash": "5840020dfbc3e94207e9efc1201f0031",
     "semantic_hash": ""
   },
   "backend/apps/tally/invoice_class_qualification.py": {
@@ -8664,9 +8664,9 @@
     "semantic_hash": ""
   },
   "frontend/components/pages/admin/order-item/TallyInvoicePreparation.tsx": {
-    "mtime": 1797444156.52661,
-    "seen": 1797444890.043535,
-    "ast_hash": "bded9ad0466305418ca7f30f562a6c13",
+    "mtime": 1797447156.055378,
+    "seen": 1797448584.4120648,
+    "ast_hash": "849b2aa99646749b316bcb244ab7d42e",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.0694b4e653.txt": {
@@ -8718,9 +8718,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/optional_execution_authority.py": {
-    "mtime": 1797444609.4413362,
-    "seen": 1797444889.983534,
-    "ast_hash": "9311a0254bc01f3db478d1aaa77e6e01",
+    "mtime": 1797448352.450021,
+    "seen": 1797448584.3545334,
+    "ast_hash": "49bdcfef29d6ba08b55368aee4d10773",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.8d4d2b59f9.txt": {
@@ -9690,9 +9690,9 @@
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_FINAL_OPTIMIZATION_CLOSURE.md": {
-    "mtime": 1797346442.3349254,
-    "seen": 1797346574.0543888,
-    "ast_hash": "43a20e939e05199836a1550f4cc25b07",
+    "mtime": 1797445258.077945,
+    "seen": 1797448584.5337288,
+    "ast_hash": "a06c6fe20855d6702a69ec756569e950",
     "semantic_hash": ""
   },
   "docs/OFFLINE_REALTIME_LAPTOP_VERIFICATION.md": {

@@ -1774,7 +1774,8 @@ def invoice_validation_errors(snapshot):
         errors.append("explicit_tax_allocations")
     if subtotal != Decimal(str(snapshot.get("subtotal") or 0)):
         errors.append("invoice_subtotal_reconciliation")
-    if subtotal - discount + taxes != Decimal(str(snapshot.get("total") or 0)):
+    round_off = (snapshot.get("round_off") or {}) if snapshot.get("preparation_only") else {}
+    if subtotal - discount + taxes + Decimal(round_off.get("amount", "0")) != Decimal(str(snapshot.get("total") or 0)):
         errors.append("invoice_total_reconciliation")
     if invoice_tax_mode == "NO_GST_TEST" and (snapshot.get("tax_allocations") or config.get("tax_ledgers")):
         errors.append("no_gst_test_tax_allocations")

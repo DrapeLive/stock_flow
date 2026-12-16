@@ -46,6 +46,7 @@ class _TallyInvoicePreparationScreenState
   Timer? _quantityRefresh;
   final _quantityEdits = <int, int>{};
   final _quantityFields = <int, TextEditingController>{};
+  final _refreshedMasters = <int>{};
 
   Map get _options => _preview?['options'] as Map? ?? const {};
   List<Map> get _vouchers => _rows(_options['voucher_types'])
@@ -96,7 +97,7 @@ class _TallyInvoicePreparationScreenState
   }
 
   void _configurationChanged() {
-    if (!_preparing) unawaited(_fetch(verify: false));
+    if (!_preparing && !_checking) unawaited(_fetch(verify: false));
   }
 
   bool _current(int refresh) => mounted && refresh == _refresh;
@@ -141,7 +142,7 @@ class _TallyInvoicePreparationScreenState
         salesRuleId: _manuallySelectedRuleId,
         quantities: _requestedQuantities,
       );
-      if (!_current(refresh)) return;
+      if (!mounted || !_current(refresh)) return;
       if (result['invoice_id'] case final int invoiceId) {
         Navigator.pop(context, invoiceId);
         return;
@@ -181,6 +182,9 @@ class _TallyInvoicePreparationScreenState
           _options['company_sales_rules'] != true &&
           (_ledger != null || _voucher != null)) {
         await _fetch();
+      } else if ((result['class_check'] as Map?)?['refresh_connection']
+          case final int connection when verify && _refreshedMasters.add(connection)) {
+        await _refreshMasters(refresh, connection);
       } else if (verify &&
           result['ready'] != true &&
           (!_explicitRules || _salesRuleId != null) &&
@@ -198,6 +202,38 @@ class _TallyInvoicePreparationScreenState
     }
   }
 
+  Future<void> _refreshMasters(int refresh, int connection) async {
+    setState(() => _checking = true);
+    try {
+      final request = await repos.tally.requestSync(
+          connectionId: connection, workspace: widget.workspace);
+      for (var attempt = 0; attempt < 20 && _current(refresh); attempt++) {
+        await Future<void>.delayed(const Duration(seconds: 3));
+        if (!_current(refresh) || ApiClient.workspace != widget.workspace) return;
+        final jobs = await repos.tally.syncRequests(
+            connectionId: connection, workspace: widget.workspace);
+        if (!_current(refresh)) return;
+        final current = _rows(jobs['results'])
+            .where((row) => row['id'] == request['id']).firstOrNull;
+        if (current?['status'] == 'COMPLETED') {
+          await _fetch();
+          return;
+        }
+        if (current?['status'] == 'FAILED') break;
+      }
+      if (_current(refresh)) {
+        setState(() => _verificationError =
+            'The master refresh did not complete. Check the sync status, then refresh this invoice.');
+      }
+    } catch (error) {
+      if (_current(refresh)) {
+        setState(() => _verificationError = ApiClient.mapError(error).message);
+      }
+    } finally {
+      if (_current(refresh)) setState(() => _checking = false);
+    }
+  }
+
   Future<void> _verify(int refresh) async {
     final ledger = _ledger;
     final voucher = _voucher;
@@ -207,9 +243,9 @@ class _TallyInvoicePreparationScreenState
     try {
       var result = await repos.order.verifyTallyInvoiceSetup(
         widget.orderId,
-        ledger,
-        voucher,
-        voucherClass,
+        _explicitRules ? null : ledger,
+        _explicitRules ? null : voucher,
+        _explicitRules ? null : voucherClass,
         widget.workspace,
         salesRuleId: _salesRuleId,
       );
@@ -219,8 +255,9 @@ class _TallyInvoicePreparationScreenState
               ['QUEUED', 'READING'].contains(result['status']);
           poll++) {
         await Future<void>.delayed(const Duration(seconds: 2));
-        if (!_current(refresh) || ApiClient.workspace != widget.workspace)
+        if (!_current(refresh) || ApiClient.workspace != widget.workspace) {
           return;
+        }
         result = await repos.order.tallyInvoiceSetupStatus(
           widget.orderId,
           result['request'] as int,
@@ -252,14 +289,16 @@ class _TallyInvoicePreparationScreenState
         _updatingQuantities ||
         digest is! String ||
         _ledger == null ||
-        _voucher == null) return;
+        _voucher == null) {
+      return;
+    }
     setState(() => _preparing = true);
     try {
       final invoice = await repos.order.prepareDispatchedInvoice(
         widget.orderId,
-        salesLedgerId: _ledger!,
-        voucherTypeId: _voucher!,
-        voucherClass: _voucherClass,
+        salesLedgerId: _explicitRules ? null : _ledger,
+        voucherTypeId: _explicitRules ? null : _voucher,
+        voucherClass: _explicitRules ? null : _voucherClass,
         salesRuleId: _salesRuleId,
         previewDigest: digest,
         workspace: widget.workspace,
@@ -390,7 +429,7 @@ class _TallyInvoicePreparationScreenState
       decoration: InputDecoration(labelText: label, isDense: true),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<T>(
-          value: value,
+          value: entries.any((row) => row[key] == value) ? value : null,
           isExpanded: true,
           isDense: true,
           hint: Text(entries.isEmpty ? 'Unavailable' : 'Select'),
@@ -398,10 +437,11 @@ class _TallyInvoicePreparationScreenState
             for (final entry in entries)
               DropdownMenuItem<T>(
                 value: entry[key] as T,
+                enabled: entry['selectable'] != false,
                 child: Text('${entry[name]}', overflow: TextOverflow.ellipsis),
               ),
           ],
-          onChanged: entries.isEmpty || _preparing ? null : changed,
+          onChanged: entries.any((row) => row['selectable'] != false) && !_preparing ? changed : null,
         ),
       ),
     );
@@ -509,6 +549,30 @@ class _TallyInvoicePreparationScreenState
                         label: Text('Dispatched'),
                         visualDensity: VisualDensity.compact)),
                 const SizedBox(height: 8),
+                if (_explicitRules) ...[
+                  TallyCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _selector<String>('Sales Rule', _salesRuleId, _salesRules,
+                            'id', 'name', (value) {
+                          setState(() {
+                            _salesRuleId = value;
+                            _manuallySelectedRuleId = value;
+                            _ledger = null;
+                            _voucher = null;
+                            _voucherClass = null;
+                          });
+                          _fetch();
+                        }),
+                        if (_salesRuleId != null &&
+                            _salesRuleId == _options['preferred_sales_rule_id'])
+                          const Text('Customer preference'),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 TallyCard(
                     child: Column(children: [
                   InvoiceDetailRow(
@@ -527,18 +591,6 @@ class _TallyInvoicePreparationScreenState
                   if (managed) ...[
                     const Divider(height: 1),
                     if (_explicitRules) ...[
-                      _selector<String>('Sales Rule', _salesRuleId, _salesRules, 'id', 'name', (value) {
-                        setState(() {
-                          _salesRuleId = value;
-                          _manuallySelectedRuleId = value;
-                          _ledger = null;
-                          _voucher = null;
-                          _voucherClass = null;
-                        });
-                        _fetch();
-                      }),
-                      if (_salesRuleId != null && _salesRuleId == _options['preferred_sales_rule_id'])
-                        const Text('Customer preference'),
                       InvoiceDetailRow('GST ledgers', _rows(_salesRules.where((r) => r['id'] == _salesRuleId).firstOrNull?['tax_ledgers'])
                           .map((row) => '${row['ledger']}').join(', ')),
                     ] else InvoiceDetailRow(
@@ -672,6 +724,8 @@ class _TallyInvoicePreparationScreenState
                       _amount('GST',
                           _updatingQuantities ? null : calculation['tax']),
                       const Divider(),
+                      if (calculation['round_off'] case final Map roundOff)
+                        _amount('${roundOff['ledger']}', roundOff['amount']),
                       _amount('Grand total',
                           _updatingQuantities ? null : calculation['total'],
                           bold: true),

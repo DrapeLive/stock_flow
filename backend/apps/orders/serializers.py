@@ -535,6 +535,8 @@ class DispatchInvoiceSerializer(serializers.ModelSerializer):
         for key in ("tax", "total"):
             if key in preview:
                 result[key] = preview[key]
+        if preview.get("round_off"):
+            result["round_off"] = preview["round_off"]
         result["amount_in_words"] = invoice_amount_in_words(result["total"])
         if preview.get("gst_treatment") == "TAXABLE" and "subtotal" in preview and "discount" in preview:
             result["taxable_amount"] = str(Decimal(preview["subtotal"]) - Decimal(preview["discount"]))
@@ -627,7 +629,8 @@ class DispatchInvoiceSerializer(serializers.ModelSerializer):
             waiting = None
         attention = bool(waiting and waiting.action == SEND_ATTENTION)
         checking = bool(waiting and not attention and (waiting.details.get("setup_check") or waiting.details.get("awaiting_setup_slot")))
-        standard_sync = bool(draft_digest and preview.get("sales_rule") and runtime(ledger.connection))
+        round_off = bool(preview.get("round_off"))
+        standard_sync = bool(not round_off and draft_digest and preview.get("sales_rule") and runtime(ledger.connection))
         stopped_before_send = bool(job and can_review_unsent_optional_bill_wise(job))
         can_retry_unsent = bool(job and can_retry_unsent_live_invoice(job))
         can_prepare = bool(not errors and ledger and approval.get("approval_sha256")
@@ -671,7 +674,7 @@ class DispatchInvoiceSerializer(serializers.ModelSerializer):
             "can_send_optional": not connection_hold and (can_retry_unsent or bool((can_prepare or can_release_review) and installed_optional_runtime(ledger.connection)
                                       and (not job or job.status == "VALIDATION_ONLY" and not job.attempt_count))),
             "reviewed_draft": draft_digest,
-            "can_request_optional": bool(not connection_hold and draft_digest and not job and not checking and
+            "can_request_optional": bool(not round_off and not connection_hold and draft_digest and not job and not checking and
                                          (not waiting or attention or standard_sync)),
             "prepared": bool(preview.get("preparation_only") and not controlled or
                              (job and job.status == "VALIDATION_ONLY" and job.invoice_snapshot.get("approval_sha256"))),

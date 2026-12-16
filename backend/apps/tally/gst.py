@@ -92,6 +92,7 @@ def normalize_gst_registration_type(value):
         "OTHERS": "OTHER",
         "COMPOSITION_PERSON": "COMPOSITION",
         "UNREGISTERED_CONSUMER": "UNREGISTERED",
+        "UNREGISTERED/CONSUMER": "UNREGISTERED",
     }
     return aliases.get(text, text)
 

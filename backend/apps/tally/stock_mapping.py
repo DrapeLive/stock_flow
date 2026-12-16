@@ -5,7 +5,7 @@ from django.db.models import Q
 from .company_onboarding import governed_connections
 from .connection_lifecycle import master_record_id, normalized_guid
 from .master_sync import PARTIAL_ACTUAL, verified_masters_enabled
-from .models import TallyStockMaster, TallySyncRun
+from .models import TallyStockMaster, TallySyncBatch, TallySyncRun
 
 
 def exclude_financial_captures(runs):
@@ -70,6 +70,37 @@ def master_observed_at(master, run):
                 observations.append(proof.publication.source_snapshot_at)
         return min(observations)
     return run.completed_at if run.started_at <= master.last_seen_at <= run.completed_at else None
+
+
+def checkpoint_observed_at(master, checkpoint, identity):
+    """An unchanged projection can still be part of a newer verified full capture."""
+    from .master_sync import _hash
+
+    observed = master.last_seen_at
+    record = checkpoint.evidence["records"].get(identity) if identity else None
+    if (not observed or observed > checkpoint.publication.completed_at or not record
+            or identity.replace("-", "") not in checkpoint.evidence["usable"]):
+        return None
+    if observed >= checkpoint.baseline.started_at:
+        return checkpoint.publication.source_snapshot_at
+    source = checkpoint.source
+    if not record.get("transport") or not source.get("company_guid") or not source.get("epoch"):
+        return None
+    # The projection was materialized earlier. Require its retained verified page in
+    # this same workspace and epoch to match the current checkpoint's provider record.
+    pages = TallySyncBatch.objects.filter(
+        run__connection_id=checkpoint.connection_id, run__workspace_revision=checkpoint.workspace_revision,
+        run__status="COMPLETED", run__started_at__lte=observed, run__completed_at__gte=observed,
+        run__snapshot__reconciliation__master_capture__source__company_guid=source["company_guid"],
+        run__snapshot__reconciliation__master_capture__source__epoch=source["epoch"],
+        master_page__component=checkpoint.component,
+    ).values_list("master_page", flat=True)
+    for page in pages:
+        for entry in page["records"]:
+            if (entry["identity"] == identity and entry["operation"] == "UPSERT"
+                    and _hash(entry["data"]) == record["transport"]):
+                return checkpoint.publication.source_snapshot_at
+    return None
 
 
 def master_sync_observed_at(run):

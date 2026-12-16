@@ -593,6 +593,8 @@ class _DispatchInvoiceReviewScreenState
                     _total(
                         '${tax['kind'] ?? tax['ledger']} @ ${_displayRate(tax['rate'])}%',
                         tax['amount']),
+                if (invoice['round_off'] case final Map roundOff)
+                  _total('${roundOff['ledger']}', roundOff['amount']),
                 DecoratedBox(
                   decoration: BoxDecoration(
                       color: const Color(0xffedeae7),

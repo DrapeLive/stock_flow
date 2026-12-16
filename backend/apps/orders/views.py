@@ -342,11 +342,12 @@ def _invoice_preparation_totals(snapshot):
         projected["sales_ledger"] = projected["sales_ledger"] or config.get("sales_ledger")
     return {**{field: snapshot[field] for field in ("invoice_date", "subtotal", "discount", "tax", "total")},
             "taxable": str(Decimal(snapshot["subtotal"]) - Decimal(snapshot["discount"])),
-            "lines": lines, "taxes": snapshot["tax_allocations"], "gst_treatment": snapshot["gst_treatment"]}
+            "lines": lines, "taxes": snapshot["tax_allocations"], "gst_treatment": snapshot["gst_treatment"],
+            **({"round_off": snapshot["round_off"]} if snapshot.get("round_off") else {})}
 
 
 def _preparation_digest(order, context, selection, snapshot, remaining):
-    return canonical_hash([order.pk, context.provenance, selection, _invoice_preparation_totals(snapshot),
+    return canonical_hash([order.pk, context.brand_id, context.event_scope, selection, _invoice_preparation_totals(snapshot),
                            snapshot["accounting_config"], snapshot["items"], snapshot.get("sales_rule"), sorted(remaining.items())])
 
 
@@ -1517,10 +1518,10 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             selection = request.data
         quantities = _shipment_invoice_quantities(request.query_params if preview_only else selection, query=preview_only)
         digest = None if preview_only else request.data.get("preview_digest")
-        if not preview_only and quantities is not None and (
+        if not preview_only and (quantities is not None or selection.get("sales_rule_id") is not None) and (
             not isinstance(digest, str) or not fullmatch(r"[0-9a-f]{64}", digest)
         ):
-            raise ValidationError("Refresh the invoice preview before preparing these quantities.")
+            raise ValidationError("Refresh the invoice preview before preparing this invoice.")
         invoices = list(order.shipment_invoices.filter(dataset_id=context.dataset_id))
         if digest and (previous := order.shipment_invoices.filter(dataset_id=context.dataset_id,
             audit_events__action="INVOICE_GENERATED", audit_events__details__preview_digest=digest).first()):

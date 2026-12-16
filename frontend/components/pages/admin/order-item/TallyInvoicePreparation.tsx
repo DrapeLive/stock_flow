@@ -9,7 +9,7 @@ import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
 import { toastError } from "@/lib/toast";
 
 type Selection = { sales_rule_id?: string; sales_ledger_id?: number; voucher_type_id?: number; voucher_class?: string };
-type SalesRuleChoice = { id: string; name: string; rate: string; treatment: string; voucher_type: string; voucher_class: string; sales_ledger: string; tax_ledgers: { ledger: string; rate: string }[] };
+type SalesRuleChoice = { id: string; name: string; rate: string; treatment: string; voucher_type?: string; voucher_class: string; sales_ledger?: string; selectable?: boolean; tax_ledgers?: { ledger: string; rate: string }[] };
 type Preview = {
   invoice_id?: number;
   company?: string;
@@ -18,13 +18,13 @@ type Preview = {
   ready: boolean;
   connection_hold?: "PAUSED" | "OFFLINE";
   preview_digest?: string;
-  class_check?: { status: string; message: string; can_refresh?: boolean };
+  class_check?: { status: string; message: string; can_refresh?: boolean; refresh_connection?: number };
   options: DispatchSalesLedgers & { configured_voucher_class?: string; default_voucher_class?: string; company_sales_rules?: boolean; sales_rules?: SalesRuleChoice[]; sales_rule?: { id: string; name: string }; preferred_sales_rule_id?: string | null };
   blockers: { message?: string }[];
   subtotal: string;
   shipment_items: { item_name: string; quantity: number; piece_count: number; line_total: string }[];
   invoiceable_items?: { order_item_id: number; item_name: string; remaining_quantity: number; quantity_pieces: number }[];
-  invoice?: { invoice_date: string; total: string; taxes: { ledger: string; amount: string }[];
+  invoice?: { invoice_date: string; total: string; round_off?: { ledger: string; amount: string }; taxes: { ledger: string; amount: string }[];
     lines: { tally_stock_item_name?: string; sales_ledger?: string; quantity_pieces: number; amount: string }[] };
 };
 type Check = { status: string; request: number; message?: string };
@@ -41,6 +41,7 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
   const [submitting, setSubmitting] = useState(false);
   const [revision, refresh] = useState(0);
   const sending = useRef(false);
+  const refreshedMasters = useRef(new Set<number>());
   const url = `/api/orders/${orderId}/prepare-dispatch-invoice/`;
   const verify = `/api/orders/${orderId}/verify-tally-invoice-setup/`;
   useEffect(() => subscribeSyncRefresh(event => event.entity === "tally_configuration", async () => {
@@ -64,6 +65,28 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
         if (!active()) return;
         if (result.invoice_id) { onPrepared(result.invoice_id); return; }
         setPreview(result);
+        const connection = result.class_check?.refresh_connection;
+        if (!result.ready && connection && !refreshedMasters.current.has(connection)) {
+          refreshedMasters.current.add(connection);
+          setMessage("Refreshing the active company’s Tally masters.");
+          const sync = "/api/tally/sync-requests/";
+          const { data: request } = await api.post<{ id: number }>(sync, { connection }, options);
+          let completed = false;
+          for (let attempt = 0; active() && attempt < 20; attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+            if (!active()) return;
+            const { data: jobs } = await api.get<{ results: { id: number; status: string }[] }>(sync, {
+              ...options, params: { connection },
+            });
+            const status = jobs.results.find(job => job.id === request.id)?.status;
+            if (status === "FAILED") break;
+            if (status === "COMPLETED") { completed = true; break; }
+          }
+          if (!active()) return;
+          if (completed) refresh(value => value + 1);
+          else setMessage("The master refresh did not complete. Check the sync status, then refresh this invoice.");
+          return;
+        }
         if (!selection && !(result.options.company_sales_rules && result.options.sales_rules)) {
           const defaults = result.options;
           const voucherId = defaults.saved_voucher_type?.id ?? defaults.default_voucher_type_id;
@@ -94,7 +117,7 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
           setMessage(check.status === "VERIFIED" ? "" : check.message ?? "Verification is still pending. Refresh to check again.");
         }
       } catch (error) {
-        if (active()) { setPreview(undefined); toastError(error); }
+        if (active()) toastError(error);
       } finally { if (active()) setLoading(false); }
     }
     void load();
@@ -150,14 +173,15 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
             setLoading(true); setSelection(event.target.value ? { sales_rule_id: event.target.value } : {});
           }}>
           <option value="" disabled>Select a Sales rule</option>
-          {(preview.options.sales_rules ?? []).map((rule) => <option key={rule.id} value={rule.id}>{rule.name} · {rule.rate}%</option>)}
+          {(preview.options.sales_rules ?? []).map((rule) =>
+            <option key={rule.id} value={rule.id} disabled={rule.selectable === false}>{rule.name} · {rule.rate}%</option>)}
         </select></label>
-        {selectedRule && <div className="rounded border p-3 text-sm space-y-1">
+        {selectedRule && selectedRule.selectable !== false && <div className="rounded border p-3 text-sm space-y-1">
           {selectedRule.id === preview.options.preferred_sales_rule_id && <p>Customer preference</p>}
           <p>Voucher type: {selectedRule.voucher_type}</p>
           <p>Voucher class: {selectedRule.voucher_class || "—"}</p>
           <p>Sales ledger: {selectedRule.sales_ledger}</p>
-          <p>GST ledgers: {selectedRule.tax_ledgers.map((tax) => tax.ledger).join(", ") || "None"}</p>
+          <p>GST ledgers: {selectedRule.tax_ledgers?.map((tax) => tax.ledger).join(", ") || "None"}</p>
         </div>}
       </div> : <div className="grid gap-3 sm:grid-cols-3">
         <label>Voucher type <select className="block w-full rounded border p-2" disabled={submitting || preview.options.company_sales_rules}
@@ -198,6 +222,7 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
       {!loading && (preview.invoice ? <>
         {preview.invoice.lines.map((row, index) => <p key={index}>{row.tally_stock_item_name || row.sales_ledger} · {row.quantity_pieces} · ₹{row.amount}</p>)}
         {preview.invoice.taxes.map((row, index) => <p key={index}>{row.ledger} · ₹{row.amount}</p>)}
+        {preview.invoice.round_off && <p>{preview.invoice.round_off.ledger} · ₹{preview.invoice.round_off.amount}</p>}
         <p className="font-medium">Grand total ₹{preview.invoice.total}</p>
       </> : <>
         {preview.shipment_items.map((row, index) => <p key={index}>{row.item_name} · {row.quantity} × {row.piece_count} · ₹{row.line_total}</p>)}

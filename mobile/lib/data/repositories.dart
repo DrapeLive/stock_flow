@@ -727,18 +727,18 @@ class OrderRepo {
 
   Future<Map<String, dynamic>> verifyTallyInvoiceSetup(
     int id,
-    int salesLedgerId,
-    int voucherTypeId,
-    String voucherClass,
+    int? salesLedgerId,
+    int? voucherTypeId,
+    String? voucherClass,
     String workspace, {String? salesRuleId}
   ) async {
     try {
       final response = await ApiClient.dio.post<Map<String, dynamic>>(
         '/api/orders/$id/verify-tally-invoice-setup/',
         data: {
-          'sales_ledger_id': salesLedgerId,
-          'voucher_type_id': voucherTypeId,
-          'voucher_class': voucherClass,
+          if (salesLedgerId != null) 'sales_ledger_id': salesLedgerId,
+          if (voucherTypeId != null) 'voucher_type_id': voucherTypeId,
+          if (voucherClass != null) 'voucher_class': voucherClass,
           if (salesRuleId != null) 'sales_rule_id': salesRuleId,
         },
         options: ApiClient.pinWorkspace(workspace),
@@ -795,8 +795,8 @@ class OrderRepo {
 
   Future<int> prepareDispatchedInvoice(
     int id, {
-    required int salesLedgerId,
-    required int voucherTypeId,
+    int? salesLedgerId,
+    int? voucherTypeId,
     String? voucherClass,
     String? salesRuleId,
     required String previewDigest,
@@ -807,8 +807,8 @@ class OrderRepo {
       final res = await ApiClient.dio.post<Map<String, dynamic>>(
         '/api/orders/$id/prepare-dispatch-invoice/',
         data: {
-          'sales_ledger_id': salesLedgerId,
-          'voucher_type_id': voucherTypeId,
+          if (salesLedgerId != null) 'sales_ledger_id': salesLedgerId,
+          if (voucherTypeId != null) 'voucher_type_id': voucherTypeId,
           if (voucherClass != null) 'voucher_class': voucherClass,
           if (salesRuleId != null) 'sales_rule_id': salesRuleId,
           'preview_digest': previewDigest,
@@ -1779,10 +1779,11 @@ class TallyRepo {
         options: ApiClient.pinWorkspace(workspace));
   }
 
-  Future<Map<String, dynamic>> requestSync({required int connectionId}) async {
+  Future<Map<String, dynamic>> requestSync({required int connectionId, String? workspace}) async {
     final res = await ApiClient.dio.post<Map<String, dynamic>>(
       '/api/tally/sync-requests/',
       data: {'connection': connectionId},
+      options: workspace == null ? null : ApiClient.pinWorkspace(workspace),
     );
     return res.data ?? {};
   }
@@ -1805,6 +1806,7 @@ class TallyRepo {
 
   Future<Map<String, dynamic>> syncRequests({
     int? connectionId,
+    String? workspace,
     int page = 1,
     int pageSize = 20,
   }) async {
@@ -1815,6 +1817,7 @@ class TallyRepo {
         'page': page,
         'page_size': pageSize,
       },
+      options: workspace == null ? null : ApiClient.pinWorkspace(workspace),
     );
     return res.data ?? {};
   }

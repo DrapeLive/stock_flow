@@ -1,19 +1,52 @@
-from datetime import date
-from decimal import InvalidOperation
+from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
 from unittest import TestCase, mock
 from xml.etree.ElementTree import fromstring
 
 from django.contrib.auth import get_user_model
 from django.test import TransactionTestCase
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from .invoice_rehearsal import _installed_readback_origin
-from .invoice_setup_verification import CustomerLedgerConflict, _sending_requirements, _verify_domestic_party_registration, verify_evidence
+from .invoice_setup_verification import (CustomerLedgerConflict, _sending_requirements,
+    _verify_domestic_party_registration, shipment_execution_message, shipment_rounding, verify_evidence)
 from .scheduling import active_request_administrator
 
 
 class InvoiceSetupEvidenceTests(TestCase):
+    def test_unchanged_master_uses_the_new_checkpoint_only_when_retained_transport_matches(self):
+        from .master_sync import _hash
+        from .stock_mapping import checkpoint_observed_at
+
+        older = timezone.now() - timedelta(hours=3)
+        publication = SimpleNamespace(completed_at=timezone.now(), source_snapshot_at=timezone.now())
+        master = SimpleNamespace(last_seen_at=older)
+        identity, data = "voucher-guid", {"name": "GST Sale"}
+        checkpoint = SimpleNamespace(connection_id=3, workspace_revision=8, component="voucher_types",
+            baseline=SimpleNamespace(started_at=older + timedelta(hours=1)), publication=publication,
+            evidence={"records": {identity: {"transport": _hash(data)}}, "usable": {"voucherguid": True}},
+            source={"company_guid": "company-guid", "epoch": "source-epoch"})
+        retained = {"identity": identity, "operation": "UPSERT", "data": data}
+        with mock.patch("apps.tally.stock_mapping.TallySyncBatch.objects.filter") as lookup:
+            lookup.return_value.values_list.return_value = [{"records": [retained]}]
+            self.assertEqual(checkpoint_observed_at(master, checkpoint, identity), publication.source_snapshot_at)
+            self.assertEqual(lookup.call_args.kwargs["run__workspace_revision"], 8)
+            self.assertEqual(lookup.call_args.kwargs["run__snapshot__reconciliation__master_capture__source__epoch"], "source-epoch")
+            retained["data"] = {"name": "Changed Sale"}
+            self.assertIsNone(checkpoint_observed_at(master, checkpoint, identity))
+
+    def test_verified_round_off_reconciles_a_local_partial_invoice_without_admitting_a_send(self):
+        adjustments = [{"ledger": "Rounding", "round_limit": 1}]
+        self.assertEqual(shipment_rounding(Decimal("78.75"), adjustments), {"ledger": "Rounding", "amount": "0.25"})
+        self.assertEqual(shipment_rounding(Decimal("26.25"), adjustments), {"ledger": "Rounding", "amount": "-0.25"})
+        self.assertEqual(shipment_rounding(Decimal("52.50"), adjustments), {"ledger": "Rounding", "amount": "0.50"})
+        self.assertEqual(shipment_rounding(Decimal("79.00"), adjustments), {})
+        with self.assertRaises(ValidationError):
+            shipment_rounding(Decimal("78.75"), adjustments + adjustments)
+        self.assertIn("round-off ledger", shipment_execution_message({"round_off": shipment_rounding(Decimal("78.75"), adjustments)}))
+
     def test_party_readback_accepts_explicit_registration_state_when_supply_is_blank(self):
         party = fromstring("""<LEDGER><COUNTRYNAME>India</COUNTRYNAME><LEDGSTREGDETAILS.LIST>
             <APPLICABLEFROM>20260401</APPLICABLEFROM><GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>
@@ -363,7 +396,8 @@ class InvoiceSetupCustomerRegistrationTests(TestCase):
     def setUp(self):
         self.stock = "11111111-1111-4111-8111-111111111111"
         self.party = SimpleNamespace(external_id="party-guid", name="Consumer customer",
-                                     parent_group=SimpleNamespace(name="Sundry Debtors"))
+                                     parent_group=SimpleNamespace(name="Sundry Debtors"),
+                                     gst_registration_type="", gstin="", country="India")
         self.customer = SimpleNamespace(pk=5, tally_ledger_id=6, tally_ledger=self.party,
             gst="", gst_registration_type="CONSUMER", country="IN", state="Kerala", state_code="32",
             place_of_supply="Kerala", place_of_supply_code="32", supply_classification="DOMESTIC")
@@ -417,6 +451,20 @@ class InvoiceSetupCustomerRegistrationTests(TestCase):
                     self.expectations()
         self.customer.gst_registration_type, self.customer.gst = "REGULAR", "32AAAAA0000A1ZB"
         self.assertEqual(self.expectations()["party"]["gstin"], self.customer.gst)
+
+    def test_blank_legacy_customer_registration_uses_confirmed_imported_unregistered_ledger(self):
+        self.customer.gst_registration_type = ""
+        self.party.gst_registration_type = "Unregistered/Consumer"
+        expected = self.expectations()
+        self.assertEqual(expected["customer_registration_type"], "UNREGISTERED")
+        self.assertEqual(expected["party"]["registration_type"], "Unregistered")
+        party = fromstring("""<LEDGER><COUNTRYNAME>India</COUNTRYNAME><LEDGSTREGDETAILS.LIST>
+            <APPLICABLEFROM>20260401</APPLICABLEFROM><GSTREGISTRATIONTYPE>Unregistered/Consumer</GSTREGISTRATIONTYPE>
+            <STATE>Kerala</STATE></LEDGSTREGDETAILS.LIST></LEDGER>""")
+        _verify_domestic_party_registration(party, "", "Kerala", date(2026, 12, 16), registration_type="Unregistered")
+        self.party.gstin = "32AAAAA0000A1ZB"
+        with self.assertRaises(ValidationError):
+            self.expectations()
 
     def test_no_gstin_does_not_bypass_place_of_supply_supplier_or_tax_ledger_checks(self):
         self.customer.state = self.customer.state_code = self.customer.place_of_supply = self.customer.place_of_supply_code = ""

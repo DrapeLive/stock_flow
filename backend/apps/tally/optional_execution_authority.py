@@ -156,6 +156,7 @@ def record_business_approval(invoice, connection, actor, row):
 def hold_send_request(invoice, context, actor, digest):
     """Retain the administrator's exact intent while execution authority is unavailable."""
     from apps.orders.models import DispatchInvoiceAudit
+    from .invoice_setup_verification import shipment_execution_message
 
     row = _draft(invoice)
     connection = operational_connections(context.brand_id, context=context).filter(
@@ -165,6 +166,8 @@ def hold_send_request(invoice, context, actor, digest):
         raise ValidationError("This invoice changed. Refresh it and review the amounts before syncing to Tally.")
     if not connection or not active_request_administrator(actor.pk, context.brand_id):
         raise PermissionDenied("An active administrator of this Tally workspace is required.")
+    if row["snapshot"].get("round_off"):
+        raise ValidationError(shipment_execution_message(row["snapshot"]))
     business_review_draft(invoice, connection, context)
     automatic = bool(row["snapshot"].get("sales_rule") and runtime(connection))
     verification_details = {}
@@ -278,6 +281,7 @@ def release_send_request(connection, context, *, contract):
 
 def business_review_draft(invoice, connection, context):
     """Check the recorded shipment and prepared accounting facts for a local review."""
+    from .invoice_setup_verification import shipment_rounding
     from .services import invoice_validation_errors
 
     row = _draft(invoice)
@@ -292,9 +296,11 @@ def business_review_draft(invoice, connection, context):
             or not _business_config_matches(connection, row["evidence"].get("config"))
             or not _current_party(invoice.dispatch_order, row["evidence"])):
         raise ValidationError("The invoice setup or customer ledger changed after preparation. Verify the current setup before approving.")
-    if invoice_validation_errors(draft) or any(
+    unrounded = Decimal(draft["subtotal"]) - Decimal(draft["discount"]) + Decimal(draft["tax"])
+    if ((draft.get("round_off") or {}) != shipment_rounding(unrounded, row["evidence"]["verified"].get("adjustments", []))
+            or invoice_validation_errors(draft) or any(
         Decimal(str(draft[key])) != getattr(invoice, key) for key in ("subtotal", "discount", "tax", "total")
-    ):
+    )):
         raise ValidationError("The prepared invoice amounts or accounting details do not match the shipment.")
     _current_sales_rule(invoice, connection, context, draft)
     return row
@@ -370,6 +376,10 @@ def _check(invoice, connection, context, row, *, fresh, lock=False, profile=None
     from .services import invoice_validation_errors
 
     draft = row["snapshot"]
+    if draft.get("round_off"):
+        from .invoice_setup_verification import shipment_execution_message
+
+        raise ValidationError(shipment_execution_message(draft))
     automatic = profile and profile.action == LIVE_SETUP
     recorded_bill_wise = row["evidence"]["verified"].get("bill_wise", False)
     tally_owned = draft.get("bill_allocation_policy") == "TALLY"

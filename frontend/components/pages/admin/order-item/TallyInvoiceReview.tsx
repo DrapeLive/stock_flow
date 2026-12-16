@@ -15,6 +15,7 @@ type Invoice = {
   operating_mode: string;
   tax: string;
   total: string;
+  round_off?: { ledger: string; amount: string };
   tally_invoice_date?: string;
   grouped_lines: { rate: string; quantity_pieces: number; amount: string; tally_stock_item_name?: string }[];
   tally_mapping: null | {
@@ -155,6 +156,8 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
       </tr>)}</tbody>
       <tfoot>
         <tr><th colSpan={itemInvoice ? 3 : 2}>GST</th><td className="text-right">{invoice.tax}</td></tr>
+        {invoice.round_off && <tr><th colSpan={itemInvoice ? 3 : 2}>{invoice.round_off.ledger}</th>
+          <td className="text-right">{invoice.round_off.amount}</td></tr>}
         <tr><th colSpan={itemInvoice ? 3 : 2}>Total</th><td className="text-right">{invoice.total}</td></tr>
       </tfoot>
     </table>

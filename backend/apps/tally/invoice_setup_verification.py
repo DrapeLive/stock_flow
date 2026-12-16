@@ -1,7 +1,7 @@
 """Read-only verification of a selected Optional GST Item Invoice setup."""
 
 from datetime import datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from hashlib import sha256
 from json import dumps
 from re import fullmatch
@@ -39,7 +39,25 @@ class CustomerLedgerConflict(ValueError):
     pass
 
 
+class InvoiceMastersRequired(ValidationError):
+    pass
+
+
+def shipment_rounding(total, adjustments):
+    configured = [row for row in adjustments if row["round_limit"]]
+    if len(configured) > 1:
+        raise ValidationError("The voucher class has multiple round-off allocations. Check the class in Tally.")
+    if not configured:
+        return {}
+    row = configured[0]
+    limit = Decimal(row["round_limit"])
+    rounded = money((total / limit).quantize(Decimal("1"), rounding=ROUND_HALF_UP) * limit)
+    return {"ledger": row["ledger"], "amount": str(money(rounded - total))} if rounded != total else {}
+
+
 def shipment_execution_message(snapshot):
+    if snapshot.get("round_off"):
+        return "This invoice is ready for review. Sending requires support for the verified Tally round-off ledger."
     rule = (snapshot.get("sales_rule") or {}).get("name") or "This invoice setup"
     if snapshot.get("bill_wise") is True and snapshot.get("bill_allocation_policy") != "TALLY":
         allocation = (" Verify the Tally stock location and batch for this item and voucher class."
@@ -338,7 +356,8 @@ def shipment_preparation_snapshot(order, context, shipment, subtotal, selection,
               "cess_rate": verified["cess_rate"], "state_cess_rate": verified["state_cess_rate"]} for row in shipment]
     draft = DispatchInvoice(dispatch_order=order, original_order=order, customer=order.customer,
         dispatched_at=order.dispatched_at or timezone.now(), subtotal=subtotal, total=subtotal, discount=Decimal(0), place_of_supply=place,
-        place_of_supply_code=code, supply_classification=supply, gst_treatment=(proof.get("sales_rule") or {}).get("treatment", treatment))
+        place_of_supply_code=code, supply_classification=supply, gst_treatment=(proof.get("sales_rule") or {}).get("treatment", treatment),
+        gst_registration_type=proof.get("customer_registration_type", order.customer.gst_registration_type))
     snapshot = _outbound_invoice_snapshot(draft, connection, order.customer.tally_ledger, mapped_items=lines,
                                           voucher_class=selection[2], config_override=proof.get("rule_config"))
     if proof.get("sales_rule"):
@@ -346,9 +365,9 @@ def shipment_preparation_snapshot(order, context, shipment, subtotal, selection,
     if (sorted(row["ledger"] for row in snapshot["tax_allocations"]) != verified["tax_ledgers"]
             or any(row.get("invoice_blocking") for row in snapshot["rule_diagnostics"])):
         raise ValidationError("The generated application invoice differs from the verified GST allocation.")
-    if any(row["round_limit"] and Decimal(snapshot["total"]) % Decimal(row["round_limit"])
-           for row in verified.get("adjustments", [])):
-        raise ValidationError("This shipment total requires a Tally round-off allocation that has not been qualified.")
+    unrounded = Decimal(snapshot["total"])
+    if round_off := shipment_rounding(unrounded, verified.get("adjustments", [])):
+        snapshot.update(round_off=round_off, total=str(money(unrounded + Decimal(round_off["amount"]))))
     snapshot["invoice_date"] = verified["date"]
     return snapshot, scope, proof
 
@@ -369,6 +388,7 @@ def _reusable_shipment_proof(order, context, connection, selection, *, lock, all
     return {
         "observed_at": outcome["checked_at"], "config": expected["config"],
         "party_fingerprint": expected["party_fingerprint"], "stock_identity": expected["stock"]["id"],
+        "customer_registration_type": expected.get("customer_registration_type", order.customer.gst_registration_type),
         "checkpoints": expected["checkpoints"], "verified": outcome,
         "master_identities": {"customer": expected["party"]["id"], "stock": expected["stock"]["id"],
                               "sales": expected["sales"]["id"], "voucher_type": expected["voucher"]["id"],
@@ -383,7 +403,8 @@ def _saved_shipment_setup(state, owner, expected):
     """Reuse verified rates and layout facts for drafting under the current Sales rule."""
     from .ledger_outstandings import bill_tracking_mode
 
-    ignored = {"order", "party", "party_fingerprint", "date", "checkpoints", "stock_allocation", "allocation_review"}
+    ignored = {"order", "party", "party_fingerprint", "customer_registration_type", "date", "checkpoints",
+               "stock_allocation", "allocation_review"}
     facts = {key: value for key, value in expected.items() if key not in ignored}
     # The current party and relevant ledger masters were validated by _expectations.
     checkpoints = {key: value for key, value in expected["checkpoints"].items() if key != "ledgers"}
@@ -422,7 +443,7 @@ def prepared_shipment(order, context, shipment, subtotal, selection, prepared=No
         quantities_in_pieces=shipment[0].get("quantity_is_pieces") is True, preparation_digest=preparation_digest)
     invoice.tax, invoice.total = snapshot["tax"], snapshot["total"]
     invoice.place_of_supply, invoice.place_of_supply_code = snapshot["place_of_supply"], snapshot["place_of_supply_code"]
-    invoice.gst_registration_type = order.customer.gst_registration_type
+    invoice.gst_registration_type = snapshot["customer_gst_registration_type"]
     invoice.supply_classification, invoice.gst_treatment, invoice.intra_state = (
         snapshot["supply_classification"], snapshot["gst_treatment"],
         snapshot["place_of_supply_code"] == snapshot["supplier_state_code"],
@@ -508,13 +529,14 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
         allocation = catalog.get(voucher.external_id, {}).get("allocations", {}).get(selection[2])
         ledger_ids = [tax["ledger_id"] for tax in config["tax_ledgers"]]
         taxes = TallyLedger.objects.filter(pk__in=ledger_ids, connection=connection).select_related("parent_group").in_bulk()
-        if (not allocation or allocation["sales_ledger"] != sales.name
-                or sorted(allocation["tax_ledgers"]) != sorted(tax["ledger"] for tax in config["tax_ledgers"])
-                or not _voucher_observed_at(voucher, connection, None, checkpoints)
+        if (not allocation or not _voucher_observed_at(voucher, connection, None, checkpoints)
                 or not _checkpoint_ledger_observed_at(sales, connection, checkpoints)
                 or len(taxes) != len(ledger_ids)
                 or any(not _checkpoint_ledger_observed_at(ledger, connection, checkpoints) for ledger in taxes.values())):
-            raise ValidationError("Sync the Sales and GST masters and check the selected voucher class in Invoice Setup.")
+            raise InvoiceMastersRequired("Refresh the verified Sales, GST and voucher class masters for this company.")
+        if (allocation["sales_ledger"] != sales.name
+                or sorted(allocation["tax_ledgers"]) != sorted(tax["ledger"] for tax in config["tax_ledgers"])):
+            raise ValidationError("The selected voucher class has different Sales or GST ledgers in Tally. Correct the Sales rule in Invoice Setup.")
         observed_taxes = [{"ledger": taxes[tax["ledger_id"]].external_id, "name": tax["ledger"],
                            "parent": taxes[tax["ledger_id"]].parent_group.name, "kind": tax["kind"], "rate": str(tax["rate"])}
                           for tax in sorted(config["tax_ledgers"], key=lambda item: item["kind"])]
@@ -537,9 +559,16 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
         if identity.replace("-", "") in checkpoint.evidence["usable"]:
             return checkpoint.evidence["records"].get(identity)
 
-    stock = master_record_id(config.get("invoice_stock_catalog_id"), connection.dataset_observed_guid)
+    from .stock_mapping import checkpoint_observed_at, invoice_setup_stock_master
+
+    catalog_id = config.get("invoice_stock_catalog_id")
+    stock_master = None if catalog_id else invoice_setup_stock_master(connection)
+    stock = master_record_id(catalog_id or getattr(stock_master, "external_id", None), connection.dataset_observed_guid)
     item = record("stock_masters", stock)
     if (not item or item.get("unit") != config.get("unit") or not piece_unit(item["unit"])
+            or not catalog_id and (
+                not stock_master or stock_master.name != item["name"] or stock_master.unit != item["unit"]
+                or not checkpoint_observed_at(stock_master, checkpoints["stock_masters"], stock))
             or not any(unit.get("name") == item["unit"] and record("units", key)
                        for key, unit in (checkpoints["units"].evidence["records"].items() if "units" in checkpoints else ()))):
         raise ValidationError("Verify the exact configured stock item and piece unit in Invoice Setup.")
@@ -553,22 +582,31 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
     party = customer.tally_ledger
     place, code, supply, treatment, errors = validate_customer_gst(customer)
     registration_type = normalize_gst_registration_type(customer.gst_registration_type)
+    imported_registration = normalize_gst_registration_type(getattr(party, "gst_registration_type", ""))
+    if (not registration_type and not customer.gst and imported_registration in {"UNREGISTERED", "CONSUMER"}
+            and not party.gstin and party.country == "India"
+            and _checkpoint_ledger_observed_at(party, connection, checkpoints)):
+        registration_type = imported_registration
     unregistered = registration_type in {"UNREGISTERED", "CONSUMER"}
-    if (errors or not customer_association_ready(customer, connection)
-            or not _checkpoint_ledger_observed_at(party, connection, checkpoints)
-            or not place or not code or supply != "DOMESTIC"
+    if not customer_association_ready(customer, connection):
+        raise ValidationError("Link this customer to its ledger in the active Tally company.")
+    if not _checkpoint_ledger_observed_at(party, connection, checkpoints):
+        raise InvoiceMastersRequired("Refresh the linked customer ledger from the active Tally company.")
+    if (errors or not place or not code or supply != "DOMESTIC"
             # A taxable Consumer sale still attracts GST without a customer GSTIN.
             or (unregistered and bool(customer.gst))
             or (not unregistered and (registration_type != "REGULAR" or not is_valid_gstin(customer.gst)
                                      or code != customer.gst[:2]))
-            or treatment not in {"TAXABLE", "UNREGISTERED"}
-            or {row["kind"] for row in facts["taxes"]} != ({"CGST", "SGST"} if code == supplier.gstin[:2] else {"IGST"})):
-        raise ValidationError("Select a verified customer ledger and the GST class for the customer’s place of supply.")
+            or treatment not in {"TAXABLE", "UNREGISTERED"}):
+        raise ValidationError("The customer’s imported GST registration or place of supply is incomplete or inconsistent.")
+    if {row["kind"] for row in facts["taxes"]} != ({"CGST", "SGST"} if code == supplier.gstin[:2] else {"IGST"}):
+        raise ValidationError("The selected voucher class uses the wrong GST ledgers for this customer’s place of supply.")
     allocation = current_allocation(connection, scope, {"stock": stock, "voucher_type": facts["voucher"]["id"]}, selection[2])
     return {**facts, "order": order.pk, "epoch": scope["epoch"], "revision": context.provenance,
         **({"stock_allocation": allocation["details"]["allocation"], "allocation_review": allocation["id"]} if allocation else {}),
         "date": day.isoformat(), "stock": {"id": stock, "name": item["name"], "unit": item["unit"]},
         "checkpoints": {key: row.digest for key, row in checkpoints.items()},
+        **({"customer_registration_type": registration_type} if not customer.gst_registration_type else {}),
         "party_fingerprint": _party_fingerprint(customer, (place, code, supply, treatment)),
         "party": {"id": party.external_id, "name": party.name, "parent": party.parent_group.name,
                   "gstin": customer.gst, "state": place,
@@ -656,6 +694,9 @@ def refresh_status(order, context, connection, selection, *, online, sales_rule_
         return {"status": "UNSUPPORTED", "message": (
             "Automatic GST verification is unavailable for this company. Select a verified setup or contact support."
         )}
+    except InvoiceMastersRequired as error:
+        return {"status": "MASTERS_REQUIRED", "refresh_connection": connection.pk if online else None,
+                "message": str(error.detail[0])}
     except ValidationError as error:
         return {"status": "CONFLICT", "message": str(error.detail[0])}
     except WorkBlocked as error:
@@ -1160,11 +1201,14 @@ def verify_class_evidence(expected, evidence, *, qualify_adjustments=False):
 
 
 def _verify_domestic_party_registration(party, gstin, place, until, *, registration_type="Regular"):
+    from .gst import normalize_gst_registration_type
+
     countries = {_value(party, "COUNTRYNAME"), _value(party, "COUNTRYOFRESIDENCE")} - {""}
     if countries != {"India"}:
         raise CustomerLedgerConflict("Tally did not confirm India as the customer ledger’s country.")
     registration = _active(party, "LEDGSTREGDETAILS.LIST", until)
-    if _value(registration, "GSTREGISTRATIONTYPE") != registration_type or _value(registration, "GSTIN") != gstin:
+    observed = normalize_gst_registration_type(_value(registration, "GSTREGISTRATIONTYPE"))
+    if observed != normalize_gst_registration_type(registration_type) or _value(registration, "GSTIN") != gstin:
         raise CustomerLedgerConflict("The customer ledger’s GST registration in Tally differs from the saved customer. Review the GST details for this customer.")
     state = _value(registration, "STATE")
     if (_value(registration, "PLACEOFSUPPLY") or state) != place or state not in ("", place):

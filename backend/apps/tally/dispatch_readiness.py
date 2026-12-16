@@ -259,7 +259,8 @@ def dispatch_sales_ledger_options(context, customer_id, *, rule_id=None):
     if party and connection.sales_rules is not None:
         result["company_sales_rules"] = True
         result["preferred_sales_rule_id"] = preferred_rule_id(connection, party)
-        result["sales_rules"] = []
+        choices = {rule["id"]: {**rule, "selectable": False} for rule in connection.sales_rules if rule["enabled"]}
+        result["sales_rules"] = list(choices.values())
         try:
             day = timezone.localdate()
             candidates = eligible_rules(connection, party, day)
@@ -270,14 +271,14 @@ def dispatch_sales_ledger_options(context, customer_id, *, rule_id=None):
                 except ValidationError:
                     continue
                 options[candidate["id"]] = candidate_config
-                result["sales_rules"].append({**candidate, "sales_ledger": candidate_config["sales_ledger"],
-                    "voucher_type": candidate_config["voucher_type"], "tax_ledgers": candidate_config["tax_ledgers"],
-                    "invoice_representation": candidate_config.get("invoice_representation")})
+                choices[candidate["id"]].update(selectable=True, sales_ledger=candidate_config["sales_ledger"],
+                    voucher_type=candidate_config["voucher_type"], tax_ledgers=candidate_config["tax_ledgers"],
+                    invoice_representation=candidate_config.get("invoice_representation"))
             rule = resolve_sales_rule(connection, party, day,
                                       rule_id=rule_id or result["preferred_sales_rule_id"], eligible=candidates)
             selected = options.get(rule["id"])
             if not selected:
-                raise ValidationError("Verify the remembered Sales rule's voucher, Sales ledger and GST masters, or select another rule.")
+                raise ValidationError("The selected Sales rule’s voucher or ledger mapping is unavailable. Check Invoice Setup or select another rule.")
         except ValidationError as error:
             result.update(invoice_hold_reason=str(error.detail[0]), saved_ledger=None, saved_voucher_type=None,
                           default_ledger_id=None, default_voucher_type_id=None, default_voucher_class=None,
@@ -548,6 +549,8 @@ def _pilot_observed_at(pilot, identity, previous):
 
 
 def _voucher_observed_at(voucher, connection, run, checkpoints):
+    from .stock_mapping import checkpoint_observed_at
+
     if not voucher:
         return None
     identity = master_record_id(voucher.external_id, connection.dataset_observed_guid)
@@ -556,10 +559,8 @@ def _voucher_observed_at(voucher, connection, run, checkpoints):
     if run:
         return master_observed_at(voucher, run)
     checkpoint = checkpoints.get("voucher_types")
-    if (checkpoint and voucher.last_seen_at and checkpoint.baseline.started_at <= voucher.last_seen_at <= checkpoint.publication.completed_at
-            and identity.replace("-", "") in checkpoint.evidence["usable"]
-            and checkpoint.evidence["records"].get(identity, {}).get("name") == voucher.name):
-        return checkpoint.publication.source_snapshot_at
+    if checkpoint and checkpoint.evidence["records"].get(identity, {}).get("name") == voucher.name:
+        return checkpoint_observed_at(voucher, checkpoint, identity)
     return None
 
 
@@ -596,6 +597,10 @@ def _sales_ledger_observed_at(row, run, connection, sales_checkpoints):
 
 
 def _checkpoint_ledger_observed_at(row, connection, checkpoints):
+    from .stock_mapping import checkpoint_observed_at
+
+    if row is None:
+        return None
     company_guid = connection.dataset_observed_guid
     group = row.parent_group
     if (not group or row.group_path != group.path or row.company_id != connection.company_id or row.connection_id != connection.pk
@@ -607,9 +612,7 @@ def _checkpoint_ledger_observed_at(row, connection, checkpoints):
         return None
     for component, master, identity in (("ledgers", row, ledger_id), ("ledger_groups", group, group_id)):
         checkpoint = checkpoints.get(component)
-        if (not checkpoint or not master.last_seen_at
-                or not checkpoint.baseline.started_at <= master.last_seen_at <= checkpoint.publication.completed_at
-                or identity.replace("-", "") not in checkpoint.evidence["usable"]):
+        if not checkpoint or not checkpoint_observed_at(master, checkpoint, identity):
             return None
         record = checkpoint.evidence["records"].get(identity, {})
         if (record.get("name") != master.name or (component == "ledgers" and record.get("parent") != group_id)
