@@ -224,8 +224,10 @@ def _year_destination(context, destination, prepared, blockers, *, pin_required=
         except APIException:
             blockers["DESTINATION_FLEET_ENROLLMENT_REQUIRED"] += 1
             return None, None, None
+        # Completed master captures are deliberately superseded as balance snapshots.
         run = (TallySyncRun.objects.filter(connection=technical, company_id=context.brand_id, agent=agent,
-            status="COMPLETED", snapshot__status="COMPLETE", snapshot__reconciliation__has_key=MASTER,
+            workspace_revision=state.workspace_revision, status="COMPLETED",
+            snapshot__status__in=("COMPLETE", "SUPERSEDED"), snapshot__reconciliation__has_key=MASTER,
         ).exclude(snapshot__reconciliation__contains={"preparation_only": True}).select_related("snapshot")
             .order_by("-completed_at", "-pk").first())
         contract = run.snapshot.reconciliation[MASTER] if run else {}
@@ -336,7 +338,9 @@ def _preview(context, destination, scopes, actor_id):
                 approval = active_scope(active) if enabled() else None
                 if approval and approval["onboarding_adopted"] and not TallySyncRun.objects.filter(
                         company_id=brand_id, connection=active, workspace_revision=context.provenance, status="COMPLETED",
-                        snapshot__status="COMPLETE", snapshot__reconciliation__master_capture__source__epoch=approval["epoch"],
+                        snapshot__status__in=("COMPLETE", "SUPERSEDED"),
+                        snapshot__reconciliation__master_capture__source__epoch=approval["epoch"],
+                        snapshot__reconciliation__master_capture__source__company_guid=approval["company_guid"],
                         snapshot__reconciliation__master_capture__reference_digest=_hash(approval["components"])).exists():
                     blockers["SOURCE_VERIFIED_MASTER_REQUIRED"] += 1
                 try:

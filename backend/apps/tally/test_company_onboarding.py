@@ -27,9 +27,9 @@ from apps.orders.models import Order
 
 from .company_onboarding import ACTIVATE, PREPARE, active_scope
 from .automatic_onboarding import CONTRACT
-from .master_sync import ACTUAL_CUSTOMERS, _hash
+from .master_sync import ACTUAL_CUSTOMERS, MASTER, _hash
 from .models import (TallyCompanyConnection, TallyInvoiceSyncJob, TallyLedgerGroup, TallyManagementAudit,
-                     TallyFinancialCheckpoint, TallyMasterCheckpoint, TallySyncRequest)
+                     TallyFinancialCheckpoint, TallyMasterCheckpoint, TallyOutstandingSnapshot, TallySyncRequest, TallySyncRun)
 from .source_reviews import REVIEW
 
 
@@ -420,17 +420,69 @@ class DurableOnboardingTests(TransactionTestCase):
             self.assertEqual(self.post(self.admin, path, **body).status_code, 403)
             self.assertEqual(self.post(self.admin, path, **body, pin="000000").status_code, 403)
             self.assertEqual(self.post(self.reviewer, path, **body, pin=self.pin).status_code, 400)
-            with mock.patch("django.core.signing.time.time", return_value=time() + 121):
+            with mock.patch("django.core.signing.time", mock.Mock(time=lambda: time() + 121)):
                 self.assertEqual(self.post(self.admin, path, **body, pin=self.pin).status_code, 400)
             self.assertFalse(TallyManagementAudit.objects.filter(connection=company, action=ACTIVATE,
                 details__has_key="pin_preview_sha256").exists())
+            for _ in range(3):
+                self.assertEqual(self.post(self.admin, path, **body, pin="000000").status_code, 403)
+            self.assertEqual(self.post(self.admin, path, **body, pin=self.pin).status_code, 429)
+            self.assertEqual(operating_context(self.brand.pk).dataset_id, preview.data["current"]["id"])
+            with mock.patch("django.core.cache.backends.locmem.time", mock.Mock(time=lambda: time() + 301)):
+                body["confirmation"] = self.admin.get(path).data["confirmation"]
+                result = self.post(self.admin, path, **body, pin=self.pin)
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual(self.admin.post(path, {**body, "pin": self.pin}, format="json", **workspace).status_code, 409)
+            return
         if preview.data.get("pin_required"):
             body["pin"] = self.pin
         result = self.post(self.admin, path, **body)
         self.assertEqual(result.status_code, 200, result.data)
-        if check_pin:
-            self.assertEqual(self.admin.post(path, body, format="json", **workspace).status_code, 409)
 
+    def switch_with_connected_sessions(self, company, outgoing, observers, *, check_pin=False):
+        from asyncio import timeout
+        from asgiref.sync import async_to_sync, sync_to_async
+        from channels.testing import WebsocketCommunicator
+        from apps.sync.tickets import issue_ticket
+        from config.asgi import application
+
+        previous = operating_context(self.brand.pk).event_scope
+
+        async def connect(actor):
+            ticket = await sync_to_async(issue_ticket)(actor)
+            socket = WebsocketCommunicator(application, f"/ws/v1/sync/?mode=hint&ticket={ticket}")
+            self.assertTrue((await socket.connect())[0])
+            event = await socket.receive_json_from()
+            self.assertEqual(event["type"], "sync.ready")
+            return socket, event
+
+        async def verify():
+            peers = []
+            try:
+                for actor in observers:
+                    socket, state = await connect(actor)
+                    peers.append(socket)
+                    self.assertEqual(state["workspace"], previous)
+                await sync_to_async(self.switch)(company, outgoing, check_pin=check_pin)
+                current = await sync_to_async(operating_context)(self.brand.pk)
+                for socket, actor in zip(peers, observers):
+                    async with timeout(5):
+                        signal = await socket.receive_output(timeout=5)
+                        while signal["type"] != "websocket.close":
+                            signal = await socket.receive_output(timeout=5)
+                    self.assertEqual(signal["code"], 4408)
+                    recovered, state = await connect(actor)
+                    await recovered.disconnect()
+                    self.assertEqual(state["workspace"], current.event_scope)
+                    self.assertEqual(state["company_id"], self.brand.pk)
+            finally:
+                for socket in peers:
+                    await socket.disconnect()
+
+        async_to_sync(verify)()
+
+    @override_settings(SYNC_REALTIME_ENABLED=True,
+                       CHANNEL_LAYERS={"default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}})
     def test_first_company_handoff_return_and_revocation_use_durable_decisions(self):
         item = Item.objects.create(brand=self.brand, name="Shared item", price="25.00", type="gents")
         variant = ItemVariant.objects.create(item=item, image="fixture/image.jpg")
@@ -447,7 +499,17 @@ class DurableOnboardingTests(TransactionTestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             TallyManagementAudit.objects.filter(connection=first, action=PREPARE).update(details={})
         self.switch(first)
-        self.assertEqual(active_scope(first)["workspace_revision"], operating_context(self.brand.pk).revision)
+        first_scope = active_scope(first)
+        self.assertEqual(first_scope["workspace_revision"], operating_context(self.brand.pk).revision)
+        published_at = timezone.now()
+        first_master = TallySyncRun.objects.create(company=self.brand, connection=first, agent=first.agent,
+            workspace_revision=first_scope["workspace_revision"], status="COMPLETED", completed_at=published_at,
+            source_snapshot_at=published_at)
+        TallyOutstandingSnapshot.objects.create(company=self.brand, connection=first, sync_run=first_master,
+            snapshot_at=published_at, status="SUPERSEDED", reconciliation={MASTER: {
+                "source": {"epoch": first_scope["epoch"], "company_guid": first_scope["company_guid"]},
+                "reference_digest": _hash(first_scope["components"]),
+            }})
         self.assertEqual(self.post(first_connector, self.fleet_url, action="claim_optional_invoice").data, {"claim": None})
         prior_customer = Customer.objects.get(dataset_id=first.dataset_id)
         prior_group = TallyLedgerGroup.objects.get(connection=first)
@@ -478,7 +540,9 @@ class DurableOnboardingTests(TransactionTestCase):
                 live_preview = executor.submit(read_preview).result(timeout=10)
         self.assertEqual(live_preview.status_code, 200, live_preview.data)
         self.assertEqual(live_preview.data["pending_sync"], 0)
-        self.switch(second, first_connector, check_pin=True)
+        second_admin = user(self.brand, "second-switch-admin", "ADMIN")
+        peers = [self.admin_user, self.admin_user, second_admin, agent.user]
+        self.switch_with_connected_sessions(second, first_connector, peers, check_pin=True)
         pending.refresh_from_db()
         self.assertEqual(pending.status, "QUEUED")
         self.assertEqual(self.admin.get(prior_order_url).status_code, 404)
@@ -507,7 +571,9 @@ class DurableOnboardingTests(TransactionTestCase):
         self.assertEqual(dispatched.status_code, 200, dispatched.data)
         self.assertFalse(TallyInvoiceSyncJob.objects.filter(connection=second).exists())
         review = self.url(first, "onboarding/")
-        self.switch(first, second_connector)
+        self.switch_with_connected_sessions(first, second_connector, peers)
+        returned = TallyManagementAudit.objects.filter(connection=first, action="MOBILE_WORKSPACE_SWITCHED").latest("pk")
+        self.assertEqual(returned.details["proof"]["run"], first_master.pk)
         self.assertEqual(self.admin.get(order_url).status_code, 404)
         self.assertEqual(self.admin.get(prior_order_url).status_code, 200)
         self.assertTrue(Order.objects.get(pk=prior.data["id"]).items.get().stock_reserved)

@@ -102,19 +102,39 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
   @override
   void initState() {
     super.initState();
+    ApiClient.commercialReadRevision.addListener(_onWorkspaceChanged);
     SyncSignals.instance.tallyStatus.addListener(_onTallyStatus);
     _load();
   }
 
   @override
   void dispose() {
+    ApiClient.commercialReadRevision.removeListener(_onWorkspaceChanged);
     SyncSignals.instance.tallyStatus.removeListener(_onTallyStatus);
     super.dispose();
   }
 
-  void _onTallyStatus() => _load(recoverWorkspace: false, background: true);
+  void _onWorkspaceChanged() {
+    setState(() {
+      _loading = true;
+      _overview = {};
+      _connections = [];
+      _keys = [];
+      _error = null;
+    });
+    if (!ApiClient.commercialRefreshPending && ApiClient.workspace != null) {
+      _load(recoverWorkspace: false, background: true);
+    }
+  }
+
+  void _onTallyStatus() {
+    if (!_loading && !ApiClient.commercialRefreshPending) {
+      _load(recoverWorkspace: false, background: true);
+    }
+  }
 
   Future<void> _load({bool recoverWorkspace = true, bool background = false}) async {
+    final revision = ApiClient.commercialReadRevision.value;
     if (!background) {
       setState(() {
         _loading = true;
@@ -128,7 +148,7 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
           : await repos.tally.connections();
       final keys =
           widget.advanced ? await repos.tally.connectorKeys() : <dynamic>[];
-      if (!mounted) return;
+      if (!mounted || revision != ApiClient.commercialReadRevision.value) return;
       setState(() {
         _overview = overview;
         _connections = connections;
@@ -136,7 +156,7 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || revision != ApiClient.commercialReadRevision.value) return;
       final failure = ApiClient.mapError(e);
       final data = failure.data;
       if (recoverWorkspace &&

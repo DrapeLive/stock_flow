@@ -1510,18 +1510,22 @@ class DashboardRepo {
 // ---------------------------------------------------------------------------
 
 class TallyRepo {
-  Future<Map<String, dynamic>> workspaces({int? datasetId}) async {
+  Future<Map<String, dynamic>> workspaces(
+      {int? datasetId, CancelToken? cancelToken}) async {
     final path = datasetId == null
         ? '/api/tally/workspaces/'
         : '/api/tally/workspaces/$datasetId/';
-    final res = await ApiClient.dio.get<Map<String, dynamic>>(path);
+    final res = await ApiClient.dio.get<Map<String, dynamic>>(path,
+        cancelToken: cancelToken);
     return res.data ?? {};
   }
 
-  Future<Map<String, dynamic>> companyOnboarding(int datasetId) async {
+  Future<Map<String, dynamic>> companyOnboarding(int datasetId,
+      {CancelToken? cancelToken}) async {
     final res = await ApiClient.dio.get<Map<String, dynamic>>(
       '/api/tally/workspaces/$datasetId/onboarding/',
       options: ApiClient.pinWorkspace(ApiClient.workspace),
+      cancelToken: cancelToken,
     );
     return res.data ?? {};
   }

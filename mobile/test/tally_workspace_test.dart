@@ -14,6 +14,73 @@ void main() {
     seedAdminSession();
   });
 
+  testWidgets('an open workspace screen follows a switch on another device',
+      (tester) async {
+    useTallSurface(tester);
+    ApiClient.setWorkspace('8:dataset:2@3');
+    final requests = <String?>[];
+    void Function()? releaseOldResponse;
+    final mocked = InterceptorsWrapper(onRequest: (request, handler) {
+      if (request.path != '/api/tally/workspaces/') {
+        handler.next(request);
+        return;
+      }
+      final scope = ApiClient.workspace;
+      requests.add(scope);
+      final response = Response(requestOptions: request, data: {
+        'workspace': {'company_id': 8, 'workspace': scope!.substring(2)},
+        'datasets': [
+          {
+            'id': 2,
+            'name': 'Company A',
+            'mode': 'TALLY',
+            'status': scope.endsWith('@3') ? 'ACTIVE' : 'ARCHIVED',
+          },
+          {
+            'id': 3,
+            'name': 'Company B',
+            'mode': 'TALLY',
+            'status': scope.endsWith('@5') ? 'ACTIVE' : 'ARCHIVED',
+          },
+        ],
+      });
+      if (requests.length == 2) {
+        releaseOldResponse = () => handler.resolve(response);
+        return;
+      }
+      handler.resolve(response);
+    });
+    ApiClient.dio.interceptors.add(mocked);
+    addTearDown(() => ApiClient.dio.interceptors.remove(mocked));
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallyWorkspaceScreen(), container);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Company A')).dy,
+        lessThan(tester.getTopLeft(find.text('Company B')).dy));
+
+    await tester.tap(find.byTooltip('Refresh'));
+    for (var frame = 0; frame < 5 && releaseOldResponse == null; frame++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(releaseOldResponse, isNotNull);
+    ApiClient.commercialRefreshPending = true;
+    await tester.pump();
+    expect(find.text('Active'), findsNothing);
+    ApiClient.setWorkspace('8:dataset:3@5');
+    ApiClient.commercialRefreshPending = false;
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Company B')).dy,
+        lessThan(tester.getTopLeft(find.text('Company A')).dy));
+    expect(find.text('Active'), findsOneWidget);
+    expect(find.text('Reload active workspace'), findsNothing);
+    releaseOldResponse!();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Company B')).dy,
+        lessThan(tester.getTopLeft(find.text('Company A')).dy));
+    expect(requests, ['8:dataset:2@3', '8:dataset:2@3', '8:dataset:3@5']);
+  });
+
   testWidgets('opens archived orders without changing workspace',
       (tester) async {
     useTallSurface(tester);
@@ -344,17 +411,20 @@ void main() {
     const path = '/api/tally/workspaces/3/';
     final requests = <RequestOptions>[];
     final interceptor = InterceptorsWrapper(onRequest: (request, handler) {
-      if (request.path == path && request.method == 'POST') requests.add(request);
+      if (request.path == path && request.method == 'POST') {
+        requests.add(request);
+      }
       handler.next(request);
     });
     ApiClient.dio.interceptors.add(interceptor);
     addTearDown(() => ApiClient.dio.interceptors.remove(interceptor));
-    dioAdapter.onPost(path, (server) => server.reply(403, {'error': 'Incorrect PIN.'}),
+    dioAdapter.onPost(
+        path, (server) => server.reply(403, {'error': 'Incorrect PIN.'}),
         data: const JsonBody({
-      'confirmation': 'signed switch preview',
-      'archive_current': true,
-      'pin': '123456',
-    }));
+          'confirmation': 'signed switch preview',
+          'archive_current': true,
+          'pin': '123456',
+        }));
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(tester, const TallyWorkspaceScreen(), container);

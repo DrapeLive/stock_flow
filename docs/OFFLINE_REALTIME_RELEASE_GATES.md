@@ -12,7 +12,7 @@ The [laptop follow-up](OFFLINE_REALTIME_LAPTOP_VERIFICATION.md) adds PostgreSQL,
 
 The 15 December laptop run left three specific blockers. The first offline restart immediately after upgrading could not load Orders. Forcing realtime on across the Flutter suite produced 24 pending-timer failures. The simultaneous update test still requires a second physical device.
 
-Installed financial company switching is also a mandatory production gate. The genuine fiscal successor has a reconciled read-only capture. The installed A → B → A transition and client isolation on Android, web and PWA still require qualifying evidence. [Financial-year continuation](tally/PHASE_13_FINANCIAL_YEAR_CONTINUATION.md)
+Installed financial company switching is also a mandatory production gate. The isolated independent-company A → B → A transition is recorded. Multi-device propagation, installed PWA handoff and the genuine annual transition still need qualifying evidence. [Financial-year continuation](tally/PHASE_13_FINANCIAL_YEAR_CONTINUATION.md)
 
 ## 1. Product contract
 
@@ -104,6 +104,7 @@ The baseline's recorded test counts and device samples are in the [final optimiz
 | OR-11: Commercial independence | Orders, reservation, packing, dispatch and independent inventory work progress while unrelated accounting imports/reports are in flight, with authorization and stock safety intact. | Mandatory; retain and extend existing separate-session evidence |
 | OR-12: Provider and lifecycle | Installed Tally provider, incremental master/accounting changes, financial-year identity and existing controlled lifecycle criteria pass. | Existing blocked/open gates remain mandatory |
 | OR-13: Migration and rollback | Separately authorized isolated migration rehearsal, backup/restore and rollback evidence pass for the intended deployment. | Existing blocked/open gates remain mandatory |
+| OR-14: Multi-device financial company switching | Every connected authorized administrator and agent session for the same business automatically displays the newly active Tally workspace after either mobile or web confirmation. Both switching directions, open screens, reconnect, stale requests and retained data isolation pass on the installed matrix below. Record commit-to-visible latency for every connected device. | OPEN |
 
 All failed, open or blocked entries above prevent a production GO decision. Passing new unit tests cannot waive device, provider, concurrency or migration evidence.
 
@@ -160,6 +161,15 @@ Qualify the 30-reader prerequisite before higher financial tiers. For every load
 8. Record page-ready and commit-to-visible latency alongside complete HTTP measurements. Verify reconnect recovery without manual refresh.
 
 Use disposable accounts, application fixtures and the separately installed test package. Connecting the phone to the user's laptop does not by itself connect it to a hosted development workspace.
+
+### Multi-device financial company switching
+
+1. Keep sessions open on separate physical devices and on the optimized web client and installed PWA. Include two sessions using the same administrator account, a different administrator, and an agent. Keep another business open as a control. Record the applicable account, device, build, origin, visible screen and starting workspace revision without credential material.
+2. Switch A → B from mobile and B → A from web, then repeat for a technically reviewed annual successor. Only the initiating administrator confirms with the existing PIN when the activation is eligible. Every connected peer must update in place without logout, manual refresh or an extra PIN. Check the actual open customer, order, financial, stock and company screens, including a busy or already-open detail view.
+3. Keep a peer offline across each switch and reconnect it without restarting. Interrupt a socket to exercise the same durable HTTP recovery path. Verify the old data stops serving once the new scope is known and the first valid visible data is from the current workspace. Check unavailable and archived results without broadening read permissions.
+4. Delay a response from the previous revision until after the switch and verify it cannot overwrite the open view. Replay a stale read and a stale mutation using a disposable draft. Confirm the old revision cannot write, no unwanted reservation occurs, and a stale or revoked session cannot gain access during reconnect.
+5. Verify draft ownership, content and operation identity during the handoff and after authorized return. Leave the original draft in its workspace. Verify shared stock continues to reflect only authorized transactions and remains consistent on all devices.
+6. Measure from the verified server commit to the first frame or rendered DOM showing the new revision's correct data on each connected device. Record each observation separately, including the initiating client, the observer clients, any missed update and clock or sampling uncertainty. Record reconnect-to-visible separately for the offline peer. A socket hint, API response or cursor movement alone does not count as visible completion.
 
 ## 7. Evidence required to close a gate
 

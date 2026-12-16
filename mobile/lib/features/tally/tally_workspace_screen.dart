@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -63,17 +64,64 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
   String? _error;
   bool _busy = false;
   bool _workspaceNeedsRefresh = false;
+  bool _workspaceReloadPending = false;
+  String? _observedWorkspace;
+  CancelToken? _workspaceRead;
 
   @override
   void initState() {
     super.initState();
+    _observedWorkspace = ApiClient.workspace;
+    ApiClient.commercialReadRevision.addListener(_workspaceChanged);
     _load();
   }
 
   @override
   void dispose() {
+    ApiClient.commercialReadRevision.removeListener(_workspaceChanged);
+    _workspaceRead?.cancel();
     _reviewRefresh?.cancel();
     super.dispose();
+  }
+
+  void _workspaceChanged() {
+    final scope = ApiClient.workspace;
+    if (scope == _observedWorkspace &&
+        !ApiClient.commercialRefreshPending &&
+        !_workspaceReloadPending) {
+      return;
+    }
+    _observedWorkspace = scope;
+    _workspaceReloadPending = true;
+    _workspaceRead?.cancel();
+    _reviewRefresh?.cancel();
+    setState(() {
+      _workspaces = {};
+      _preview = null;
+      _reviews.clear();
+      _reviewErrors.clear();
+      _selectedId = null;
+      _error = null;
+      _workspaceNeedsRefresh = false;
+    });
+    _reloadWorkspace();
+  }
+
+  void _reloadWorkspace() {
+    if (!_workspaceReloadPending ||
+        _busy ||
+        ApiClient.commercialRefreshPending ||
+        ApiClient.workspace == null) {
+      return;
+    }
+    _workspaceReloadPending = false;
+    unawaited(_load());
+  }
+
+  void _finishWork() {
+    if (!mounted) return;
+    setState(() => _busy = false);
+    _reloadWorkspace();
   }
 
   bool _canReview(Map row) =>
@@ -108,6 +156,8 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
   Future<void> _load({int? destination, bool background = false}) async {
     if (_busy) return;
     _reviewRefresh?.cancel();
+    final read = CancelToken();
+    _workspaceRead = read;
     setState(() {
       _busy = true;
       if (!background) {
@@ -118,18 +168,21 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     });
     try {
       try {
-        await _loadCurrent(destination);
+        await _loadCurrent(destination, read);
       } catch (error) {
+        if (read.isCancelled) return;
         if (!mounted || !_stale(ApiClient.mapError(error))) rethrow;
         setState(() {
           _preview = null;
           _reviews.clear();
         });
         await SyncClient.instance.refreshAfterWorkspaceSwitch();
-        if (mounted) await _loadCurrent(destination, refreshList: true);
+        if (mounted && !read.isCancelled) {
+          await _loadCurrent(destination, read, refreshList: true);
+        }
       }
     } catch (error) {
-      if (mounted) {
+      if (mounted && !read.isCancelled) {
         final failure = ApiClient.mapError(error);
         setState(() {
           _preview = null;
@@ -138,16 +191,17 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
         });
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _workspaceRead = null;
+      _finishWork();
     }
   }
 
-  Future<void> _loadCurrent(int? destination,
+  Future<void> _loadCurrent(int? destination, CancelToken read,
       {bool refreshList = false}) async {
     final scope = ApiClient.workspace;
     if (destination == null || refreshList) {
-      final result = await repos.tally.workspaces();
-      if (!mounted) return;
+      final result = await repos.tally.workspaces(cancelToken: read);
+      if (!mounted || read.isCancelled) return;
       _checkScope(result, scope);
       setState(() {
         _workspaces = result;
@@ -156,9 +210,9 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
       });
       await Future.wait(_datasets
           .where(_canReview)
-          .map((row) => _loadReview(row['id'] as int, scope)));
+          .map((row) => _loadReview(row['id'] as int, scope, read)));
     }
-    if (!mounted || destination == null) return;
+    if (!mounted || read.isCancelled || destination == null) return;
     final index = _datasets.indexWhere((row) => row['id'] == destination);
     if (index < 0) {
       setState(() => _selectedId = null);
@@ -166,8 +220,8 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     }
     final row = _datasets[index];
     if (_canReview(row)) {
-      if (!refreshList) await _loadReview(destination, scope);
-      if (!mounted) return;
+      if (!refreshList) await _loadReview(destination, scope, read);
+      if (!mounted || read.isCancelled) return;
       final review = _reviews[destination] ?? {};
       final initial = (review['initial_sync'] as Map?)?['status'];
       if (review['automatic_pending'] == true ||
@@ -182,23 +236,25 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
       }
     }
     if (row['status'] != 'ACTIVE' && _workspaces['switch_enabled'] != false) {
-      final preview = await repos.tally.workspaces(datasetId: destination);
-      if (!mounted) return;
+      final preview = await repos.tally
+          .workspaces(datasetId: destination, cancelToken: read);
+      if (!mounted || read.isCancelled) return;
       _checkScope(preview, scope);
       setState(() => _preview = preview);
     }
   }
 
-  Future<void> _loadReview(int id, String? scope) async {
+  Future<void> _loadReview(int id, String? scope, CancelToken read) async {
     try {
-      final review = await repos.tally.companyOnboarding(id);
-      if (!mounted) return;
+      final review = await repos.tally.companyOnboarding(id, cancelToken: read);
+      if (!mounted || read.isCancelled) return;
       _checkScope(review, scope);
       setState(() {
         _reviews[id] = review;
         _reviewErrors.remove(id);
       });
     } catch (error) {
+      if (read.isCancelled) return;
       final failure = ApiClient.mapError(error);
       if (_stale(failure)) rethrow;
       if (mounted) {
@@ -251,7 +307,7 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     } catch (error) {
       if (mounted) setState(() => _error = ApiClient.mapError(error).message);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _finishWork();
     }
   }
 
@@ -293,7 +349,8 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
       _error = null;
     });
     try {
-      await repos.tally.switchWorkspace(destination, scope, confirmation, pin: pin);
+      await repos.tally
+          .switchWorkspace(destination, scope, confirmation, pin: pin);
       _workspaceNeedsRefresh = true;
       await SyncClient.instance.refreshAfterWorkspaceSwitch();
       if (mounted) Navigator.of(context).pop(true);
@@ -311,7 +368,7 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
             : mapped.message;
       });
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _finishWork();
     }
   }
 
@@ -323,10 +380,11 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     } catch (_) {
       if (mounted) {
         setState(() {
-          _busy = false;
           _error = 'Could not reload the active workspace. Try again.';
         });
       }
+    } finally {
+      _finishWork();
     }
   }
 
@@ -341,10 +399,11 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     } catch (error) {
       if (mounted) {
         setState(() {
-          _busy = false;
           _error = ApiClient.mapError(error).message;
         });
       }
+    } finally {
+      _finishWork();
     }
   }
 
