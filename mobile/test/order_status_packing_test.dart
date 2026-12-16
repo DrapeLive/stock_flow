@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/core/sync/sync_event.dart';
+import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/features/orders/order_status_screen.dart';
 
 import 'helpers.dart';
@@ -383,6 +385,84 @@ void main() {
     await tester.tap(prepareButton);
     await tester.pumpAndSettle();
     expect(find.text('Invoice review #81'), findsOneWidget);
+  });
+
+  testWidgets('Open dispatch updates only its invoice after connector changes',
+      (tester) async {
+    useTallSurface(tester);
+    const invoicePath = '/api/orders/invoices/81/';
+    int orderReads = 0;
+    int invoiceReads = 0;
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (request, next) {
+        if (request.path == '/api/orders/1/') orderReads++;
+        if (request.path == invoicePath) invoiceReads++;
+        next.next(request);
+      },
+    ));
+    void respond(String status, {Duration delay = Duration.zero}) {
+      dioAdapter.onGet(invoicePath, (server) => server.reply(200, {
+            'review_status': 'APPROVED',
+            'tally_mapping': {
+              'status': status,
+              if (status == 'SYNCED') 'reconciliation_status': 'VERIFIED',
+            },
+          }, delay: delay));
+    }
+
+    void invoiceEvent(int sequence, {int invoice = 81}) {
+      SyncSignals.instance.invoice.value = SyncEvent(
+        eventId: 'invoice-$sequence',
+        sequence: sequence,
+        entity: 'invoice',
+        entityId: invoice,
+        action: 'updated',
+        scope: 'company',
+      );
+    }
+
+    addTearDown(() => SyncSignals.instance.invoice.value = null);
+    respond('QUEUED');
+    final shipped = _packedOrderJson()
+      ..['status'] = 'DISPATCHED'
+      ..['dispatch_invoice_id'] = 81;
+    await _pumpOrderStatus(tester, container, shipped);
+    expect(find.textContaining('Tally: Sync Queued'), findsOneWidget);
+    final orderHeader = find.text('Order #1');
+    final originalOrderHeader = tester.widget(orderHeader);
+
+    invoiceEvent(1, invoice: 99);
+    await tester.pumpAndSettle();
+    expect(invoiceReads, 1);
+
+    respond('FAILED', delay: const Duration(milliseconds: 200));
+    invoiceEvent(2);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(invoiceReads, 2);
+
+    respond('SYNCED', delay: const Duration(milliseconds: 200));
+    invoiceEvent(3);
+    invoiceEvent(4);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.textContaining('Tally: Sync Failed'), findsNothing);
+    expect(invoiceReads, 3);
+
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Tally: Synced and Verified'), findsOneWidget);
+    expect(tester.widget(orderHeader), same(originalOrderHeader));
+    expect(orderReads, 1);
+
+    respond('FAILED', delay: const Duration(milliseconds: 200));
+    invoiceEvent(5);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(invoiceReads, 4);
+    ApiClient.setWorkspace('7:dataset:5@3');
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    expect(find.textContaining('Tally: Sync Failed'), findsNothing);
   });
 
   testWidgets('Dispatch verifies the saved item and GST class automatically',

@@ -64,7 +64,9 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   int? _dispatchTransport;
   String _lrNumber = '';
   String? _error;
-  Map<String, dynamic>? _invoiceSyncJob;
+  final _invoiceSyncJob = ValueNotifier<Map<String, dynamic>?>(null);
+  (int, int, int)? _activeInvoiceRead;
+  bool _invoiceRefreshPending = false;
 
   bool get _anyItemPacked => (_order?.items ?? const [])
       .any((item) => (item.packedQuantity ?? 0) >= (item.pieceCount ?? 1));
@@ -83,6 +85,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     _loadTransports();
     SyncSignals.instance.transports.addListener(_refreshTransportOptions);
     SyncSignals.instance.orderDetails.addListener(_onOrderChanged);
+    SyncSignals.instance.invoice.addListener(_onInvoiceChanged);
     if (CatalogueSync.ordersEnabled) {
       ApiClient.commercialReadRevision.addListener(_onScopeChanged);
       ref.listenManual(connectivityProvider, (previous, next) {
@@ -101,7 +104,9 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   void dispose() {
     SyncSignals.instance.orderDetails.removeListener(_onOrderChanged);
     SyncSignals.instance.transports.removeListener(_refreshTransportOptions);
+    SyncSignals.instance.invoice.removeListener(_onInvoiceChanged);
     _transportOptions.dispose();
+    _invoiceSyncJob.dispose();
     ApiClient.commercialReadRevision.removeListener(_onScopeChanged);
     _retainedExpiry?.cancel();
     super.dispose();
@@ -116,7 +121,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
       _logs = const [];
       _logsLoading = false;
       _logsExpanded = false;
-      _invoiceSyncJob = null;
+      _invoiceSyncJob.value = null;
       _packingMode = false;
       _packingItems = null;
       _loading = true;
@@ -137,6 +142,15 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     }
   }
 
+  void _onInvoiceChanged() {
+    final order = _order;
+    if (order != null &&
+        order.dispatchInvoiceId != null &&
+        order.dispatchInvoiceId == SyncSignals.instance.invoice.value?.entityId) {
+      unawaited(_loadInvoiceSync(order));
+    }
+  }
+
   @override
   void didUpdateWidget(covariant OrderStatusScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -150,7 +164,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         _packingMode = false;
         _packingItems = null;
         _logs = const [];
-        _invoiceSyncJob = null;
+        _invoiceSyncJob.value = null;
       });
       _load();
     }
@@ -233,6 +247,9 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         _retainedExpiry?.cancel();
         setState(() {
           _retained = null;
+          if (_order?.dispatchInvoiceId != order.dispatchInvoiceId) {
+            _invoiceSyncJob.value = null;
+          }
           _order = order;
           _error = null;
           if (!keepTab &&
@@ -268,31 +285,47 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   }
 
   Future<void> _loadInvoiceSync(Order order) async {
-    if (order.dispatchInvoiceId == null) return;
+    final invoiceId = order.dispatchInvoiceId;
+    if (invoiceId == null || ApiClient.commercialRefreshPending) return;
     final revision = ApiClient.commercialReadRevision.value;
     final read = _read;
+    final invoiceRead = (invoiceId, read, revision);
+    if (_activeInvoiceRead == invoiceRead) {
+      _invoiceRefreshPending = true;
+      return;
+    }
+    _activeInvoiceRead = invoiceRead;
     bool current() =>
         mounted &&
         order.id == widget.orderId &&
+        _order?.dispatchInvoiceId == invoiceId &&
         read == _read &&
+        !ApiClient.commercialRefreshPending &&
         revision == ApiClient.commercialReadRevision.value;
     try {
-      final invoice = await repos.invoice.getOne(order.dispatchInvoiceId!);
-      if (current()) {
-        setState(() => _invoiceSyncJob = {
+      do {
+        _invoiceRefreshPending = false;
+        try {
+          final invoice = await repos.invoice.getOne(invoiceId);
+          if (current() && !_invoiceRefreshPending) {
+            _invoiceSyncJob.value = {
               ...((invoice['tally_mapping'] as Map?)?.cast<String, dynamic>() ??
                   {}),
               'review_status': invoice['review_status'],
               'operating_mode': invoice['operating_mode'],
-            });
-      }
-    } catch (e) {
-      if (current()) {
-        setState(() => _invoiceSyncJob = {
+            };
+          }
+        } catch (e) {
+          if (current() && !_invoiceRefreshPending) {
+            _invoiceSyncJob.value = {
               'status': 'NEEDS_REVIEW',
-              'error_message': ApiClient.mapError(e).message
-            });
-      }
+              'error_message': ApiClient.mapError(e).message,
+            };
+          }
+        }
+      } while (current() && _invoiceRefreshPending);
+    } finally {
+      if (_activeInvoiceRead == invoiceRead) _activeInvoiceRead = null;
     }
   }
 
@@ -1311,11 +1344,15 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: saved == null ? _footer(order) : null,
+      bottomNavigationBar: saved == null
+          ? ValueListenableBuilder(
+              valueListenable: _invoiceSyncJob,
+              builder: (context, invoice, child) => _footer(order, invoice))
+          : null,
     );
   }
 
-  Widget _footer(Order order) {
+  Widget _footer(Order order, Map<String, dynamic>? invoice) {
     final canDispatch = _anyItemPacked &&
         (order.status == 'PACKED' || order.status == 'PENDING');
     Widget? content;
@@ -1339,16 +1376,15 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         onPressed: _showDispatchDialog,
       );
     } else if (_tab == _OrderTab.dispatching && order.status == 'DISPATCHED') {
-      final standalone = _invoiceSyncJob?['operating_mode'] == 'STANDALONE';
-      final currentTally = _invoiceSyncJob?['current_tally_voucher'] as Map?;
+      final standalone = invoice?['operating_mode'] == 'STANDALONE';
+      final currentTally = invoice?['current_tally_voucher'] as Map?;
       final syncStatus = currentTally?['state'] is String
           ? (currentTally!['state'] as String).toLowerCase()
-          : tallyInvoiceSendingHeld(_invoiceSyncJob)
+          : tallyInvoiceSendingHeld(invoice)
               ? 'Sending on hold'
-              : tallyInvoiceStatus(_invoiceSyncJob?['status']?.toString(),
-                  reconciliation:
-                      _invoiceSyncJob?['reconciliation_status']?.toString(),
-                  review: _invoiceSyncJob?['review_status']?.toString());
+              : tallyInvoiceStatus(invoice?['status']?.toString(),
+                  reconciliation: invoice?['reconciliation_status']?.toString(),
+                  review: invoice?['review_status']?.toString());
       content = Column(
         mainAxisSize: MainAxisSize.min,
         children: [
