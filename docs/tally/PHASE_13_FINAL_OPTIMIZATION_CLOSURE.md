@@ -116,3 +116,16 @@ Order 21 previewed three pieces at ₹75.00 plus ₹3.75 IGST and ₹0.25 from t
 The exact Windows provider directory `100005-restore-verification\100005` and Tally release 1.1.7.1 were verified before acceptance. The application reused setup check 372. Five ready preview requests took 612–716 ms with a median of 639 ms. The invoice recorded zero send requests and zero outbound jobs. Company A stayed on dataset `15@15`, source epoch `51ff197f-6a51-55ad-ae58-48fad413bc7f`, financial checkpoint 11 and publication 534 with 2,108 vouchers. The current outbound readback still needs qualification for a nonzero rounding allocation. StockFlow can prepare and approve this invoice while withholding the send action.
 
 Isolated PostgreSQL passed 142 tests, including the unchanged-master and B2C regressions. Flutter dispatch tests passed 9 and analysis of the changed preparation and review screens passed. Web invoice tests passed 8 and TypeScript passed. The automated suite exercised the existing no-GST fixture and explicit compatible rule overrides. The physical company only had one compatible rule for this customer, and installed non-GST preparation and an alternate eligible rule remain unverified. No Tally writes or invoice sends were performed. Production remains **NO-GO**. Screenshots and logs are stored in the existing invoice evidence directory. [Evidence hashes](../evidence/offline-realtime/2026-12-17-invoice-preparation.sha256)
+
+### Unattended invoice setup performance
+
+Commit `e851d238` filters retained master pages by the exact UPSERT identity before transferring JSON to Django. It still checks the current source epoch, workspace revision, company GUID, completed run window and provider transport hash. The GST customer ledger is checked once. The customer's registration stays part of exact party verification, while compatible invoices reuse the same shared Sales setup. The separate StockFlow approval and Tally execution guards remain in force.
+
+| Interleaved read-only comparison | Samples per version | Before p50 / p95 / p99 | After p50 / p95 / p99 |
+| --- | ---: | --- | --- |
+| Verified invoice setup calculation | 20 | 895.9 / 1,815.7 / 2,313.5 ms | 561.6 / 1,148.6 / 1,672.0 ms |
+| Full preparation GET on the read-only clone | 20 | 4,134.1 / 9,162.1 / 10,352.4 ms | 4,563.2 / 5,810.6 / 6,145.4 ms |
+
+The full response was identical for both versions and reported a held preview on that clone. Median SQL executions dropped from 261 to 253. The sample's median preview latency was higher while its upper tail improved. A retained customer ledger lookup returned one page and 386,264 JSON characters, down from five pages and 1,672,040 characters. These are preparation measurements from the busy isolated laptop. They do not establish installed invoice pickup, creation or readback times.
+
+The selected PostgreSQL invoice suite passed 95 tests. Tally was unavailable for the unattended session. No invoice was sent and no accounting data changed. The stored fiscal fixtures and Company A financial publication were preserved. [Unattended results](../OFFLINE_REALTIME_LAPTOP_VERIFICATION.md#unattended-offline-and-realtime-verification--17-december-2026)
