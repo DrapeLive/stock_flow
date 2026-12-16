@@ -3,6 +3,7 @@
 import { useState } from "react";
 import DatePicker from "@/components/ui/date-picker";
 import StockFlowButton from "@/components/ui/custom/stockFlowButton";
+import { analyticsDay } from "@/lib/api/dashboard";
 
 interface RangePresetsProps {
   onRangeChange: (from: string, to: string) => void;
@@ -17,20 +18,19 @@ export default function RangePresets({ onRangeChange }: RangePresetsProps) {
 
   const applyPreset = (preset: Preset) => {
     setActivePreset(preset);
-    const now = new Date();
-    const to = now.toISOString().split("T")[0];
+    const to = analyticsDay(new Date());
     let from = to;
 
     if (preset === "today") {
       from = to;
     } else if (preset === "7d") {
-      const d = new Date(now);
-      d.setDate(d.getDate() - 7);
-      from = d.toISOString().split("T")[0];
+      const d = new Date(to);
+      d.setUTCDate(d.getUTCDate() - 7);
+      from = d.toISOString().slice(0, 10);
     } else if (preset === "30d") {
-      const d = new Date(now);
-      d.setDate(d.getDate() - 30);
-      from = d.toISOString().split("T")[0];
+      const d = new Date(to);
+      d.setUTCDate(d.getUTCDate() - 30);
+      from = d.toISOString().slice(0, 10);
     } else {
       return;
     }
@@ -46,12 +46,11 @@ export default function RangePresets({ onRangeChange }: RangePresetsProps) {
   const handleCustomApply = () => {
     if (!customFrom && !customTo) return;
 
-    const today = new Date();
-    const todayStr = today.toISOString().split("T")[0];
+    const todayStr = analyticsDay(new Date());
 
-    const threeMonthsAgo = new Date(today);
-    threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
-    const threeMonthsAgoStr = threeMonthsAgo.toISOString().split("T")[0];
+    const threeMonthsAgo = new Date(todayStr);
+    threeMonthsAgo.setUTCMonth(threeMonthsAgo.getUTCMonth() - 3);
+    const threeMonthsAgoStr = threeMonthsAgo.toISOString().slice(0, 10);
 
     const finalFrom = customFrom || threeMonthsAgoStr;
     const finalTo = customTo || todayStr;

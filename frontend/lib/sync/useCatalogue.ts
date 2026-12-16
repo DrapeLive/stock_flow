@@ -239,6 +239,7 @@ export function useOrderDirectory(user: AuthUser | null, statuses: readonly stri
   const { owner, workspace, revision } = useDirectoryProjection(user, localOrdersEnabled && enabled, "orders");
   const statusKey = statuses.join(",");
   const [saved, setSaved] = useState<{ owner: string; workspace: string | null; key: string;
+    token: ReturnType<typeof sessionIdentity>; expiresAt: number;
     data: Awaited<ReturnType<typeof readRetainedOrders>> }>();
   useEffect(() => {
     if (!owner) return;
@@ -248,13 +249,15 @@ export function useOrderDirectory(user: AuthUser | null, statuses: readonly stri
     const read = async () => {
       const data = await readRetainedOrders(owner, workspace, statusKey ? statusKey.split(",") : [], 50).catch(() => null);
       if (!active || workspace !== captureCommercialWorkspace() || token !== sessionIdentity()) return;
-      setSaved({ owner, workspace, key: statusKey, data: sessionExpiry(token) > Date.now() ? data : null });
-      if (data) expiry = setTimeout(() => setSaved(undefined), Math.max(1, data.checkpoint.expiresAt - Date.now()));
+      const expiresAt = Math.min(data?.checkpoint.expiresAt ?? 0, sessionExpiry(token));
+      setSaved({ owner, workspace, key: statusKey, data, token, expiresAt });
+      if (expiresAt > Date.now()) expiry = setTimeout(() => setSaved(undefined), expiresAt - Date.now());
     };
     void read();
     return () => { active = false; clearTimeout(expiry); };
   }, [owner, revision, statusKey, workspace]);
-  return owner && saved?.owner === owner && saved.workspace === workspace && saved.key === statusKey
+  return owner && saved?.owner === owner && saved.workspace === workspace && saved.key === statusKey &&
+    saved.token === sessionIdentity() && saved.expiresAt > Date.now() && sessionExpiry(saved.token) > Date.now()
     ? saved.data : null;
 }
 

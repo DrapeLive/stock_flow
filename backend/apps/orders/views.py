@@ -116,14 +116,14 @@ def _build_snapshot(order):
     ]
 
 
-def tenant_orders(user, queryset=None):
+def tenant_orders(user, queryset=None, *, context=None):
     if queryset is None:
         queryset = Order.objects.all()
     if not user.is_authenticated or not user.is_active:
         return queryset.none()
     if user.role == "ADMIN" and user.is_superuser and user.brand_id is None:
         return platform_legacy(queryset, ("customer__company_id", "customer__agent__user__brand_id", "agent__user__brand_id"))
-    context = actor_context(user)
+    context = context if context is not None else actor_context(user)
     queryset = context.scope(queryset).filter(customer__in=context.scope(company_customers(user.brand_id))).filter(
         Q(agent__isnull=True) | Q(agent__user__brand_id=user.brand_id)
     )

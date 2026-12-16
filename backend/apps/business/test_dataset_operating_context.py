@@ -175,6 +175,20 @@ class MixedDatasetTests(TestCase):
         self.assertEqual(dashboard.data["kpis"]["total"], 1)
         self.assertEqual(dashboard.data["kpis"]["total_value"], 100)
 
+    def test_analytics_rejects_a_previous_workspace_header(self):
+        from .datasets import COMMERCIAL_PROTOCOL
+
+        scope = operating_context(self.tenant.pk).event_scope
+        path = "/api/dashboard/analytics/"
+        options = {"HTTP_X_STOCKFLOW_COMMERCIAL_PROTOCOL": str(COMMERCIAL_PROTOCOL)}
+        stale = self.client.get(path, HTTP_X_STOCKFLOW_WORKSPACE=f"{self.tenant.pk}:dataset:{self.archived.pk}", **options)
+        self.assertEqual(stale.status_code, 409)
+        self.assertNotIn("kpis", stale.data)
+        current = self.client.get(path, HTTP_X_STOCKFLOW_WORKSPACE=f"{self.tenant.pk}:{scope}", **options)
+        self.assertEqual(current.status_code, 200, current.data)
+        self.assertEqual(current.data["kpis"]["total"], 1)
+        self.assertIn("no-store", current["Cache-Control"])
+
     def test_old_or_unavailable_workspace_cannot_deliver_queued_notices(self):
         def notice(dataset, order):
             return {"brand_id": self.tenant.pk, "dataset_id": dataset.pk, "order_id": order.pk}

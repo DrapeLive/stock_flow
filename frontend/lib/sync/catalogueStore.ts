@@ -14,6 +14,7 @@ export type DirectoryCustomer = {
 };
 export type RetainedOrder = {
   id: number; name: string; status: string; created_at: string; dispatched_at: string | null;
+  sort_at?: string;
   customer_id: number; agent_id: number | null; agent_name: string | null;
   total_sets: number; total_pieces: number; unpacked_lines: number; line_count: number;
 };

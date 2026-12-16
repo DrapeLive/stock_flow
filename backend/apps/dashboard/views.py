@@ -3,12 +3,15 @@ from rest_framework.response import Response
 from django.db.models import Count, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
 from drf_spectacular.utils import OpenApiTypes, extend_schema
 from datetime import timedelta
 from apps.orders.models import Order, OrderItem, OrderLog
 from apps.orders.utils import get_piece_count
 from apps.agents.models import Agent
 from apps.accounts.permissions import IsAdmin, admin_business
+from apps.business.commercial_views import check_workspace
+from apps.business.datasets import actor_context
 from apps.orders.views import tenant_orders
 from apps.tally.customer_workflow import authorized_customers
 
@@ -93,7 +96,11 @@ class AdminAnalyticsView(APIView):
         if not from_date:
             from_date = (today - timedelta(days=30)).isoformat()
 
-        order_qs = tenant_orders(request.user)
+        pinned = request.headers.get("X-StockFlow-Workspace") is not None
+        context = actor_context(request.user) if pinned else None
+        if context is not None:
+            check_workspace(request, context)
+        order_qs = tenant_orders(request.user, context=context)
         if biz:
             order_qs = order_qs.filter(items__item_type=biz).distinct()
 
@@ -288,7 +295,7 @@ class AdminAnalyticsView(APIView):
             'dispatched_within_24h_pct': within_24h,
         }
 
-        return Response({
+        response = Response({
             'kpis': kpis,
             'trend': list(trend),
             'top_customers': [
@@ -307,3 +314,7 @@ class AdminAnalyticsView(APIView):
             ],
             'time_metrics': time_metrics,
         })
+        if pinned:
+            check_workspace(request, actor_context(request.user))
+        add_never_cache_headers(response)
+        return response
