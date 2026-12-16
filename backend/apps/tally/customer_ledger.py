@@ -525,7 +525,12 @@ def _voucher_document(request, company, actor, context, ledger, voucher_id):
                 "totals": {key: facts[key] for key in ("subtotal", "discount", "total", "tax")},
                 "taxes": facts["tax_allocations"]}
     voucher_versions = versions.select_related("run__snapshot").filter(voucher_id=voucher_id)
-    row = voucher_versions.filter(pk=version).first()
+    if query.get("latest") == "1":
+        row = voucher_versions.exclude(evidence__state="RETIRED").first()
+        if row is None:
+            raise NotFound()
+    else:
+        row = voucher_versions.filter(pk=version).first()
     if row is None:
         row = voucher_versions.first()
         if row is None:

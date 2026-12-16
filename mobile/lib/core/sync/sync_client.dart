@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 import '../api/api_client.dart';
 import '../../features/items/catalogue_sync.dart';
 import '../../features/items/item_sync_service.dart';
+import '../../data/repositories.dart';
 import '../cache/app_cache.dart';
 import '../config/app_config.dart';
 import 'sync_event.dart';
@@ -20,7 +21,10 @@ import 'sync_store.dart';
 /// Realtime delta transport. Disabled unless built with
 /// `--dart-define=REALTIME_SYNC=true`.
 class SyncClient with WidgetsBindingObserver {
-  SyncClient._();
+  SyncClient._() {
+    CatalogueSync.finance.onHistoryReady =
+        () => unawaited(repos.tally.syncLedgerHistory());
+  }
 
   static final SyncClient instance = SyncClient._();
 

@@ -11,6 +11,8 @@ import '../../core/config/app_config.dart';
 import '../../core/sync/sync_store.dart';
 import '../../data/catalogue_database.dart';
 
+typedef RetainedLedgerTarget = ({int ledger, String revision, int expiresAt});
+
 class CatalogueSync {
   CatalogueSync._({this.entity});
 
@@ -59,6 +61,7 @@ class CatalogueSync {
   bool _accountingReadBlocked = false;
   void Function()? onAuthorizationChanged;
   void Function()? onInvalidated;
+  void Function()? onHistoryReady;
 
   static int sessionExpiry() {
     try {
@@ -260,6 +263,30 @@ class CatalogueSync {
         : null;
   }
 
+  Future<RetainedLedgerTarget?> retainedLedger(int customer) async {
+    if (!_customerFinance ||
+        !AppConfig.localFinancial ||
+        isAgent ||
+        _revokingCustomers.contains(customer) ||
+        ApiClient.commercialRefreshPending) return null;
+    final owner = _owner();
+    if (owner == null) return null;
+    final generation = _generation;
+    final saved = await _store.directoryRecord(owner, customer);
+    final target = saved?.row['ledger_history'];
+    if (generation != _generation ||
+        owner != _owner() ||
+        ApiClient.commercialRefreshPending ||
+        target is! Map ||
+        target['ledger_id'] is! int ||
+        target['revision'] is! String) return null;
+    return (
+      ledger: target['ledger_id'] as int,
+      revision: target['revision'] as String,
+      expiresAt: saved!.expiresAt,
+    );
+  }
+
   Future<void> invalidateCustomerFinance(int customer) async {
     if (!_customerFinance || !AppConfig.localFinancial) return;
     final owner = _owner();
@@ -301,7 +328,10 @@ class CatalogueSync {
     final generation = _generation;
     final work = synchronize(identity, (_) {}).then((_) {
       if (generation == _generation && identity == _owner()) {
-        if (_customerFinance) _revokingCustomers.clear();
+        if (_customerFinance) {
+          _revokingCustomers.clear();
+          onHistoryReady?.call();
+        }
         if (_accountingReadBlocked) {
           _accountingReadBlocked = false;
           _invalidateView();

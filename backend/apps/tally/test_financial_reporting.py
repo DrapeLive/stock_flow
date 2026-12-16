@@ -358,6 +358,7 @@ class FinancialReportingTests(fixtures.ActivationFixture):
             self.assertEqual(batch["cursor"], first["cursor"])
 
         original = rows[self.customer.pk]
+        self.assertEqual(original["ledger_history"]["ledger_id"], self.ledger.pk)
         self.assertEqual(original["overview"]["ledger_balance"][0]["opening"]["amount"], "725.20")
         self.assertEqual(original["overview"]["currencies"][0]["receivable"], "31000.00")
         self.assertEqual(original["bill_count"], 3)
@@ -369,6 +370,11 @@ class FinancialReportingTests(fixtures.ActivationFixture):
         record_change(self.brand.pk, "financial", self.customer.pk, "invalidated", dataset_id=self.a.pk)
         changed = page(since=quiet["cursor"], scope=first["scope"])
         self.assertEqual([row["id"] for row in changed["rows"]], [self.customer.pk])
+        self.assertNotEqual(changed["rows"][0]["ledger_history"]["revision"],
+                            original["ledger_history"]["revision"])
+        assigned = page(self.agent.user)
+        self.assertEqual([row["id"] for row in assigned["rows"]], [self.customer.pk])
+        self.assertNotIn("ledger_history", assigned["rows"][0])
         other = Agent.objects.create(user=fixtures.user(self.brand, "projection-other", role="AGENT"))
         self.assertEqual(page(other.user, since=first["cursor"], scope=first["scope"])["mode"], "reset")
         self.assertEqual(page(other.user)["rows"], [])

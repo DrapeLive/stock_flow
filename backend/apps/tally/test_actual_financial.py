@@ -1022,6 +1022,28 @@ class ActualFinancialTests(ActivationFixture):
         self.assertEqual(actual.voucher_detail_state({"invoice": {**details, "entry_mode": "Item Invoice"}}),
                          "SOURCE_UNAVAILABLE")
 
+    def test_open_customer_invoice_follows_a_cancelled_capture(self):
+        original = {**self.voucher_row(), "voucher_type": "Sales"}
+        cancelled = {**original, "alter_id": original["alter_id"] + 1, "state": "CANCELLED",
+                     "accounting_effect": "NON_ACCOUNTING", "postings": []}
+        old_version = None
+        for voucher in (original, cancelled):
+            scope, body, batch, url = self.prepare(actual.HISTORY, [voucher], movement_currency="INR")
+            with self.settings(TALLY_ACTUAL_MASTER_BASELINE=scope):
+                self.start_batch(body, batch, url)
+                finalized = self.connector_post(url + "/finalize/")
+                self.assertEqual(finalized.status_code, 200, finalized.data)
+            if old_version is None:
+                old_version = TallyFinancialCheckpoint.objects.get().publication.voucher_versions.get()
+        query = {"version": old_version.pk, "kind": "capture", "customer": self.customer.pk}
+        path = f"/api/tally/ledgers/{self.ledger.pk}/vouchers/{old_version.voucher_id}/"
+        api = self.admin_api()
+        self.assertEqual(api.get(path, query, **headers(self.brand)).status_code, 409)
+        current = api.get(path, {**query, "latest": "1"}, **headers(self.brand))
+        self.assertEqual(current.status_code, 200, current.data)
+        self.assertEqual((current.data["state"], current.data["accounting_effect"], current.data["postings"]),
+                         ("CANCELLED", "NON_ACCOUNTING", []))
+
     def test_customer_statement_export_and_voucher_documents(self):
         from apps.business.datasets import commercial_operation
 

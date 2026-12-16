@@ -14,7 +14,8 @@ from apps.agents.models import Agent
 from apps.business.commercial_views import check_workspace
 from apps.tally.customer_workflow import authorized_customers
 from apps.tally.financial_reporting import (FinancialReports, _movement_versions, _posted_snapshots, _report_member,
-                                            _reporting_operation, _tally_sides, provenance, read_reports)
+                                            _reporting_operation, _tally_sides, ledger_associations,
+                                            provenance, read_reports)
 from apps.tally.models import (TallyAgentGroupAssignment, TallyFinancialCheckpoint, TallyLedger, TallyLedgerGroup,
                                TallyMasterCheckpoint, TallyVoucher)
 from apps.tally.operating_scope import operational_connections
@@ -22,7 +23,7 @@ from apps.tally.services import canonical_hash
 from apps.tally.supplier_finance import _population, retained_supplier_rows
 from apps.tally.voucher_classification import category, qualified_catalog
 
-from .events import flush_publication_changes
+from .events import flush_publication_changes, tail_cursor
 from .projection import numeric_targets, projection_page
 from .visibility import visible_changes
 
@@ -78,6 +79,8 @@ def customer_finance(request, limit):
             reports, _, _, _ = read_reports(company, people, {}, include_exposure=False,
                                             connection_id=connection_id, include_activity=False)
             tracking = masters.values_list("evidence__records", flat=True).first() or {}
+            history = ledger_associations(company, people) if actor.role == "ADMIN" else {}
+            history_revision = f"{generation}:{tail_cursor(company.pk)}" if history else None
             rows = []
             for customer_id in people:
                 report = reports[customer_id]
@@ -87,8 +90,11 @@ def customer_finance(request, limit):
                 # shortcut: very large bill sets still use the existing paged report until
                 # the projection can page large individual customer records independently.
                 retained_bills = len(bills) <= 200
+                link = history.get(customer_id) if association else None
                 rows.append({
                     "id": customer_id, "name": people[customer_id],
+                    **({"ledger_history": {"ledger_id": link[2], "revision": history_revision}}
+                       if link and link[0] == connection_id else {}),
                     "overview": FinancialReports.customer_overview(report),
                     "bill_summary": {
                         **FinancialReports.bill_availability(report),
@@ -109,7 +115,7 @@ def customer_finance(request, limit):
             company=company.pk, scope=scope, limit=limit, serialize=serialize,
             visible=lambda changes: visible_changes(
                 changes.filter(entity__in=("customer", "financial")), actor, agent_id, context,
-            ), affected=affected, minutes=15, salt="stockflow.customer-finance.snapshot.v2",
+            ), affected=affected, minutes=15, salt="stockflow.customer-finance.snapshot.v3",
             row_key="rows", removal_key="removed_ids", reset_on=("financial", "0"), delta_limit=25,
             metadata={"workspace": context.event_scope, "dataset_id": context.dataset_id,
                       "source_generation": generation, "connection_id": connection_id},

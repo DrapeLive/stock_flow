@@ -44,6 +44,8 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
   Timer? _expiry;
   int _loadId = 0;
   bool _expired = false;
+  bool _followLatest = false;
+  Timer? _publicationRefresh;
 
   @override
   void initState() {
@@ -52,6 +54,7 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
     ApiClient.commercialReadRevision.addListener(_scopeChanged);
     if (widget.customerId != null) {
       SyncSignals.instance.customers.addListener(_refresh);
+      SyncSignals.instance.financial.addListener(_financialChanged);
     }
   }
 
@@ -60,14 +63,25 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
     ApiClient.commercialReadRevision.removeListener(_scopeChanged);
     if (widget.customerId != null) {
       SyncSignals.instance.customers.removeListener(_refresh);
+      SyncSignals.instance.financial.removeListener(_financialChanged);
     }
+    _publicationRefresh?.cancel();
     _expiry?.cancel();
     super.dispose();
   }
 
-  void _refresh() => setState(() => _document = _loadVisible());
+  void _refresh() => setState(() {
+        _document = _loadVisible();
+      });
+
+  void _financialChanged() {
+    _followLatest = true;
+    _publicationRefresh?.cancel();
+    _publicationRefresh = Timer(const Duration(milliseconds: 250), _refresh);
+  }
 
   void _scopeChanged() {
+    _publicationRefresh?.cancel();
     if (widget.archivedLoader == null) {
       _refresh();
     } else {
@@ -102,7 +116,8 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
           version: widget.version!,
           kind: widget.kind!,
           customerId: widget.customerId,
-          allowOffline: allowOffline);
+          allowOffline: allowOffline,
+          followLatest: _followLatest);
 
   @override
   Widget build(BuildContext context) => FutureBuilder<AccountingData>(
@@ -297,9 +312,13 @@ class VoucherDocument extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(10, 10, 10, 20),
       children: [
         if (data['available_offline'] == true)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
-            child: Text('Offline · saved voucher'),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              data['_retained_at'] is int
+                  ? 'Last synced ${formatDateTime(DateTime.fromMillisecondsSinceEpoch(data['_retained_at'] as int).toIso8601String())}'
+                  : 'Offline · saved voucher',
+            ),
           ),
         TallyCard(
           color: _voucherTint,

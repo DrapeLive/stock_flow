@@ -13,6 +13,7 @@ import 'package:printing/printing.dart';
 // ignore: depend_on_referenced_packages
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/core/utils/formatters.dart';
 import 'package:stock_flow_admin/features/tally/accounting_pdf.dart';
 import 'package:stock_flow_admin/features/tally/customer_ledger_screen.dart';
@@ -574,6 +575,31 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
     expect(find.text('Example Clothing'), findsNothing);
     expect(find.text('Reconnect to refresh this voucher.'), findsOneWidget);
+  });
+
+  testWidgets('an open customer invoice follows a published voucher change',
+      (tester) async {
+    useTallSurface(tester);
+    const path = '/api/tally/ledgers/7/vouchers/8/';
+    const scope = {'version': 80, 'kind': 'capture', 'customer': 3};
+    mockGet(path, query: scope, body: _invoice);
+    mockGet(path, query: {...scope, 'latest': '1'}, body: {
+      ..._invoice,
+      'state': 'CANCELLED',
+      'voucher_number': 'EX/12-CANCELLED',
+    });
+    await tester.pumpWidget(const MaterialApp(
+      home: VoucherDocumentScreen(
+          ledgerId: 7, voucherId: 8, version: 80, kind: 'capture', customerId: 3),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('EX/12'), findsWidgets);
+
+    SyncSignals.instance.financial.value++;
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(find.text('EX/12-CANCELLED'), findsWidgets);
+    expect(find.text('EX/12'), findsNothing);
   });
 
   testWidgets('preview and native share recheck the document and share one PDF',

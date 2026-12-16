@@ -1642,6 +1642,89 @@ class DashboardRepo {
 // ---------------------------------------------------------------------------
 
 class TallyRepo {
+  Future<void>? _historySync;
+  bool _historyPending = false;
+
+  Future<void> syncLedgerHistory() {
+    if (!LedgerMirror.enabled || CatalogueSync.isAgent ||
+        ApiClient.workspace == null || CatalogueSync.owner() == null) {
+      return Future.value();
+    }
+    if (_historySync case final pending?) {
+      _historyPending = true;
+      return pending;
+    }
+    return _historySync = _syncLedgerHistory().whenComplete(() {
+      _historySync = null;
+      if (_historyPending) {
+        _historyPending = false;
+        unawaited(syncLedgerHistory());
+      }
+    });
+  }
+
+  Future<void> _syncLedgerHistory() async {
+    final owner = CatalogueSync.owner();
+    final workspace = ApiClient.workspace;
+    final revision = ApiClient.commercialReadRevision.value;
+    bool current() => workspace != null && ApiClient.workspace == workspace &&
+        CatalogueSync.owner() == owner &&
+        ApiClient.commercialReadRevision.value == revision &&
+        !ApiClient.commercialRefreshPending;
+
+    Future<bool> syncCustomer(int id) async {
+      try {
+        final target = await CatalogueSync.finance.retainedLedger(id);
+        if (target == null || !current()) return true;
+        await LedgerMirror.instance.prefetch(
+            id,
+            target,
+            (query) => ledgerStatement(target.ledger, customerId: id, mirror: query),
+            (row) => ledgerVoucherDocument(target.ledger, row['id'] as int,
+                version: row['version'] as int, kind: row['kind'] as String,
+                customerId: id, allowOffline: false, retain: false));
+        return true;
+      } on DioException catch (error) {
+        return !AppCache.isNetworkFailure(error) &&
+            !{401, 403, 409, 429, 503}.contains(error.response?.statusCode);
+      } catch (_) {
+        return false;
+      }
+    }
+
+    const chunk = 48;
+    try {
+      for (var offset = 0; current(); offset += chunk) {
+        final saved = await CatalogueSync.finance.readDirectory(
+            limit: chunk, offset: offset, search: '');
+        if (saved == null || saved.rows.isEmpty || !current()) return;
+        final customers = saved.rows
+            .where((row) => row['ledger_history'] is Map)
+            .map((row) => row['id'] as int);
+        for (final group in _customerBatches(customers)) {
+          if (!current()) return;
+          final results = await Future.wait(group.map(syncCustomer));
+          if (results.contains(false)) return;
+        }
+        if (offset + chunk >= saved.count) return;
+      }
+    } catch (_) {
+      // The committed directory can be reused when the scheduled client retries.
+    }
+  }
+
+  Iterable<List<int>> _customerBatches(Iterable<int> customers) sync* {
+    var batch = <int>[];
+    for (final id in customers) {
+      batch.add(id);
+      if (batch.length == 3) {
+        yield batch;
+        batch = [];
+      }
+    }
+    if (batch.isNotEmpty) yield batch;
+  }
+
   Future<Map<String, dynamic>> workspaces(
       {int? datasetId, CancelToken? cancelToken}) async {
     final path = datasetId == null
@@ -2684,7 +2767,9 @@ class TallyRepo {
       {required int version,
       required String kind,
       int? customerId,
-      bool allowOffline = true}) async {
+      bool allowOffline = true,
+      bool retain = true,
+      bool followLatest = false}) async {
     final session = LedgerMirror.enabled ? LedgerMirror.sessionScope() : null;
     final revision = ApiClient.commercialReadRevision.value;
     final scope = session == null
@@ -2696,11 +2781,13 @@ class TallyRepo {
         queryParameters: {
           'version': version,
           'kind': kind,
+          if (followLatest && kind == 'capture') 'latest': '1',
           if (customerId != null) 'customer': customerId
         },
       );
       final document = response.data ?? <String, dynamic>{};
-      if (scope != null && session != null && document.isNotEmpty) {
+      if (retain && !followLatest && scope != null && session != null &&
+          document.isNotEmpty) {
         if (LedgerMirror.sessionScope() != session)
           throw StateError('The active workspace changed.');
         try {
@@ -2719,13 +2806,24 @@ class TallyRepo {
           scope != null &&
           session != null &&
           AppCache.isNetworkFailure(error)) {
-        final saved = await LedgerMirror.instance.readDocument(scope, session);
+        Map<String, dynamic>? saved;
+        if (customerId != null) {
+          saved = await LedgerMirror.instance.readHistoryDocument(
+              ledgerId, customerId, voucherId, version, kind,
+              latest: followLatest);
+        }
+        final target = customerId == null
+            ? null
+            : await CatalogueSync.finance.retainedLedger(customerId);
+        if (target == null && !followLatest) {
+          saved ??= await LedgerMirror.instance.readDocument(scope, session);
+        }
         if (saved != null &&
             revision == ApiClient.commercialReadRevision.value) {
           return {...saved, 'available_offline': true};
         }
       }
-      if (session != null &&
+      if (retain && session != null &&
           {401, 403, 404}.contains(error.response?.statusCode)) {
         await LedgerMirror.instance.forgetLedger(session, ledgerId, customerId);
       }

@@ -128,7 +128,8 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
 
   void _scheduleReload() {
     _updates?.cancel();
-    _updates = Timer(const Duration(milliseconds: 250), _reload);
+    _updates = Timer(
+        const Duration(milliseconds: 250), () => unawaited(_load(page: _page)));
   }
 
   void _expireDisplayedLedger(AccountingData data) {
@@ -195,7 +196,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     Future<AccountingData> fetchOnline() => repos.tally.ledgerStatement(
           widget.ledgerId,
           customerId: widget.customerId,
-          version: page == 1 ? null : _data['version'] as String?,
+          version: page == 1 || refresh ? null : _data['version'] as String?,
           page: page,
           category: category,
           search: search,
@@ -210,8 +211,11 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     try {
       if (scope != null && session != null) {
         try {
-          saved =
-              await mirror.read(scope, page, category, search.toLowerCase());
+          if ((from, widget.customerId) case (null, final int customer)) {
+            saved = await mirror.readHistory(widget.ledgerId, customer, page,
+                category, search.toLowerCase());
+          }
+          saved ??= await mirror.read(scope, page, category, search.toLowerCase());
         } catch (_) {
           // A local storage error can still fall back to the online ledger.
         }
@@ -471,6 +475,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     final rows = accountingRows(_data['results']);
     final complete = _data['complete'] == true;
     final showFilters = _showFilters || widget.customerId == null;
+    final savedAt = _data['_retained_at'];
     return RefreshIndicator(
       onRefresh: () => _load(),
       child: CustomScrollView(
@@ -485,8 +490,8 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                 children: [
                   if (widget.embedded && _data.isNotEmpty)
                     _LedgerHeader(data: _data, active: false),
-                  if (_offline)
-                    const Text('Last saved ledger'),
+                  if (_offline && savedAt is int)
+                    Text('Last synced ${formatDateTime(DateTime.fromMillisecondsSinceEpoch(savedAt).toIso8601String())}'),
                   OutlinedButton(
                     onPressed: _loading ? null : _choosePeriod,
                     style: OutlinedButton.styleFrom(
@@ -509,11 +514,13 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       const Icon(Icons.expand_more),
                     ]),
                   ),
-                  if (!complete && _data.isNotEmpty && !_offline)
+                  if (!complete && _data.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
-                        source.isEmpty
+                        _offline
+                            ? 'The saved statement has incomplete coverage.'
+                            : source.isEmpty
                             ? 'Statement coverage is unavailable.'
                             : 'Choose a verified period to share this ledger.',
                         style: Theme.of(context).textTheme.bodySmall,
@@ -576,8 +583,10 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
             ),
           ),
           if (_showTransactions && !_loading && rows.isEmpty && _error == null)
-            const SliverToBoxAdapter(
-              child: TallyEmpty('No vouchers in this selection.',
+            SliverToBoxAdapter(
+              child: TallyEmpty(
+                  complete ? 'No vouchers in this selection.'
+                      : 'Voucher coverage is incomplete for this period.',
                   icon: Icons.receipt_long_outlined),
             ),
           if (_showTransactions)
