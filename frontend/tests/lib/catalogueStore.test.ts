@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, expect, it, vi } from "vitest";
-import { beginCatalogue, catalogueState, readCatalogue, readCustomerDirectory, readLocalDraft, readRetainedCustomer, readRetainedOrders, saveLocalDraft, wipeCatalogue, writeCatalogue,
+import { beginCatalogue, catalogueState, readCatalogue, readCompanyLocalDraft, readCustomerDirectory, readLocalDraft, readRetainedCustomer, readRetainedOrders, saveLocalDraft, wipeCatalogue, writeCatalogue,
   invalidateOrderDetails, orderDetailRevision, readOrderDetail, writeOrderDetail, type OrderDetailRecord,
   type CatalogueCheckpoint, type CatalogueItem, type DirectoryCustomer, type RetainedOrder } from "@/lib/sync/catalogueStore";
 
@@ -30,6 +30,25 @@ it("preserves unsent scoped drafts across rebaseline and rejects stale tab write
   expect(await saveLocalDraft({ ...draft, pending: true }, 0)).toBe(false);
   expect(await saveLocalDraft(draft, 1, true)).toBe(true);
   expect(await readLocalDraft(owner, 700)).toBeUndefined();
+});
+
+it("restores the original draft only for the same owner and financial company", async () => {
+  const owner = JSON.stringify(["https://fixture.invalid", 7, 6, "ADMIN"]);
+  const original = "7:dataset:21@9";
+  const returned = "7:dataset:21@11";
+  const draft = { owner: JSON.stringify([owner, original]), customer: 710,
+    operation: "existing-draft-operation", revision: 1, pending: false, items: [] };
+  expect(await saveLocalDraft(draft, 0)).toBe(true);
+  expect(await readCompanyLocalDraft(owner, returned, 710)).toEqual(draft);
+  expect(await readCompanyLocalDraft(owner, "7:dataset:211@11", 710)).toBeUndefined();
+  expect(await readCompanyLocalDraft(owner, "7:dataset:21@3", 710)).toBeUndefined();
+  expect(await readCompanyLocalDraft(owner + "different-user", returned, 710)).toBeUndefined();
+  expect(await readCompanyLocalDraft(owner, returned, 711)).toBeUndefined();
+
+  const pending = { ...draft, revision: 2, pending: true, submissionWorkspace: returned };
+  expect(await saveLocalDraft(pending, 1)).toBe(true);
+  expect(await readCompanyLocalDraft(owner, returned, 710)).toEqual(pending);
+  expect(await readCompanyLocalDraft(owner, "7:dataset:21@13", 710)).toEqual(pending);
 });
 
 it("does not let an old tab overwrite a new draft with the same customer and revision", async () => {

@@ -128,7 +128,9 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       _customerError = null;
     });
     if (CatalogueSync.directoryEnabled && (_customer == null || _retained)) {
-      final saved = await CatalogueSync.directory.retainedCustomer(widget.customerId).catchError((Object _) => null);
+      final saved = await CatalogueSync.directory
+          .retainedCustomerDetail(widget.customerId)
+          .catchError((Object _) => null);
       if (!current()) return;
       if (saved != null) {
         _retainedLease?.cancel();
@@ -311,7 +313,15 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           const SizedBox(height: 16),
           Text(saved.name, style: Theme.of(context).textTheme.titleLarge),
           const Text('Last synced customer details'),
+          if (saved.address?.isNotEmpty == true)
+            ListTile(title: const Text('Address'), subtitle: Text(saved.address!)),
+          if (saved.contact?.isNotEmpty == true)
+            ListTile(title: const Text('Contact'), subtitle: Text(saved.contact!)),
           if (saved.state?.isNotEmpty == true) Text(saved.state!),
+          if (saved.pincode?.isNotEmpty == true)
+            ListTile(title: const Text('PIN code'), subtitle: Text(saved.pincode!)),
+          if (saved.gst?.isNotEmpty == true)
+            ListTile(title: const Text('GSTIN'), subtitle: Text(saved.gst!)),
           TallyFinancialPanel(customerId: saved.id),
         ],
       );

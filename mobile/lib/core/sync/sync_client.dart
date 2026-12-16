@@ -301,16 +301,10 @@ class SyncClient with WidgetsBindingObserver {
     await stop();
     final generation = _generation;
     await _catchUpWork;
-    final state =
-        await ApiClient.dio.get<Map<String, dynamic>>('/api/sync/state/');
-    final workspace = state.data?['workspace'];
-    final company = state.data?['company_id'];
-    if (generation != _generation || workspace is! String || company is! int) {
+    if (generation != _generation) {
       throw StateError('Could not verify the active workspace.');
     }
-    _workspace = workspace;
-    _company = company;
-    await _resync(refreshItems: false);
+    await _resync(refreshItems: false, adoptCurrentWorkspace: true);
     SyncSignals.instance.customers.value++;
     SyncSignals.instance.orders.value++;
     if (enabled) unawaited(start());
@@ -618,10 +612,13 @@ class SyncClient with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _resync({bool refreshItems = true}) async {
+  Future<void> _resync({
+    bool refreshItems = true,
+    bool adoptCurrentWorkspace = false,
+  }) async {
     final generation = _generation;
-    final workspace = _workspace;
-    final company = _company;
+    final expectedWorkspace = _workspace;
+    final expectedCompany = _company;
     ApiClient.commercialRefreshPending = true;
     await _store.beginRefresh();
     await _store.clearBusinessData();
@@ -632,12 +629,19 @@ class SyncClient with WidgetsBindingObserver {
     if (refreshItems) await ItemSyncService.instance.trigger(force: true);
     final state =
         await ApiClient.dio.get<Map<String, dynamic>>('/api/sync/state/');
+    final workspace = state.data?['workspace'];
+    final company = state.data?['company_id'];
     if (generation != _generation ||
-        workspace != _workspace ||
-        state.data?['workspace'] != workspace ||
-        state.data?['company_id'] != company) {
+        expectedWorkspace != _workspace ||
+        expectedCompany != _company ||
+        workspace is! String ||
+        company is! int ||
+        (!adoptCurrentWorkspace &&
+            (workspace != expectedWorkspace || company != expectedCompany))) {
       throw StateError('Commercial workspace changed.');
     }
+    _workspace = workspace;
+    _company = company;
     final cursor = (state.data?['cursor'] as num?)?.toInt();
     if (!CatalogueSync.directoryEnabled) {
       await _pullSnapshot('customers', generation, workspace);

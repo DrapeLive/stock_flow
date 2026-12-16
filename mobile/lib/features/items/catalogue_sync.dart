@@ -144,6 +144,56 @@ class CatalogueSync {
   Future<int?> customerLease(int id) async =>
       (await retainedCustomer(id))?.expiresAt;
 
+  Future<({CatalogueRow row, int expiresAt})?> retainedCustomerDetail(int id) async {
+    final owner = _owner();
+    final revision = ApiClient.commercialReadRevision.value;
+    final detailRevision = _detailRevision;
+    final selection = await retainedCustomer(id);
+    if (owner == null || selection == null) return null;
+    final saved = await _store.readRetainedDetail(
+        'customer:$owner', id, DateTime.now().millisecondsSinceEpoch);
+    if (owner != _owner() ||
+        revision != ApiClient.commercialReadRevision.value ||
+        detailRevision != _detailRevision ||
+        ApiClient.commercialRefreshPending) return null;
+    return saved == null
+        ? selection
+        : (row: {...selection.row, ...saved.payload},
+            expiresAt: min(selection.expiresAt, saved.expiresAt));
+  }
+
+  Future<void> saveCustomerDetail(
+      int id, CatalogueRow detail, int revision, int detailRevision) async {
+    final owner = _owner();
+    final workspace = ApiClient.workspace;
+    bool current() => owner != null &&
+        owner == _owner() &&
+        workspace != null &&
+        workspace == ApiClient.workspace &&
+        revision == ApiClient.commercialReadRevision.value &&
+        detailRevision == _detailRevision &&
+        !ApiClient.commercialRefreshPending;
+    if (!current() || detail['id'] != id) return;
+    final lease = await customerLease(id);
+    if (lease == null || !current()) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final expiresAt = min(lease, now + const Duration(minutes: 15).inMilliseconds);
+    if (expiresAt <= now) return;
+    await _store.writeRetainedDetail('customer:$owner', {
+      'id': id,
+      for (final field in const ['address', 'contact', 'gst', 'state_code', 'pincode'])
+        if (detail[field] is String) field: detail[field],
+    }, now, expiresAt, current);
+  }
+
+  Future<void> forgetCustomerDetail(int id) async {
+    _detailRevision++;
+    final owner = _owner();
+    if (owner != null) await _store.removeRetainedDetail('customer:$owner', id);
+  }
+
+  int get customerDetailRevision => _detailRevision;
+
   Future<CatalogueRow?> accountingPage(
       {int? connectionId,
       required int page,
@@ -296,7 +346,7 @@ class CatalogueSync {
     if (!ordersEnabled || owner == null || ApiClient.commercialRefreshPending)
       return null;
     final revision = _detailRevision;
-    final saved = await _store.readOrderDetail(
+    final saved = await _store.readRetainedDetail(
         owner, id, DateTime.now().millisecondsSinceEpoch);
     return owner == _owner() &&
             revision == _detailRevision &&
@@ -324,7 +374,7 @@ class CatalogueSync {
     if (duration <= 0 || duration > const Duration(minutes: 30).inMilliseconds)
       return;
     final now = DateTime.now().millisecondsSinceEpoch;
-    await _store.writeOrderDetail(
+    await _store.writeRetainedDetail(
         owner,
         payload,
         now,
@@ -342,7 +392,7 @@ class CatalogueSync {
     _detailRevision++;
     final owner = _owner();
     if (ordersEnabled && owner != null)
-      await _store.removeOrderDetail(owner, id);
+      await _store.removeRetainedDetail(owner, id);
   }
 
   static bool _scopeMatches(String owner, String scope) {
@@ -446,7 +496,13 @@ class CatalogueSync {
     for (var pageNumber = 0; pageNumber < 100; pageNumber++) {
       final page =
           await _request(identity, current, {'scope': scope, 'since': cursor});
-      if (page['mode'] == 'reset') return false;
+      if (page['mode'] == 'reset') {
+        if (entity == 'customers') {
+          _detailRevision++;
+          await _store.removeRetainedDetail('customer:$identity');
+        }
+        return false;
+      }
       if (page['mode'] != 'delta' || page['scope'] != scope) {
         throw StateError('Catalogue scope changed.');
       }
@@ -461,6 +517,10 @@ class CatalogueSync {
           (page[isDirectory ? 'removed_ids' : 'removed_item_ids'] as List)
               .cast<int>();
       changed = changed || rows.isNotEmpty || removed.isNotEmpty;
+      if (entity == 'customers' && (rows.isNotEmpty || removed.isNotEmpty)) {
+        _detailRevision++;
+        await _store.removeRetainedDetail('customer:$identity');
+      }
       await _store.write(identity, slot, rows, removed,
           current: current,
           previous: staging ? null : cursor,

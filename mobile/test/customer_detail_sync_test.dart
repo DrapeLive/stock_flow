@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/core/cache/app_cache.dart';
+import 'package:stock_flow_admin/core/sync/sync_client.dart';
 import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/features/users/customer_detail_screen.dart';
 
@@ -46,5 +47,6 @@ void main() {
     expect(find.text('0000000102'), findsOneWidget);
     expect(find.text('ID: #7'), findsOneWidget);
     expect(historyReads, 1);
+    await SyncClient.instance.stop();
   });
 }

@@ -388,14 +388,16 @@ internal static class RoutineFinancialSync
             {
                 await backend.SendCaptureAsync(settings, $"/api/tally/sync/{id:D}/vouchers/",
                     new { batch_index, company_guid, envelope_sha256, vouchers }, ct, honorThrottle: true);
-                progress?.Report(new("Staging verified voucher pages", ++batch_index, voucherBatches));
+                batch_index++;
+                progress?.Report(new("Staging verified voucher pages", batch_index, voucherBatches));
             }
             batch_index = 0;
             foreach (var rows in pages.Ledgers())
             {
                 await backend.SendCaptureAsync(settings, $"/api/tally/sync/{id:D}/ledgers/",
                     new { batch_index, company_guid, envelope_sha256, rows }, ct, honorThrottle: true);
-                progress?.Report(new("Staging verified ledger balances", ++batch_index, pages.LedgerBatches));
+                batch_index++;
+                progress?.Report(new("Staging verified ledger balances", batch_index, pages.LedgerBatches));
             }
         }
         var finalized = await backend.SendCaptureAsync(settings, $"/api/tally/sync/{id:D}/finalize/", new { }, ct,

@@ -10,7 +10,7 @@ import { api } from "@/lib/api/axios";
 import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commercialWorkspace";
 import { extractErrorMessage } from "@/lib/orderFlow";
 import {
-  readCatalogue, readLocalDraft, saveLocalDraft,
+  localDraftWorkspace, readCatalogue, readCompanyLocalDraft, saveLocalDraft,
   type DirectoryCustomer, type DraftDelivery, type LocalDraft, type LocalDraftLine,
 } from "./catalogueStore";
 import { catalogueOwner, localOrdersEnabled, useCustomerDirectory } from "./useCatalogue";
@@ -52,11 +52,13 @@ export function draftOrderItems(draft: LocalDraft): OrderItem[] {
 export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr: string | undefined,
   show: LocalOrder["show"]) {
   const { owner, workspace, revision, retained } = useCustomerDirectory(localOrdersEnabled && customerId ? user : null);
-  const [record, setRecord] = useState<{ draft: LocalDraft; customer: DirectoryCustomer; workspace: string }>();
+  const [record, setRecord] = useState<{
+    draft: LocalDraft; customer: DirectoryCustomer; workspace: string; catalogueOwner: string;
+  }>();
   const [online, setOnline] = useState(true);
   const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
-  const selected = record && record.draft.owner === JSON.stringify([owner, record.workspace]) &&
+  const selected = record && record.catalogueOwner === owner &&
     (!workspace || workspace === record.workspace) && record.draft.customer === customerId ? record : undefined;
   const latest = useRef(selected?.draft);
   const queue = useRef(Promise.resolve());
@@ -80,14 +82,14 @@ export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr
       const authorized = await retained(customerId);
       if (!authorized) return;
       const draftOwner = JSON.stringify([owner, authorized.workspace]);
-      const saved = await readLocalDraft(draftOwner, customerId);
+      const saved = await readCompanyLocalDraft(owner, authorized.workspace, customerId);
       const live = captureCommercialWorkspace();
       if (!active || (live && live !== authorized.workspace) || authorized.expiresAt <= Date.now()) return;
       const draft = saved ?? (latest.current?.owner === draftOwner && latest.current.customer === customerId
         ? latest.current : { owner: draftOwner, customer: customerId,
           operation: crypto.randomUUID(), revision: 0, pending: false, items: [] });
       latest.current = draft;
-      setRecord({ customer: authorized.customer, workspace: authorized.workspace, draft });
+      setRecord({ customer: authorized.customer, workspace: authorized.workspace, catalogueOwner: owner, draft });
       expiry = setTimeout(() => { setRecord(undefined); setRefresh((n) => n + 1); }, authorized.expiresAt - Date.now());
       return true;
     }
@@ -163,7 +165,13 @@ export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr
       if (!navigator.onLine || captureCommercialWorkspace() !== selected.workspace) {
         throw new Error("Reconnect to place the order.");
       }
-      const pending = await update(() => ({ pending: true }), true);
+      const pending = await update((draft) => {
+        if (draft.pending &&
+            (draft.submissionWorkspace ?? localDraftWorkspace(draft.owner)) !== selected.workspace) {
+          throw new Error("This draft has an unconfirmed submission from an earlier workspace revision.");
+        }
+        return { pending: true, submissionWorkspace: selected.workspace };
+      }, true);
       try {
         const { data } = await api.post<{ order_id: number }>("/api/orders/submit-local-draft/", {
           operation: pending.operation, customer: pending.customer, ...pending.fields,

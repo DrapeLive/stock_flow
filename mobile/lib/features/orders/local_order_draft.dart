@@ -15,16 +15,18 @@ import '../items/catalogue_sync.dart';
 /// Data source for the existing order screens. The stored keys are also used
 /// by drafts saved before the screens were unified.
 class LocalOrderDraft {
-  LocalOrderDraft._(this._owner, this.workspace, this.customer, this._data);
+  LocalOrderDraft._(this._owner, this.workspace, this.customer, this._data,
+      {String? storedKey})
+      : _key = storedKey ?? jsonEncode([_owner, workspace]);
 
   final String _owner;
   final String workspace;
   final Customer customer;
+  final String _key;
   CatalogueRow _data;
   Future<void> _write = Future.value();
   static final _store = CatalogueDatabase.directory;
   static final revision = ValueNotifier<int>(0);
-  String get _key => jsonEncode([_owner, workspace]);
   bool get pending => _data['pending'] == true;
   CatalogueRow get fields => (_data['fields'] as CatalogueRow?) ?? const {};
   List<CatalogueRow> get _lines =>
@@ -43,15 +45,22 @@ class LocalOrderDraft {
     if (owner == null || workspace == null) return null;
     final draft = LocalOrderDraft._(owner, workspace, customer, {});
     if (await draft.lease() == null) return null;
-    final saved = await _store.readLocalOrderDraft(draft._key, customer.id);
+    final saved = (await _store.readLocalOrderDrafts(
+      owner,
+      workspace,
+      customer: customer.id,
+    )).singleOrNull;
     if (!draft.sameScope) return null;
-    draft._data = saved ??
-        {
-          'operation': _newOperation(),
-          'pending': false,
-          'items': <CatalogueRow>[]
-        };
-    return draft;
+    if (saved != null) {
+      return LocalOrderDraft._(owner, workspace, customer, saved.data,
+          storedKey: saved.key);
+    }
+    return draft
+      .._data = {
+        'operation': _newOperation(),
+        'pending': false,
+        'items': <CatalogueRow>[]
+      };
   }
 
   static Future<({List<Order> orders, int? expiresAt})> summaries() async {
@@ -60,8 +69,7 @@ class LocalOrderDraft {
     const empty = (orders: <Order>[], expiresAt: null);
     if (!CatalogueSync.ordersEnabled || owner == null || workspace == null)
       return empty;
-    final saved =
-        await _store.listLocalOrderDrafts(jsonEncode([owner, workspace]));
+    final saved = await _store.readLocalOrderDrafts(owner, workspace);
     final summaries = <Order>[];
     int? expiresAt;
     for (final entry in saved) {
@@ -71,7 +79,8 @@ class LocalOrderDraft {
           await CatalogueSync.directory.retainedCustomer(entry.customer);
       if (customer == null) continue;
       final draft = LocalOrderDraft._(owner, workspace,
-          CustomerRepo.fromSelection(customer.row), entry.data);
+          CustomerRepo.fromSelection(customer.row), entry.data,
+          storedKey: entry.key);
       if (!draft.sameScope) return empty;
       final items = await draft.items();
       expiresAt = min(expiresAt ?? customer.expiresAt, customer.expiresAt);
@@ -81,7 +90,7 @@ class LocalOrderDraft {
         items: items,
         createdAt: entry.data['saved_at'] as String? ?? '',
         agent: SimpleAgent(
-            id: draft.customer.agent ?? 0, username: draft.customer.agentName),
+            id: draft.customer.agent, username: draft.customer.agentName),
         customer: SimpleCustomer(id: entry.customer, name: draft.customer.name),
         totalSets: items.fold(0, (sum, line) => sum + line.quantity),
         totalPieces: items.fold(
@@ -224,7 +233,15 @@ class LocalOrderDraft {
       throw Exception(
           'Reconnect and refresh the order workspace before placing the order.');
     }
-    await _persist(() => {'pending': true}, allowPending: true);
+    await _persist(() {
+      final original = (jsonDecode(_key) as List)[1];
+      if (pending &&
+          (_data['submission_workspace'] ?? original) != workspace) {
+        throw Exception(
+            'This draft has an unconfirmed submission from an earlier workspace revision.');
+      }
+      return {'pending': true, 'submission_workspace': workspace};
+    }, allowPending: true);
     try {
       final result = await ApiClient.dio.post<Map<String, dynamic>>(
         '/api/orders/submit-local-draft/',

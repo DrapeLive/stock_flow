@@ -486,10 +486,14 @@ void main() {
     useTallSurface(tester);
     final requests = <RequestOptions>[];
     await _prepareRoutine(tester, requests: requests);
-    mockGet('/api/sync/state/', body: {
-      'company_id': 8,
-      'workspace': 'dataset:3@5',
-      'cursor': 4,
+    var stateReads = 0;
+    dioAdapter.onGet('/api/sync/state/', (server) {
+      stateReads++;
+      server.reply(200, {
+        'company_id': 8,
+        'workspace': 'dataset:3@5',
+        'cursor': 4,
+      });
     });
     dioAdapter.onPost('/api/sync/ws-ticket/',
         (server) => server.reply(503, {'detail': 'Unavailable'}));
@@ -518,6 +522,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(requests, hasLength(1));
+    expect(stateReads, 1);
     expect(ApiClient.workspace, '8:dataset:3@5');
     expect(find.text('Another company is now active.'), findsOneWidget);
     await SyncClient.instance.stop();

@@ -168,30 +168,52 @@ class CatalogueDatabase {
     });
   }
 
-  Future<CatalogueRow?> readLocalOrderDraft(String owner, int customer) async {
+  Future<List<({String key, int customer, CatalogueRow data})>>
+      readLocalOrderDrafts(String owner, String workspace,
+          {int? customer}) async {
     final db = await _db();
-    final rows = await db.query('local_order_drafts',
-        where: 'owner = ? AND customer = ?', whereArgs: [owner, customer]);
-    return rows.isEmpty
-        ? null
-        : jsonDecode(rows.single['payload'] as String) as CatalogueRow;
-  }
-
-  Future<List<({int customer, CatalogueRow data})>> listLocalOrderDrafts(
-      String owner) async {
-    final db = await _db();
-    final rows = await db.query('local_order_drafts',
-        where: 'owner = ?',
-        whereArgs: [owner],
-        orderBy: 'rowid DESC',
-        limit: 50);
-    return [
-      for (final row in rows)
-        (
-          customer: row['customer'] as int,
-          data: jsonDecode(row['payload'] as String) as CatalogueRow
-        ),
-    ];
+    final exact = jsonEncode([owner, workspace]);
+    final revision = RegExp(r'^(\d+:dataset:\d+@)(\d+)$').firstMatch(workspace);
+    final prefix = revision == null ? null : jsonEncode([owner, revision[1]]);
+    final start = prefix?.substring(0, prefix.length - 2);
+    final rows = await db.query(
+      'local_order_drafts',
+      where: '(owner = ? OR (owner >= ? AND owner < ?))'
+          '${customer == null ? '' : ' AND customer = ?'}',
+      whereArgs: [
+        exact,
+        start,
+        if (start == null) null else '$start\uffff',
+        if (customer != null) customer,
+      ],
+      orderBy: 'rowid DESC',
+    );
+    final currentRevision = int.tryParse(revision?[2] ?? '');
+    final selected =
+        <int, ({String key, int customer, CatalogueRow data, int revision})>{};
+    for (final row in rows) {
+      final key = row['owner'] as String;
+      final id = row['customer'] as int;
+      final source = (jsonDecode(key) as List)[1] as String;
+      final sourceRevision = key == exact
+          ? currentRevision ?? 0
+          : int.tryParse(source.substring(revision![1]!.length));
+      if (sourceRevision == null ||
+          (key != exact && sourceRevision >= (currentRevision ?? 0)) ||
+          (selected[id]?.revision ?? -1) >= sourceRevision) {
+        continue;
+      }
+      selected[id] = (
+        key: key,
+        customer: id,
+        data: jsonDecode(row['payload'] as String) as CatalogueRow,
+        revision: sourceRevision,
+      );
+    }
+    return selected.values
+        .take(50)
+        .map((row) => (key: row.key, customer: row.customer, data: row.data))
+        .toList();
   }
 
   Future<void> saveLocalOrderDraft(
@@ -240,8 +262,8 @@ class CatalogueDatabase {
       'saved_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, payload TEXT NOT NULL, '
       'PRIMARY KEY (owner, id))');
 
-  Future<({CatalogueRow payload, int savedAt, int expiresAt})?> readOrderDetail(
-      String owner, int id, int now) async {
+  Future<({CatalogueRow payload, int savedAt, int expiresAt})?>
+      readRetainedDetail(String owner, int id, int now) async {
     final db = await _db();
     final rows = await db.query('order_details',
         where: 'owner = ? AND id = ? AND saved_at <= ? AND expires_at > ?',
@@ -256,7 +278,7 @@ class CatalogueDatabase {
     );
   }
 
-  Future<void> writeOrderDetail(String owner, CatalogueRow payload, int savedAt,
+  Future<void> writeRetainedDetail(String owner, CatalogueRow payload, int savedAt,
       int expiresAt, bool Function() current) async {
     final encoded = jsonEncode(payload);
     if (utf8.encode(encoded).length > 200 * 1024) return;
@@ -277,11 +299,11 @@ class CatalogueDatabase {
           where: 'expires_at <= ?', whereArgs: [savedAt]);
       await tx.rawDelete('DELETE FROM order_details WHERE rowid IN '
           '(SELECT rowid FROM order_details ORDER BY saved_at DESC, rowid DESC LIMIT -1 OFFSET 50)');
-      if (!current()) throw StateError('Order detail authorization changed.');
+      if (!current()) throw StateError('Retained detail authorization changed.');
     });
   }
 
-  Future<void> removeOrderDetail(String owner, [int? id]) async {
+  Future<void> removeRetainedDetail(String owner, [int? id]) async {
     final db = await _db();
     await db.delete('order_details',
         where: id == null ? 'owner = ?' : 'owner = ? AND id = ?',
@@ -494,6 +516,10 @@ class CatalogueDatabase {
         await tx.delete(table,
             where: owner == null ? null : 'owner = ?',
             whereArgs: owner == null ? null : [owner]);
+      }
+      if (encrypted && owner != null) {
+        await tx.delete('order_details',
+            where: 'owner = ?', whereArgs: ['customer:$owner']);
       }
     });
   }

@@ -3,18 +3,77 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/core/cache/app_cache.dart';
+import 'package:stock_flow_admin/core/sync/ledger_mirror.dart';
+import 'package:stock_flow_admin/core/sync/sync_client.dart';
+import 'package:stock_flow_admin/core/sync/sync_store.dart';
 import 'package:stock_flow_admin/data/repositories.dart';
+import 'package:stock_flow_admin/features/items/item_sync_service.dart';
 import 'package:stock_flow_admin/features/tally/tally_financial_panel.dart';
 import 'package:stock_flow_admin/providers.dart';
 
 import 'helpers.dart';
 
+Future<void> _seedFinanceSession() async {
+  seedAdminSession();
+  if (!LedgerMirror.enabled) return;
+  FlutterSecureStorage.setMockInitialValues({});
+  final expiry = DateTime.now().add(const Duration(minutes: 10));
+  final claims = base64Url.encode(
+      utf8.encode(jsonEncode({'exp': expiry.millisecondsSinceEpoch ~/ 1000})));
+  await AppCache.saveSession({
+    'access': 'fixture.$claims.signature',
+    'refresh': 'fixture',
+    'user': {...(AppCache.sessionBox.get('user') as Map), 'brand_id': 8},
+  });
+  addTearDown(ItemSyncService.instance.detach);
+}
+
 void main() {
+  testWidgets(
+      'uses retained finance without a live workspace and clears it on resync',
+      (tester) async {
+    await resetTestInfra();
+    await _seedFinanceSession();
+    useTallSurface(tester);
+    const workspace = '8:dataset:10@1';
+    await SyncStore.instance.setWorkspace(workspace);
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    var liveReads = 0;
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (request, handler) {
+        if (request.path.startsWith('/api/tally/')) liveReads++;
+        handler.next(request);
+      },
+    ));
+
+    await pumpScreen(tester,
+        const Scaffold(body: TallyFinancialPanel(customerId: 101)), container);
+    await tester.pump();
+    await SyncClient.instance.stop();
+    ItemSyncService.instance.detach();
+    expect(ApiClient.workspace, isNull);
+    await tester.tap(find.text('Customer finances'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byTooltip('Refresh finances'), findsOneWidget);
+    expect(liveReads, 0);
+
+    ApiClient.commercialRefreshPending = true;
+    await tester.pump();
+    expect(find.byTooltip('Refresh finances'), findsNothing);
+    expect(find.text('Financial data unavailable'), findsOneWidget);
+    expect(liveReads, 0);
+    ApiClient.setToken(null);
+  }, skip: !LedgerMirror.enabled);
+
   testWidgets('shows an official bill with a snapshot identity', (tester) async {
     await resetTestInfra();
-    seedAdminSession();
+    await _seedFinanceSession();
     useTallSurface(tester);
     const workspace = '8:dataset:10@1';
     ApiClient.setWorkspace(workspace);
@@ -48,6 +107,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('FY-A-01 · PENDING · INR 75.00'), findsOneWidget);
     expect(find.text('Bill date 2026-03-31 · Due unavailable'), findsOneWidget);
+    await SyncClient.instance.stop();
   });
 
   testWidgets('a voucher document response cannot cross a workspace change',
@@ -82,7 +142,7 @@ void main() {
   testWidgets('archive displays original generation and clears on restoration',
       (tester) async {
     await resetTestInfra();
-    seedAdminSession();
+    await _seedFinanceSession();
     final container = makeTestContainer();
     addTearDown(container.dispose);
     useTallSurface(tester);
@@ -188,12 +248,13 @@ void main() {
           'restored_workspace': ApiClient.workspace
         })}');
     ApiClient.setToken(null);
+    await SyncClient.instance.stop();
   });
 
   testWidgets('clears finance during scope changes and ignores late responses',
       (tester) async {
     await resetTestInfra();
-    seedAdminSession();
+    await _seedFinanceSession();
     final container = makeTestContainer();
     addTearDown(container.dispose);
     useTallSurface(tester);
@@ -271,5 +332,6 @@ void main() {
     };
     debugPrint('PHASE9C_FLUTTER ${jsonEncode(evidence)}');
     ApiClient.setToken(null);
+    await SyncClient.instance.stop();
   });
 }

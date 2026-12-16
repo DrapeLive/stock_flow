@@ -1244,9 +1244,24 @@ class CustomerRepo {
 
   Future<Customer> getOne(int id) async {
     if (CatalogueSync.directoryEnabled) {
-      final response =
-          await ApiClient.dio.get<Map<String, dynamic>>('/api/customers/$id/');
-      return Customer.fromJson(_asMap(response.data));
+      final revision = ApiClient.commercialReadRevision.value;
+      final directory = CatalogueSync.directory;
+      final detailRevision = directory.customerDetailRevision;
+      try {
+        final response =
+            await ApiClient.dio.get<Map<String, dynamic>>('/api/customers/$id/');
+        final detail = _asMap(response.data);
+        await directory
+            .saveCustomerDetail(id, detail, revision, detailRevision)
+            .catchError((Object _) {});
+        return Customer.fromJson(detail);
+      } on DioException catch (error) {
+        if (const [401, 403, 404].contains(error.response?.statusCode) &&
+            revision == ApiClient.commercialReadRevision.value) {
+          await directory.forgetCustomerDetail(id).catchError((Object _) {});
+        }
+        rethrow;
+      }
     }
     Map<String, dynamic> data;
     try {

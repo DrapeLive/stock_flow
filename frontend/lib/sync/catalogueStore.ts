@@ -54,6 +54,7 @@ export type LocalDraftLine = {
 export type DraftDelivery = { expected_delivery_date: string | null; preferred_transport: number | null; notes: string | null };
 export type LocalDraft = {
   owner: string; customer: number; operation: string; revision: number; pending: boolean;
+  submissionWorkspace?: string;
   items: LocalDraftLine[]; fields?: DraftDelivery;
 };
 
@@ -137,6 +138,32 @@ export function catalogueState(owner: string) {
 export function readLocalDraft(owner: string, customer: number) {
   return withTransaction(["localOrderDrafts"], "readonly",
     tx => result<LocalDraft | undefined>(tx.objectStore("localOrderDrafts").get([owner, customer])));
+}
+
+export function localDraftWorkspace(key: string): string {
+  return (JSON.parse(key) as [string, string])[1];
+}
+
+export function readCompanyLocalDraft(owner: string, workspace: string, customer: number) {
+  return withTransaction(["localOrderDrafts"], "readonly", async tx => {
+    const drafts = tx.objectStore("localOrderDrafts");
+    const current = await result<LocalDraft | undefined>(drafts.get([JSON.stringify([owner, workspace]), customer]));
+    if (current) return current;
+    const match = /^(\d+:dataset:\d+@)(\d+)$/.exec(workspace);
+    if (!match) return undefined;
+
+    const prefix = JSON.stringify([owner, match[1]]).slice(0, -2);
+    const range = IDBKeyRange.bound([prefix], [prefix + "\uffff"]);
+    const earlier = await result<LocalDraft[]>(drafts.getAll(range));
+    return earlier
+      .filter(draft => draft.customer === customer && /^\d+$/.test(localDraftWorkspace(draft.owner).slice(match[1].length))
+        && BigInt(localDraftWorkspace(draft.owner).slice(match[1].length)) < BigInt(match[2]))
+      .sort((first, second) => {
+        const former = BigInt(localDraftWorkspace(first.owner).slice(match[1].length));
+        const latter = BigInt(localDraftWorkspace(second.owner).slice(match[1].length));
+        return former < latter ? 1 : former > latter ? -1 : 0;
+      })[0];
+  });
 }
 
 export function saveLocalDraft(draft: LocalDraft, previous: number, confirmed = false) {

@@ -144,12 +144,16 @@ class _TallyFinancialPanelState extends ConsumerState<TallyFinancialPanel>
             ValueListenableBuilder<int>(
               valueListenable: ApiClient.commercialReadRevision,
               builder: (context, scopeRevision, _) {
-                final workspace = ApiClient.workspace ??
-                    (LedgerMirror.enabled && !online ? SyncStore.instance.workspace : null);
+                final verifiedWorkspace = ApiClient.workspace;
+                final live = online && verifiedWorkspace != null;
+                final workspace = verifiedWorkspace ??
+                    (LedgerMirror.enabled && LedgerMirror.sessionScope() != null
+                        ? SyncStore.instance.workspace
+                        : null);
                 if (workspace == null ||
                     session == null ||
                     !ApiClient.hasToken ||
-                    (!online && (!LedgerMirror.enabled || _part == 'archive')) ||
+                    (!live && (!LedgerMirror.enabled || _part == 'archive')) ||
                     !_foreground ||
                     ApiClient.commercialRefreshPending) {
                   return const ListTile(
@@ -209,7 +213,7 @@ class _TallyFinancialPanelState extends ConsumerState<TallyFinancialPanel>
                           session.access,
                           workspace,
                           scopeRevision,
-                          online,
+                          live,
                           _revision
                         )),
                         workspace: workspace,
@@ -228,10 +232,10 @@ class _TallyFinancialPanelState extends ConsumerState<TallyFinancialPanel>
                           _page,
                           _range,
                         )),
-                        refresh: (_revision, online),
+                        refresh: (_revision, live),
                         load: () => repos.tally.retainedFinancialReport(
                           workspace: workspace,
-                          online: online,
+                          online: live,
                           customerId: widget.customerId,
                           connectionId: widget.connectionId,
                           part: _part,
