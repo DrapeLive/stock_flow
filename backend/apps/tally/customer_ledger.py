@@ -488,6 +488,7 @@ def _imported_invoice(source, company_name, ledger_name, *, category="sales", ha
         "source_item_detail": True, "item_lines": items, "taxes": tax, "rounding": rounding, "charges": charges,
         "particulars": particulars if accounting_only else source_particulars if not items and not has_postings else [],
         "totals": totals, "total_quantity": total_quantity,
+        **({"e_invoice": source["e_invoice"]} if source.get("e_invoice") else {}),
     }
 
 

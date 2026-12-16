@@ -7,6 +7,12 @@ export interface Customer {
   contact: string;
   agent: number;
   gst: string;
+  gst_registration_type?: string;
+  state?: string;
+  state_code?: string;
+  source?: string;
+  tally_ledger?: number | null;
+  tally_synced_at?: string | null;
   preferred_transport: number | null;
   preferred_transport_name?: string;
   has_business_orders?: boolean | null;
@@ -19,6 +25,9 @@ export interface CustomerCreateRequest {
   contact: string;
   agent: number;
   gst: string;
+  gst_registration_type?: string;
+  state?: string;
+  state_code?: string;
   preferred_transport?: number | null;
 }
 
@@ -27,7 +36,10 @@ export interface CustomerUpdateRequest {
   address?: string;
   contact?: string;
   agent?: number;
-  gst: string;
+  gst?: string;
+  gst_registration_type?: string;
+  state?: string;
+  state_code?: string;
   preferred_transport?: number | null;
 }
 

@@ -118,6 +118,54 @@ public class InvoiceSafetyTests
         Assert.Equal("Regular", gstDetails.Element("GSTREGISTRATIONTYPE")!.Value);
     }
 
+    [Theory]
+    [InlineData("Unregistered", true)]
+    [InlineData("Unregistered", false)]
+    [InlineData("Consumer", true)]
+    [InlineData("Consumer", false)]
+    public void OptionalTaxableInvoiceAllowsUnregisteredCustomerWithoutGstin(string registrationType, bool intraState)
+    {
+        var invoice = Invoice();
+        invoice.CustomerGstin = string.Empty;
+        invoice.GstRegistrationType = registrationType;
+        invoice.InvoiceTaxMode = "NORMAL_GST";
+        invoice.SupplyClassification = "DOMESTIC";
+        invoice.IntraState = intraState;
+        invoice.PlaceOfSupply = intraState ? "Kerala" : "Tamil Nadu";
+        invoice.SyncIntent = "OPTIONAL";
+        invoice.TallyStockDeductionAllowed = true;
+        invoice.PartyBillWise = true;
+        invoice.TallyManagesBillAllocations = true;
+        var taxLedgers = intraState ? new[] { "Output CGST", "Output SGST" } : new[] { "Output IGST" };
+        foreach (var ledger in taxLedgers)
+            invoice.TaxAllocations.Add(new OutboundTaxAllocation {
+                Ledger = ledger, Rate = intraState ? 2.5m : 5m, Amount = intraState ? 2.5m : 5m });
+        invoice.Total = 105m;
+
+        var xml = XDocument.Parse(new TallySalesVoucherXmlBuilder().BuildOptionalCreate(invoice, "Tally-A"));
+        var voucher = xml.Descendants("VOUCHER").Single();
+        Assert.Empty(xml.Descendants("PARTYGSTIN"));
+        Assert.Empty(xml.Descendants("GSTIN"));
+        Assert.Equal(registrationType, voucher.Element("GSTREGISTRATIONTYPE")!.Value);
+        Assert.Equal(invoice.PlaceOfSupply, voucher.Element("PLACEOFSUPPLY")!.Value);
+        Assert.Equal("Yes", voucher.Element("ISOPTIONAL")!.Value);
+        Assert.Equal("Item Invoice", voucher.Element("VCHENTRYMODE")!.Value);
+        Assert.Empty(xml.Descendants("VOUCHERNUMBER"));
+        Assert.Empty(xml.Descendants("BILLALLOCATIONS.LIST"));
+
+        var inventory = Assert.Single(voucher.Elements("ALLINVENTORYENTRIES.LIST"));
+        Assert.Equal("100.00", inventory.Element("AMOUNT")!.Value);
+        Assert.Equal("62052000", inventory.Element("GSTHSNNAME")!.Value);
+        var entries = voucher.Elements("LEDGERENTRIES.LIST").ToArray();
+        var party = Assert.Single(entries.Where(row => row.Element("ISPARTYLEDGER")?.Value == "Yes"));
+        Assert.Equal("Customer", party.Element("LEDGERNAME")!.Value);
+        Assert.Equal("-105.00", party.Element("AMOUNT")!.Value);
+        var taxes = entries.Where(row => row.Element("ISPARTYLEDGER")?.Value != "Yes").ToArray();
+        Assert.Equal(taxLedgers, taxes.Select(row => row.Element("LEDGERNAME")!.Value).ToArray());
+        Assert.All(taxes, row => Assert.Equal(intraState ? "2.50" : "5.00", row.Element("AMOUNT")!.Value));
+        Assert.All(taxes, row => Assert.Equal("No", row.Element("ISDEEMEDPOSITIVE")!.Value));
+    }
+
     [Fact]
     public void TaxCannotBeOmittedAndDifferentRatesRemainSeparate()
     {

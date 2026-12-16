@@ -7,6 +7,7 @@ from json import dumps
 from re import fullmatch
 from xml.etree import ElementTree
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils.dateparse import parse_datetime
 from django.utils import timezone
@@ -285,7 +286,7 @@ def _verify_shipment_tax_sources(data, sales):
                 raise ValueError("The Sales ledger hierarchy defines a competing GST or HSN rule.")
 
 
-def shipment_preparation_snapshot(order, context, shipment, subtotal, selection, *, lock=False, allow_saved_setup=False):
+def shipment_preparation_snapshot(order, context, shipment, subtotal, selection, *, lock=False, allow_saved_setup=False, sales_rule_id=None):
     """Build from the exact shipment approval without creating an invoice or granting sending authority."""
     from apps.orders.models import DispatchInvoice
     from .company_onboarding import active_scope, enabled
@@ -305,10 +306,16 @@ def shipment_preparation_snapshot(order, context, shipment, subtotal, selection,
         action=SHIPMENT_EVIDENCE, details__onboarding=scope["onboarding_decision"], details__proof__order=order.pk,
         details__proof__selection=list(selection)).order_by("-pk").values_list("details__proof", flat=True).first()
     automatic = _reusable_shipment_proof(order, context, connection, selection, lock=lock,
-                                          allow_saved_setup=allow_saved_setup)
+                                          allow_saved_setup=allow_saved_setup, sales_rule_id=sales_rule_id)
     if automatic:
         proof = automatic
-    if not proof:
+    if connection.sales_rules is not None:
+        from .sales_rules import resolve, scoped_config
+
+        rule = resolve(connection, order.customer, timezone.localdate(), context=context, rule_id=sales_rule_id)
+        if not proof or proof.get("sales_rule") != rule or proof.get("rule_config") != scoped_config(connection, rule):
+            return None
+    elif not proof or sales_rule_id is not None:
         return None
     checked_at = parse_datetime(proof["observed_at"])
     checkpoints = _partial_dispatch_checkpoints(connection, context, components=tuple(proof["checkpoints"]))
@@ -331,7 +338,7 @@ def shipment_preparation_snapshot(order, context, shipment, subtotal, selection,
               "cess_rate": verified["cess_rate"], "state_cess_rate": verified["state_cess_rate"]} for row in shipment]
     draft = DispatchInvoice(dispatch_order=order, original_order=order, customer=order.customer,
         dispatched_at=order.dispatched_at or timezone.now(), subtotal=subtotal, total=subtotal, discount=Decimal(0), place_of_supply=place,
-        place_of_supply_code=code, supply_classification=supply, gst_treatment=treatment)
+        place_of_supply_code=code, supply_classification=supply, gst_treatment=(proof.get("sales_rule") or {}).get("treatment", treatment))
     snapshot = _outbound_invoice_snapshot(draft, connection, order.customer.tally_ledger, mapped_items=lines,
                                           voucher_class=selection[2], config_override=proof.get("rule_config"))
     if proof.get("sales_rule"):
@@ -346,11 +353,11 @@ def shipment_preparation_snapshot(order, context, shipment, subtotal, selection,
     return snapshot, scope, proof
 
 
-def _reusable_shipment_proof(order, context, connection, selection, *, lock, allow_saved_setup=False):
+def _reusable_shipment_proof(order, context, connection, selection, *, lock, allow_saved_setup=False, sales_rule_id=None):
     if not verification_runtime(connection):
         return None
     try:
-        expected = _expectations(order, connection, context, *selection)
+        expected = _expectations(order, connection, context, *selection, sales_rule_id=sales_rule_id)
         state, owner, _, _ = _entry(connection)
         outcome = _latest_result(order, context, state, owner, expected, lock=lock, for_preparation=True)
         if allow_saved_setup and expected.get("sales_rule") and (not outcome or outcome["status"] != "VERIFIED"):
@@ -399,6 +406,7 @@ def _saved_shipment_setup(state, owner, expected):
             "bill_wise": {"BILL_WISE": True, "NON_BILL_WISE": False}.get(tracking)}
 
 
+@transaction.atomic
 def prepared_shipment(order, context, shipment, subtotal, selection, prepared=None, *, preparation_digest=None):
     """Generate a reviewable application invoice while leaving all sending gates in force."""
     from apps.orders.models import DispatchInvoiceAudit
@@ -438,6 +446,9 @@ def prepared_shipment(order, context, shipment, subtotal, selection, prepared=No
     DispatchInvoiceAudit.objects.create(invoice=invoice, action=PREPARED, new_status=invoice.review_status,
         details={"sha256": digest, "snapshot": snapshot, "evidence": proof,
                  "reviewer_decision": proof.get("class_review", scope["onboarding_decision"])})
+    if rule := snapshot.get("sales_rule"):
+        from .sales_rules import remember_rule
+        remember_rule(connection, order.customer, rule)
     return invoice
 
 
@@ -463,10 +474,10 @@ def _entry(connection):
     return state, owner, entry, runtime
 
 
-def _durable_expectations(order, connection, context, scope, selection, *, legacy=False, voucher_date=None):
+def _durable_expectations(order, connection, context, scope, selection, *, legacy=False, voucher_date=None, sales_rule_id=None):
     from .dispatch_readiness import (customer_association_ready, _checkpoint_ledger_observed_at,
                                     _partial_dispatch_checkpoints, _observed_dispatch_vouchers, _voucher_observed_at)
-    from .gst import normalize_gst_registration_type, validate_customer_gst
+    from .gst import normalize_gst_registration_type, tally_gst_registration_type, validate_customer_gst
     from .invoice_class_qualification import current
     from .invoice_stock_allocation import current as current_allocation
     from .models import TallyGstRegistration
@@ -476,7 +487,7 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
     from .sales_rules import resolve, scoped_config, selection as rule_selection
 
     day = voucher_date or timezone.localdate()
-    rule = None if legacy else resolve(connection, order.customer, day, context=context)
+    rule = None if legacy else resolve(connection, order.customer, day, context=context, rule_id=sales_rule_id)
     if rule and selection != rule_selection(rule):
         raise ValidationError("Use the Sales rule selected for the customer’s place of supply and GST treatment.")
     rule_config = scoped_config(connection, rule) if rule else None
@@ -545,11 +556,14 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
     party = customer.tally_ledger
     place, code, supply, treatment, errors = validate_customer_gst(customer)
     registration_type = normalize_gst_registration_type(customer.gst_registration_type)
+    unregistered = registration_type in {"UNREGISTERED", "CONSUMER"}
     if (errors or not customer_association_ready(customer, connection)
             or not _checkpoint_ledger_observed_at(party, connection, checkpoints)
             or not place or not code or supply != "DOMESTIC"
-            or (treatment == "TAXABLE" and (not is_valid_gstin(customer.gst) or code != customer.gst[:2]))
-            or (treatment == "UNREGISTERED" and (registration_type != "UNREGISTERED" or bool(customer.gst)))
+            # A taxable Consumer sale still attracts GST without a customer GSTIN.
+            or (unregistered and bool(customer.gst))
+            or (not unregistered and (registration_type != "REGULAR" or not is_valid_gstin(customer.gst)
+                                     or code != customer.gst[:2]))
             or treatment not in {"TAXABLE", "UNREGISTERED"}
             or {row["kind"] for row in facts["taxes"]} != ({"CGST", "SGST"} if code == supplier.gstin[:2] else {"IGST"})):
         raise ValidationError("Select a verified customer ledger and the GST class for the customer’s place of supply.")
@@ -561,13 +575,13 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
         "party_fingerprint": _party_fingerprint(customer, (place, code, supply, treatment)),
         "party": {"id": party.external_id, "name": party.name, "parent": party.parent_group.name,
                   "gstin": customer.gst, "state": place,
-                  **({"registration_type": "Unregistered"} if treatment == "UNREGISTERED" else {})},
+                  **({"registration_type": tally_gst_registration_type(registration_type)} if unregistered else {})},
         "supplier": {"id": supplier.external_id, "name": supplier.name, "gstin": supplier.gstin,
                      "state": supplier.state, "effective_from": supplier.effective_from.isoformat()},
     }
 
 
-def _expectations(order, connection, context, sales_id, voucher_id, class_name, *, legacy=False, voucher_date=None):
+def _expectations(order, connection, context, sales_id, voucher_id, class_name, *, legacy=False, voucher_date=None, sales_rule_id=None):
     from .company_onboarding import active_scope, enabled
     from .dispatch_readiness import _approved_voucher_classes, _partial_dispatch_checkpoints
     from .gst import validate_customer_gst
@@ -578,7 +592,9 @@ def _expectations(order, connection, context, sales_id, voucher_id, class_name, 
         if not scope:
             raise PermissionDenied("Confirm the active approved Tally company.")
         return _durable_expectations(order, connection, context, scope, (sales_id, voucher_id, class_name),
-                                     legacy=legacy, voucher_date=voucher_date)
+                                     legacy=legacy, voucher_date=voucher_date, sales_rule_id=sales_rule_id)
+    if sales_rule_id is not None:
+        raise ValidationError("This workspace requires the current Sales rule verification workflow.")
     baseline = require_actual_database()
     config = connection.accounting_config or {}
     checkpoints = _partial_dispatch_checkpoints(connection, context)
@@ -629,14 +645,14 @@ def _expectations(order, connection, context, sales_id, voucher_id, class_name, 
     }
 
 
-def refresh_status(order, context, connection, selection, *, online):
+def refresh_status(order, context, connection, selection, *, online, sales_rule_id=None):
     """Describe the existing live check without admitting provider work."""
     if not verification_runtime(connection):
         return {"status": "UNSUPPORTED", "message": (
             "This company has no qualified automatic GST class check. Select a verified setup or contact support."
         )}
     try:
-        _expectations(order, connection, context, *selection)
+        _expectations(order, connection, context, *selection, sales_rule_id=sales_rule_id)
         _entry(connection)
         fleet.prevent_new(connection)
     except PermissionDenied:
@@ -652,14 +668,14 @@ def refresh_status(order, context, connection, selection, *, online):
     return {"status": "REQUIRED", "can_refresh": True, "message": "The selected setup needs a current Tally check."}
 
 
-def queue(order, context, actor, sales_id, voucher_id, class_name, *, legacy=False, voucher_date=None):
+def queue(order, context, actor, sales_id, voucher_id, class_name, *, legacy=False, voucher_date=None, sales_rule_id=None):
     if order.status not in ("PACKED", "PENDING", "DISPATCHED") or context.mode != "TALLY":
         raise ValidationError("This order cannot be verified in Tally.")
     connection = operational_connections(context.brand_id, context=context).select_for_update(of=("self",)).first()
     if connection is None or not active_request_administrator(actor.pk, context.brand_id):
         raise PermissionDenied("An active Tally workspace administrator is required.")
     expected = _expectations(order, connection, context, sales_id, voucher_id, class_name, legacy=legacy,
-                             voucher_date=voucher_date)
+                             voucher_date=voucher_date, sales_rule_id=sales_rule_id)
     state, owner, _, _ = _entry(connection)
     state = TallyFleetState.objects.select_for_update().get(pk=state.pk)
     entry = state.installations[owner]
@@ -701,7 +717,7 @@ def _expectations_current(order, connection, context, expected):
     try:
         day = datetime.strptime(expected["date"], "%Y-%m-%d").date()
         return expected == _expectations(order, connection, context, *expected["selection"],
-                                         legacy=not expected.get("sales_rule"), voucher_date=day)
+                                         legacy=not expected.get("sales_rule"), voucher_date=day, sales_rule_id=(expected.get("sales_rule") or {}).get("id"))
     except (ValueError, PermissionDenied, ValidationError, WorkBlocked):
         return False
 
@@ -766,7 +782,7 @@ def _latest_result(order, context, state, owner, expected, *, lock=False, for_pr
             return read(source, context, work.pk, lock=lock, for_preparation=True)
 
 
-def shipment_invoice_preview(order, context, readiness, shipment, subtotal, sales_id, voucher_id, class_name):
+def shipment_invoice_preview(order, context, readiness, shipment, subtotal, sales_id, voucher_id, class_name, *, sales_rule_id=None):
     """Project the recorded shipment using the exact completed provider check."""
     from .dispatch_readiness import customer_association_ready, dispatch_freshness_policy
 
@@ -780,7 +796,7 @@ def shipment_invoice_preview(order, context, readiness, shipment, subtotal, sale
         return None
     try:
         state, owner, _, _ = _entry(connection)
-        expected = _expectations(order, connection, context, sales_id, voucher_id, class_name)
+        expected = _expectations(order, connection, context, sales_id, voucher_id, class_name, sales_rule_id=sales_rule_id)
         result = _latest_result(order, context, state, owner, expected)
     except (PermissionDenied, ValidationError, WorkBlocked):
         return None

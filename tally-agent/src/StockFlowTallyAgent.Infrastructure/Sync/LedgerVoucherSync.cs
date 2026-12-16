@@ -180,14 +180,16 @@ internal static class LedgerVoucherSync
             .Select(row => row.Value.Trim()).Where(row => row.Length != 0).ToArray();
         if (address.Length == 0)
             address = voucher.Elements("ADDRESS.LIST").Elements("ADDRESS").Select(row => row.Value.Trim()).Where(row => row.Length != 0).ToArray();
-        return new
+        var document = new Dictionary<string, object>
         {
-            source_observed = true,
-            item_lines = items, entry_mode = mode.Length > 0 ? mode : view,
-            voucher_class = SourceField(voucher, "CLASSNAME", "VOUCHERCLASSNAME"), narration = SourceField(voucher, "NARRATION"),
-            party_name = SourceField(voucher, "PARTYMAILINGNAME", "PARTYLEDGERNAME"), party_address = string.Join("\n", address),
-            party_gstin = SourceField(voucher, "PARTYGSTIN"),
-            ledger_lines = ledgers.Select(row => new
+            ["source_observed"] = true,
+            ["item_lines"] = items, ["entry_mode"] = mode.Length > 0 ? mode : view,
+            ["voucher_class"] = SourceField(voucher, "CLASSNAME", "VOUCHERCLASSNAME"),
+            ["narration"] = SourceField(voucher, "NARRATION"),
+            ["party_name"] = SourceField(voucher, "PARTYMAILINGNAME", "PARTYLEDGERNAME"),
+            ["party_address"] = string.Join("\n", address),
+            ["party_gstin"] = SourceField(voucher, "PARTYGSTIN"),
+            ["ledger_lines"] = ledgers.Select(row => new
             {
                 ledger = SourceField(row, "LEDGERNAME"), amount = SourceField(row, "AMOUNT"),
                 tax_rate = SourceField(row, "GSTTAXRATE"),
@@ -195,6 +197,16 @@ internal static class LedgerVoucherSync
                 represented_by_items = AlreadyInItems(row),
             }).ToArray(),
         };
+        var irn = SourceField(voucher, "IRN");
+        // Exported native fields only. Missing/unrecognised fields are not evidence of cancellation.
+        if (irn.Length == 64 && irn.All(Uri.IsHexDigit))
+            document["e_invoice"] = new
+            {
+                irn,
+                acknowledgement_number = SourceField(voucher, "IRNACKNO"),
+                acknowledgement_date = SourceField(voucher, "IRNACKDATE"),
+            };
+        return document;
     }
 
     private static bool HasItemEvidence(XElement row) => new[] { "STOCKITEMNAME", "BILLEDQTY", "ACTUALQTY", "AMOUNT" }

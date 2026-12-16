@@ -352,6 +352,11 @@ def create_dispatch_invoice(order, dispatched_at=None, selected_sets=None, readi
         TallyCustomerSalesLedger.objects.update_or_create(
             customer_id=order.customer_id, defaults=defaults,
         )
+    if readiness and (rule := (readiness.get("invoice_snapshot") or {}).get("sales_rule")):
+        from .sales_rules import remember_rule
+
+        connection = TallyCompanyConnection.objects.get(pk=readiness["connection_id"], dataset_id=order.dataset_id)
+        remember_rule(connection, order.customer, rule)
     return invoice
 
 
@@ -1288,6 +1293,7 @@ def _current_dispatch_approval(invoice, connection, context, *, review_bill_wise
         voucher_type_id=(basis.get("selected_voucher_type") or {}).get("id"),
         voucher_class=basis.get("selected_voucher_class"),
         apply_sales_rules=bool(basis.get("sales_rule")),
+        sales_rule_id=(basis.get("sales_rule") or {}).get("id"),
         quantities_in_pieces=invoice.item_snapshot[0].get("quantity_is_pieces") is True,
     )
     if not readiness["ready"]:
@@ -1584,7 +1590,7 @@ def _outbound_invoice_snapshot(invoice, connection, ledger, *, mapped_items=None
     if (not pilot or voucher_class != pilot["voucher_class"]
             or not pilot.get("recurring_opt_in") and invoice.dispatch_order_id != pilot["order_id"]):
         pilot = None
-    if pilot and pilot.get("recurring_opt_in"):
+    if pilot and pilot.get("recurring_opt_in") and config_override is None:
         from .dispatch_readiness import verified_gst_class_tax_ledgers
 
         config["tax_ledgers"] = verified_gst_class_tax_ledgers(connection, config, pilot)

@@ -295,7 +295,8 @@ def live_setup(invoice, connection, context, row, *, lock=False, for_display=Fal
     if not state:
         return None
     selection, day = _setup_selection(draft)
-    expected = _expectations(invoice.dispatch_order, connection, context, *selection, voucher_date=day)
+    expected = _expectations(invoice.dispatch_order, connection, context, *selection, voucher_date=day,
+                             sales_rule_id=draft["sales_rule"]["id"])
     installation = draft["installation"]
     result = _latest_result(invoice.dispatch_order, context, state, installation, expected, lock=lock,
                             for_preparation=for_display)
@@ -341,7 +342,7 @@ def _check(invoice, connection, context, row, *, fresh, lock=False, profile=None
     if stored_rule := draft.get("sales_rule"):
         from .sales_rules import resolve, scoped_config
 
-        selected_rule = resolve(connection, invoice.customer, voucher_date, context=context)
+        selected_rule = resolve(connection, invoice.customer, voucher_date, context=context, rule_id=stored_rule["id"])
         # Resolution already enforces the rule's current dates against the original invoice date.
         if not selected_rule or any(selected_rule.get(key) != stored_rule.get(key)
                 for key in selected_rule.keys() | stored_rule.keys() if key not in {"starts_on", "ends_on"}):
@@ -390,7 +391,7 @@ def _check(invoice, connection, context, row, *, fresh, lock=False, profile=None
     if fresh:
         expected = _expectations(invoice.dispatch_order, connection, context, saved["sales_ledger_id"],
                                  saved["voucher_type_id"], saved["voucher_class"], legacy=not draft.get("sales_rule"),
-                                 voucher_date=voucher_date)
+                                 voucher_date=voucher_date, sales_rule_id=(draft.get("sales_rule") or {}).get("id"))
         result = _latest_result(invoice.dispatch_order, context, state, owner, expected, lock=lock)
         proof = row["evidence"]
         if (expected["party_fingerprint"] != proof["party_fingerprint"] or not result or result["status"] != "VERIFIED"
@@ -717,13 +718,14 @@ def refresh_queued(job, connection, context):
     order = job.invoice.dispatch_order
     legacy = not row["snapshot"].get("sales_rule")
     voucher_date = date.fromisoformat(row["snapshot"]["invoice_date"])
-    expected = _expectations(order, connection, context, *selection, legacy=legacy, voucher_date=voucher_date)
+    sales_rule_id = (row["snapshot"].get("sales_rule") or {}).get("id")
+    expected = _expectations(order, connection, context, *selection, legacy=legacy, voucher_date=voucher_date, sales_rule_id=sales_rule_id)
     latest = _latest_result(order, context, state, owner, expected, lock=True)
     if latest and latest["status"] in {"FAILED", "VERIFIED", "PROVIDER_BUSY"}:
         raise ValidationError(latest.get("message") or "The live accounting facts differ from the approved invoice.")
     if not job.requested_by or not active_request_administrator(job.requested_by_id, context.brand_id):
         raise ValidationError("The administrator who authorized this send is no longer active.")
-    queue(order, context, job.requested_by, *selection, legacy=legacy, voucher_date=voucher_date)
+    queue(order, context, job.requested_by, *selection, legacy=legacy, voucher_date=voucher_date, sales_rule_id=sales_rule_id)
     return False
 
 

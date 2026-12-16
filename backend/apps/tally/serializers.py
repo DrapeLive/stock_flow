@@ -412,7 +412,15 @@ class VoucherInvoiceLedgerInput(ActualFinanceInput):
     represented_by_items = serializers.BooleanField(required=False)
 
 
+class TallyEInvoiceInput(ActualFinanceInput):
+    # These are observations from Tally, not instructions for generating an IRN.
+    irn = serializers.RegexField(r"\A[0-9a-fA-F]{64}\Z")
+    acknowledgement_number = serializers.CharField(max_length=64, allow_blank=True)
+    acknowledgement_date = serializers.CharField(max_length=120, allow_blank=True)
+
+
 class VoucherInvoiceInput(ActualFinanceInput):
+    e_invoice = TallyEInvoiceInput(required=False)
     source_observed = serializers.BooleanField(required=False)
     item_lines = VoucherItemInput(many=True, max_length=500)
     ledger_lines = VoucherInvoiceLedgerInput(many=True, max_length=500)

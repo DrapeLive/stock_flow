@@ -221,9 +221,9 @@ def _catalog_stock_proof(context, connection, checkpoints, *, config=None):
     return {**proof, "observed_at": observed_at}
 
 
-def dispatch_sales_ledger_options(context, customer_id):
+def dispatch_sales_ledger_options(context, customer_id, *, rule_id=None):
     from .invoice_class_qualification import dispatch_choices
-    from .sales_rules import resolve as resolve_sales_rule, scoped_config
+    from .sales_rules import eligible_rules, preferred_rule_id, resolve as resolve_sales_rule, scoped_config
 
     required = context.mode == "TALLY" and not context.legacy
     result = {"required": required, "saved_ledger": None, "default_ledger_id": None, "ledgers": [],
@@ -284,7 +284,8 @@ def dispatch_sales_ledger_options(context, customer_id):
                                         if row["id"] == saved_voucher_id and row.get("selectable", True)), None)
     if any(row["id"] == config.get("voucher_type_id") and row.get("selectable", True) for row in result["voucher_types"]):
         result["default_voucher_type_id"] = config["voucher_type_id"]
-    if party and result["party_ledger"] and result["voucher_classes_ready"]:
+    # Company Sales rules select and verify the current party separately from historical pilots.
+    if party and result["party_ledger"] and result["voucher_classes_ready"] and connection.sales_rules is None:
         ledger_ids = {row["id"] for row in result["ledgers"]}
         voucher_classes = {(row["id"], entry["name"]) for row in result["voucher_types"] if row.get("selectable", True)
                            for entry in row.get("classes", []) if entry.get("selectable", True)}
@@ -316,15 +317,24 @@ def dispatch_sales_ledger_options(context, customer_id):
             result["stock_item"] = {"name": record["name"], "catalog_draft": True}
     if party and connection.sales_rules is not None:
         result["company_sales_rules"] = True
+        result["preferred_sales_rule_id"] = preferred_rule_id(connection, party)
+        result["sales_rules"] = []
         try:
-            rule = resolve_sales_rule(connection, party, timezone.localdate(), context=context)
+            for candidate in eligible_rules(connection, party, timezone.localdate()):
+                try:
+                    candidate_config = scoped_config(connection, candidate)
+                except ValidationError:
+                    continue
+                result["sales_rules"].append({**candidate, "sales_ledger": candidate_config["sales_ledger"],
+                    "voucher_type": candidate_config["voucher_type"], "tax_ledgers": candidate_config["tax_ledgers"]})
+            rule = resolve_sales_rule(connection, party, timezone.localdate(), context=context, rule_id=rule_id)
             selected = scoped_config(connection, rule)
         except ValidationError as error:
             result.update(invoice_hold_reason=str(error.detail[0]), saved_ledger=None, saved_voucher_type=None,
                           default_ledger_id=None, default_voucher_type_id=None, default_voucher_class=None,
                           ledgers=[], voucher_types=[])
         else:
-            result.update(sales_rule={"id": rule["id"], "name": rule["name"], "supply": rule["supply"], "rate": rule["rate"]},
+            result.update(sales_rule={"id": rule["id"], "name": rule["name"], "supply": rule["supply"], "rate": rule["rate"], "treatment": rule["treatment"]},
                           saved_ledger=None, saved_voucher_type=None, default_ledger_id=rule["sales_ledger_id"],
                           default_voucher_type_id=rule["voucher_type_id"], default_voucher_class=rule["voucher_class"] or None)
             result["ledgers"] = [{"id": rule["sales_ledger_id"], "name": selected["sales_ledger"]}]
@@ -603,7 +613,7 @@ def _eligible_dispatch_sales_ledger(row, run, connection, sales_checkpoints):
 
 def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness=None, dispatched_at=None,
                                   invoice_created_at=None, sales_ledger_id=None, voucher_type_id=None, voucher_class=None,
-                                  apply_sales_rules=False, quantities_in_pieces=False):
+                                  apply_sales_rules=False, quantities_in_pieces=False, sales_rule_id=None):
     """Evaluate selected dispatched sets or invoice pieces against current local evidence.
 
     The caller authorizes the order before invoking this check. Phase 6B must
@@ -692,7 +702,7 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         from .sales_rules import resolve, scoped_config, selection
 
         try:
-            sales_rule = resolve(connection, customer, timezone.localdate(invoice_created_at or now), context=context)
+            sales_rule = resolve(connection, customer, timezone.localdate(invoice_created_at or now), context=context, rule_id=sales_rule_id)
             if any(selected is not None and selected != expected for selected, expected in
                    zip((sales_ledger_id, voucher_type_id, voucher_class), selection(sales_rule))):
                 raise ValidationError("Use the Sales rule selected for this shipment.")
@@ -718,6 +728,11 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         block("gst_pilot_scope_mismatch", "The approved GST test applies to one order, party and voucher class.")
         return result
     place, place_code, supply, treatment, gst_errors = validate_customer_gst(customer)
+    if sales_rule and (not customer.gst or sales_rule["treatment"] in {"EXEMPT", "NIL"}):
+        # The historical installed profiles are registered-taxable proofs. These parties
+        # must use the current reusable preparation and exact party/provider verification.
+        block("sales_rule_live_verification", "Verify the selected Sales rule and customer with Tally.")
+        return result
     installed_gst = ((base_config.get("invoice_representation"), base_config.get("invoice_tax_mode")) == ("INVENTORY", "NORMAL_GST")
                      and installed_optional_runtime(connection)
                      and (installed_optional_profile(connection) or {}).get("verified_gst_item_profiles"))
@@ -825,7 +840,7 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         item_snapshot=lines, subtotal=subtotal, total=subtotal, dispatched_at=dispatched_at or now,
         created_at=invoice_created_at,
         place_of_supply=place, place_of_supply_code=place_code, supply_classification=supply,
-        gst_treatment=customer.gst_treatment or treatment,
+        gst_treatment=sales_rule["treatment"] if sales_rule else (customer.gst_treatment or treatment),
     )
     if not dispatch_config_valid(base_config):
         block("accounting_config_invalid", "Re-save accounting configuration with imported master IDs and explicit tax rates.")

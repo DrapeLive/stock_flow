@@ -1069,6 +1069,32 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             invoice.refresh_from_db()
             self.assertEqual(approved_accounting(invoice.approved_tally_snapshot)["voucher_class"], "5%")
 
+    def test_company_sales_rule_options_do_not_inherit_registered_pilot_hold(self):
+        from .dispatch_readiness import dispatch_sales_ledger_options
+
+        self.config.update(invoice_representation="INVENTORY", invoice_tax_mode="NORMAL_GST")
+        self.save_config()
+        rule = {"id": "local-unregistered", "name": "Local taxable sales to unregistered customers",
+                "supply": "INTRASTATE", "treatment": "UNREGISTERED", "rate": "5",
+                "sales_ledger_id": self.config["sales_ledger_id"], "voucher_type_id": self.config["voucher_type_id"],
+                "voucher_class": "5%"}
+        self.first.sales_rules = [rule]
+        self.first.save(update_fields=["sales_rules"])
+        preset = {**rule, "invoice_stock_catalog_id": None, "intra_state": True}
+        voucher_class = {"name": "5%", "sales_ledger": self.config["sales_ledger"],
+                         "tax_ledgers": [row["ledger"] for row in self.config["tax_ledgers"] if row["kind"] in {"CGST", "SGST"}]}
+        with (mock.patch("apps.tally.dispatch_readiness.verified_item_invoice_setups", return_value=[preset]),
+              mock.patch("apps.tally.dispatch_readiness._approved_voucher_classes", return_value=[voucher_class]),
+              mock.patch("apps.tally.sales_rules.eligible_rules", return_value=[rule]),
+              mock.patch("apps.tally.sales_rules.resolve", return_value=rule),
+              mock.patch("apps.tally.sales_rules.scoped_config", return_value=self.config)):
+            result = dispatch_sales_ledger_options(operating_context(self.brand.pk), self.customer.pk)
+        self.assertEqual(result["party_ledger"], self.ledger.name)
+        self.assertEqual(result["sales_rule"]["id"], rule["id"])
+        self.assertEqual(result["default_ledger_id"], rule["sales_ledger_id"])
+        self.assertEqual(result["default_voucher_class"], "5%")
+        self.assertNotIn("invoice_hold_reason", result)
+
     def test_recurring_gst_profile_binds_bill_wise_evidence_to_the_party_and_source(self):
         from .services import installed_gst_item_pilot
 

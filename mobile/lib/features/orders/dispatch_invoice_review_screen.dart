@@ -576,6 +576,17 @@ class _DispatchInvoiceReviewScreenState
             if (currentTally?['totals'] case final Map totals
                 when totals['total'] != null)
               Text('Current Tally total ${invoiceMoney(totals['total'])}'),
+            if (currentTally?['e_invoice'] case final Map einvoice)
+              ExpansionTile(
+                title: const Text('IRN imported from Tally'),
+                children: [
+                  SelectableText('${einvoice['irn']}'),
+                  if (einvoice['acknowledgement_number']?.toString().isNotEmpty == true)
+                    Text('Acknowledgement number: ${einvoice['acknowledgement_number']}'),
+                  if (einvoice['acknowledgement_date']?.toString().isNotEmpty == true)
+                    Text('Acknowledgement date (Tally): ${einvoice['acknowledgement_date']}'),
+                ],
+              ),
             if (currentTally?['item_lines'] case final List lines
                 when lines.isNotEmpty)
               ExpansionTile(

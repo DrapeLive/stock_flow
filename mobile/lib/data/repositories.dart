@@ -730,7 +730,7 @@ class OrderRepo {
     int salesLedgerId,
     int voucherTypeId,
     String voucherClass,
-    String workspace,
+    String workspace, {String? salesRuleId}
   ) async {
     try {
       final response = await ApiClient.dio.post<Map<String, dynamic>>(
@@ -739,6 +739,7 @@ class OrderRepo {
           'sales_ledger_id': salesLedgerId,
           'voucher_type_id': voucherTypeId,
           'voucher_class': voucherClass,
+          if (salesRuleId != null) 'sales_rule_id': salesRuleId,
         },
         options: ApiClient.pinWorkspace(workspace),
       );
@@ -771,6 +772,7 @@ class OrderRepo {
     int? salesLedgerId,
     int? voucherTypeId,
     String? voucherClass,
+    String? salesRuleId,
     Map<String, int>? quantities,
   }) async {
     try {
@@ -780,6 +782,7 @@ class OrderRepo {
           if (salesLedgerId != null) 'sales_ledger_id': salesLedgerId,
           if (voucherTypeId != null) 'voucher_type_id': voucherTypeId,
           if (voucherClass != null) 'voucher_class': voucherClass,
+          if (salesRuleId != null) 'sales_rule_id': salesRuleId,
           if (quantities != null) 'quantities': jsonEncode(quantities),
         },
         options: ApiClient.pinWorkspace(workspace),
@@ -795,6 +798,7 @@ class OrderRepo {
     required int salesLedgerId,
     required int voucherTypeId,
     String? voucherClass,
+    String? salesRuleId,
     required String previewDigest,
     required String workspace,
     Map<String, int>? quantities,
@@ -806,6 +810,7 @@ class OrderRepo {
           'sales_ledger_id': salesLedgerId,
           'voucher_type_id': voucherTypeId,
           if (voucherClass != null) 'voucher_class': voucherClass,
+          if (salesRuleId != null) 'sales_rule_id': salesRuleId,
           'preview_digest': previewDigest,
           if (quantities != null) 'quantities': quantities,
         },

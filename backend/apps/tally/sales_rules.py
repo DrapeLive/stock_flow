@@ -16,7 +16,7 @@ from apps.business.commercial_views import check_workspace
 from apps.business.datasets import operating_context
 
 from .gst import validate_customer_gst
-from .models import TallyGstRegistration, TallyLedger, TallyManagementAudit, TallyVoucherType
+from .models import TallyCustomerSalesRule, TallyGstRegistration, TallyLedger, TallyManagementAudit, TallyVoucherType
 from .operating_scope import AccountingAdminWriteMixin, operational_connections
 from .permissions import IsTallyAdmin, admin_company
 
@@ -54,7 +54,8 @@ class RuleInput(serializers.Serializer):
                 or kinds != (TAX_KINDS[values["supply"]] if values["rate"] else set())
                 or sum(row["rate"] for row in taxes) != values["rate"]
                 or (len(taxes) == 2 and taxes[0]["rate"] != taxes[1]["rate"])
-                or values["treatment"] in {"EXEMPT", "NIL"} and values["rate"]):
+                or values["treatment"] in {"EXEMPT", "NIL"} and values["rate"]
+                or values["treatment"] not in {"EXEMPT", "NIL"} and not values["rate"]):
             raise ValidationError("The GST ledgers and rates must match the supply type, treatment and total GST rate.")
         return values
 
@@ -128,28 +129,34 @@ def selection(rule):
     return (rule["sales_ledger_id"], rule["voucher_type_id"], rule["voucher_class"] or None)
 
 
-def _customer_override(connection, context, customer, rule):
-    from .dispatch_readiness import remembered_dispatch_masters
-
-    ledger, voucher = remembered_dispatch_masters(customer.pk)
-    if (not rule["voucher_class"] or (ledger in (None, rule["sales_ledger_id"])
-                                      and voucher in (None, rule["voucher_type_id"]))):
-        return rule
-    preferred = {**rule, "sales_ledger_id": ledger or rule["sales_ledger_id"],
-                 "voucher_type_id": voucher or rule["voucher_type_id"]}
-    try:
-        scoped_config(connection, preferred, catalog=_catalog(connection, context))
-    except ValidationError:
-        return rule
-    return preferred
+def preferred_rule_id(connection, customer):
+    if getattr(customer, "dataset_id", None) != getattr(connection, "dataset_id", None):
+        return None
+    if getattr(customer, "company_id", None) != getattr(connection, "company_id", None):
+        return None
+    return TallyCustomerSalesRule.objects.filter(connection=connection, customer=customer).values_list("rule_id", flat=True).first()
 
 
-def resolve(connection, customer, day, *, rates=None, context=None):
-    """Choose one company rule before checking the customer's preferred masters."""
+def remember_rule(connection, customer, rule):
+    if (customer.dataset_id != connection.dataset_id or customer.company_id != connection.company_id
+            or not any(row["id"] == rule["id"] for row in connection.sales_rules or [])):
+        raise ValidationError("The customer's Sales rule belongs to another company or workspace.")
+    TallyCustomerSalesRule.objects.update_or_create(connection=connection, customer=customer, defaults={"rule_id": rule["id"]})
+
+
+def requested_rule_id(data):
+    value = data.get("sales_rule_id")
+    if value is not None and (not isinstance(value, str) or not value or len(value) > 64):
+        raise ValidationError({"sales_rule_id": "Select a saved Sales rule."})
+    return value
+
+
+def eligible_rules(connection, customer, day, *, rates=None):
+    """Return compatible rules, keeping the supply and effective item-rate checks."""
     from .services import is_valid_gstin
 
     if connection.sales_rules is None:
-        return None
+        return []
     _, place, supply, treatment, errors = validate_customer_gst(customer)
     treatment = customer.gst_treatment or treatment
     registration = _registrations(connection).filter(pk=connection.accounting_config.get("gst_registration_id"),
@@ -175,25 +182,50 @@ def resolve(connection, customer, day, *, rates=None, context=None):
                 raise ValidationError("Verify the conflicting effective GST rates for the mapped Tally item.")
             if all(rate is not None for rate, _ in evidence):
                 rates = {sum(rate for rate, _ in evidence)}
+    # Registration and taxability are separate: a normal taxable rule also serves an unregistered buyer.
+    # A zero-tax rule still needs verified item taxability at preparation; never derive it from blank GSTIN.
+    treatments = {treatment}
+    if treatment == "UNREGISTERED":
+        treatments.add("TAXABLE")
+    treatments.update(("EXEMPT", "NIL"))
     candidates = [rule for rule in connection.sales_rules if rule["enabled"] and rule["supply"] == jurisdiction
-        and rule["treatment"] == treatment and rule["registration_id"] in (None, registration.pk)
+        and rule["treatment"] in treatments and rule["registration_id"] in (None, registration.pk)
         and (not rule["starts_on"] or date.fromisoformat(rule["starts_on"]) <= day)
         and (not rule["ends_on"] or day <= date.fromisoformat(rule["ends_on"]))
         and (rates is None or rates == {Decimal(rule["rate"])})]
     if not candidates:
         raise ValidationError(f"Add or enable a {jurisdiction.lower()} Sales rule for this GST treatment and rate in Invoice Setup.")
+    return candidates
+
+
+def resolve(connection, customer, day, *, rates=None, context=None, rule_id=None):
+    if connection.sales_rules is None:
+        if rule_id is not None:
+            raise ValidationError("This company has no saved Sales rules.")
+        return None
+    candidates = eligible_rules(connection, customer, day, rates=rates)
+    # Explicit selections and persisted preferences always use the saved rule as configured,
+    # without the older independent customer ledger/voucher override.
+    if rule_id is None and context is not None and getattr(connection, "pk", None):
+        rule_id = preferred_rule_id(connection, customer)
+    if rule_id is not None:
+        selected = next((rule for rule in candidates if rule["id"] == rule_id), None)
+        if not selected:
+            raise ValidationError("The selected or saved Sales rule is disabled, unavailable or incompatible. Select another Sales rule.")
+        return selected
     if len(candidates) == 1:
-        rule = candidates[0]
-        return _customer_override(connection, context, customer, rule) if context else rule
-    raise ValidationError("More than one Sales rule matches. Narrow their GST rate, registration or effective dates in Invoice Setup.")
+        return candidates[0]
+    raise ValidationError("More than one Sales rule matches. Select the Sales rule for this invoice.")
 
 
-def order_selection(context, order, supplied, *, connection=None):
+def order_selection(context, order, supplied, *, connection=None, rule_id=None):
     if connection is None and context.mode == "TALLY":
         connection = operational_connections(context.brand_id, context=context).first()
     if not connection or connection.sales_rules is None:
+        if rule_id is not None:
+            raise ValidationError("The chosen Sales rule is outside this workspace.")
         return supplied
-    rule = resolve(connection, order.customer, timezone.localdate(), context=context)
+    rule = resolve(connection, order.customer, timezone.localdate(), context=context, rule_id=rule_id)
     selected = selection(rule)
     if any(value is not None and value != expected for value, expected in zip(supplied, selected)):
         raise ValidationError("The selection conflicts with the Sales rule for this shipment. Use its saved Sales settings.")
@@ -267,8 +299,6 @@ class SalesRulesView(AccountingAdminWriteMixin, APIView):
             scoped_config(connection, rule, catalog=_catalog(connection, context))
             if any(row["id"] != rule["id"] and row["name"].casefold() == rule["name"].casefold() for row in rules):
                 raise ValidationError("Use a unique Sales rule name.")
-            if any(overlaps(rule, row) for row in rules):
-                raise ValidationError("Another enabled Sales rule overlaps this GST treatment, rate, registration and period.")
         connection.sales_rules = [row for row in rules if row["id"] != rule["id"]] + [rule]
         connection.save(update_fields=["sales_rules", "updated_at"])
         TallyManagementAudit.objects.create(company_id=context.brand_id, connection=connection, actor=request.user,

@@ -47,15 +47,46 @@ class SalesRulesTests(SimpleTestCase):
         with self.assertRaisesMessage(ValidationError, "Add or enable"):
             resolve(self.connection, self.customer, DAY, rates={Decimal(5)})
 
-    def test_customer_preference_requires_compatible_imported_allocations(self):
-        with (patch("apps.tally.dispatch_readiness.remembered_dispatch_masters", return_value=(91, 92)),
-              patch("apps.tally.sales_rules._catalog", return_value={"verified": True}),
-              patch("apps.tally.sales_rules.scoped_config") as validate):
-            preferred = {**self.local, "sales_ledger_id": 91, "voucher_type_id": 92}
-            self.assertEqual(resolve(self.connection, self.customer, DAY, context=object()), preferred)
-            validate.assert_called_once_with(self.connection, preferred, catalog={"verified": True})
-            validate.side_effect = ValidationError("Different tax allocations")
-            self.assertEqual(resolve(self.connection, self.customer, DAY, context=object()), self.local)
+    def test_no_gstin_customers_use_explicit_taxable_sales_rules_for_each_jurisdiction(self):
+        from .gst import validate_customer_gst
+
+        self.gst.side_effect = validate_customer_gst
+        self.customer.gst = ""
+        self.customer.supply_classification = "DOMESTIC"
+        for registration, treatment in (("CONSUMER", "TAXABLE"), ("UNREGISTERED", "UNREGISTERED")):
+            self.customer.gst_registration_type = registration
+            self.local["treatment"] = self.interstate["treatment"] = treatment
+            for state, code, expected in (("Kerala", "32", self.local), ("Tamil Nadu", "33", self.interstate)):
+                with self.subTest(registration=registration, state=state):
+                    self.customer.state = self.customer.place_of_supply = state
+                    self.customer.state_code = self.customer.place_of_supply_code = code
+                    selected = resolve(self.connection, self.customer, DAY)
+                    self.assertEqual(selected, expected)
+                    self.assertEqual(selected["rate"], "5")
+        self.local["treatment"] = self.interstate["treatment"] = "TAXABLE"
+        self.assertEqual(resolve(self.connection, self.customer, DAY), self.interstate)
+
+    def test_explicit_selection_and_saved_rule_never_override_configured_masters(self):
+        self.connection.pk = 5
+        other = rule("other", "INTRASTATE", sales_ledger_id=91, voucher_type_id=92)
+        self.connection.sales_rules.append(other)
+        with patch("apps.tally.sales_rules.preferred_rule_id", return_value="other"):
+            self.assertEqual(resolve(self.connection, self.customer, DAY, context=object()), other)
+            self.assertEqual(resolve(self.connection, self.customer, DAY, context=object(), rule_id="local"), self.local)
+            self.assertEqual(resolve(self.connection, self.customer, DAY, context=object(), rule_id="local")["sales_ledger_id"], 11)
+            other["enabled"] = False
+            with self.assertRaisesMessage(ValidationError, "disabled, unavailable or incompatible"):
+                resolve(self.connection, self.customer, DAY, context=object())
+        with self.assertRaisesMessage(ValidationError, "disabled, unavailable or incompatible"):
+            resolve(self.connection, self.customer, DAY, rule_id="interstate")
+
+    def test_zero_tax_requires_compatible_verified_rate(self):
+        from decimal import Decimal
+        zero = rule("zero", "INTRASTATE", treatment="NIL", rate="0", taxes=[])
+        self.connection.sales_rules.append(zero)
+        self.assertEqual(resolve(self.connection, self.customer, DAY, rule_id="zero", rates={Decimal(0)}), zero)
+        with self.assertRaises(ValidationError):
+            resolve(self.connection, self.customer, DAY, rule_id="zero", rates={Decimal(5)})
 
     def test_rejects_wrong_gst_ledger_kinds_and_overlapping_rules(self):
         payload = {**self.local, "taxes": [{"ledger_id": 31, "kind": "IGST", "rate": "5"}]}
@@ -84,3 +115,48 @@ class SalesRulesTests(SimpleTestCase):
         self.customer.place_of_supply = self.customer.place_of_supply_code = ""
         with self.assertRaisesMessage(ValidationError, "no place of supply"):
             resolve(self.connection, self.customer, DAY)
+
+
+from django.test import TestCase
+
+
+class CustomerSalesRulePreferenceTests(TestCase):
+    def test_preference_is_company_scoped_and_a_selection_does_not_write_it(self):
+        from apps.business.models import Brand
+        from apps.business.test_commercial_relationships import accounting_fixture, bind
+        from apps.customers.models import Customer
+
+        from .sales_rules import preferred_rule_id, remember_rule
+
+        brand = Brand.objects.create(name="Sales rule fixture")
+        a, one, observation_a = accounting_fixture(brand)
+        b, two, observation_b = accounting_fixture(brand)
+        bind(brand, a, one, observation_a)
+        bind(brand, b, two, observation_b)
+        one.refresh_from_db()
+        two.refresh_from_db()
+        local, alternate = rule("local", "INTRASTATE"), rule("alternate", "INTRASTATE", sales_ledger_id=22)
+        one.sales_rules = two.sales_rules = [local, alternate]
+        one.accounting_config = {"gst_registration_id": 3}
+        one.save(update_fields=["sales_rules", "accounting_config"])
+        two.save(update_fields=["sales_rules"])
+        customer = Customer.objects.create(company=brand, dataset=a, name="Customer A")
+        other = Customer.objects.create(company=brand, dataset=b, name="Customer B")
+        self.assertIsNone(preferred_rule_id(one, customer))
+        remember_rule(one, customer, local)
+        remember_rule(two, other, alternate)
+        self.assertEqual(preferred_rule_id(one, customer), "local")
+        self.assertIsNone(preferred_rule_id(two, customer))
+        with self.assertRaises(ValidationError):
+            remember_rule(two, customer, alternate)
+        with patch("apps.tally.sales_rules._registrations") as registrations, patch(
+            "apps.tally.sales_rules.validate_customer_gst", return_value=("Kerala", "32", "DOMESTIC", "TAXABLE", [])
+        ):
+            registrations.return_value.filter.return_value.first.return_value = SimpleNamespace(pk=3, gstin="32JIFPS9697D1ZK")
+            self.assertEqual(resolve(one, customer, DAY, context=object()), local)
+            self.assertEqual(resolve(one, customer, DAY, context=object(), rule_id="alternate"), alternate)
+            self.assertEqual(preferred_rule_id(one, customer), "local")
+            remember_rule(one, customer, alternate)
+            self.assertEqual(resolve(one, customer, DAY, context=object()), alternate)
+            self.assertEqual(resolve(one, customer, DAY, context=object(), rule_id="local"), local)
+        self.assertEqual(preferred_rule_id(two, other), "alternate")

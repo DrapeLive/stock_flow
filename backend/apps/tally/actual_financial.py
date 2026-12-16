@@ -518,6 +518,8 @@ def current_invoice_voucher(job):
 
         document = _imported_invoice(evidence["invoice"], job.connection.name, job.ledger.name)
         current.update({key: document[key] for key in ("item_lines", "totals", "taxes", "rounding", "charges", "particulars")})
+        if document.get("e_invoice"):
+            current["e_invoice"] = document["e_invoice"]
     return current
 
 
@@ -634,7 +636,17 @@ def publish_vouchers(run, capture, ledger_rows=()):
                     allocation_enrichment = True
                 elif "invoice" in evidence and voucher_detail_state(old.evidence) == "AVAILABLE":
                     # Keep the original document when only same-marker header spellings change.
-                    evidence = row.evidence = {**current_movement, "invoice": old.evidence["invoice"]}
+                    previous_invoice = old.evidence["invoice"]
+                    incoming_invoice = evidence["invoice"]
+                    # A same-marker IRN observation may supplement a verified, identical
+                    # document. It cannot alter postings, party, or other invoice details.
+                    if (incoming_invoice.get("e_invoice")
+                            and current_movement == previous_movement
+                            and {k: v for k, v in incoming_invoice.items() if k != "e_invoice"}
+                            == {k: v for k, v in previous_invoice.items() if k != "e_invoice"}):
+                        previous_invoice = {**previous_invoice, "e_invoice": incoming_invoice["e_invoice"]}
+                        invoice_enrichment = True
+                    evidence = row.evidence = {**current_movement, "invoice": previous_invoice}
                 elif ("invoice" in evidence
                         and current_movement["voucher_type"].casefold() == previous_movement["voucher_type"].casefold()
                         and _movement_evidence({**current_movement, "voucher_number": previous_movement["voucher_number"],

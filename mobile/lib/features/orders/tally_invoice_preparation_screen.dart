@@ -32,6 +32,7 @@ class _TallyInvoicePreparationScreenState
   int? _voucher;
   int? _ledger;
   String? _voucherClass;
+  String? _salesRuleId;
   String? _error;
   String? _verificationError;
   bool _customerLedgerConflict = false;
@@ -49,6 +50,8 @@ class _TallyInvoicePreparationScreenState
       .where((row) => row['selectable'] != false)
       .toList();
   List<Map> get _ledgers => _rows(_options['ledgers']);
+  List<Map> get _salesRules => _rows(_options['sales_rules']);
+  bool get _explicitRules => _options['company_sales_rules'] == true && _options['sales_rules'] is List;
   List<Map> get _classes => _options['voucher_classes_ready'] == true
       ? _rows(_vouchers
           .where((row) => row['id'] == _voucher)
@@ -124,9 +127,10 @@ class _TallyInvoicePreparationScreenState
       final result = await repos.order.dispatchedInvoicePreview(
         widget.orderId,
         workspace: widget.workspace,
-        salesLedgerId: _ledger,
-        voucherTypeId: _voucher,
-        voucherClass: _voucherClass,
+        salesLedgerId: _explicitRules ? null : _ledger,
+        voucherTypeId: _explicitRules ? null : _voucher,
+        voucherClass: _explicitRules ? null : _voucherClass,
+        salesRuleId: _salesRuleId,
         quantities: _requestedQuantities,
       );
       if (!_current(refresh)) return;
@@ -145,7 +149,10 @@ class _TallyInvoicePreparationScreenState
             controller.text = '${_pieces(row)}';
           }
         }
-        if (initial) {
+        if (_explicitRules) {
+          _salesRuleId = (_options['sales_rule'] as Map?)?['id'] as String?;
+        }
+        if (initial || _explicitRules) {
           _ledger = (_options['saved_ledger'] as Map?)?['id'] as int? ??
               _options['default_ledger_id'] as int?;
           _voucher = (_options['saved_voucher_type'] as Map?)?['id'] as int? ??
@@ -168,6 +175,7 @@ class _TallyInvoicePreparationScreenState
         await _fetch();
       } else if (verify &&
           result['ready'] != true &&
+          (!_explicitRules || _salesRuleId != null) &&
           result['connection_hold'] == null &&
           (result['class_check'] as Map?)?['can_refresh'] == true) {
         await _verify(refresh);
@@ -195,6 +203,7 @@ class _TallyInvoicePreparationScreenState
         voucher,
         voucherClass,
         widget.workspace,
+        salesRuleId: _salesRuleId,
       );
       for (var poll = 0;
           poll < 30 &&
@@ -243,6 +252,7 @@ class _TallyInvoicePreparationScreenState
         salesLedgerId: _ledger!,
         voucherTypeId: _voucher!,
         voucherClass: _voucherClass,
+        salesRuleId: _salesRuleId,
         previewDigest: digest,
         workspace: widget.workspace,
         quantities: _requestedQuantities,
@@ -430,7 +440,7 @@ class _TallyInvoicePreparationScreenState
         !_updatingQuantities &&
         !_preparing &&
         _error == null;
-    final selectionNeeded = _ledger == null ||
+    final selectionNeeded = (_explicitRules && _salesRuleId == null) || _ledger == null ||
         _voucher == null ||
         (_classes.isNotEmpty && _voucherClass == null);
     final blockers = {
@@ -508,7 +518,21 @@ class _TallyInvoicePreparationScreenState
                       }),
                   if (managed) ...[
                     const Divider(height: 1),
-                    InvoiceDetailRow(
+                    if (_explicitRules) ...[
+                      _selector<String>('Sales Rule', _salesRuleId, _salesRules, 'id', 'name', (value) {
+                        setState(() {
+                          _salesRuleId = value;
+                          _ledger = null;
+                          _voucher = null;
+                          _voucherClass = null;
+                        });
+                        _fetch();
+                      }),
+                      if (_salesRuleId != null && _salesRuleId == _options['preferred_sales_rule_id'])
+                        const Text('Customer preference'),
+                      InvoiceDetailRow('GST ledgers', _rows(_salesRules.where((r) => r['id'] == _salesRuleId).firstOrNull?['tax_ledgers'])
+                          .map((row) => '${row['ledger']}').join(', ')),
+                    ] else InvoiceDetailRow(
                         'Sales rule',
                         rule == null
                             ? 'Unavailable'

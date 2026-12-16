@@ -8,6 +8,7 @@ import '../../core/api/api_client.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/customer_gst.dart';
 import '../../core/utils/perf.dart';
 import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
@@ -238,7 +239,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
             'agent': _agent,
             'gst': _gstCtrl.text.trim().toUpperCase(),
             'state': _stateCtrl.text.trim(),
-            'state_code': _stateCodeCtrl.text.trim().padLeft(2, '0'),
+            'state_code': customerStateCode(_stateCodeCtrl.text),
             'pincode': _pincodeCtrl.text.trim(),
             'pan': _panCtrl.text.trim().toUpperCase(),
             'gst_registration_type': _gstRegistrationType ?? '',
@@ -653,7 +654,9 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
               _editLabel('CONTACT DETAIL'),
               _editField(_contactCtrl),
               const SizedBox(height: 14),
-              _editLabel('GST'),
+              _editLabel(customerGstinIsOptional(_gstRegistrationType)
+                  ? 'GSTIN (OPTIONAL)'
+                  : 'GSTIN'),
               _editField(_gstCtrl),
               const SizedBox(height: 14),
               _editLabel('GST REGISTRATION TYPE'),

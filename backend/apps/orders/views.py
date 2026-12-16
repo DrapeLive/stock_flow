@@ -347,7 +347,7 @@ def _invoice_preparation_totals(snapshot):
 
 def _preparation_digest(order, context, selection, snapshot, remaining):
     return canonical_hash([order.pk, context.provenance, selection, _invoice_preparation_totals(snapshot),
-                           snapshot["accounting_config"], snapshot["items"], sorted(remaining.items())])
+                           snapshot["accounting_config"], snapshot["items"], snapshot.get("sales_rule"), sorted(remaining.items())])
 
 
 def _edit_access_error(user, order):
@@ -1451,7 +1451,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
     @action(detail=True, methods=["get", "post"], url_path="verify-tally-invoice-setup")
     def verify_tally_invoice_setup(self, request, pk=None):
         from apps.tally import invoice_setup_verification
-        from apps.tally.sales_rules import order_selection
+        from apps.tally.sales_rules import order_selection, requested_rule_id
 
         if request.user.role != "ADMIN":
             raise PermissionDenied("Only an administrator can verify the invoice setup.")
@@ -1468,19 +1468,20 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         else:
             if not isinstance(request.data, dict):
                 raise ValidationError("Select a Sales voucher type, GST class and Sales ledger.")
+            sales_rule_id = requested_rule_id(request.data)
             sales, voucher, voucher_class = order_selection(self._commercial_locked, order,
-                                                            _dispatch_invoice_selections(request.data))
+                                                            _dispatch_invoice_selections(request.data), rule_id=sales_rule_id)
             if not sales or not voucher or not voucher_class:
                 raise ValidationError("Select a Sales voucher type, GST class and Sales ledger.")
             outcome = invoice_setup_verification.queue(order, self._commercial_locked, request.user,
-                                                       sales, voucher, voucher_class)
+                                                       sales, voucher, voucher_class, sales_rule_id=sales_rule_id)
         return Response(outcome, headers={"Cache-Control": "private, no-store"})
 
     @action(detail=True, methods=["get", "post"], url_path="prepare-dispatch-invoice")
     def prepare_dispatch_invoice(self, request, pk=None):
         from apps.tally import fleet, invoice_setup_verification
         from apps.tally.scheduling import WorkBlocked
-        from apps.tally.sales_rules import order_selection
+        from apps.tally.sales_rules import order_selection, requested_rule_id
 
         if request.user.role != "ADMIN":
             raise PermissionDenied("Only an administrator can prepare an invoice for a shipment.")
@@ -1507,9 +1508,9 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             raise ValidationError("Review the original Tally invoice job before preparing another invoice.")
         if preview_only:
             selection = {}
-            for key in ("sales_ledger_id", "voucher_type_id", "voucher_class"):
+            for key in ("sales_ledger_id", "voucher_type_id", "voucher_class", "sales_rule_id"):
                 if (value := request.query_params.get(key)) is not None:
-                    selection[key] = int(value) if key != "voucher_class" and fullmatch(r"[0-9]{1,19}", value) else value
+                    selection[key] = int(value) if key in ("sales_ledger_id", "voucher_type_id") and fullmatch(r"[0-9]{1,19}", value) else value
         elif not isinstance(request.data, dict):
             raise ValidationError("Select a Sales voucher type and Sales ledger.")
         else:
@@ -1553,10 +1554,11 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 for line in shipment if (pieces := selected_pieces.get(line["order_item_id"], 0))
             ]
             subtotal = sum((Decimal(line["line_total"]) for line in shipment), Decimal("0.00"))
+        sales_rule_id = requested_rule_id(selection)
         sales_ledger, voucher_type, voucher_class = _dispatch_invoice_selections(selection)
         sales_issue = None
         try:
-            sales_ledger, voucher_type, voucher_class = order_selection(context, order, (sales_ledger, voucher_type, voucher_class))
+            sales_ledger, voucher_type, voucher_class = order_selection(context, order, (sales_ledger, voucher_type, voucher_class), rule_id=sales_rule_id)
         except ValidationError as error:
             if not preview_only:
                 raise
@@ -1572,7 +1574,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 context, order.pk, shipped_sets, freshness=dispatch_freshness_policy(context),
                 dispatched_at=order.dispatched_at, invoice_created_at=timezone.now(), sales_ledger_id=sales_ledger,
                 voucher_type_id=voucher_type, voucher_class=voucher_class, apply_sales_rules=True,
-                quantities_in_pieces=pieces_mode,
+                quantities_in_pieces=pieces_mode, sales_rule_id=sales_rule_id,
             )
         selected = (sales_ledger, voucher_type, voucher_class)
         prepared = None
@@ -1580,7 +1582,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         if shipment and sales_ledger and voucher_type and not readiness["ready"]:
             try:
                 prepared = invoice_setup_verification.shipment_preparation_snapshot(
-                    order, context, shipment, subtotal, selected, lock=not preview_only, allow_saved_setup=True,
+                    order, context, shipment, subtotal, selected, lock=not preview_only, allow_saved_setup=True, sales_rule_id=sales_rule_id,
                 )
             except (WorkBlocked, ValidationError) as error:
                 if not preview_only:
@@ -1592,7 +1594,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         if preview_only:
             return self._shipment_preparation_preview(
                 order, context, shipment, subtotal, selected, readiness, snapshot, sealed_issue,
-                company=company, review_only=bool(prepared), quantity_rows=quantity_rows, remaining=remaining,
+                company=company, review_only=bool(prepared), quantity_rows=quantity_rows, remaining=remaining, sales_rule_id=sales_rule_id,
             )
         if "preview_digest" in request.data and (snapshot is None or request.data["preview_digest"] !=
                                                  _preparation_digest(order, context, selected, snapshot, remaining)):
@@ -1612,7 +1614,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                           for line in shipment],
             }
             verified = invoice_setup_verification.shipment_invoice_preview(
-                order, context, readiness, shipment, subtotal, sales_ledger, voucher_type, voucher_class,
+                order, context, readiness, shipment, subtotal, sales_ledger, voucher_type, voucher_class, sales_rule_id=sales_rule_id,
             )
             if verified:
                 response.data["shipment_preview"]["invoice"] = verified
@@ -1624,11 +1626,11 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         return Response({"invoice_id": invoice.pk, "invoice_number": invoice.invoice_number}, status=201)
 
     def _shipment_preparation_preview(self, order, context, shipment, subtotal, selection, readiness, snapshot,
-                                      sealed_issue, *, company, review_only, quantity_rows, remaining):
+                                      sealed_issue, *, company, review_only, quantity_rows, remaining, sales_rule_id=None):
         from apps.tally import fleet, invoice_setup_verification
 
         sales_id, voucher_id, class_name = selection
-        options = dispatch_sales_ledger_options(context, order.customer_id)
+        options = dispatch_sales_ledger_options(context, order.customer_id, rule_id=sales_rule_id)
         config = (company.accounting_config or {}) if company else {}
         supplier = resolve_supplier_registration(company, config) if company else {}
         connection_hold, _ = fleet.invoice_connection_hold(company) if company else (None, None)
@@ -1641,7 +1643,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         live = None
         if shipment and snapshot is None and class_required and class_option and sales_id and voucher_id:
             live = invoice_setup_verification.shipment_invoice_preview(
-                order, context, readiness, shipment, subtotal, *selection,
+                order, context, readiness, shipment, subtotal, *selection, sales_rule_id=sales_rule_id,
             )
         class_check = None
         if class_name:
@@ -1654,7 +1656,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 class_check = {"status": "VERIFIED", "message": ("Verified for this shipment review." if review_only else
                                "The voucher class and its ledger allocations are verified.")}
             elif company and sales_id and voucher_id:
-                class_check = invoice_setup_verification.refresh_status(order, context, company, selection, online=online)
+                class_check = invoice_setup_verification.refresh_status(order, context, company, selection, online=online, sales_rule_id=sales_rule_id)
             else:
                 class_check = {"status": "REQUIRED", "message": "Select the Sales ledger assigned to this class."}
         elif class_required:
@@ -1663,7 +1665,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 and company and any(issue["code"] in {"verification_missing", "verification_stale"}
                                     and issue.get("evidence") in {"master_sync", "stock_master"}
                                     for issue in readiness["blocking"])):
-            refresh = invoice_setup_verification.refresh_status(order, context, company, selection, online=online)
+            refresh = invoice_setup_verification.refresh_status(order, context, company, selection, online=online, sales_rule_id=sales_rule_id)
             if refresh.get("can_refresh") or refresh["status"] == "OFFLINE":
                 class_check = refresh
         blockers = [] if snapshot else _readiness_blocker_response(readiness).data["blocking"]
@@ -1705,7 +1707,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
     @action(detail=True, methods=["post"], url_path="dispatch")
     def dispatch_order(self, request, pk=None):
         from apps.tally.invoice_setup_verification import prepared_shipment, shipment_preparation_snapshot
-        from apps.tally.sales_rules import order_selection
+        from apps.tally.sales_rules import order_selection, requested_rule_id
 
         if request.user.role != "ADMIN":
             return Response({"error": "Only Admin can dispatch orders."}, status=403)
@@ -1719,9 +1721,10 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         transport_company_id = request.data.get("transport_company")
         lr_number = request.data.get("lr_number", "")
         stockflow_only = request.data.get("stockflow_only", False)
+        sales_rule_id = requested_rule_id(request.data)
         requested_sales_ledger, requested_voucher_type, voucher_class = _dispatch_invoice_selections(request.data)
         if type(stockflow_only) is not bool or (stockflow_only and any(
-            value is not None for value in (requested_sales_ledger, requested_voucher_type, voucher_class)
+            value is not None for value in (requested_sales_ledger, requested_voucher_type, voucher_class, sales_rule_id)
         )):
             raise ValidationError({"stockflow_only": "Confirm StockFlow-only dispatch with no invoice selections."})
         with transaction.atomic():
@@ -1782,17 +1785,19 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 uses_rules = technical is not None and technical.sales_rules is not None
                 saved_sales_ledger, saved_voucher_type = (remembered_dispatch_masters(order.customer_id)
                     if context.mode == "TALLY" and not context.legacy and not uses_rules else (None, None))
-                selection = order_selection(context, order, supplied, connection=technical) if uses_rules else (
+                if sales_rule_id is not None and not uses_rules:
+                    raise ValidationError("The chosen Sales rule is outside this workspace.")
+                selection = order_selection(context, order, supplied, connection=technical, rule_id=sales_rule_id) if uses_rules else (
                     requested_sales_ledger or saved_sales_ledger, requested_voucher_type or saved_voucher_type, voucher_class)
                 readiness = dispatch_accounting_readiness(context, order.pk, selected_sets,
                     freshness=dispatch_freshness_policy(context), sales_ledger_id=selection[0],
-                    voucher_type_id=selection[1], voucher_class=selection[2], apply_sales_rules=uses_rules)
+                    voucher_type_id=selection[1], voucher_class=selection[2], apply_sales_rules=uses_rules, sales_rule_id=sales_rule_id)
                 if not readiness["ready"] and all(selection):
                     shipment_lines, shipment_subtotal = dispatch_invoice_items(
                         (item, packed) for item, packed in sorted(item_quantities, key=lambda row: row[0].pk) if packed
                     )
                     prepared = shipment_preparation_snapshot(order, context, shipment_lines, shipment_subtotal,
-                                                             selection, lock=True)
+                                                             selection, lock=True, sales_rule_id=sales_rule_id)
                 if context.mode == "TALLY" and master_publication_id(context) != publication:
                     return Response({
                         "code": "accounting_evidence_changed",

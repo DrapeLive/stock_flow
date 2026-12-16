@@ -359,6 +359,94 @@ class InvoiceSetupEvidenceTests(TestCase):
         self.assertNotIn("Missing mapping.", requirements)
 
 
+class InvoiceSetupCustomerRegistrationTests(TestCase):
+    def setUp(self):
+        self.stock = "11111111-1111-4111-8111-111111111111"
+        self.party = SimpleNamespace(external_id="party-guid", name="Consumer customer",
+                                     parent_group=SimpleNamespace(name="Sundry Debtors"))
+        self.customer = SimpleNamespace(pk=5, tally_ledger_id=6, tally_ledger=self.party,
+            gst="", gst_registration_type="CONSUMER", country="IN", state="Kerala", state_code="32",
+            place_of_supply="Kerala", place_of_supply_code="32", supply_classification="DOMESTIC")
+        self.supplier = SimpleNamespace(external_id="supplier-guid", name="Supplier GST", gstin="32AAAAA0000A1ZB",
+            registration_type="Regular", state="Kerala", effective_from=date(2026, 4, 1))
+        self.connection = SimpleNamespace(pk=3, dataset_observed_guid="company-guid", sales_rules=None,
+            accounting_config={"invoice_stock_catalog_id": self.stock, "unit": "pcs", "gst_registration_id": 9,
+                               "supplier_gstin": self.supplier.gstin, "supplier_state_code": "32"})
+        records = {"stock_masters": {self.stock: {"name": "Shirts", "unit": "pcs"}},
+                   "units": {"unit-guid": {"name": "pcs"}}, "gst_registrations": {"supplier-guid": {"name": "Supplier GST"}}}
+        self.checkpoints = {component: SimpleNamespace(digest=component, evidence={"records": rows,
+                            "usable": {key.replace("-", ""): True for key in rows}})
+                            for component, rows in records.items()}
+
+    def expectations(self, kinds=("CGST", "SGST")):
+        from . import invoice_setup_verification as verification
+        from .models import TallyGstRegistration
+
+        facts = {"decision": 1, "voucher": {"id": "voucher-guid"}, "taxes": [{"kind": kind} for kind in kinds]}
+        with (mock.patch.object(verification, "_preparation_only", return_value=True),
+              mock.patch("apps.tally.invoice_class_qualification.current", return_value=facts),
+              mock.patch("apps.tally.invoice_stock_allocation.current", return_value=None),
+              mock.patch("apps.tally.dispatch_readiness._partial_dispatch_checkpoints", return_value=self.checkpoints),
+              mock.patch("apps.tally.dispatch_readiness.customer_association_ready", return_value=True),
+              mock.patch("apps.tally.dispatch_readiness._checkpoint_ledger_observed_at", return_value=True),
+              mock.patch.object(TallyGstRegistration.objects, "filter") as registrations):
+            registrations.return_value.first.return_value = self.supplier
+            return verification._durable_expectations(SimpleNamespace(pk=7, customer=self.customer), self.connection,
+                SimpleNamespace(provenance="dataset:2@1"), {"epoch": 1}, (11, 12, "5%"), voucher_date=date(2026, 12, 16))
+
+    def test_blank_gstin_is_accepted_for_explicit_consumer_and_unregistered_with_correct_tax_kinds(self):
+        for registration, wire_type in (("CONSUMER", "Consumer"), ("UNREGISTERED", "Unregistered")):
+            for state, code, kinds in (("Kerala", "32", ("CGST", "SGST")), ("Tamil Nadu", "33", ("IGST",))):
+                with self.subTest(registration=registration, state=state):
+                    self.customer.gst_registration_type = registration
+                    self.customer.state = self.customer.place_of_supply = state
+                    self.customer.state_code = self.customer.place_of_supply_code = code
+                    expected = self.expectations(kinds)
+                    self.assertEqual(expected["party"]["gstin"], "")
+                    self.assertEqual(expected["party"]["registration_type"], wire_type)
+                    self.assertEqual(expected["party"]["state"], state)
+                    self.assertEqual({row["kind"] for row in expected["taxes"]}, set(kinds))
+
+    def test_registered_missing_or_invalid_gstin_and_unknown_registration_still_fail(self):
+        for registration, gstin in (("REGULAR", ""), ("REGULAR", "invalid"), ("", ""),
+                                    ("OTHER", ""), ("UNREGISTERED", "32AAAAA0000A1ZB"),
+                                    ("CONSUMER", "32AAAAA0000A1ZB")):
+            with self.subTest(registration=registration, gstin=gstin):
+                self.customer.gst_registration_type, self.customer.gst = registration, gstin
+                with self.assertRaises(ValidationError):
+                    self.expectations()
+        self.customer.gst_registration_type, self.customer.gst = "REGULAR", "32AAAAA0000A1ZB"
+        self.assertEqual(self.expectations()["party"]["gstin"], self.customer.gst)
+
+    def test_no_gstin_does_not_bypass_place_of_supply_supplier_or_tax_ledger_checks(self):
+        self.customer.state = self.customer.state_code = self.customer.place_of_supply = self.customer.place_of_supply_code = ""
+        with self.assertRaises(ValidationError):
+            self.expectations()
+        self.customer.state = self.customer.place_of_supply = "Kerala"
+        self.customer.state_code = self.customer.place_of_supply_code = "32"
+        with self.assertRaises(ValidationError):
+            self.expectations(("IGST",))
+        self.supplier.gstin = ""
+        with self.assertRaisesRegex(ValidationError, "supplier GST registration"):
+            self.expectations()
+
+    def test_native_readback_preserves_consumer_identity_and_rejects_conflicting_gstin(self):
+        expected = self.expectations()
+        party = fromstring("""<LEDGER><COUNTRYNAME>India</COUNTRYNAME><LEDGSTREGDETAILS.LIST>
+            <APPLICABLEFROM>20260401</APPLICABLEFROM><GSTREGISTRATIONTYPE>Consumer</GSTREGISTRATIONTYPE>
+            <STATE>Kerala</STATE></LEDGSTREGDETAILS.LIST></LEDGER>""")
+        args = (party, expected["party"]["gstin"], expected["party"]["state"], date(2026, 12, 16))
+        _verify_domestic_party_registration(*args, registration_type=expected["party"]["registration_type"])
+        party.find("LEDGSTREGDETAILS.LIST/GSTREGISTRATIONTYPE").text = "Unregistered"
+        with self.assertRaises(CustomerLedgerConflict):
+            _verify_domestic_party_registration(*args, registration_type="Consumer")
+        party.find("LEDGSTREGDETAILS.LIST/GSTREGISTRATIONTYPE").text = "Consumer"
+        from xml.etree.ElementTree import SubElement
+        SubElement(party.find("LEDGSTREGDETAILS.LIST"), "GSTIN").text = "32AAAAA0000A1ZB"
+        with self.assertRaises(CustomerLedgerConflict):
+            _verify_domestic_party_registration(*args, registration_type="Consumer")
+
+
 class InvoiceVerificationPollingTests(TransactionTestCase):
     def test_pending_setup_is_visible_at_a_busy_provider_boundary(self):
         from .invoice_setup_verification import SLOT, pending

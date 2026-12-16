@@ -33,6 +33,7 @@ type Invoice = {
     optional_verified: boolean;
     tally_voucher_number: string;
     current_tally_voucher?: { state: string; number: string; date: string; totals?: { total?: string };
+      e_invoice?: { irn: string; acknowledgement_number: string; acknowledgement_date: string };
       item_lines?: Array<{ tally_stock_item_name: string; quantity_pieces: string; unit: string; rate: string; amount: string }>;
     } | null;
     error_message: string;
@@ -140,6 +141,11 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
     </table>
     <p role="status" className="text-sm">{status}</p>
     {current?.totals?.total != null && <p className="text-sm">Current Tally total ₹{current.totals.total}</p>}
+    {current?.e_invoice && <dl className="space-y-1 break-all text-sm">
+      <dt className="font-medium">IRN imported from Tally</dt><dd>{current.e_invoice.irn}</dd>
+      {current.e_invoice.acknowledgement_number && <><dt>Acknowledgement number</dt><dd>{current.e_invoice.acknowledgement_number}</dd></>}
+      {current.e_invoice.acknowledgement_date && <><dt>Acknowledgement date (Tally)</dt><dd>{current.e_invoice.acknowledgement_date}</dd></>}
+    </dl>}
     {!!current?.item_lines?.length && <details>
       <summary className="cursor-pointer">Current Tally items</summary>
       <ul>{current.item_lines.map((item, index) => <li key={index}>

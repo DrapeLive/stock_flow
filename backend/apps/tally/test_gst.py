@@ -270,6 +270,32 @@ class GstClassificationTests(TallyTestBase):
         self.assertEqual(tally_gst_registration_type("Consumer"), "Consumer")
         self.assertEqual(tally_gst_registration_type("UNREGISTERED"), "Unregistered")
 
+    @override_settings(TALLY_RULE_ENGINE_ENABLED=False)
+    def test_customers_without_gstin_keep_normal_gst_and_nonzero_invoice_taxes(self):
+        for registration in ("UNREGISTERED", "CONSUMER"):
+            for state, code, kinds in (("Maharashtra", "27", ("CGST", "SGST")), ("Delhi", "07", ("IGST",))):
+                with self.subTest(registration=registration, state=state):
+                    self._make_unregistered(state=state, code=code)
+                    self.customer.gst_registration_type = registration
+                    self.customer.save()
+                    self.connection.accounting_config.update(invoice_tax_mode="NORMAL_GST", tax_ledgers=[
+                        {"ledger": f"Output {kind}", "rate": "5" if kind == "IGST" else "2.5", "kind": kind}
+                        for kind in kinds
+                    ])
+                    self.connection.save()
+                    inv = self.invoice(num=f"INV-NO-GSTIN-{registration}-{code}")
+                    freeze_invoice_gst(inv, self.connection, self.ledger_row)
+                    snapshot = _outbound_invoice_snapshot(inv, self.connection, self.ledger_row)
+                    self.assertEqual(snapshot["invoice_tax_mode"], "NORMAL_GST")
+                    self.assertEqual(snapshot["customer_gstin"], "")
+                    self.assertEqual(snapshot["customer_gst_registration_type"], registration)
+                    self.assertNotIn(snapshot["gst_treatment"], ("EXEMPT", "NIL"))
+                    self.assertEqual({row["ledger"] for row in snapshot["tax_allocations"]}, {f"Output {kind}" for kind in kinds})
+                    self.assertEqual(sum(Decimal(row["amount"]) for row in snapshot["tax_allocations"]), Decimal("500"))
+                    self.assertEqual(Decimal(snapshot["tax"]), Decimal("500"))
+                    self.assertEqual(Decimal(snapshot["total"]), Decimal("10500"))
+                    self.assertEqual(classify_invoice_gst(snapshot)[3], [])
+
     def test_missing_place_of_supply_and_state_blocks(self):
         self.customer.gst = ""
         self.customer.gst_registration_type = "UNREGISTERED"

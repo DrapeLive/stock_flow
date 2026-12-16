@@ -128,3 +128,31 @@ test("lists an awaiting-review invoice separately from connector jobs", async ()
     params: { view: "pending", page: 1, page_size: 25 },
   }));
 });
+
+test("selects the customer preference and posts an overridden Sales Rule rather than individual masters", async () => {
+  const choices = [
+    { id: "gst-local", name: "Kerala GST", rate: "5", treatment: "TAXABLE", voucher_type: "GST SALE",
+      voucher_class: "5%", sales_ledger: "Local Sales", tax_ledgers: [{ ledger: "CGST", rate: "2.5" }, { ledger: "SGST", rate: "2.5" }] },
+    { id: "gst-alternate", name: "Alternate GST", rate: "5", treatment: "TAXABLE", voucher_type: "GST SALE 2",
+      voucher_class: "5%", sales_ledger: "Alternate Sales", tax_ledgers: [{ ledger: "CGST 2", rate: "2.5" }, { ledger: "SGST 2", rate: "2.5" }] },
+  ];
+  get.mockImplementation(async (_url, request) => {
+    const selected = choices.find((choice) => choice.id === (request.params.sales_rule_id ?? "gst-local"));
+    return { data: { ready: !!selected, customer: "Buyer", company: "Company", invoice_format: "INVENTORY",
+      options: { company_sales_rules: true, sales_rules: choices, sales_rule: selected, preferred_sales_rule_id: "gst-local" },
+      blockers: [], subtotal: "100.00", shipment_items: [], preview_digest: selected?.id,
+      invoice: { total: "105.00", lines: [], taxes: [] } } };
+  });
+  post.mockResolvedValue({ data: { invoice_id: 98 } });
+  const open = vi.fn();
+  render(<TallyInvoicePreparation orderId={7} onPrepared={open} />);
+  const dropdown = await screen.findByRole("combobox", { name: "Sales Rule" }) as HTMLSelectElement;
+  await waitFor(() => expect(dropdown.value).toBe("gst-local"));
+  expect(screen.getByText("Customer preference")).toBeTruthy();
+  fireEvent.change(dropdown, { target: { value: "gst-alternate" } });
+  await waitFor(() => expect((screen.getByRole("button", { name: "Prepare Tally Invoice" }) as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.getByText("Sales ledger: Alternate Sales")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Prepare Tally Invoice" }));
+  await waitFor(() => expect(open).toHaveBeenCalledWith(98));
+  expect(post.mock.calls[0][1]).toEqual({ sales_rule_id: "gst-alternate", preview_digest: "gst-alternate" });
+});

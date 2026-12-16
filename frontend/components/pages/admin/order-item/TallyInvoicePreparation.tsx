@@ -7,7 +7,8 @@ import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commerc
 import type { DispatchSalesLedgers } from "@/lib/api/order";
 import { toastError } from "@/lib/toast";
 
-type Selection = { sales_ledger_id?: number; voucher_type_id?: number; voucher_class?: string };
+type Selection = { sales_rule_id?: string; sales_ledger_id?: number; voucher_type_id?: number; voucher_class?: string };
+type SalesRuleChoice = { id: string; name: string; rate: string; treatment: string; voucher_type: string; voucher_class: string; sales_ledger: string; tax_ledgers: { ledger: string; rate: string }[] };
 type Preview = {
   invoice_id?: number;
   company?: string;
@@ -17,7 +18,7 @@ type Preview = {
   connection_hold?: "PAUSED" | "OFFLINE";
   preview_digest?: string;
   class_check?: { status: string; message: string; can_refresh?: boolean };
-  options: DispatchSalesLedgers & { configured_voucher_class?: string; default_voucher_class?: string; company_sales_rules?: boolean };
+  options: DispatchSalesLedgers & { configured_voucher_class?: string; default_voucher_class?: string; company_sales_rules?: boolean; sales_rules?: SalesRuleChoice[]; sales_rule?: { id: string; name: string }; preferred_sales_rule_id?: string | null };
   blockers: { message?: string }[];
   subtotal: string;
   shipment_items: { item_name: string; quantity: number; piece_count: number; line_total: string }[];
@@ -58,6 +59,10 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
         setPreview(result);
         if (!selection) {
           const defaults = result.options;
+          if (defaults.company_sales_rules && defaults.sales_rules) {
+            setSelection(defaults.sales_rule ? { sales_rule_id: defaults.sales_rule.id } : {});
+            return;
+          }
           const voucherId = defaults.saved_voucher_type?.id ?? defaults.default_voucher_type_id;
           const classes = defaults.voucher_types?.find((voucher) => voucher.id === voucherId)?.classes ?? [];
           const savedClass = defaults.default_voucher_class ?? defaults.configured_voucher_class;
@@ -68,7 +73,8 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
           });
           return;
         }
-        if (!result.ready && !result.connection_hold && result.class_check?.can_refresh) {
+        if (!result.ready && !result.connection_hold && result.class_check?.can_refresh &&
+            (!result.options.company_sales_rules || !result.options.sales_rules || selection.sales_rule_id)) {
           setMessage("Verifying the selected accounting masters in Tally.");
           let { data: check } = await api.post<Check>(verify, selection, options);
           for (let attempt = 0; active() && ["QUEUED", "READING"].includes(check.status) && attempt < 30; attempt++) {
@@ -114,6 +120,8 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
     }
   }
 
+  const managed = preview?.options.company_sales_rules && !!preview.options.sales_rules;
+  const selectedRule = preview?.options.sales_rules?.find((rule) => rule.id === selection?.sales_rule_id);
   const types = preview?.options.voucher_types?.filter((voucher) => voucher.selectable !== false) ?? [];
   const classes = preview?.options.voucher_classes_ready
     ? types.find((voucher) => voucher.id === selection?.voucher_type_id)?.classes ?? [] : [];
@@ -130,7 +138,22 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
           : "The Windows connector is offline. Reconnect it before syncing to Tally."}</p>
         <Link className="underline" href="/admin/tally#connection-status">View Connection Status</Link>
       </div> : <Link className="underline" href="/admin/tally">Invoice company settings</Link>}
-      <div className="grid gap-3 sm:grid-cols-3">
+      {managed ? <div className="space-y-2">
+        <label>Sales Rule <select className="block w-full rounded border p-2" disabled={submitting}
+          value={selection?.sales_rule_id ?? ""} onChange={(event) => {
+            setLoading(true); setSelection(event.target.value ? { sales_rule_id: event.target.value } : {});
+          }}>
+          <option value="" disabled>Select a Sales rule</option>
+          {(preview.options.sales_rules ?? []).map((rule) => <option key={rule.id} value={rule.id}>{rule.name} · {rule.rate}%</option>)}
+        </select></label>
+        {selectedRule && <div className="rounded border p-3 text-sm space-y-1">
+          {selectedRule.id === preview.options.preferred_sales_rule_id && <p>Customer preference</p>}
+          <p>Voucher type: {selectedRule.voucher_type}</p>
+          <p>Voucher class: {selectedRule.voucher_class || "—"}</p>
+          <p>Sales ledger: {selectedRule.sales_ledger}</p>
+          <p>GST ledgers: {selectedRule.tax_ledgers.map((tax) => tax.ledger).join(", ") || "None"}</p>
+        </div>}
+      </div> : <div className="grid gap-3 sm:grid-cols-3">
         <label>Voucher type <select className="block w-full rounded border p-2" disabled={submitting || preview.options.company_sales_rules}
           value={selection?.voucher_type_id ?? ""} onChange={(event) => select({
             voucher_type_id: Number(event.target.value) || undefined, voucher_class: undefined,
@@ -152,7 +175,7 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
           <option value="">Select a ledger</option>
           {preview.options.ledgers.map((ledger) => <option key={ledger.id} value={ledger.id}>{ledger.name}</option>)}
         </select></label>
-      </div>
+      </div>}
       {!loading && preview.class_check && (!preview.connection_hold || preview.class_check.status === "CONFLICT") && <p>{preview.class_check.message}</p>}
       {invoiceableItems.map((row) => <label key={row.order_item_id} className="flex items-center gap-2">
         {row.item_name} quantity
@@ -181,6 +204,6 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
     <button type="button" disabled={loading || submitting} onClick={() => refresh((previous) => previous + 1)}
       className="mr-3 rounded border px-3 py-2">Refresh invoice evidence</button>
     <button type="button" className="rounded bg-black px-3 py-2 text-white disabled:opacity-50"
-      disabled={loading || submitting || !preview?.ready} onClick={() => void prepare()}>Prepare Tally Invoice</button>
+      disabled={loading || submitting || !preview?.ready || (!!managed && !selection?.sales_rule_id)} onClick={() => void prepare()}>Prepare Tally Invoice</button>
   </section>;
 }

@@ -302,7 +302,8 @@ public partial class XmlTallyDataSource
         if (!includeAllocations)
             fields = node.Name.LocalName switch
             {
-                "VOUCHER" => [..fields, "CLASSNAME", "VOUCHERCLASSNAME", "PARTYMAILINGNAME", "PARTYGSTIN", "ISINVOICE"],
+                "VOUCHER" => [..fields, "CLASSNAME", "VOUCHERCLASSNAME", "PARTYMAILINGNAME", "PARTYGSTIN", "ISINVOICE",
+                    "IRN", "IRNACKNO", "IRNACKDATE"],
                 "BASICBUYERADDRESS.LIST" => ["BASICBUYERADDRESS"],
                 "ADDRESS.LIST" => ["ADDRESS"],
                 "ALLLEDGERENTRIES.LIST" or "LEDGERENTRIES.LIST" => [..fields, "GSTTAXRATE", "ISPARTYLEDGER"],

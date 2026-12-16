@@ -530,6 +530,16 @@ class TallyCustomerSalesLedger(models.Model):
     voucher_type = models.ForeignKey("TallyVoucherType", null=True, blank=True, on_delete=models.SET_NULL)
 
 
+class TallyCustomerSalesRule(models.Model):
+    customer = models.ForeignKey("customers.Customer", on_delete=models.CASCADE)
+    connection = models.ForeignKey(TallyCompanyConnection, on_delete=models.CASCADE)
+    rule_id = models.CharField(max_length=64)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["customer", "connection"], name="unique_customer_connection_sales_rule")]
+
+
 class TallyVoucherType(models.Model):
     company = models.ForeignKey(
         "business.Brand", on_delete=models.CASCADE, related_name="tally_voucher_types"
