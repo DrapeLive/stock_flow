@@ -5,6 +5,7 @@ import Link from "next/link";
 import { api } from "@/lib/api/axios";
 import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commercialWorkspace";
 import { syncClient } from "@/lib/sync/syncClient";
+import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
 import { toastError } from "@/lib/toast";
 
 type Invoice = {
@@ -45,9 +46,11 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
   const [busy, setBusy] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const latestRefresh = useRef(0);
+  const submitting = useRef(false);
   const [workspace] = useState(captureCommercialWorkspace);
   const endpoint = `/api/orders/invoices/${invoiceId}/`;
   const refresh = useCallback(async (signal?: AbortSignal) => {
+    if (signal?.aborted || workspace !== captureCommercialWorkspace()) return;
     const current = ++latestRefresh.current;
     try {
       const { data } = await api.get<Invoice>(endpoint, { ...commercialRequest(workspace), signal });
@@ -62,20 +65,25 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
 
   useEffect(() => {
     const controller = new AbortController();
-    const invalidate = syncClient.subscribe((event) => {
-      if (event.entity === "financial" || (event.entity === "invoice" && event.entity_id === String(invoiceId))) {
-        void refresh(controller.signal);
-      }
+    const unsubscribe = subscribeSyncRefresh(
+      event => event.entity === "financial" || (event.entity === "invoice" && event.entity_id === String(invoiceId)),
+      () => refresh(controller.signal),
+    );
+    const unsubscribeWorkspace = syncClient.subscribeWorkspace(() => {
+      if (workspace === captureCommercialWorkspace()) return;
+      latestRefresh.current++;
+      setInvoice(undefined);
+      setUnavailable(true);
     });
     queueMicrotask(() => {
       if (!controller.signal.aborted) void refresh(controller.signal);
     });
-    return () => { invalidate(); controller.abort(); };
-  }, [invoiceId, refresh]);
+    return () => { unsubscribe(); unsubscribeWorkspace(); controller.abort(); };
+  }, [invoiceId, refresh, workspace]);
 
   const mapping = invoice?.tally_mapping;
   const active = !!mapping && (mapping.optional_execution_approved ||
-    ["CHECKING_INVOICE", "QUEUED", "CLAIMED", "PROCESSING"].includes(mapping.status));
+    ["WAITING_COMPANY_SETUP", "CHECKING_INVOICE", "QUEUED", "CLAIMED", "PROCESSING"].includes(mapping.status));
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
@@ -84,11 +92,12 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
   }, [active, refresh]);
 
   async function submit(approve: boolean) {
-    if (busy || workspace !== captureCommercialWorkspace() || (!approve && mapping?.connection_message)) return;
+    if (submitting.current || workspace !== captureCommercialWorkspace() || (!approve && mapping?.connection_message)) return;
     const execute = !approve && (mapping?.can_send_optional || mapping?.can_request_optional);
     if (execute && !window.confirm(
       `Send Optional invoice ${invoice?.invoice_number} for ₹${invoice?.total}${invoice?.tally_invoice_date ? ` dated ${invoice.tally_invoice_date}` : ""} to Tally?`
     )) return;
+    submitting.current = true;
     setBusy(true);
     try {
       if (approve) await api.post(endpoint, {}, commercialRequest(workspace));
@@ -99,22 +108,32 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
     } catch (error) {
       toastError(error);
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
 
   if (!invoice && !unavailable) return <p role="status">Loading dispatch invoice…</p>;
-  if (unavailable) return <button type="button" onClick={() => void refresh()}>Reload dispatch invoice</button>;
+  if (unavailable) return workspace === captureCommercialWorkspace()
+    ? <button type="button" onClick={() => void refresh()}>Reload dispatch invoice</button>
+    : <p role="status">Reopen this invoice in the current workspace.</p>;
   if (!invoice || invoice.operating_mode !== "TALLY" || !mapping) return null;
   const itemInvoice = mapping.invoice_representation === "INVENTORY";
   const current = mapping.current_tally_voucher;
   const status = current ? `Current in Tally · ${current.state.toLowerCase()}`
     : mapping.optional_verified ? `Optional Sales verified in Tally${mapping.tally_voucher_number ? ` · ${mapping.tally_voucher_number}` : ""}`
     : mapping.status === "NEEDS_REVIEW" ? "Check the original voucher in Tally before taking further action."
-      : mapping.optional_execution_approved ? "Ready to send from the Windows connector."
-        : mapping.status === "QUEUED" ? "Waiting for the Windows connector."
-          : active ? "The connector is checking this invoice."
-          : mapping.prepared ? "Prepared. Waiting for execution approval." : "Waiting for invoice approval and preparation.";
+      : ({
+          WAITING_COMPANY_SETUP: "Waiting for company setup.",
+          CHECKING_INVOICE: "The connector is checking this invoice.",
+          QUEUED: "Waiting for the Windows connector.",
+          CLAIMED: "The Windows connector is preparing to send this invoice.",
+          PROCESSING: "Sending and verifying this invoice in Tally.",
+          NEEDS_ATTENTION: "This invoice needs attention before it can be sent.",
+          FAILED: "Invoice sync failed.",
+        } as Record<string, string>)[mapping.status]
+        ?? (mapping.optional_execution_approved ? "Ready to send from the Windows connector."
+          : mapping.prepared ? "Prepared. Waiting for execution approval." : "Waiting for invoice approval and preparation.");
 
   return <section className="my-4 space-y-3 rounded-lg border border-gray-200 p-4" aria-label="Tally invoice review">
     <div className="flex flex-wrap items-center justify-between gap-3">

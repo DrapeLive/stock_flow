@@ -39,6 +39,8 @@ class RuleInput(serializers.Serializer):
     sales_ledger_id = serializers.IntegerField(min_value=1)
     voucher_type_id = serializers.IntegerField(min_value=1)
     voucher_class = serializers.CharField(max_length=100, allow_blank=True)
+    invoice_representation = serializers.ChoiceField(choices=("ACCOUNTING", "INVENTORY"),
+                                                     allow_null=True, required=False)
     taxes = TaxInput(many=True, max_length=2)
     registration_id = serializers.IntegerField(min_value=1, allow_null=True)
     starts_on = serializers.DateField(allow_null=True)
@@ -103,18 +105,30 @@ def scoped_config(connection, rule, *, catalog=None):
                    for tax in rule["taxes"])):
         raise ValidationError("Select the active company’s imported Sales voucher type, Sales ledger and GST ledgers.")
     taxes = [{**tax, "ledger": ledgers[tax["ledger_id"]].name} for tax in rule["taxes"]]
+    mode = rule.get("invoice_representation") or connection.accounting_config.get("invoice_representation")
+    if mode == "ACCOUNTING" and rule["voucher_class"]:
+        raise ValidationError("Choose a voucher type without an Item Invoice class for Accounting Invoice mode.")
+    if mode == "INVENTORY" and voucher.is_inventory_voucher is False:
+        raise ValidationError("Choose a Sales voucher type that supports Item Invoices.")
     if catalog is not None:
         voucher_option = next((row for row in catalog["voucher_types"] if row["id"] == voucher.pk), {})
         cls = next((row for row in voucher_option.get("classes", []) if row["name"] == rule["voucher_class"]), None)
         if not voucher_option or (rule["voucher_class"] and
                 (not cls or cls["sales_ledger"] != sales.name or sorted(cls["tax_ledgers"]) != sorted(t["ledger"] for t in taxes))):
             raise ValidationError("The imported voucher class must allocate to the selected Sales and GST ledgers.")
-        if (connection.accounting_config.get("invoice_representation") == "INVENTORY" and Decimal(rule["rate"])
-                and not rule["voucher_class"]):
+        if mode == "INVENTORY" and Decimal(rule["rate"]) and not rule["voucher_class"]:
             raise ValidationError("Choose an imported GST voucher class for an Item Invoice.")
     config = {**connection.accounting_config, "sales_ledger_id": sales.pk, "sales_ledger": sales.name,
               "voucher_type_id": voucher.pk, "voucher_type": voucher.name, "voucher_class": rule["voucher_class"],
               "optional_voucher_type_id": voucher.pk, "optional_voucher_name": voucher.name, "tax_ledgers": taxes}
+    if mode:
+        config["invoice_representation"] = mode
+    if mode == "ACCOUNTING" and rule.get("invoice_representation"):
+        # The verified layout applies to its original voucher type and representation.
+        config["accounting_voucher_verified"] = bool(
+            connection.accounting_config.get("invoice_representation") == "ACCOUNTING"
+            and connection.accounting_config.get("voucher_type_id") == voucher.pk
+            and connection.accounting_config.get("accounting_voucher_verified"))
     reg_id = rule["registration_id"] or config.get("gst_registration_id")
     if reg_id:
         registration = _registrations(connection).filter(pk=reg_id).first()
@@ -141,7 +155,11 @@ def remember_rule(connection, customer, rule):
     if (customer.dataset_id != connection.dataset_id or customer.company_id != connection.company_id
             or not any(row["id"] == rule["id"] for row in connection.sales_rules or [])):
         raise ValidationError("The customer's Sales rule belongs to another company or workspace.")
-    TallyCustomerSalesRule.objects.update_or_create(connection=connection, customer=customer, defaults={"rule_id": rule["id"]})
+    preference, created = TallyCustomerSalesRule.objects.get_or_create(
+        connection=connection, customer=customer, defaults={"rule_id": rule["id"]})
+    if not created and preference.rule_id != rule["id"]:
+        preference.rule_id = rule["id"]
+        preference.save(update_fields=["rule_id", "updated_at"])
 
 
 def requested_rule_id(data):
@@ -159,51 +177,60 @@ def eligible_rules(connection, customer, day, *, rates=None):
         return []
     _, place, supply, treatment, errors = validate_customer_gst(customer)
     treatment = customer.gst_treatment or treatment
-    registration = _registrations(connection).filter(pk=connection.accounting_config.get("gst_registration_id"),
-        effective_from__lte=day).first()
     if errors or supply != "DOMESTIC" or not place:
         if "regular_customer_requires_gstin" in errors:
             raise ValidationError("This customer is marked Regular in Tally and has no GSTIN. Correct the customer’s GST registration in Tally and sync the ledger.")
         if not errors and supply == "DOMESTIC":
             raise ValidationError("The imported customer has no place of supply. Set its GST place of supply in Tally and sync the ledger.")
         raise ValidationError("Set the customer’s verified GST details and place of supply before preparing the invoice.")
-    if not registration or not is_valid_gstin(registration.gstin):
-        raise ValidationError("Select a verified supplier GST registration in Invoice Setup.")
-    jurisdiction = "INTRASTATE" if place == registration.gstin[:2] else "INTERSTATE"
-    if rates is None and (stock_id := connection.accounting_config.get("invoice_stock_master_id")):
-        from .models import TallyStockMaster
-        from .services import resolve_gst_rate_for_invoice
-
-        item = TallyStockMaster.objects.filter(pk=stock_id, connection=connection, verified_at__isnull=False).first()
-        if item:
-            evidence = [resolve_gst_rate_for_invoice(connection, item, day, component, supply, place)
-                        for component in sorted(TAX_KINDS[jurisdiction])]
-            if any(conflict for _, conflict in evidence):
-                raise ValidationError("Verify the conflicting effective GST rates for the mapped Tally item.")
-            if all(rate is not None for rate, _ in evidence):
-                rates = {sum(rate for rate, _ in evidence)}
     # Registration and taxability are separate: a normal taxable rule also serves an unregistered buyer.
     # A zero-tax rule still needs verified item taxability at preparation; never derive it from blank GSTIN.
     treatments = {treatment}
     if treatment == "UNREGISTERED":
         treatments.add("TAXABLE")
     treatments.update(("EXEMPT", "NIL"))
-    candidates = [rule for rule in connection.sales_rules if rule["enabled"] and rule["supply"] == jurisdiction
-        and rule["treatment"] in treatments and rule["registration_id"] in (None, registration.pk)
+    effective = [rule for rule in connection.sales_rules if rule["enabled"] and rule["treatment"] in treatments
         and (not rule["starts_on"] or date.fromisoformat(rule["starts_on"]) <= day)
-        and (not rule["ends_on"] or day <= date.fromisoformat(rule["ends_on"]))
-        and (rates is None or rates == {Decimal(rule["rate"])})]
+        and (not rule["ends_on"] or day <= date.fromisoformat(rule["ends_on"]))]
+    default_registration = connection.accounting_config.get("gst_registration_id")
+    registration_ids = {rule["registration_id"] or default_registration for rule in effective}
+    registrations = _registrations(connection).filter(effective_from__lte=day).in_bulk(
+        registration_ids - {None})
+    jurisdictions = {
+        pk: "INTRASTATE" if place == registration.gstin[:2] else "INTERSTATE"
+        for pk, registration in registrations.items() if is_valid_gstin(registration.gstin)
+    }
+    if effective and not jurisdictions:
+        raise ValidationError("Select a verified supplier GST registration in Invoice Setup.")
+    candidates = [rule for rule in effective
+                  if rule["supply"] == jurisdictions.get(rule["registration_id"] or default_registration)]
+    rates_by_supply = dict.fromkeys(TAX_KINDS, rates)
+    if rates is None and candidates and (stock_id := connection.accounting_config.get("invoice_stock_master_id")):
+        from .models import TallyStockMaster
+        from .services import resolve_gst_rate_for_invoice
+
+        item = TallyStockMaster.objects.filter(pk=stock_id, connection=connection, verified_at__isnull=False).first()
+        if item:
+            for jurisdiction in {rule["supply"] for rule in candidates}:
+                evidence = [resolve_gst_rate_for_invoice(connection, item, day, component, supply, place)
+                            for component in sorted(TAX_KINDS[jurisdiction])]
+                if any(conflict for _, conflict in evidence):
+                    raise ValidationError("Verify the conflicting effective GST rates for the mapped Tally item.")
+                if all(rate is not None for rate, _ in evidence):
+                    rates_by_supply[jurisdiction] = {sum(rate for rate, _ in evidence)}
+    candidates = [rule for rule in candidates if rates_by_supply[rule["supply"]] == {Decimal(rule["rate"])}
+                  or rates_by_supply[rule["supply"]] is None and rule["treatment"] not in {"EXEMPT", "NIL"}]
     if not candidates:
-        raise ValidationError(f"Add or enable a {jurisdiction.lower()} Sales rule for this GST treatment and rate in Invoice Setup.")
+        raise ValidationError("Add or enable a Sales rule that matches the supplier registration, place of supply and item GST rate.")
     return candidates
 
 
-def resolve(connection, customer, day, *, rates=None, context=None, rule_id=None):
+def resolve(connection, customer, day, *, rates=None, context=None, rule_id=None, eligible=None):
     if connection.sales_rules is None:
         if rule_id is not None:
             raise ValidationError("This company has no saved Sales rules.")
         return None
-    candidates = eligible_rules(connection, customer, day, rates=rates)
+    candidates = eligible if eligible is not None else eligible_rules(connection, customer, day, rates=rates)
     # Explicit selections and persisted preferences always use the saved rule as configured,
     # without the older independent customer ledger/voucher override.
     if rule_id is None and context is not None and getattr(connection, "pk", None):

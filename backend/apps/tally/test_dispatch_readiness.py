@@ -1144,11 +1144,11 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
     def test_isolated_no_gst_invoice_dispatch_approval_and_preparation(self):
         self.fresh_order()
         TallyVoucherType.objects.filter(pk=self.config["voucher_type_id"]).update(is_inventory_voucher=None)
-        setup_stock = self.master("Item chosen in Invoice Setup")
+        self.config.pop("invoice_stock_master_id", None)
         self.config.update(
             invoice_tax_mode="NO_GST_TEST", sync_intent="OPTIONAL", optional_voucher_enabled=True,
             optional_voucher_type_id=self.config["voucher_type_id"], supplier_gstin="",
-            invoice_stock_master_id=setup_stock.pk, accounting_voucher_verified=False,
+            accounting_voucher_verified=False,
         )
         self.save_config()
         Customer.objects.filter(pk=self.customer.pk).update(gst="", gst_registration_type="REGULAR")
@@ -1195,7 +1195,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             self.assertFalse(frozen["accounting_config"]["tax_ledgers"])
             self.assertEqual(Decimal(frozen["tax"]), 0)
             self.assertEqual(Decimal(frozen["total"]), Decimal(frozen["subtotal"]))
-            self.assertEqual({row["tally_stock_item_name"] for row in frozen["grouped_lines"]}, {setup_stock.name})
+            self.assertTrue(all(not row["verified_tally_stock_identity"] for row in frozen["grouped_lines"]))
 
     def test_save_dispatch_defaults_without_creating_an_invoice(self):
         self.fresh_order()
@@ -1437,6 +1437,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
     def test_prepared_invoice_business_approval_does_not_authorize_tally_send(self):
         from .invoice_setup_verification import PREPARED
         from .optional_execution_authority import BUSINESS_APPROVED
+        from .sales_rules import preferred_rule_id
         from .services import create_dispatch_invoice
 
         self.fresh_order()
@@ -1446,7 +1447,9 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         invoice = create_dispatch_invoice(self.order, self.now, self.selected)
         draft = {"preparation_only": True, "connection_id": self.first.pk, "ledger_name": self.ledger.name,
                  "invoice_date": self.now.date().isoformat(), "grouped_lines": [], "tax_allocations": [],
-                 "total": str(invoice.total)}
+                 "total": str(invoice.total), "sales_rule": {"id": "selected-at-approval"}}
+        self.first.sales_rules = [draft["sales_rule"]]
+        self.first.save(update_fields=["sales_rules"])
         preparation = {"snapshot": draft, "sha256": canonical_hash(draft)}
         DispatchInvoiceAudit.objects.create(invoice=invoice, action=PREPARED, details=preparation)
         path = f"/api/orders/invoices/{invoice.pk}/"
@@ -1460,6 +1463,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         held = api.post(send, exact_request, format="json", **request_headers)
         self.assertEqual(held.status_code, 400, held.data)
         self.assertFalse(invoice.audit_events.filter(action__in=(BUSINESS_APPROVED, "INVOICE_APPROVED")).exists())
+        self.assertIsNone(preferred_rule_id(self.first, invoice.customer))
         with mock.patch("apps.tally.optional_execution_authority.business_review_draft", return_value=preparation):
             for _ in range(2):
                 reviewed = api.post(path, {}, format="json", **request_headers)
@@ -1469,6 +1473,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         invoice.refresh_from_db()
         self.assertEqual(invoice.approved_tally_snapshot, {})
         self.assertEqual(invoice.audit_events.filter(action=BUSINESS_APPROVED).count(), 1)
+        self.assertEqual(preferred_rule_id(self.first, invoice.customer), "selected-at-approval")
         pending = api.get(f"{send}?view=pending", **request_headers)
         self.assertEqual(next(row for row in pending.data["results"] if row["id"] == invoice.pk)["review_status"], "APPROVED")
         self.assertEqual(api.post(send, {"invoice": invoice.pk, "execute": True}, format="json", **request_headers).status_code, 400)
@@ -1693,6 +1698,9 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         self.assertEqual(job.invoice_snapshot["accounting_config"]["voucher_type_id"], self.config["voucher_type_id"])
 
     def test_phase7a_optional_approval_prepares_durable_optional_job(self):
+        from apps.sync.events import flush_publication_changes, tail_cursor
+        from apps.sync.models import SyncChange
+
         self.fresh_order()
         self.assertEqual(self.dispatch_api().status_code, 200)
         invoice = DispatchInvoice.objects.get(dispatch_order=self.order)
@@ -1700,6 +1708,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         stock = self.dispatch_state()["stock"]
         sale_type = self.config["voucher_type"]
         self.optional_policy()
+        cursor = tail_cursor(self.brand.pk)
         with self.optional_settings():
             response = self.approve(invoice)
             duplicate = self.admin_api().post("/api/tally/invoice-sync/", {"invoice": invoice.pk},
@@ -1718,6 +1727,10 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         self.assertEqual(invoice.approved_tally_snapshot["sync_intent"], "OPTIONAL")
         self.assertEqual(invoice.approved_tally_snapshot["voucher_state"], "OPTIONAL_PENDING")
         job = TallyInvoiceSyncJob.objects.get(invoice=invoice)
+        flush_publication_changes(self.brand.pk)
+        self.assertEqual(set(SyncChange.objects.filter(company_id=self.brand.pk, seq__gt=cursor,
+            entity="invoice").values_list("entity_id", "scope", "commercial_scope")),
+            {(str(invoice.pk), "administrators", operating_context(self.brand.pk).event_scope)})
         self.assertEqual(job.sync_intent, "OPTIONAL")
         self.assertEqual(job.job_type, "TEST_IMPORT")
         self.assertEqual(job.invoice_snapshot["sync_intent"], "OPTIONAL")
@@ -1927,6 +1940,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         device_headers = {
             **brand_headers, "HTTP_X_TALLY_INSTALLATION": device["installation"],
             "HTTP_X_TALLY_INSTALLATION_KEY": device["secret"],
+            "HTTP_X_TALLY_OPTIONAL_CONTRACT": "3",
         }
         baseline = {
             "connection": self.first.pk, "dataset": self.a.pk, "company_guid": str(self.first.dataset_observed_guid),

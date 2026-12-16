@@ -1632,6 +1632,10 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         sales_id, voucher_id, class_name = selection
         options = dispatch_sales_ledger_options(context, order.customer_id, rule_id=sales_rule_id)
         config = (company.accounting_config or {}) if company else {}
+        if options.get("sales_rule"):
+            config = (snapshot or {}).get("accounting_config") or readiness.get("accounting_config") or {
+                **config, "invoice_representation": options["sales_rule"].get("invoice_representation"),
+            }
         supplier = resolve_supplier_registration(company, config) if company else {}
         connection_hold, _ = fleet.invoice_connection_hold(company) if company else (None, None)
         online = bool(company and not connection_hold)

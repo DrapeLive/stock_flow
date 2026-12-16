@@ -42,9 +42,17 @@ def visible_changes(queryset, user, agent_id, context=None):
     order_label = commercial & Q(entity="order_customer_label", commercial_order_customer_visible=True)
     orders = tenant_orders(user).filter(pk=OuterRef("commercial_object_id"))
     if admin:
+        from apps.orders.models import DispatchInvoice
+
+        visible_invoices = DispatchInvoice.objects.filter(
+            pk=OuterRef("commercial_object_id"), dataset_id=context.dataset_id,
+            dispatch_order__items__item_type=business,
+        )
+        queryset = queryset.alias(commercial_invoice_visible=Exists(visible_invoices))
         orders = orders.filter(Q(status="DRAFT", created_by=user) | (~Q(status="DRAFT") & Q(items__item_type=business)))
         eligible = (Q(entity="customer") | Q(entity="order", commercial_order_visible=True)
-                    | Q(entity__in=("invoice", "tally_status", "tally_configuration", "supplier", "voucher_summary", *master_topics),
+                    | Q(entity="invoice", scope="administrators", commercial_invoice_visible=True)
+                    | Q(entity__in=("tally_status", "tally_configuration", "supplier", "voucher_summary", *master_topics),
                         scope="administrators"))
         financial_invalidation = financial
     else:

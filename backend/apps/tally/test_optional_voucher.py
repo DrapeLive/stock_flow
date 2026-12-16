@@ -87,7 +87,7 @@ class OptionalReadbackSummaryTests(SimpleTestCase):
         result = {"status": "VERIFIED", "request": 45, "bill_wise": True,
                   "igst_rate": "5", "gst_rate": "5", "tax_ledgers": ["IGST"],
                   "item_invoice_layout": {"allocation": {"godown": "Verified depot"}}}
-        row = {"snapshot": {"sales_rule": {"name": "Interstate Sales"}, "bill_wise": True, "installation": "paired",
+        row = {"snapshot": {"sales_rule": {"id": "interstate", "name": "Interstate Sales"}, "bill_wise": True, "installation": "paired",
                             "master_identities": main}, "evidence": {"party_fingerprint": "party-facts", "verified": result}}
         with (mock.patch.object(authority, "runtime", return_value={"installation": "paired"}),
               mock.patch.object(authority.fleet, "state_for"),
@@ -159,6 +159,43 @@ class OptionalReadbackSummaryTests(SimpleTestCase):
                 "profile": {"voucher_class": "5%"},
             })
             create_job.assert_not_called()
+
+    def test_send_requests_verification_for_the_prepared_sales_rule_override(self):
+        from datetime import date
+        from apps.orders.models import DispatchInvoiceAudit
+        from . import invoice_setup_verification, optional_execution_authority as authority
+
+        invoice, actor, connection = mock.Mock(pk=12), mock.Mock(pk=4), mock.Mock(pk=8)
+        context = mock.Mock(brand_id=2, provenance=3)
+        digest = "a" * 64
+        draft = {"sha256": digest, "snapshot": {
+            "connection_id": 8, "sales_rule": {"id": "interstate-override"},
+            "invoice_date": "2026-12-16",
+            "accounting_config": {"sales_ledger_id": 3, "voucher_type_id": 5, "voucher_class": "5%"},
+        }}
+        with (mock.patch.object(authority, "_draft", return_value=draft),
+              mock.patch.object(authority, "operational_connections") as scoped,
+              mock.patch.object(authority, "runtime", return_value={"installation": "enrolled"}),
+              mock.patch.object(authority, "active_request_administrator", return_value=True),
+              mock.patch.object(authority, "business_review_draft"),
+              mock.patch.object(authority, "business_approval", return_value=mock.Mock()),
+              mock.patch.object(authority, "latest_send_request", return_value=None),
+              mock.patch.object(authority, "_profile_key"),
+              mock.patch.object(invoice_setup_verification, "queue",
+                                return_value={"request": 49, "status": "QUEUED"}) as verify,
+              mock.patch.object(DispatchInvoiceAudit.objects, "create") as audit):
+            scoped.return_value.filter.return_value.first.return_value = connection
+            self.assertEqual(authority.hold_send_request(invoice, context, actor, digest),
+                             {"status": "CHECKING_INVOICE", "invoice": 12})
+            verify.assert_called_once_with(invoice.dispatch_order, context, actor, 3, 5, "5%",
+                                           voucher_date=date(2026, 12, 16), sales_rule_id="interstate-override",
+                                           defer_when_busy=True)
+            self.assertEqual(audit.call_args.kwargs["details"]["setup_check"], 49)
+            verify.return_value = {"status": "WAITING_FOR_SETUP_SLOT"}
+            self.assertEqual(authority.hold_send_request(invoice, context, actor, digest),
+                             {"status": "CHECKING_INVOICE", "invoice": 12})
+            self.assertTrue(audit.call_args.kwargs["details"]["awaiting_setup_slot"])
+            self.assertNotIn("setup_check", audit.call_args.kwargs["details"])
 
     def test_invoice_business_review_preserves_equal_tax_rates_when_sending_preferences_change(self):
         from . import optional_execution_authority as authority
@@ -278,7 +315,7 @@ class OptionalReadbackSummaryTests(SimpleTestCase):
               mock.patch("apps.tally.invoice_setup_verification.queue") as queue):
             self.assertFalse(authority.refresh_queued(job, connection, context))
             queue.assert_called_once_with(job.invoice.dispatch_order, context, job.requested_by, 8, 9, "GST",
-                                          legacy=True, voucher_date=date(2026, 12, 10))
+                                      legacy=True, voucher_date=date(2026, 12, 10), sales_rule_id=None)
             job.save.assert_not_called()
 
     def test_unfinished_installed_set_cannot_activate_routine_sending(self):

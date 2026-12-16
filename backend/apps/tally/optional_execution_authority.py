@@ -14,7 +14,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from . import company_onboarding, fleet, invoice_stock_allocation
 from .invoice_setup_verification import (
-    PREPARED, RESULT, _current_party, _expectations, _latest_result, _preparation_only, _value, _xml, new_bill_allocations,
+    PREPARED, RESULT, SLOT, _current_party, _expectations, _latest_result, _preparation_only, _value, _xml, new_bill_allocations,
     review_config_matches as _business_config_matches,
 )
 from .models import TallyInvoiceSyncJob, TallyManagementAudit
@@ -141,6 +141,18 @@ def latest_send_request(invoice, digest):
         details__candidate_sha256=digest).order_by("-pk").first()
 
 
+def record_business_approval(invoice, connection, actor, row):
+    from apps.orders.models import DispatchInvoiceAudit
+    from .sales_rules import remember_rule
+
+    if business_approval(invoice):
+        return
+    DispatchInvoiceAudit.objects.create(invoice=invoice, actor=actor, action=BUSINESS_APPROVED,
+        old_status="AWAITING_REVIEW", new_status="APPROVED", details={"candidate_sha256": row["sha256"]})
+    if rule := row["snapshot"].get("sales_rule"):
+        remember_rule(connection, invoice.customer, rule)
+
+
 def hold_send_request(invoice, context, actor, digest):
     """Retain the administrator's exact intent while execution authority is unavailable."""
     from apps.orders.models import DispatchInvoiceAudit
@@ -155,22 +167,28 @@ def hold_send_request(invoice, context, actor, digest):
         raise PermissionDenied("An active administrator of this Tally workspace is required.")
     business_review_draft(invoice, connection, context)
     automatic = bool(row["snapshot"].get("sales_rule") and runtime(connection))
+    verification_details = {}
     if automatic:
         from .invoice_setup_verification import queue
 
         selection, day = _setup_selection(row["snapshot"])
-        verification = queue(invoice.dispatch_order, context, actor, *selection, voucher_date=day)
+        verification = queue(invoice.dispatch_order, context, actor, *selection, voucher_date=day,
+                             sales_rule_id=row["snapshot"]["sales_rule"]["id"], defer_when_busy=True)
         if verification["status"] == "VERIFIED" and not live_setup(invoice, connection, context, row):
             raise ValidationError(LAYOUT_UNAVAILABLE)
-    if not business_approval(invoice):
-        DispatchInvoiceAudit.objects.create(invoice=invoice, actor=actor, action=BUSINESS_APPROVED,
-            old_status="AWAITING_REVIEW", new_status="APPROVED", details={"candidate_sha256": digest})
+        if "request" in verification:
+            verification_details["setup_check"] = verification["request"]
+        else:
+            verification_details["awaiting_setup_slot"] = True
+    record_business_approval(invoice, connection, actor, row)
     prior = latest_send_request(invoice, digest)
-    if not prior or prior.action != SEND_REQUESTED or automatic and prior.details.get("setup_check") != verification["request"]:
+    if not prior or prior.action != SEND_REQUESTED or automatic and (
+        prior.details.get("setup_check") != verification_details.get("setup_check")
+        or prior.details.get("awaiting_setup_slot") != verification_details.get("awaiting_setup_slot")
+    ):
         DispatchInvoiceAudit.objects.create(invoice=invoice, actor=actor, action=SEND_REQUESTED,
             details={"candidate_sha256": digest, "connection": connection.pk, "revision": context.provenance,
-                     "profile": _profile_key(row["snapshot"]),
-                     **({"setup_check": verification["request"]} if automatic else {})})
+                     "profile": _profile_key(row["snapshot"]), **verification_details})
     return {"status": "CHECKING_INVOICE" if automatic else "WAITING_COMPANY_SETUP", "invoice": invoice.pk}
 
 
@@ -181,6 +199,10 @@ def releasable_send_requests(connection, context, *, contract):
     if not scope:
         return DispatchInvoiceAudit.objects.none()
     routine = _profiles(connection).filter(details__scope=scope["onboarding_decision"], details__routine=True)
+    state = fleet.state_for(connection)
+    owner = (scope.get("manual_customer_refresh") or {}).get("installation")
+    deferred = (Q(details__awaiting_setup_slot=True) if state and owner in state.installations
+                and not state.installations[owner].get(SLOT) else Q(pk__in=[]))
     finished = TallyManagementAudit.objects.filter(connection=connection, action=RESULT,
         details__request=OuterRef("details__setup_check"))
     superseded = DispatchInvoiceAudit.objects.filter(invoice_id=OuterRef("invoice_id"),
@@ -188,8 +210,9 @@ def releasable_send_requests(connection, context, *, contract):
     requests = DispatchInvoiceAudit.objects.filter(action=SEND_REQUESTED, invoice__dataset_id=context.dataset_id,
         invoice__review_status="AWAITING_REVIEW", invoice__tally_sync_jobs__isnull=True,
         details__connection=connection.pk, details__revision=context.provenance,
-    ).filter(Q(details__profile__in=routine.values("details__profile"), details__setup_check__isnull=True)
-             | Exists(finished)).exclude(Exists(superseded))
+    ).filter(Q(details__profile__in=routine.values("details__profile"), details__setup_check__isnull=True,
+               details__awaiting_setup_slot__isnull=True)
+             | Exists(finished) | deferred).exclude(Exists(superseded))
     if contract != "3":
         tally_owned = DispatchInvoiceAudit.objects.filter(invoice_id=OuterRef("invoice_id"), action=PREPARED,
             details__sha256=OuterRef("details__candidate_sha256"), details__snapshot__bill_allocation_policy="TALLY")
@@ -215,6 +238,12 @@ def release_send_request(connection, context, *, contract):
             connection = TallyCompanyConnection.objects.select_for_update(nowait=True).get(pk=connection.pk)
             if _draft(invoice)["sha256"] != event.details["candidate_sha256"]:
                 raise ValidationError("This invoice changed. Review its current amounts before syncing to Tally.")
+            current = latest_send_request(invoice, event.details["candidate_sha256"])
+            if not current or current.pk != event.pk:
+                return None
+            if event.details.get("awaiting_setup_slot"):
+                hold_send_request(invoice, context, event.actor, event.details["candidate_sha256"])
+                return None
             if check := event.details.get("setup_check"):
                 result = live_setup(invoice, connection, context, _draft(invoice), lock=True)
                 if not result or result.pk != check:
@@ -229,9 +258,6 @@ def release_send_request(connection, context, *, contract):
                 reviewed = decision(invoice, connection, context, lock=True)
                 if not reviewed or reviewed.action != PROFILE or reviewed.details.get("routine") is not True:
                     return None
-            current = latest_send_request(invoice, event.details["candidate_sha256"])
-            if not current or current.pk != event.pk:
-                return None
             job = prepare_invoice_sync_job(invoice, event.actor, execute=True,
                 reviewed_draft=event.details["candidate_sha256"])
             if not job:
@@ -270,7 +296,25 @@ def business_review_draft(invoice, connection, context):
         Decimal(str(draft[key])) != getattr(invoice, key) for key in ("subtotal", "discount", "tax", "total")
     ):
         raise ValidationError("The prepared invoice amounts or accounting details do not match the shipment.")
+    _current_sales_rule(invoice, connection, context, draft)
     return row
+
+
+def _current_sales_rule(invoice, connection, context, draft):
+    from .sales_rules import resolve
+
+    if not (stored := draft.get("sales_rule")):
+        return None
+    try:
+        day = date.fromisoformat(draft["invoice_date"])
+    except (KeyError, ValueError, TypeError):
+        raise ValidationError("The approved voucher date is invalid.") from None
+    selected = resolve(connection, invoice.customer, day, context=context, rule_id=stored["id"])
+    # Date changes are allowed while the same accounting rule still applies on the voucher date.
+    if not selected or any(selected.get(key) != stored.get(key)
+                           for key in selected.keys() | stored.keys() if key not in {"starts_on", "ends_on"}):
+        raise ValidationError("The Sales rule changed after preparation. Review the current Invoice Setup.")
+    return selected
 
 
 def _profile_class_review(connection, context, scope, config, rule_config):
@@ -339,14 +383,9 @@ def _check(invoice, connection, context, row, *, fresh, lock=False, profile=None
     except (ValueError, TypeError):
         raise ValidationError("The approved voucher date is invalid.") from None
     rule_config = None
-    if stored_rule := draft.get("sales_rule"):
-        from .sales_rules import resolve, scoped_config
+    if selected_rule := _current_sales_rule(invoice, connection, context, draft):
+        from .sales_rules import scoped_config
 
-        selected_rule = resolve(connection, invoice.customer, voucher_date, context=context, rule_id=stored_rule["id"])
-        # Resolution already enforces the rule's current dates against the original invoice date.
-        if not selected_rule or any(selected_rule.get(key) != stored_rule.get(key)
-                for key in selected_rule.keys() | stored_rule.keys() if key not in {"starts_on", "ends_on"}):
-            raise ValidationError("The Sales rule changed after preparation. Review the current Invoice Setup.")
         rule_config = scoped_config(connection, selected_rule)
     if (not scope or not _preparation_only() or context.paused or invoice.dataset_id != context.dataset_id
             or draft.get("connection_id") != connection.pk or draft.get("workspace_revision") != context.provenance

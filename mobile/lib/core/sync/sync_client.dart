@@ -449,6 +449,9 @@ class SyncClient with WidgetsBindingObserver {
       unawaited(CatalogueSync.ledgerGroups.refreshDirectory());
     } else if (event.entity == 'tally_status' || event.entity == 'invoice') {
       notify(SyncSignals.instance.tallyStatus);
+      if (event.entity == 'invoice') {
+        SyncSignals.instance.invoice.value = event;
+      }
     } else if (event.entity == 'tally_configuration') {
       notify(SyncSignals.instance.tallyConfiguration);
     } else if (event.entity == 'transport') {

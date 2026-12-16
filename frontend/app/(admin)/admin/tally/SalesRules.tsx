@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api } from "@/lib/api/axios";
 import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commercialWorkspace";
 import { toastError } from "@/lib/toast";
+import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
 
 type Choice = { id: number; name: string };
 type Tax = { ledger_id: number; kind: string; rate: string };
@@ -11,6 +12,7 @@ type Rule = {
   id?: string; name: string; supply: string; treatment: string; rate: string;
   sales_ledger_id: number; voucher_type_id: number; voucher_class: string; taxes: Tax[];
   registration_id: number | null; starts_on: string | null; ends_on: string | null;
+  invoice_representation?: "ACCOUNTING" | "INVENTORY" | null;
   enabled: boolean; verification?: string;
 };
 type Class = { name: string; sales_ledger: string; tax_ledgers: string[] };
@@ -36,6 +38,8 @@ export function SalesRules({ workspace, connection }: { workspace: string; conne
   const [refresh, setRefresh] = useState(0);
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState<Rule>();
+  useEffect(() => subscribeSyncRefresh(event => event.entity === "tally_configuration" &&
+    event.entity_id === String(connection), async () => setRefresh(value => value + 1)), [connection]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -81,7 +85,7 @@ export function SalesRules({ workspace, connection }: { workspace: string; conne
     const { id, name, supply, treatment, rate, sales_ledger_id, voucher_type_id, voucher_class, registration_id,
       starts_on, ends_on, enabled } = draft;
     void save({ name, supply, treatment, rate, sales_ledger_id, voucher_type_id, voucher_class, registration_id,
-      starts_on, ends_on, enabled, taxes: taxKinds.map((kind) => ({
+      starts_on, ends_on, enabled, invoice_representation: draft.invoice_representation ?? null, taxes: taxKinds.map((kind) => ({
         kind, ledger_id: draft.taxes.find((tax) => tax.kind === kind)?.ledger_id,
         rate: (Number(rate) / taxKinds.length).toFixed(2),
       })) }, id);
@@ -130,12 +134,22 @@ export function SalesRules({ workspace, connection }: { workspace: string; conne
             <option value="">Company default</option>
             {catalog.registrations.map((row) => <option value={row.id} key={row.id}>{row.name} · {row.gstin}</option>)}
           </select></label>
+          <label>Invoice mode<select className={field} value={draft.invoice_representation ?? ""}
+            onChange={(event) => {
+              const mode = event.target.value as Rule["invoice_representation"] | "";
+              setDraft({ ...draft, invoice_representation: mode || null,
+                voucher_class: mode === "ACCOUNTING" ? "" : draft.voucher_class });
+            }}>
+            <option value="">Company default</option>
+            <option value="ACCOUNTING">Accounting Invoice</option>
+            <option value="INVENTORY">Item Invoice</option>
+          </select></label>
           <label>Voucher type<select className={field} required value={draft.voucher_type_id || ""}
             onChange={(event) => setDraft({ ...draft, voucher_type_id: Number(event.target.value), voucher_class: "" })}>
             <option value="">Select a voucher type</option>
             {catalog.voucher_types.map((row) => <option value={row.id} key={row.id}>{row.name}</option>)}
           </select></label>
-          <label>Voucher class<select className={field} value={draft.voucher_class}
+          <label>Voucher class<select className={field} value={draft.voucher_class} disabled={draft.invoice_representation === "ACCOUNTING"}
             onChange={(event) => setClass(event.target.value)}>
             <option value="">No class</option>
             {classes.map((row) => <option key={row.name}>{row.name}</option>)}

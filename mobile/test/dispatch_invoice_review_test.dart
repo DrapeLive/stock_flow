@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/core/sync/sync_client.dart';
+import 'package:stock_flow_admin/core/sync/sync_event.dart';
 import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -92,6 +93,27 @@ void main() {
     expect(find.text('Accounting Readiness'), findsNothing);
     expect(find.text('Open Customer Mapping'), findsNothing);
     expect(find.text('Approve in StockFlow'), findsNothing);
+  });
+
+  testWidgets('an open invoice follows its queue and clears on a workspace switch',
+      (tester) async {
+    useTallSurface(tester);
+    const path = '/api/orders/invoices/1/';
+    mockGet(path, body: invoice('NOT_QUEUED'));
+    await pumpScreen(
+        tester, const DispatchInvoiceReviewScreen(invoiceId: 1), container);
+    await tester.pumpAndSettle();
+    mockGet(path, body: invoice('QUEUED'));
+    SyncSignals.instance.invoice.value = const SyncEvent(
+        eventId: 'queue-1', sequence: 1, entity: 'invoice', entityId: 1,
+        action: 'updated', scope: 'administrators');
+    await tester.pumpAndSettle();
+    expect(find.text('Tally sync: Sync Queued'), findsOneWidget);
+    ApiClient.setWorkspace('42:dataset:8@3');
+    await tester.pumpAndSettle();
+    expect(find.text('INV-1'), findsNothing);
+    expect(find.text('Reopen this invoice in the current workspace.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('held Optional Sales intent is shown as prepared',

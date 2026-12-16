@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../data/repositories.dart';
 import 'tally_ui.dart';
 
@@ -21,7 +22,14 @@ class _TallySalesRulesState extends State<TallySalesRules> {
   @override
   void initState() {
     super.initState();
+    SyncSignals.instance.tallyConfiguration.addListener(_load);
     _load();
+  }
+
+  @override
+  void dispose() {
+    SyncSignals.instance.tallyConfiguration.removeListener(_load);
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -201,6 +209,7 @@ class _RuleEditorState extends State<_RuleEditor> {
   late int? _voucher = widget.rule?['voucher_type_id'] as int?;
   late int? _ledger = widget.rule?['sales_ledger_id'] as int?;
   late String _class = widget.rule?['voucher_class'] as String? ?? '';
+  late String _mode = widget.rule?['invoice_representation'] as String? ?? '';
   late bool _enabled = widget.rule?['enabled'] as bool? ?? true;
   late String? _start = widget.rule?['starts_on'] as String?;
   late String? _end = widget.rule?['ends_on'] as String?;
@@ -266,6 +275,7 @@ class _RuleEditorState extends State<_RuleEditor> {
       'sales_ledger_id': _ledger,
       'voucher_type_id': _voucher,
       'voucher_class': _class,
+      'invoice_representation': _mode.isEmpty ? null : _mode,
       'taxes': [
         for (final kind in kinds)
           {'ledger_id': _taxIds[kind], 'kind': kind, 'rate': each},
@@ -380,6 +390,14 @@ class _RuleEditorState extends State<_RuleEditor> {
                   (value) => setState(
                       () => _registration = value == 0 ? null : value)),
               _select(
+                  'Invoice mode',
+                  _mode,
+                  const {'': 'Company default', 'ACCOUNTING': 'Accounting Invoice', 'INVENTORY': 'Item Invoice'},
+                  (value) => setState(() {
+                        _mode = value ?? '';
+                        if (_mode == 'ACCOUNTING') _class = '';
+                      })),
+              _select(
                   'Voucher type',
                   _voucher,
                   _names('voucher_types'),
@@ -387,7 +405,7 @@ class _RuleEditorState extends State<_RuleEditor> {
                         _voucher = value;
                         _class = '';
                       })),
-              _select(
+              if (_mode != 'ACCOUNTING') _select(
                   'Voucher class',
                   _class,
                   {

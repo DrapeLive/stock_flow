@@ -248,6 +248,51 @@ def dispatch_sales_ledger_options(context, customer_id, *, rule_id=None):
     result["voucher_classes_ready"] = (config.get("invoice_representation"), config.get("invoice_tax_mode")) == (
         "INVENTORY", "NORMAL_GST",
     )
+    if master := invoice_setup_stock_master(connection):
+        result["stock_item"] = {"name": master.name, "catalog_draft": False}
+    elif stock_proof:
+        result["stock_item"] = {"name": stock_proof["name"], "catalog_draft": False}
+    elif (catalog_id := config.get("invoice_stock_catalog_id")) and (checkpoint := checkpoints.get("stock_masters")):
+        record = checkpoint.evidence["records"].get(catalog_id)
+        if record and catalog_id.replace("-", "") in checkpoint.evidence["usable"]:
+            result["stock_item"] = {"name": record["name"], "catalog_draft": True}
+    if party and connection.sales_rules is not None:
+        result["company_sales_rules"] = True
+        result["preferred_sales_rule_id"] = preferred_rule_id(connection, party)
+        result["sales_rules"] = []
+        try:
+            day = timezone.localdate()
+            candidates = eligible_rules(connection, party, day)
+            options = {}
+            for candidate in candidates:
+                try:
+                    candidate_config = scoped_config(connection, candidate)
+                except ValidationError:
+                    continue
+                options[candidate["id"]] = candidate_config
+                result["sales_rules"].append({**candidate, "sales_ledger": candidate_config["sales_ledger"],
+                    "voucher_type": candidate_config["voucher_type"], "tax_ledgers": candidate_config["tax_ledgers"],
+                    "invoice_representation": candidate_config.get("invoice_representation")})
+            rule = resolve_sales_rule(connection, party, day,
+                                      rule_id=rule_id or result["preferred_sales_rule_id"], eligible=candidates)
+            selected = options.get(rule["id"])
+            if not selected:
+                raise ValidationError("Verify the remembered Sales rule's voucher, Sales ledger and GST masters, or select another rule.")
+        except ValidationError as error:
+            result.update(invoice_hold_reason=str(error.detail[0]), saved_ledger=None, saved_voucher_type=None,
+                          default_ledger_id=None, default_voucher_type_id=None, default_voucher_class=None,
+                          ledgers=[], voucher_types=[])
+        else:
+            result.update(sales_rule={"id": rule["id"], "name": rule["name"], "supply": rule["supply"], "rate": rule["rate"],
+                                     "treatment": rule["treatment"], "invoice_representation": selected.get("invoice_representation")},
+                          saved_ledger=None, saved_voucher_type=None, default_ledger_id=rule["sales_ledger_id"],
+                          default_voucher_type_id=rule["voucher_type_id"], default_voucher_class=rule["voucher_class"] or None)
+            result["ledgers"] = [{"id": rule["sales_ledger_id"], "name": selected["sales_ledger"]}]
+            cls = [{"name": rule["voucher_class"], "sales_ledger": selected["sales_ledger"],
+                    "tax_ledgers": [row["ledger"] for row in selected["tax_ledgers"]]}] if rule["voucher_class"] else []
+            result["voucher_types"] = [{"id": rule["voucher_type_id"], "name": selected["voucher_type"], "classes": cls}]
+        return result
+
     saved_ledger_id, saved_voucher_id = remembered_dispatch_masters(customer_id)
     ledgers = _dispatch_sales_ledgers(connection)
     candidates = ledgers.filter(Q(group_path__icontains="sales") | Q(group_path__icontains="income")
@@ -307,40 +352,6 @@ def dispatch_sales_ledger_options(context, customer_id, *, rule_id=None):
                     result.update(default_ledger_id=selection["sales_ledger_id"],
                                   default_voucher_type_id=selection["voucher_type_id"],
                                   default_voucher_class=selection["voucher_class"])
-    if master := invoice_setup_stock_master(connection):
-        result["stock_item"] = {"name": master.name, "catalog_draft": False}
-    elif stock_proof:
-        result["stock_item"] = {"name": stock_proof["name"], "catalog_draft": False}
-    elif (catalog_id := config.get("invoice_stock_catalog_id")) and (checkpoint := checkpoints.get("stock_masters")):
-        record = checkpoint.evidence["records"].get(catalog_id)
-        if record and catalog_id.replace("-", "") in checkpoint.evidence["usable"]:
-            result["stock_item"] = {"name": record["name"], "catalog_draft": True}
-    if party and connection.sales_rules is not None:
-        result["company_sales_rules"] = True
-        result["preferred_sales_rule_id"] = preferred_rule_id(connection, party)
-        result["sales_rules"] = []
-        try:
-            for candidate in eligible_rules(connection, party, timezone.localdate()):
-                try:
-                    candidate_config = scoped_config(connection, candidate)
-                except ValidationError:
-                    continue
-                result["sales_rules"].append({**candidate, "sales_ledger": candidate_config["sales_ledger"],
-                    "voucher_type": candidate_config["voucher_type"], "tax_ledgers": candidate_config["tax_ledgers"]})
-            rule = resolve_sales_rule(connection, party, timezone.localdate(), context=context, rule_id=rule_id)
-            selected = scoped_config(connection, rule)
-        except ValidationError as error:
-            result.update(invoice_hold_reason=str(error.detail[0]), saved_ledger=None, saved_voucher_type=None,
-                          default_ledger_id=None, default_voucher_type_id=None, default_voucher_class=None,
-                          ledgers=[], voucher_types=[])
-        else:
-            result.update(sales_rule={"id": rule["id"], "name": rule["name"], "supply": rule["supply"], "rate": rule["rate"], "treatment": rule["treatment"]},
-                          saved_ledger=None, saved_voucher_type=None, default_ledger_id=rule["sales_ledger_id"],
-                          default_voucher_type_id=rule["voucher_type_id"], default_voucher_class=rule["voucher_class"] or None)
-            result["ledgers"] = [{"id": rule["sales_ledger_id"], "name": selected["sales_ledger"]}]
-            cls = [{"name": rule["voucher_class"], "sales_ledger": selected["sales_ledger"],
-                    "tax_ledgers": [row["ledger"] for row in selected["tax_ledgers"]]}] if rule["voucher_class"] else []
-            result["voucher_types"] = [{"id": rule["voucher_type_id"], "name": selected["voucher_type"], "classes": cls}]
     return result
 
 
@@ -809,7 +820,7 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
     if not isinstance(selected_sets, dict) or any(type(item_id) is not int for item_id in selected_sets):
         block("invalid_dispatch_quantities", "Select order items by integer ID and specify packed sets.")
         return result
-    items = {item.pk: item for item in order.items.filter(pk__in=selected_sets)}
+    items = {item.pk: item for item in order.items.filter(pk__in=selected_sets).select_related("item", "variant")}
     packed = {}
     for pk, item in items.items():
         size = get_piece_count(item.size_group, item.item_type or "gents")
@@ -884,12 +895,21 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
             return result
         result["selected_voucher_class"] = voucher_class
     setup_stock_master = invoice_setup_stock_master(connection)
+    ledger_only_test = bool(no_gst_test and config.get("invoice_representation") == "ACCOUNTING"
+                            and not setup_stock_master and not config.get("invoice_stock_catalog_id"))
     rate_day = None
     if pilot:
         rate_day = (timezone.localdate(invoice.created_at or invoice.dispatched_at, timezone.get_default_timezone())
                     if recurring else date.fromisoformat(pilot["voucher_date"]))
-    mapped = resolve_invoice_stock_mappings(invoice, connection, require_explicit=True,
-                                            setup_stock_master=setup_stock_master, invoice_date=rate_day)
+    if ledger_only_test:
+        for item in items.values():
+            if (not item.item_id or item.item.brand_id != current.brand_id or item.item.is_deleted
+                    or item.variant_id and item.variant.item_id != item.item_id):
+                block("stockflow_item_ineligible", "The shipped item is outside the active product catalog.", order_item_id=item.pk)
+        mapped = [{**row, "stock_master_id": None, "stock_master_configuration_id": None} for row in lines]
+    else:
+        mapped = resolve_invoice_stock_mappings(invoice, connection, require_explicit=True,
+                                                setup_stock_master=setup_stock_master, invoice_date=rate_day)
     result["lines"] = mapped
     shared_id = setup_stock_master.pk if setup_stock_master else config.get("invoice_stock_master_id")
     masters = TallyStockMaster.objects.filter(
@@ -902,6 +922,9 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         pk__in={line["stock_master_configuration_id"] for line in mapped if line["stock_master_id"]},
     ).in_bulk()
     for line in mapped:
+        line["quantity_pieces"] = line["quantity"] * line["piece_count"]
+        if ledger_only_test:
+            continue
         master = masters.get(line["stock_master_id"])
         line_id = line["order_item_id"]
         if stock_proof and line["stock_mapping_issue"] != "stockflow_item_ineligible":
@@ -926,7 +949,6 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
             evidence("stock_master", mapped_at, order_item_id=line_id)
             if shared_id and shared_id != master.pk:
                 block("invoice_shared_stock_conflict", "The company-wide invoice stock setting disagrees with the explicit line mapping.", order_item_id=line_id)
-        line["quantity_pieces"] = line["quantity"] * line["piece_count"]
 
     readiness = invoice_readiness(invoice, connection, ledger, mapped_items=mapped, include_snapshot=True,
                                   selected_sales_ledger=selected_sales_ledger, selected_voucher_type=selected_voucher_type,

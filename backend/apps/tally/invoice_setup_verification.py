@@ -446,9 +446,6 @@ def prepared_shipment(order, context, shipment, subtotal, selection, prepared=No
     DispatchInvoiceAudit.objects.create(invoice=invoice, action=PREPARED, new_status=invoice.review_status,
         details={"sha256": digest, "snapshot": snapshot, "evidence": proof,
                  "reviewer_decision": proof.get("class_review", scope["onboarding_decision"])})
-    if rule := snapshot.get("sales_rule"):
-        from .sales_rules import remember_rule
-        remember_rule(connection, order.customer, rule)
     return invoice
 
 
@@ -668,7 +665,8 @@ def refresh_status(order, context, connection, selection, *, online, sales_rule_
     return {"status": "REQUIRED", "can_refresh": True, "message": "The selected setup needs a current Tally check."}
 
 
-def queue(order, context, actor, sales_id, voucher_id, class_name, *, legacy=False, voucher_date=None, sales_rule_id=None):
+def queue(order, context, actor, sales_id, voucher_id, class_name, *, legacy=False, voucher_date=None,
+          sales_rule_id=None, defer_when_busy=False):
     if order.status not in ("PACKED", "PENDING", "DISPATCHED") or context.mode != "TALLY":
         raise ValidationError("This order cannot be verified in Tally.")
     connection = operational_connections(context.brand_id, context=context).select_for_update(of=("self",)).first()
@@ -684,6 +682,8 @@ def queue(order, context, actor, sales_id, voucher_id, class_name, *, legacy=Fal
         original = _request(state, pending)
         if original.created_at >= timezone.now() - MAX_AGE:
             if original.details["expected"] != expected:
+                if defer_when_busy:
+                    return {"status": "WAITING_FOR_SETUP_SLOT"}
                 raise WorkBlocked("Finish the pending Tally verification before checking another selection.")
             return read(order, context, original.pk)
     if any(item.get("window", {}).get(SLOT) for item in state.installations.values()):

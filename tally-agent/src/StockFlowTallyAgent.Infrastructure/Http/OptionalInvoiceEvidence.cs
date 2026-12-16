@@ -273,6 +273,11 @@ public partial class XmlTallyDataSource
                 throw new InvalidOperationException("The installed reference no longer proves this GST Item Invoice contract.");
         }
 
+        var linesWithStock = approved.GetProperty("grouped_lines").EnumerateArray().ToArray();
+        if (ledgerOnlyTest && linesWithStock.All(line =>
+                !line.TryGetProperty("verified_tally_stock_identity", out var identity) ||
+                string.IsNullOrWhiteSpace(identity.GetString())))
+            return;
         var stockRequest = BuildStockItemCollectionRequest(companyName);
         if (recurringGstInvoice || verifyStockLocation)
         {
@@ -288,7 +293,7 @@ public partial class XmlTallyDataSource
         var stockItems = await RehearseInvoiceExchange(invoice, company, stockRequest,
             mockedExchange, ct, native);
         var stockRows = CollectionRows(stockItems, "STOCKITEM", native);
-        foreach (var line in approved.GetProperty("grouped_lines").EnumerateArray())
+        foreach (var line in linesWithStock)
         {
             var stock = RequireMaster(stockRows, line.GetProperty("tally_stock_item_name").GetString(),
                 line.GetProperty("verified_tally_stock_identity").GetString(), company);

@@ -78,6 +78,8 @@ def accounting_preferences_changed(sender, instance, created, raw=False, update_
 
 @receiver(post_save, sender="tally.TallyMappingRule")
 @receiver(post_delete, sender="tally.TallyMappingRule")
+@receiver(post_save, sender="tally.TallyCustomerSalesRule")
+@receiver(post_delete, sender="tally.TallyCustomerSalesRule")
 @receiver(post_save, sender="tally.TallyTaxLedgerRule")
 @receiver(post_delete, sender="tally.TallyTaxLedgerRule")
 @receiver(post_save, sender="tally.TallyStockMasterConfiguration")
@@ -235,10 +237,26 @@ def tally_status_saved(sender, instance, created, raw=False, update_fields=None,
 
 @receiver(post_save, sender="tally.TallyInvoiceSyncJob")
 def invoice_execution_changed(sender, instance, created, raw=False, update_fields=None, **kwargs):
-    if not raw and (created or update_fields and {"status", "voucher_state"}.intersection(update_fields)):
+    if not raw and instance.invoice_id and (
+        created or update_fields is None
+        or {"status", "voucher_state", "reconciliation_status", "error_code", "error_message"} & set(update_fields)
+    ):
         with transaction.atomic(), defer_publication_changes(instance.company_id):
-            _emit(instance.company_id, "invoice", instance.connection_id, "updated", "administrators",
-                  dataset_id=instance.connection.dataset_id)
+            _emit(instance.company_id, "invoice", instance.invoice_id, "updated", "administrators",
+                  dataset_id=instance.invoice.dataset_id)
+
+
+@receiver(post_save, sender="orders.DispatchInvoiceAudit")
+def invoice_review_changed(sender, instance, created, raw=False, **kwargs):
+    if raw or not created or instance.action not in {
+        "INVOICE_BUSINESS_APPROVED", "INVOICE_APPROVED", "INVOICE_OPTIONAL_SEND_REQUESTED",
+        "INVOICE_OPTIONAL_SEND_ATTENTION",
+    }:
+        return
+    invoice = instance.invoice
+    company_id = _order_company(invoice.original_order)
+    with transaction.atomic(), defer_publication_changes(company_id):
+        _emit(company_id, "invoice", invoice.pk, "updated", "administrators", dataset_id=invoice.dataset_id)
 
 
 @receiver(pre_save, sender="items.Item")

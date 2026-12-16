@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../data/repositories.dart';
 import '../tally/tally_ui.dart';
 import '../tally/tally_invoice_setup_screen.dart';
@@ -33,6 +34,7 @@ class _TallyInvoicePreparationScreenState
   int? _ledger;
   String? _voucherClass;
   String? _salesRuleId;
+  String? _manuallySelectedRuleId;
   String? _error;
   String? _verificationError;
   bool _customerLedgerConflict = false;
@@ -79,16 +81,22 @@ class _TallyInvoicePreparationScreenState
   @override
   void initState() {
     super.initState();
+    SyncSignals.instance.tallyConfiguration.addListener(_configurationChanged);
     _fetch(initial: true);
   }
 
   @override
   void dispose() {
+    SyncSignals.instance.tallyConfiguration.removeListener(_configurationChanged);
     _quantityRefresh?.cancel();
     for (final controller in _quantityFields.values) {
       controller.dispose();
     }
     super.dispose();
+  }
+
+  void _configurationChanged() {
+    if (!_preparing) unawaited(_fetch(verify: false));
   }
 
   bool _current(int refresh) => mounted && refresh == _refresh;
@@ -130,7 +138,7 @@ class _TallyInvoicePreparationScreenState
         salesLedgerId: _explicitRules ? null : _ledger,
         voucherTypeId: _explicitRules ? null : _voucher,
         voucherClass: _explicitRules ? null : _voucherClass,
-        salesRuleId: _salesRuleId,
+        salesRuleId: _manuallySelectedRuleId,
         quantities: _requestedQuantities,
       );
       if (!_current(refresh)) return;
@@ -522,6 +530,7 @@ class _TallyInvoicePreparationScreenState
                       _selector<String>('Sales Rule', _salesRuleId, _salesRules, 'id', 'name', (value) {
                         setState(() {
                           _salesRuleId = value;
+                          _manuallySelectedRuleId = value;
                           _ledger = null;
                           _voucher = null;
                           _voucherClass = null;

@@ -352,11 +352,6 @@ def create_dispatch_invoice(order, dispatched_at=None, selected_sets=None, readi
         TallyCustomerSalesLedger.objects.update_or_create(
             customer_id=order.customer_id, defaults=defaults,
         )
-    if readiness and (rule := (readiness.get("invoice_snapshot") or {}).get("sales_rule")):
-        from .sales_rules import remember_rule
-
-        connection = TallyCompanyConnection.objects.get(pk=readiness["connection_id"], dataset_id=order.dataset_id)
-        remember_rule(connection, order.customer, rule)
     return invoice
 
 
@@ -914,9 +909,7 @@ def _approve_dispatch_invoice(invoice, actor, company, source, context):
     from .invoice_setup_verification import PREPARED
 
     if locked.audit_events.filter(action=PREPARED).exists():
-        from .optional_execution_authority import (
-            BUSINESS_APPROVED, business_approval, business_review_draft, ready,
-        )
+        from .optional_execution_authority import business_review_draft, record_business_approval, ready
         from .scheduling import active_request_administrator
 
         connection = operational_connections(company.pk, context=context).select_for_update(of=("self",)).first()
@@ -925,9 +918,7 @@ def _approve_dispatch_invoice(invoice, actor, company, source, context):
             raise ValidationError("Only a current administrator can approve this prepared invoice before sending.")
         row = business_review_draft(locked, connection, context)
         if not ready(locked, connection, context):
-            if not business_approval(locked):
-                DispatchInvoiceAudit.objects.create(invoice=locked, actor=actor, action=BUSINESS_APPROVED,
-                    old_status="AWAITING_REVIEW", new_status="APPROVED", details={"candidate_sha256": row["sha256"]})
+            record_business_approval(locked, connection, actor, row)
             return locked
         snapshot = _seal_prepared_invoice(locked, context, actor)
         if snapshot["import_policy"] == "AUTO":
@@ -1032,6 +1023,10 @@ def _approve_dispatch_invoice(invoice, actor, company, source, context):
             "approval_sha256": frozen.get("approval_sha256"),
         },
     )
+    if source == "MANUAL" and (rule := frozen.get("sales_rule")):
+        from .sales_rules import remember_rule
+
+        remember_rule(connection, locked.customer, rule)
     if managed and connection.auto_invoice_sync_enabled:
         prepare_invoice_sync_job(locked, actor if source == "MANUAL" else None, source="AUTO", connection=connection)
     return locked
@@ -1039,7 +1034,9 @@ def _approve_dispatch_invoice(invoice, actor, company, source, context):
 
 def _seal_prepared_invoice(invoice, context, actor):
     from apps.orders.models import DispatchInvoiceAudit
-    from .optional_execution_authority import authorize_business_approval
+    from .optional_execution_authority import authorize_business_approval, business_approval
+
+    already_approved = business_approval(invoice)
 
     snapshot = authorize_business_approval(invoice, context, actor, "MANUAL")
     invoice.review_status = "APPROVED"
@@ -1052,6 +1049,11 @@ def _seal_prepared_invoice(invoice, context, actor):
         details={"approval_sha256": snapshot["approval_sha256"],
                  **({"controlled_execution": snapshot["controlled_execution_review"]}
                     if "controlled_execution_review" in snapshot else {"execution_setup_check": snapshot["execution_setup_check"]})})
+    if not already_approved and (rule := snapshot.get("sales_rule")):
+        from .sales_rules import remember_rule
+
+        connection = TallyCompanyConnection.objects.get(pk=snapshot["connection_id"], dataset_id=invoice.dataset_id)
+        remember_rule(connection, invoice.customer, rule)
     return snapshot
 
 
@@ -1742,6 +1744,7 @@ def invoice_validation_errors(snapshot):
         or config.get("invoice_tax_mode")
         or "NORMAL_GST"
     ).strip().upper()
+    ledger_only_test = representation == "ACCOUNTING" and invoice_tax_mode == "NO_GST_TEST"
     for line in lines:
         if line.get("mapping_conflict"):
             errors.append("price_group_stock_conflict")
@@ -1751,8 +1754,8 @@ def invoice_validation_errors(snapshot):
             errors.append("invoice_line_reconciliation")
         if Decimal(str(line.get("discount") or 0)) or Decimal(str(line.get("tax") or 0)):
             errors.append("unsupported_line_adjustments")
-        if (line.get("stock_mapping_status") != "VERIFIED" or not line.get("verified_tally_stock_identity")
-            or not line.get("hsn") or not line.get("unit")):
+        if not ledger_only_test and (line.get("stock_mapping_status") != "VERIFIED"
+                or not line.get("verified_tally_stock_identity") or not line.get("hsn") or not line.get("unit")):
             errors.append("verified_stock_master_hsn_unit")
         if settings.TALLY_RULE_ENGINE_ENABLED and invoice_tax_mode == "NORMAL_GST" and line.get("gst_rate") in (None, ""):
             errors.append("gst_rate_missing")

@@ -496,6 +496,26 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
             invoice, fixture.Snapshot, company, Exchange, default));
     }
 
+    [Fact]
+    public async Task LedgerOnlyNoGstPreflightDoesNotReadUnmappedStock()
+    {
+        using var fixture = await Fixture.Create(accounting: true);
+        var company = Guid.Parse(fixture.Backend.Claim.Scope.CompanyGuid);
+        var approved = JsonNode.Parse(fixture.Snapshot.GetRawText())!.AsObject();
+        foreach (var line in approved["grouped_lines"]!.AsArray())
+            line!["verified_tally_stock_identity"] = "";
+        var payload = JsonSerializer.SerializeToElement(approved);
+        var invoice = TallyBackendClient.ParseOutboundInvoice(JsonSerializer.SerializeToElement(new
+            { invoice_snapshot = payload, sync_intent = "OPTIONAL" }))!;
+        invoice.InvoiceTaxMode = "NO_GST_TEST";
+        async Task<XDocument> Exchange(string request, CancellationToken ct)
+        {
+            Assert.DoesNotContain("<TYPE>StockItem</TYPE>", request, StringComparison.OrdinalIgnoreCase);
+            return await fixture.Exchange(request, ct);
+        }
+        await XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, payload, company, Exchange, default);
+    }
+
     [Theory]
     [InlineData("stockflow-invoice-903", true)]
     [InlineData("stockflow-invoice-1", false)]

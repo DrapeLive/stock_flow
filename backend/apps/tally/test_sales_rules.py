@@ -26,7 +26,8 @@ class SalesRulesTests(SimpleTestCase):
         self.local_place = ("Local", "32", "DOMESTIC", "TAXABLE", [])
         registration = SimpleNamespace(pk=3, gstin="32JIFPS9697D1ZK")
         registrations = self.enterContext(patch("apps.tally.sales_rules._registrations"))
-        registrations.return_value.filter.return_value.first.return_value = registration
+        self.registrations = registrations.return_value.filter.return_value.in_bulk
+        self.registrations.return_value = {3: registration}
         self.gst = self.enterContext(patch("apps.tally.sales_rules.validate_customer_gst", return_value=self.local_place))
 
     def test_selects_jurisdiction_without_using_an_incompatible_customer_preference(self):
@@ -46,6 +47,20 @@ class SalesRulesTests(SimpleTestCase):
         self.local["ends_on"] = "2026-12-10"
         with self.assertRaisesMessage(ValidationError, "Add or enable"):
             resolve(self.connection, self.customer, DAY, rates={Decimal(5)})
+
+    def test_rule_uses_its_verified_supplier_registration_to_classify_supply(self):
+        self.connection.sales_rules.append(rule("other-branch", "INTERSTATE", registration_id=8, sales_ledger_id=13))
+        self.registrations.return_value = {
+            **self.registrations.return_value,
+            8: SimpleNamespace(pk=8, gstin="27ABCDE1234F1Z0"),
+        }
+        selected = resolve(self.connection, self.customer, DAY, rule_id="other-branch")
+        self.assertEqual((selected["registration_id"], selected["sales_ledger_id"]), (8, 13))
+        with self.assertRaisesMessage(ValidationError, "More than one Sales rule"):
+            resolve(self.connection, self.customer, DAY)
+        self.registrations.return_value.pop(8)
+        with self.assertRaisesMessage(ValidationError, "disabled, unavailable or incompatible"):
+            resolve(self.connection, self.customer, DAY, rule_id="other-branch")
 
     def test_no_gstin_customers_use_explicit_taxable_sales_rules_for_each_jurisdiction(self):
         from .gst import validate_customer_gst
@@ -87,6 +102,28 @@ class SalesRulesTests(SimpleTestCase):
         self.assertEqual(resolve(self.connection, self.customer, DAY, rule_id="zero", rates={Decimal(0)}), zero)
         with self.assertRaises(ValidationError):
             resolve(self.connection, self.customer, DAY, rule_id="zero", rates={Decimal(5)})
+        with self.assertRaises(ValidationError):
+            resolve(self.connection, self.customer, DAY, rule_id="zero")
+
+    def test_accounting_rule_does_not_inherit_another_voucher_types_verification(self):
+        from .sales_rules import scoped_config
+
+        self.connection.pk, self.connection.company_id = 4, 5
+        self.connection.accounting_config.update(
+            invoice_representation="ACCOUNTING", voucher_type_id=9, accounting_voucher_verified=True, gst_registration_id=None,
+        )
+        choice = rule("accounting", "INTRASTATE", invoice_representation="ACCOUNTING",
+                      voucher_class="", taxes=[])
+        with (patch("apps.tally.sales_rules.TallyLedger.objects.filter") as ledger,
+              patch("apps.tally.sales_rules.TallyVoucherType.objects.filter") as voucher,
+              patch("apps.tally.services.sales_ledger_classification", return_value="eligible")):
+            ledger.return_value.select_related.return_value.in_bulk.return_value = {11: SimpleNamespace(pk=11, name="Sales")}
+            voucher.return_value.first.return_value = SimpleNamespace(pk=7, name="Accounting Sales", is_inventory_voucher=False)
+            configured = scoped_config(self.connection, choice)
+            self.assertEqual(configured["invoice_representation"], "ACCOUNTING")
+            self.assertFalse(configured["accounting_voucher_verified"])
+            with self.assertRaisesMessage(ValidationError, "without an Item Invoice class"):
+                scoped_config(self.connection, {**choice, "voucher_class": "GST items"})
 
     def test_rejects_wrong_gst_ledger_kinds_and_overlapping_rules(self):
         payload = {**self.local, "taxes": [{"ledger_id": 31, "kind": "IGST", "rate": "5"}]}
@@ -152,7 +189,9 @@ class CustomerSalesRulePreferenceTests(TestCase):
         with patch("apps.tally.sales_rules._registrations") as registrations, patch(
             "apps.tally.sales_rules.validate_customer_gst", return_value=("Kerala", "32", "DOMESTIC", "TAXABLE", [])
         ):
-            registrations.return_value.filter.return_value.first.return_value = SimpleNamespace(pk=3, gstin="32JIFPS9697D1ZK")
+            registrations.return_value.filter.return_value.in_bulk.return_value = {
+                3: SimpleNamespace(pk=3, gstin="32JIFPS9697D1ZK"),
+            }
             self.assertEqual(resolve(one, customer, DAY, context=object()), local)
             self.assertEqual(resolve(one, customer, DAY, context=object(), rule_id="alternate"), alternate)
             self.assertEqual(preferred_rule_id(one, customer), "local")

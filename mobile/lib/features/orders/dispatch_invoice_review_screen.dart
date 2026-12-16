@@ -31,6 +31,7 @@ class _DispatchInvoiceReviewScreenState
   bool _busy = false;
   bool _readinessLoading = false;
   bool _refreshing = false;
+  bool _refreshRequested = false;
   bool _checkingSendStatus = false;
   Timer? _poll;
   String? _error;
@@ -41,6 +42,8 @@ class _DispatchInvoiceReviewScreenState
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     SyncSignals.instance.financial.addListener(_onFinancialChange);
+    SyncSignals.instance.invoice.addListener(_onInvoiceChange);
+    ApiClient.commercialReadRevision.addListener(_onWorkspaceChange);
     _load();
   }
 
@@ -48,6 +51,8 @@ class _DispatchInvoiceReviewScreenState
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     SyncSignals.instance.financial.removeListener(_onFinancialChange);
+    SyncSignals.instance.invoice.removeListener(_onInvoiceChange);
+    ApiClient.commercialReadRevision.removeListener(_onWorkspaceChange);
     _poll?.cancel();
     super.dispose();
   }
@@ -62,18 +67,60 @@ class _DispatchInvoiceReviewScreenState
     if (_poll != null ||
         mapping?['status'] == 'NEEDS_REVIEW' ||
         mapping?['optional_verified'] == true ||
-        mapping?['current_tally_voucher'] != null) unawaited(_load());
+        mapping?['current_tally_voucher'] != null) {
+      _refreshOnChange();
+    }
+  }
+
+  void _onInvoiceChange() {
+    if (SyncSignals.instance.invoice.value?.entityId == widget.invoiceId) {
+      _refreshOnChange();
+    }
+  }
+
+  void _refreshOnChange() {
+    if (_refreshing) {
+      _refreshRequested = true;
+    } else {
+      unawaited(_load());
+    }
+  }
+
+  void _onWorkspaceChange() {
+    final opened = _invoiceWorkspace;
+    if (opened == null) {
+      if (!ApiClient.commercialRefreshPending && _invoice == null) {
+        _refreshOnChange();
+      }
+      return;
+    }
+    if (ApiClient.commercialRefreshPending || opened != ApiClient.workspace) {
+      _poll?.cancel();
+      _poll = null;
+      setState(() {
+        _invoice = null;
+        _readiness = null;
+        _loading = false;
+        _error = 'Reopen this invoice in the current workspace.';
+      });
+    } else {
+      _refreshOnChange();
+    }
   }
 
   Future<bool> _load() async {
-    if (_refreshing) return false;
+    if (_refreshing || ApiClient.commercialRefreshPending ||
+        (_invoiceWorkspace != null && _invoiceWorkspace != ApiClient.workspace)) {
+      return false;
+    }
     _refreshing = true;
     try {
       await SyncClient.instance.confirmCommercialWorkspace();
       if (!mounted) return false;
       final workspace = ApiClient.workspace;
       final invoice = await repos.invoice.getOne(widget.invoiceId);
-      if (mounted) {
+      if (mounted && workspace == ApiClient.workspace &&
+          !ApiClient.commercialRefreshPending) {
         setState(() {
           _invoice = invoice;
           _invoiceWorkspace = workspace;
@@ -118,7 +165,13 @@ class _DispatchInvoiceReviewScreenState
       return false;
     } finally {
       _refreshing = false;
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() => _loading = false);
+        if (_refreshRequested) {
+          _refreshRequested = false;
+          unawaited(_load());
+        }
+      }
     }
   }
 
@@ -349,12 +402,12 @@ class _DispatchInvoiceReviewScreenState
         body: Center(child: CircularProgressIndicator()),
       );
     }
-    if (_error != null && _invoice == null) {
+    if (_invoice == null) {
       return TallyPage(
           title: 'Invoice',
           body: Center(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(_error!),
+            Text(_error ?? 'The invoice is unavailable.'),
             TextButton(onPressed: _load, child: const Text('Retry'))
           ])));
     }

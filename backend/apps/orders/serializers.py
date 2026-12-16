@@ -626,7 +626,7 @@ class DispatchInvoiceSerializer(serializers.ModelSerializer):
         if waiting and waiting.action == SEND_ATTENTION and can_release_review:
             waiting = None
         attention = bool(waiting and waiting.action == SEND_ATTENTION)
-        checking = bool(waiting and not attention and waiting.details.get("setup_check"))
+        checking = bool(waiting and not attention and (waiting.details.get("setup_check") or waiting.details.get("awaiting_setup_slot")))
         standard_sync = bool(draft_digest and preview.get("sales_rule") and runtime(ledger.connection))
         stopped_before_send = bool(job and can_review_unsent_optional_bill_wise(job))
         can_retry_unsent = bool(job and can_retry_unsent_live_invoice(job))

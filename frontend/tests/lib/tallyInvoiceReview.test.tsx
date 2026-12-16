@@ -95,7 +95,7 @@ test("shows a prepared shipment invoice without accounting actions before execut
   expect(screen.queryByRole("button", { name: "Send Optional Invoice to Tally" })).toBeNull();
 });
 
-test("refreshes a checking invoice from the existing financial change feed", async () => {
+test("refreshes a checking invoice from its own durable job event", async () => {
   const base = {
     invoice_number: "INV-30-01", customer_name: "Fixture Buyer", review_status: "APPROVED", operating_mode: "TALLY",
     tax: "30.00", total: "630.00", grouped_lines: [],
@@ -110,7 +110,7 @@ test("refreshes a checking invoice from the existing financial change feed", asy
   } });
   const view = render(<TallyInvoiceReview invoiceId={21} />);
   expect(await screen.findByText("The connector is checking this invoice.")).toBeTruthy();
-  act(() => notify?.({ entity: "financial", entity_id: "0" } as SyncEvent));
+  act(() => notify?.({ entity: "invoice", entity_id: "21" } as SyncEvent));
   expect(await screen.findByText("Optional Sales verified in Tally · FY26TEST019")).toBeTruthy();
   view.unmount();
   expect(unsubscribe).toHaveBeenCalled();
@@ -127,6 +127,30 @@ test("lists an awaiting-review invoice separately from connector jobs", async ()
   expect(get).toHaveBeenCalledWith("/api/tally/invoice-sync/", expect.objectContaining({
     params: { view: "pending", page: 1, page_size: 25 },
   }));
+});
+
+test("uses a new saved preference without resubmitting or pinning the automatic selection", async () => {
+  const rules = [
+    { id: "old", name: "Former rule", rate: "5", tax_ledgers: [] },
+    { id: "new", name: "Reviewed rule", rate: "5", tax_ledgers: [] },
+  ];
+  let preferred = rules[0];
+  let notify: ((event: SyncEvent) => void) | undefined;
+  vi.spyOn(syncClient, "subscribe").mockImplementation(listener => { notify = listener; return () => {}; });
+  get.mockImplementation(async () => ({ data: {
+    ready: true, preview_digest: preferred.id, customer: "Buyer", subtotal: "100.00",
+    options: { company_sales_rules: true, sales_rules: rules, sales_rule: preferred, preferred_sales_rule_id: preferred.id },
+    shipment_items: [], blockers: [], invoice: { total: "105.00", lines: [], taxes: [] },
+  } }));
+  render(<TallyInvoicePreparation orderId={7} onPrepared={vi.fn()} />);
+  const select = await screen.findByRole("combobox", { name: "Sales Rule" }) as HTMLSelectElement;
+  expect(select.value).toBe("old");
+  expect(get).toHaveBeenCalledTimes(1);
+  preferred = rules[1];
+  act(() => notify?.({ entity: "tally_configuration", entity_id: "41" } as SyncEvent));
+  await waitFor(() => expect(select.value).toBe("new"));
+  expect(get.mock.lastCall?.[1].params).not.toHaveProperty("sales_rule_id");
+  expect(post).not.toHaveBeenCalled();
 });
 
 test("selects the customer preference and posts an overridden Sales Rule rather than individual masters", async () => {

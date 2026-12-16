@@ -5,6 +5,7 @@ import Link from "next/link";
 import { api } from "@/lib/api/axios";
 import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commercialWorkspace";
 import type { DispatchSalesLedgers } from "@/lib/api/order";
+import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
 import { toastError } from "@/lib/toast";
 
 type Selection = { sales_rule_id?: string; sales_ledger_id?: number; voucher_type_id?: number; voucher_class?: string };
@@ -42,6 +43,12 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
   const sending = useRef(false);
   const url = `/api/orders/${orderId}/prepare-dispatch-invoice/`;
   const verify = `/api/orders/${orderId}/verify-tally-invoice-setup/`;
+  useEffect(() => subscribeSyncRefresh(event => event.entity === "tally_configuration", async () => {
+    if (workspace !== captureCommercialWorkspace() || sending.current) return;
+    setLoading(true);
+    refresh(value => value + 1);
+  }), [workspace]);
+
   useEffect(() => {
     const controller = new AbortController();
     const options = { ...commercialRequest(workspace), signal: controller.signal };
@@ -57,12 +64,8 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
         if (!active()) return;
         if (result.invoice_id) { onPrepared(result.invoice_id); return; }
         setPreview(result);
-        if (!selection) {
+        if (!selection && !(result.options.company_sales_rules && result.options.sales_rules)) {
           const defaults = result.options;
-          if (defaults.company_sales_rules && defaults.sales_rules) {
-            setSelection(defaults.sales_rule ? { sales_rule_id: defaults.sales_rule.id } : {});
-            return;
-          }
           const voucherId = defaults.saved_voucher_type?.id ?? defaults.default_voucher_type_id;
           const classes = defaults.voucher_types?.find((voucher) => voucher.id === voucherId)?.classes ?? [];
           const savedClass = defaults.default_voucher_class ?? defaults.configured_voucher_class;
@@ -73,10 +76,11 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
           });
           return;
         }
+        const ruleId = selection?.sales_rule_id ?? result.options.sales_rule?.id;
         if (!result.ready && !result.connection_hold && result.class_check?.can_refresh &&
-            (!result.options.company_sales_rules || !result.options.sales_rules || selection.sales_rule_id)) {
+            (!result.options.company_sales_rules || !result.options.sales_rules || ruleId)) {
           setMessage("Verifying the selected accounting masters in Tally.");
-          let { data: check } = await api.post<Check>(verify, selection, options);
+          let { data: check } = await api.post<Check>(verify, ruleId ? { sales_rule_id: ruleId } : selection, options);
           for (let attempt = 0; active() && ["QUEUED", "READING"].includes(check.status) && attempt < 30; attempt++) {
             await new Promise((resolve) => setTimeout(resolve, 2000));
             if (!active()) return;
@@ -108,7 +112,8 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
     setSubmitting(true);
     try {
       const { data } = await api.post<{ invoice_id: number }>(url, {
-        ...selection, ...(quantities && { quantities }), preview_digest: preview.preview_digest,
+        ...selection, ...(!selection && selectedRule && { sales_rule_id: selectedRule.id }),
+        ...(quantities && { quantities }), preview_digest: preview.preview_digest,
       }, commercialRequest(workspace));
       if (workspace === captureCommercialWorkspace()) onPrepared(data.invoice_id);
     } catch (error) {
@@ -121,7 +126,8 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
   }
 
   const managed = preview?.options.company_sales_rules && !!preview.options.sales_rules;
-  const selectedRule = preview?.options.sales_rules?.find((rule) => rule.id === selection?.sales_rule_id);
+  const selectedRule = preview?.options.sales_rules?.find(
+    rule => rule.id === (selection?.sales_rule_id ?? preview.options.sales_rule?.id));
   const types = preview?.options.voucher_types?.filter((voucher) => voucher.selectable !== false) ?? [];
   const classes = preview?.options.voucher_classes_ready
     ? types.find((voucher) => voucher.id === selection?.voucher_type_id)?.classes ?? [] : [];
@@ -140,7 +146,7 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
       </div> : <Link className="underline" href="/admin/tally">Invoice company settings</Link>}
       {managed ? <div className="space-y-2">
         <label>Sales Rule <select className="block w-full rounded border p-2" disabled={submitting}
-          value={selection?.sales_rule_id ?? ""} onChange={(event) => {
+          value={selectedRule?.id ?? ""} onChange={(event) => {
             setLoading(true); setSelection(event.target.value ? { sales_rule_id: event.target.value } : {});
           }}>
           <option value="" disabled>Select a Sales rule</option>
