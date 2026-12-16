@@ -12,7 +12,7 @@ import 'sync_store.dart';
 
 typedef LedgerData = Map<String, dynamic>;
 typedef LedgerMirrorFetch = Future<LedgerData> Function(LedgerData query);
-typedef LedgerInvoiceFetch = Future<LedgerData> Function(LedgerData row);
+typedef LedgerDocumentFetch = Future<LedgerData> Function(LedgerData row);
 
 class LedgerMirror {
   LedgerMirror._();
@@ -55,7 +55,7 @@ class LedgerMirror {
   static String _historyScope(String session, int ledger, int customer) =>
       '${ledgerScope(session, ledger, customer)}history:${CatalogueSync.owner()}|';
 
-  static String _invoiceKey(String scope, LedgerData row) =>
+  static String _documentKey(String scope, LedgerData row) =>
       "$scope${row['kind']}:${row['id']}:${row['version']}";
 
   static String reportScope(String session, List<Object?> query) =>
@@ -252,7 +252,7 @@ class LedgerMirror {
             }
             final row = (item['record'] as Map).cast<String, dynamic>();
             if (historyRevision != null) {
-              newDocuments[key as String] = _invoiceKey(scope, row);
+              newDocuments[key as String] = _documentKey(scope, row);
             }
             batch.insert('ledger_pending', {
               'scope': scope,
@@ -323,7 +323,7 @@ class LedgerMirror {
   }
 
   Future<void> prefetch(int customer, RetainedLedgerTarget target,
-      LedgerMirrorFetch statement, LedgerInvoiceFetch invoice) async {
+      LedgerMirrorFetch statement, LedgerDocumentFetch voucher) async {
     final session = sessionScope();
     final generation = _generation;
     if (session == null || ApiClient.workspace == null) return;
@@ -344,29 +344,29 @@ class LedgerMirror {
     if (saved?['_history_revision'] != target.revision) {
       if (!await refresh(scope, session, statement,
           historyRevision: target.revision)) return;
-    } else if (saved?['_invoice_history_ready'] == true) {
+    } else if (saved?['_voucher_history_ready'] == true) {
       return;
     }
     var missing = false;
     for (var offset = 0; await authorized(); offset += pageSize) {
       final rows = await db.query('ledger_rows',
           columns: ['payload'],
-          where: "scope = ? AND category IN ('sales','credit_notes','debit_notes')",
+          where: 'scope = ?',
           whereArgs: [scope],
           orderBy: 'day DESC, voucher_id DESC, row_key',
           offset: offset,
           limit: pageSize);
       if (rows.isEmpty) break;
-      final invoices = rows.map((row) => _json(row['payload'])).toList();
-      final keys = invoices.map((row) => _invoiceKey(scope, row)).toList();
+      final vouchers = rows.map((row) => _json(row['payload'])).toList();
+      final keys = vouchers.map((row) => _documentKey(scope, row)).toList();
       final stored = await db.query('ledger_documents', columns: ['scope'],
           where: 'scope IN (${List.filled(keys.length, '?').join(',')})',
           whereArgs: keys);
       final retained = stored.map((row) => row['scope']).toSet();
-      for (var i = 0; i < invoices.length; i++) {
+      for (var i = 0; i < vouchers.length; i++) {
         if (!current()) return;
         if (retained.contains(keys[i])) continue;
-        final document = await invoice(invoices[i]);
+        final document = await voucher(vouchers[i]);
         if (!await authorized()) return;
         final encoded = jsonEncode(document);
         if (document.isEmpty || utf8.encode(encoded).length > 200 * 1024) {
@@ -391,7 +391,7 @@ class LedgerMirror {
       final record = _json(rows.single['payload']);
       if (record['_history_revision'] != target.revision) return;
       await tx.update('ledger_meta',
-          {'payload': jsonEncode({...record, '_invoice_history_ready': true})},
+          {'payload': jsonEncode({...record, '_voucher_history_ready': true})},
           where: 'scope = ?', whereArgs: [scope]);
     });
   }
