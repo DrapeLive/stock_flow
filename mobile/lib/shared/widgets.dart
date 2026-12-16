@@ -933,8 +933,237 @@ class PinDialog extends StatelessWidget {
     );
   }
 
+  static Future<void> showSheet(
+    BuildContext context, {
+    required String title,
+    required String subject,
+    required String confirmLabel,
+    required Future<String?> Function(String pin) onConfirm,
+    Listenable? validityChanges,
+    bool Function()? isValid,
+  }) =>
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        isDismissible: false,
+        enableDrag: false,
+        showDragHandle: true,
+        backgroundColor: Colors.white,
+        builder: (_) => _PinSheet(
+          title: title,
+          subject: subject,
+          confirmLabel: confirmLabel,
+          onConfirm: onConfirm,
+          validityChanges: validityChanges,
+          isValid: isValid,
+        ),
+      );
+
   @override
   Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
+class _PinSheet extends StatefulWidget {
+  const _PinSheet({
+    required this.title,
+    required this.subject,
+    required this.confirmLabel,
+    required this.onConfirm,
+    this.validityChanges,
+    this.isValid,
+  });
+
+  final String title;
+  final String subject;
+  final String confirmLabel;
+  final Future<String?> Function(String pin) onConfirm;
+  final Listenable? validityChanges;
+  final bool Function()? isValid;
+
+  @override
+  State<_PinSheet> createState() => _PinSheetState();
+}
+
+class _PinSheetState extends State<_PinSheet> {
+  String _pin = '';
+  String? _error;
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.validityChanges?.addListener(_dismissIfStale);
+  }
+
+  @override
+  void dispose() {
+    widget.validityChanges?.removeListener(_dismissIfStale);
+    super.dispose();
+  }
+
+  void _dismissIfStale() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_submitting && widget.isValid?.call() == false &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context);
+      }
+    });
+  }
+
+  void _edit(String digit) {
+    if (_submitting) return;
+    setState(() {
+      if (digit.isEmpty && _pin.isNotEmpty) {
+        _pin = _pin.substring(0, _pin.length - 1);
+      } else if (_pin.length < 6) {
+        _pin += digit;
+      }
+    });
+  }
+
+  Future<void> _submit() async {
+    if (_submitting || _pin.length != 6) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    final error = await widget.onConfirm(_pin);
+    if (!mounted) return;
+    if (error == null || widget.isValid?.call() == false) {
+      Navigator.pop(context);
+    } else {
+      setState(() {
+        _error = error;
+        _pin = '';
+        _submitting = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return PopScope(
+      canPop: !_submitting,
+      child: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Stack(
+                alignment: Alignment.center,
+                children: [
+                  const Icon(Icons.gpp_good_outlined,
+                      color: AppColors.primary, size: 42),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: IconButton(
+                      tooltip: 'Close',
+                      onPressed: _submitting ? null : () => Navigator.pop(context),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ),
+                ],
+              ),
+              Text(widget.title,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              const Text('Enter your 6-digit PIN', textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: AppColors.grayBg,
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Text(widget.subject,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Semantics(
+                label: '${_pin.length} of 6 PIN digits entered',
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: List.generate(6, (index) {
+                    final filled = index < _pin.length;
+                    return Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 6),
+                      width: 21,
+                      height: 21,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: filled ? AppColors.primary : null,
+                        border: Border.all(
+                            color: filled ? AppColors.primary : theme.disabledColor,
+                            width: 1.5),
+                      ),
+                    );
+                  }),
+                ),
+              ),
+              if (_error case final message?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(message,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: theme.colorScheme.error)),
+                  ),
+                ),
+              const SizedBox(height: 14),
+              for (final row in const ['123', '456', '789', '⌫0 '])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(children: [
+                    for (final digit in row.split(''))
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: digit == ' '
+                              ? const SizedBox.shrink()
+                              : TextButton(
+                                  style: TextButton.styleFrom(
+                                    minimumSize: const Size(0, 48),
+                                    padding: const EdgeInsets.all(4),
+                                    backgroundColor: AppColors.grayBg,
+                                    foregroundColor: theme.colorScheme.onSurface,
+                                    shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14)),
+                                  ),
+                                  onPressed: _submitting
+                                      ? null
+                                      : () => _edit(digit == '⌫' ? '' : digit),
+                                  child: digit == '⌫'
+                                      ? const Icon(Icons.backspace_outlined,
+                                          semanticLabel: 'Delete last digit')
+                                      : Text(digit,
+                                          style: theme.textTheme.headlineSmall),
+                                ),
+                        ),
+                      ),
+                  ]),
+                ),
+              const SizedBox(height: 8),
+              FilledButton(
+                onPressed: _pin.length == 6 && !_submitting ? _submit : null,
+                child: Text(_submitting ? 'Switching company…' : widget.confirmLabel),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 Future<bool> confirmDialog(

@@ -2,6 +2,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/core/sync/sync_client.dart';
+import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/features/profile/tally_settings_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_sync_status_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_workspace_screen.dart';
@@ -227,6 +229,7 @@ void main() {
 
   testWidgets('shows the archive preview and holds an unprepared first switch',
       (tester) async {
+    useTallSurface(tester);
     const company = {
       'id': 2,
       'name': 'XL APPARAL - 26-27',
@@ -252,9 +255,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('XL APPARAL - 26-27'));
     await tester.pumpAndSettle();
-    expect(find.text('Customers to archive'), findsOneWidget);
+    expect(find.text('Customers in current workspace'), findsOneWidget);
     expect(find.text('326'), findsOneWidget);
+    await _openChecks(tester);
+    await tester.tap(find.text('Other switching requirements'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('need a verified archive'), findsOneWidget);
+    expect(find.text('Switch not ready'), findsOneWidget);
     expect(find.text('Review and confirm'), findsNothing);
   });
 
@@ -286,6 +293,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('XL APPARAL - 26-27'));
     await tester.pumpAndSettle();
+    await _openChecks(tester);
     final review = find.text('Review data migration');
     await tester.ensureVisible(review);
     await tester.tap(review);
@@ -364,86 +372,205 @@ void main() {
     await tester.ensureVisible(find.text('Legacy workspace'));
     await tester.tap(find.text('Legacy workspace'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Review and confirm'));
-    await tester.tap(find.text('Review and confirm'));
+    await _openChecks(tester);
+    await tester.tap(find.text('Continue to confirmation'));
     await tester.pumpAndSettle();
     expect(find.text('Switch to Legacy workspace?'), findsOneWidget);
     expect(find.text('Archive and switch'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(find.text('Review and confirm'), findsOneWidget);
+    expect(find.text('Continue to confirmation'), findsOneWidget);
   });
 
-  testWidgets('routine switch submits the PIN with the exact preview',
+  testWidgets('readiness loads, observes realtime, and requires positive drain',
       (tester) async {
     useTallSurface(tester);
-    ApiClient.setWorkspace('8:dataset:2@3');
-    const workspace = {'company_id': 8, 'workspace': 'dataset:2@3'};
-    const next = {
-      'id': 3,
-      'name': 'Another company',
-      'mode': 'TALLY',
-      'status': 'PREPARING',
-    };
-    mockGet('/api/tally/workspaces/', body: {
-      'workspace': workspace,
-      'switch_enabled': true,
-      'onboarding_enabled': true,
-      'datasets': [next],
-    });
-    mockGet('/api/tally/workspaces/3/onboarding/', body: {
-      'workspace': workspace,
-      'prepared': true,
-      'device_enrolled': true,
-      'activation_approved': true,
-      'masters': {'groups': 1, 'ledgers': 1, 'customer_ledgers': 1},
-    });
-    mockGet('/api/tally/workspaces/3/', body: {
-      'workspace': workspace,
-      'current': {'name': 'Current company'},
-      'destination': next,
-      'archive': {'customers': 1, 'orders': 0, 'open_orders': 0},
-      'destination_customers': 1,
-      'blockers': [],
-      'confirmation': 'signed switch preview',
-      'pin_required': true,
-    });
-    const path = '/api/tally/workspaces/3/';
-    final requests = <RequestOptions>[];
-    final interceptor = InterceptorsWrapper(onRequest: (request, handler) {
-      if (request.path == path && request.method == 'POST') {
-        requests.add(request);
+    var reads = 0;
+    var drained = false;
+    void Function()? releaseCheck;
+    await _prepareRoutine(tester, onPreview: (request, handler) {
+      final body = {
+        ..._routinePreview,
+        'fleet': drained
+            ? {'state': 'DRAINED', 'purpose': 'RETIREMENT'}
+            : {'state': 'ACTIVE'},
+        'blockers': drained
+            ? []
+            : [
+                {'code': 'FLEET_DRAIN_REQUIRED', 'count': 1}
+              ],
+      };
+      final response = Response(requestOptions: request, data: body);
+      if (++reads == 2) {
+        releaseCheck = () => handler.resolve(response);
+      } else {
+        handler.resolve(response);
       }
-      handler.next(request);
     });
-    ApiClient.dio.interceptors.add(interceptor);
-    addTearDown(() => ApiClient.dio.interceptors.remove(interceptor));
+
+    await tester.tap(find.text('Switch company'));
+    await tester.pump();
+    expect(find.text('Switch not ready'), findsOneWidget);
+    expect(find.text('Continue to confirmation'), findsNothing);
+    for (var frame = 0; frame < 5 && releaseCheck == null; frame++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(releaseCheck, isNotNull);
+    releaseCheck!();
+    await tester.pumpAndSettle();
+    expect(find.text('Active'), findsOneWidget);
+    expect(find.text('All checks passed'), findsNothing);
+    drained = true;
+    SyncSignals.instance.tallyStatus.value++;
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+    expect(reads, 3);
+    expect(find.text('Drained'), findsOneWidget);
+    expect(find.text('All checks passed'), findsOneWidget);
+  });
+
+  for (final (label, status, body, message) in [
+    ('incorrect PIN', 403, {'error': 'Incorrect PIN.'}, 'Incorrect PIN.'),
+    (
+      'PIN lockout',
+      429,
+      {'detail': 'Try again in 300 seconds.'},
+      'Try again in 300 seconds.'
+    ),
+    (
+      'expired preview',
+      400,
+      ['The switch preview expired. Review it again.'],
+      'The switch preview expired. Review it again.'
+    ),
+  ]) {
+    testWidgets('routine switch handles $label', (tester) async {
+      useTallSurface(tester);
+      final requests = <RequestOptions>[];
+      var reads = 0;
+      await _prepareRoutine(tester, onPreview: (request, handler) {
+        reads++;
+        handler
+            .resolve(Response(requestOptions: request, data: _routinePreview));
+      }, requests: requests);
+      dioAdapter.onPost(_routinePath, (server) => server.reply(status, body),
+          data: _pinBody);
+      await _openChecks(tester);
+      await _openPin(tester);
+      await _typePin(tester);
+      await tester.tap(find.text('Confirm switch'));
+      await tester.pumpAndSettle();
+
+      expect(requests.single.headers['X-StockFlow-Workspace'], '8:dataset:2@3');
+      expect(find.text(message), findsOneWidget);
+      if (status == 400) {
+        expect(reads, 3);
+        expect(find.text('Confirm company switch'), findsNothing);
+        expect(find.text('Continue to confirmation'), findsOneWidget);
+      } else {
+        expect(reads, 2);
+        expect(find.text('Confirm company switch'), findsOneWidget);
+        expect(
+            tester
+                .widget<FilledButton>(
+                    find.widgetWithText(FilledButton, 'Confirm switch'))
+                .onPressed,
+            isNull);
+      }
+    });
+  }
+
+  testWidgets(
+      'confirmed switch refreshes the active workspace and submits once',
+      (tester) async {
+    useTallSurface(tester);
+    final requests = <RequestOptions>[];
+    await _prepareRoutine(tester, requests: requests);
+    mockGet('/api/sync/state/', body: {
+      'company_id': 8,
+      'workspace': 'dataset:3@5',
+      'cursor': 4,
+    });
+    dioAdapter.onPost('/api/sync/ws-ticket/',
+        (server) => server.reply(503, {'detail': 'Unavailable'}));
+    for (final entity in ['customers', 'orders']) {
+      mockGet('/api/sync/snapshot/', query: {
+        'entity': entity,
+        'cursor': 0,
+        'limit': 500,
+        'workspace': 'dataset:3@5',
+      }, body: {
+        'results': [],
+        'workspace': 'dataset:3@5'
+      });
+    }
     dioAdapter.onPost(
-        path, (server) => server.reply(403, {'error': 'Incorrect PIN.'}),
-        data: const JsonBody({
-          'confirmation': 'signed switch preview',
-          'archive_current': true,
-          'pin': '123456',
-        }));
-    final container = makeTestContainer();
-    addTearDown(container.dispose);
-    await pumpScreen(tester, const TallyWorkspaceScreen(), container);
+        _routinePath,
+        (server) =>
+            server.reply(200, {}, delay: const Duration(milliseconds: 200)),
+        data: _pinBody);
+    await _openChecks(tester);
+    await _openPin(tester);
+    await _typePin(tester);
+    await tester.tap(find.text('Confirm switch'));
+    await tester.pump();
+    expect(find.text('Switching company…'), findsWidgets);
+    await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    final setActive = find.text('Set as active');
-    await tester.tap(find.text('Switch'));
+    expect(requests, hasLength(1));
+    expect(ApiClient.workspace, '8:dataset:3@5');
+    expect(find.text('Another company is now active.'), findsOneWidget);
+    await SyncClient.instance.stop();
+  });
+
+  testWidgets('a change in readiness returns to the blocked checks',
+      (tester) async {
+    useTallSurface(tester);
+    final requests = <RequestOptions>[];
+    await _prepareRoutine(tester, requests: requests,
+        onPreview: (request, handler) {
+      handler.resolve(Response(
+          requestOptions: request,
+          data: requests.isEmpty
+              ? _routinePreview
+              : {
+                  ..._routinePreview,
+                  'confirmation': null,
+                  'blockers': [
+                    {'code': 'OPTIONAL_VOUCHER_REVIEW', 'count': 1}
+                  ],
+                }));
+    });
+    dioAdapter.onPost(
+        _routinePath,
+        (server) => server.reply(400,
+            ['Workspace readiness changed. Review the archive preview again.']),
+        data: _pinBody);
+    await _openChecks(tester);
+    await _openPin(tester);
+    await _typePin(tester);
+    await tester.tap(find.text('Confirm switch'));
     await tester.pumpAndSettle();
-    expect(find.text('Company review'), findsOneWidget);
-    await tester.ensureVisible(setActive);
-    await tester.tap(setActive);
+    expect(find.textContaining('Workspace readiness changed'), findsOneWidget);
+    expect(find.text('Switch not ready'), findsOneWidget);
+    expect(find.text('Continue to confirmation'), findsNothing);
+    expect(requests, hasLength(1));
+  });
+
+  testWidgets('a switch on another device closes the stale PIN sheet',
+      (tester) async {
+    useTallSurface(tester);
+    final requests = <RequestOptions>[];
+    await _prepareRoutine(tester, requests: requests);
+    await _openChecks(tester);
+    await _openPin(tester);
+    ApiClient.commercialRefreshPending = true;
+    ApiClient.setWorkspace('8:dataset:3@5');
+    ApiClient.commercialRefreshPending = false;
     await tester.pumpAndSettle();
-    expect(find.text('Make Another company active?'), findsOneWidget);
+    expect(find.text('Confirm company switch'), findsNothing);
+    expect(find.text('Active'), findsOneWidget);
     expect(requests, isEmpty);
-    await tester.enterText(find.byType(TextField), '123456');
-    await tester.tap(find.text('Confirm'));
-    await tester.pumpAndSettle();
-    expect(requests.single.headers['X-StockFlow-Workspace'], '8:dataset:2@3');
-    expect(find.text('Incorrect PIN.'), findsOneWidget);
-    expect(setActive, findsOneWidget);
   });
 
   testWidgets('pausing the fleet sends a separate request before confirmation',
@@ -489,12 +616,138 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Next financial year'));
     await tester.pumpAndSettle();
+    await _openChecks(tester);
     final pause = find.text('Pause connector fleet');
     await tester.ensureVisible(pause);
     await tester.tap(pause);
     await tester.pumpAndSettle();
     expect(paused, isTrue);
-    expect(find.text('Orders with reserved stock'), findsOneWidget);
+    expect(find.text('Reserved stock stays with its original company'),
+        findsOneWidget);
     expect(find.text('Review and confirm'), findsNothing);
   });
+}
+
+const _routinePath = '/api/tally/workspaces/3/';
+const _routineWorkspace = {'company_id': 8, 'workspace': 'dataset:2@3'};
+const _nextCompany = {
+  'id': 3,
+  'name': 'Another company',
+  'mode': 'TALLY',
+  'status': 'PREPARING',
+};
+const _routinePreview = {
+  'workspace': _routineWorkspace,
+  'current': {'name': 'Current company'},
+  'destination': _nextCompany,
+  'archive': {
+    'customers': 1423,
+    'orders': 2,
+    'open_orders': 0,
+    'reserved_orders': 0,
+    'pending_invoices': 0
+  },
+  'destination_customers': 1,
+  'destination_suppliers': 2,
+  'pending_sync': 0,
+  'blockers': [],
+  'fleet': {'state': 'DRAINED', 'purpose': 'RETIREMENT'},
+  'confirmation': 'signed switch preview',
+  'pin_required': true,
+};
+const _pinBody = JsonBody({
+  'confirmation': 'signed switch preview',
+  'archive_current': true,
+  'pin': '123456',
+});
+
+Future<void> _prepareRoutine(
+  WidgetTester tester, {
+  void Function(RequestOptions, RequestInterceptorHandler)? onPreview,
+  List<RequestOptions>? requests,
+}) async {
+  ApiClient.setWorkspace('8:dataset:2@3');
+  final interceptor = InterceptorsWrapper(onRequest: (request, handler) {
+    if (request.path == _routinePath) {
+      if (request.method == 'POST') requests?.add(request);
+      if (request.method == 'GET' && onPreview != null) {
+        onPreview(request, handler);
+        return;
+      }
+    }
+    if (request.path == '/api/tally/workspaces/' &&
+        ApiClient.workspace == '8:dataset:3@5') {
+      handler.resolve(Response(requestOptions: request, data: {
+        'workspace': {'company_id': 8, 'workspace': 'dataset:3@5'},
+        'datasets': [
+          {..._nextCompany, 'status': 'ACTIVE'}
+        ],
+      }));
+      return;
+    }
+    handler.next(request);
+  });
+  ApiClient.dio.interceptors.add(interceptor);
+  addTearDown(() => ApiClient.dio.interceptors.remove(interceptor));
+  mockGet('/api/tally/workspaces/', body: {
+    'workspace': _routineWorkspace,
+    'switch_enabled': true,
+    'onboarding_enabled': true,
+    'datasets': [_nextCompany],
+  });
+  mockGet('/api/tally/workspaces/3/onboarding/', body: {
+    'workspace': _routineWorkspace,
+    'prepared': true,
+    'device_enrolled': true,
+    'activation_approved': true,
+    'masters': {'groups': 28, 'ledgers': 3},
+  });
+  mockGet(_routinePath, body: _routinePreview);
+  final container = makeTestContainer();
+  addTearDown(container.dispose);
+  await pumpScreen(tester, const TallyWorkspaceScreen(), container);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Another company'));
+  await tester.pumpAndSettle();
+  expect(find.text('Company review'), findsOneWidget);
+  expect(find.text('28'), findsOneWidget);
+  expect(find.text('Groups'), findsOneWidget);
+  expect(find.text('Impact summary'), findsOneWidget);
+}
+
+Future<void> _openChecks(WidgetTester tester) async {
+  await tester.tap(find.text('Switch company'));
+  await tester.pump();
+  for (var frame = 0;
+      frame < 10 &&
+          find.text('Waiting for the server’s checks.').evaluate().isNotEmpty;
+      frame++) {
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openPin(WidgetTester tester) async {
+  expect(find.text('All checks passed'), findsOneWidget);
+  await tester.tap(find.text('Continue to confirmation'));
+  await tester.pumpAndSettle();
+  expect(find.text('Confirm company switch'), findsOneWidget);
+  expect(
+      tester
+          .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Confirm switch'))
+          .onPressed,
+      isNull);
+}
+
+Future<void> _typePin(WidgetTester tester) async {
+  for (final digit in '123456'.split('')) {
+    final key = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.widgetWithText(TextButton, digit),
+    );
+    await tester.ensureVisible(key);
+    await tester.tap(key);
+    await tester.pump();
+  }
 }

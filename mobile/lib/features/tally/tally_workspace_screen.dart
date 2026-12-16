@@ -8,11 +8,15 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/sync/sync_client.dart';
+import '../../core/sync/sync_signals.dart';
+import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
 import '../../shared/widgets.dart';
 import 'tally_connector_setup_screen.dart';
 import 'tally_financial_archive.dart';
 import 'tally_ui.dart';
+
+part 'tally_company_review.dart';
 
 const tallyWorkspacesPath = '/admin/profile/tally/workspaces';
 
@@ -47,6 +51,21 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
         'The next company needs an approved synchronization profile for this activation.',
     'UNRESOLVED_INVOICE_JOB':
         'Review pending or uncertain Tally invoices in the current company.',
+    'UNAPPROVED_INVOICE': 'Review the invoices awaiting approval.',
+    'UNKNOWN_VOUCHER_OUTCOME':
+        'Resolve the uncertain voucher outcome in Invoice Sync.',
+    'OPTIONAL_VOUCHER_REVIEW':
+        'Review the unresolved Optional vouchers in Tally before switching.',
+    'VOUCHER_OBSERVATION_REVIEW':
+        'Review the voucher readback in Invoice Sync.',
+    'DRAFT_ORDER':
+        'Review the draft with items or stock reservations in Orders.',
+    'PARTIALLY_PACKED_ORDER': 'Review partially packed orders in Orders.',
+    'PARTIALLY_DISPATCHED_ORDER':
+        'Review partially dispatched orders in Orders.',
+    'UNRESOLVED_LEDGER_JOB': 'Review the pending ledger jobs in Sync Details.',
+    'OPEN_MASTER_SYNC_REQUEST': 'Wait for the pending master sync to finish.',
+    'ACTIVE_MASTER_SYNC': 'Wait for the active master sync to finish.',
     'SYNC_IN_PROGRESS': 'Wait for the pending Tally sync to finish.',
     'COMMERCIAL_MAINTENANCE': 'The workspace is paused for maintenance.',
     'DESTINATION_CUSTOMER_REVIEW_REQUIRED':
@@ -61,6 +80,13 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
   final _reviewErrors = <int, String>{};
   int? _selectedId;
   Timer? _reviewRefresh;
+  Timer? _checksRefresh;
+  int _pollsRemaining = 0;
+  bool _checking = false;
+  bool _confirming = false;
+  bool _switching = false;
+  String? _switchNotice;
+  late final Listenable _readinessEvents;
   String? _error;
   bool _busy = false;
   bool _workspaceNeedsRefresh = false;
@@ -73,14 +99,24 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     super.initState();
     _observedWorkspace = ApiClient.workspace;
     ApiClient.commercialReadRevision.addListener(_workspaceChanged);
+    final signals = SyncSignals.instance;
+    _readinessEvents = Listenable.merge([
+      signals.orders,
+      signals.tallyStatus,
+      signals.tallyConfiguration,
+      signals.financial,
+    ])
+      ..addListener(_readinessChanged);
     _load();
   }
 
   @override
   void dispose() {
     ApiClient.commercialReadRevision.removeListener(_workspaceChanged);
+    _readinessEvents.removeListener(_readinessChanged);
     _workspaceRead?.cancel();
     _reviewRefresh?.cancel();
+    _checksRefresh?.cancel();
     super.dispose();
   }
 
@@ -95,12 +131,15 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     _workspaceReloadPending = true;
     _workspaceRead?.cancel();
     _reviewRefresh?.cancel();
+    _checksRefresh?.cancel();
     setState(() {
       _workspaces = {};
       _preview = null;
       _reviews.clear();
       _reviewErrors.clear();
       _selectedId = null;
+      _checking = false;
+      _switchNotice = null;
       _error = null;
       _workspaceNeedsRefresh = false;
     });
@@ -156,6 +195,7 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
   Future<void> _load({int? destination, bool background = false}) async {
     if (_busy) return;
     _reviewRefresh?.cancel();
+    _checksRefresh?.cancel();
     final read = CancelToken();
     _workspaceRead = read;
     setState(() {
@@ -164,6 +204,7 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
         _error = null;
         _preview = null;
         _selectedId = destination;
+        if (destination == null) _checking = false;
       }
     });
     try {
@@ -193,6 +234,7 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     } finally {
       _workspaceRead = null;
       _finishWork();
+      _scheduleCheck();
     }
   }
 
@@ -220,17 +262,21 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     }
     final row = _datasets[index];
     if (_canReview(row)) {
-      if (!refreshList) await _loadReview(destination, scope, read);
+      if (!refreshList && !_checking) {
+        await _loadReview(destination, scope, read);
+      }
       if (!mounted || read.isCancelled) return;
       final review = _reviews[destination] ?? {};
       final initial = (review['initial_sync'] as Map?)?['status'];
-      if (review['automatic_pending'] == true ||
-          (review['automatic'] == true &&
-              review['activation_approved'] != true &&
-              initial != 'FAILED') ||
-          initial == 'QUEUED' ||
-          initial == 'CLAIMED' ||
-          (review['requested'] == true && review['prepared'] != true)) {
+      if (!_checking &&
+          row['status'] != 'ARCHIVED' &&
+          (review['automatic_pending'] == true ||
+              (review['automatic'] == true &&
+                  review['activation_approved'] != true &&
+                  initial != 'FAILED') ||
+              initial == 'QUEUED' ||
+              initial == 'CLAIMED' ||
+              (review['requested'] == true && review['prepared'] != true))) {
         _reviewRefresh = Timer(const Duration(seconds: 5),
             () => _load(destination: destination, background: true));
       }
@@ -311,64 +357,192 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     }
   }
 
-  Future<void> _switch(int destination, String name, String confirmation,
-      String? scope, bool initialMigration, bool tallyCompany,
-      {required bool pinRequired}) async {
-    const message = 'Customers and orders in your current workspace will move '
-        'out of the active view. Items, stock and agents are shared.';
-    String? pin;
-    if (pinRequired) {
-      pin = await PinDialog.show(context,
-          title: 'Make $name active?', message: message);
-      if (pin == null) return;
-    } else if (!await confirmDialog(
-      context,
-      title: initialMigration
-          ? 'Migrate data and activate $name?'
-          : tallyCompany
-              ? 'Make $name active?'
-              : 'Switch to $name?',
-      message: message,
-      confirmLabel: initialMigration
-          ? 'Archive and activate'
-          : tallyCompany
-              ? 'Set as active'
-              : 'Archive and switch',
-    )) {
-      return;
-    }
-    if (!mounted || _busy) return;
-    if (scope == null ||
-        ApiClient.workspace != scope ||
-        ApiClient.commercialRefreshPending) {
-      await _load(destination: destination);
-      return;
-    }
+  void _beginChecks() {
     setState(() {
-      _busy = true;
-      _error = null;
+      _checking = true;
+      _preview = null;
+      _switchNotice = null;
+      _pollsRemaining = 8;
     });
-    try {
-      await repos.tally
-          .switchWorkspace(destination, scope, confirmation, pin: pin);
-      _workspaceNeedsRefresh = true;
-      await SyncClient.instance.refreshAfterWorkspaceSwitch();
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (error) {
-      final mapped = ApiClient.mapError(error);
-      if (mapped.isNetwork || mapped.statusCode == 409) {
-        _workspaceNeedsRefresh = true;
-        ApiClient.commercialRefreshPending = true;
-      }
-      if (!mounted) return;
+    _checkReadiness();
+  }
+
+  void _backToCompanies() {
+    if (_busy) return;
+    if (_checking) {
+      _checksRefresh?.cancel();
       setState(() {
-        if (!pinRequired || mapped.statusCode != 403) _preview = null;
-        _error = _workspaceNeedsRefresh
-            ? '${mapped.message} Reload the active workspace before trying again.'
-            : mapped.message;
+        _checking = false;
+        _switchNotice = null;
       });
+    } else {
+      unawaited(_load());
+    }
+  }
+
+  void _checkReadiness() {
+    final destination = _selectedId;
+    if (!_checking ||
+        _busy ||
+        _confirming ||
+        destination == null ||
+        _workspaceNeedsRefresh) {
+      return;
+    }
+    setState(() => _error = null);
+    unawaited(_load(destination: destination, background: true));
+  }
+
+  void _readinessChanged() {
+    if (!_checking || _busy || _confirming || _workspaceNeedsRefresh) return;
+    // Coalesce related order and accounting events into a single preview read.
+    _checksRefresh?.cancel();
+    _checksRefresh = Timer(const Duration(milliseconds: 400), _checkReadiness);
+  }
+
+  void _scheduleCheck() {
+    _checksRefresh?.cancel();
+    if (!_checking ||
+        _confirming ||
+        _workspaceNeedsRefresh ||
+        _switchReady(_preview) ||
+        _pollsRemaining == 0) {
+      return;
+    }
+    _checksRefresh = Timer(const Duration(seconds: 4), () {
+      _pollsRemaining--;
+      _checkReadiness();
+    });
+  }
+
+  Future<void> _confirmSwitch(Map<String, dynamic> preview) async {
+    if (_busy || _confirming || !_switchReady(preview)) return;
+    final destination = preview['destination'] as Map;
+    final id = destination['id'] as int;
+    final name = tallyText(destination['name'], 'Company workspace');
+    final scope = _scope(preview['workspace'] as Map?);
+    final confirmation = preview['confirmation'] as String;
+    final tallyCompany = destination['mode'] == 'TALLY';
+    final migration = preview['initial_migration'] == true;
+    final pinRequired = preview['pin_required'] == true;
+    var switched = false;
+    var recheck = false;
+    _checksRefresh?.cancel();
+    _confirming = true;
+
+    Future<String?> submit(String? pin) async {
+      if (!mounted) return null;
+      if (scope == null ||
+          scope != ApiClient.workspace ||
+          ApiClient.commercialRefreshPending ||
+          _preview != preview) {
+        recheck = true;
+        _switchNotice =
+            'The active workspace changed. Review the current checks.';
+        return null;
+      }
+      setState(() {
+        _busy = true;
+        _switching = true;
+        _switchNotice = null;
+      });
+      var confirmed = false;
+      try {
+        try {
+          await repos.tally.switchWorkspace(id, scope, confirmation, pin: pin);
+          confirmed = true;
+        } catch (error) {
+          final failure = ApiClient.mapError(error);
+          if (pinRequired &&
+              (failure.statusCode == 403 || failure.statusCode == 429)) {
+            return failure.message;
+          }
+          if (!failure.isNetwork &&
+              failure.statusCode != 409 &&
+              (failure.statusCode ?? 0) < 500) {
+            _switchNotice =
+                failure.data is List && (failure.data as List).isNotEmpty
+                    ? (failure.data as List).first.toString()
+                    : failure.message;
+            recheck = true;
+            return null;
+          }
+        }
+
+        // A lost response can follow a successful commit. Reload the authorized
+        // scope before allowing another submission.
+        _workspaceNeedsRefresh = true;
+        try {
+          await SyncClient.instance.refreshAfterWorkspaceSwitch();
+          switched = ApiClient.workspace
+                      ?.startsWith('${scope.split(':').first}:dataset:$id@') ==
+                  true &&
+              !ApiClient.commercialRefreshPending;
+          _workspaceNeedsRefresh = false;
+          recheck = !switched;
+          if (!switched) {
+            _switchNotice =
+                'The active company was refreshed. Review readiness before retrying.';
+          }
+        } catch (_) {
+          _workspaceNeedsRefresh = true;
+          _switchNotice = confirmed
+              ? 'The switch was confirmed. Reload the active workspace to continue.'
+              : 'The switch outcome could not be confirmed. Reload the active workspace before retrying.';
+        }
+        return null;
+      } finally {
+        if (mounted) setState(() => _switching = false);
+        _finishWork();
+      }
+    }
+
+    try {
+      if (pinRequired) {
+        await PinDialog.showSheet(context,
+            title: 'Confirm company switch',
+            subject: name,
+            confirmLabel: 'Confirm switch',
+            validityChanges: ApiClient.commercialReadRevision,
+            isValid: () =>
+                ApiClient.workspace == scope &&
+                !ApiClient.commercialRefreshPending &&
+                _preview == preview,
+            onConfirm: submit);
+      } else if (await confirmDialog(
+        context,
+        title: migration
+            ? 'Migrate data and activate $name?'
+            : tallyCompany
+                ? 'Make $name active?'
+                : 'Switch to $name?',
+        message:
+            'Customers and orders stay with their financial workspace. Items, stock and agents are shared.',
+        confirmLabel: migration
+            ? 'Archive and activate'
+            : tallyCompany
+                ? 'Set as active'
+                : 'Archive and switch',
+      )) {
+        await submit(null);
+      }
     } finally {
-      _finishWork();
+      _confirming = false;
+    }
+    if (!mounted) return;
+    if (switched) {
+      final messenger = ScaffoldMessenger.of(context);
+      final navigator = Navigator.of(context);
+      if (navigator.canPop()) navigator.pop(true);
+      messenger.showSnackBar(SnackBar(content: Text('$name is now active.')));
+      return;
+    }
+    if (recheck && _selectedId == id) {
+      setState(() => _preview = null);
+      _checkReadiness();
+    } else {
+      setState(() {});
+      _scheduleCheck();
     }
   }
 
@@ -376,7 +550,9 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     setState(() => _busy = true);
     try {
       await SyncClient.instance.refreshAfterWorkspaceSwitch();
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop(true);
+      }
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -405,138 +581,6 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     } finally {
       _finishWork();
     }
-  }
-
-  Widget _buildPreview(Map<String, dynamic> preview) {
-    final destination = preview['destination'] as Map;
-    final name = destination['name'] as String;
-    final tallyCompany = destination['mode'] == 'TALLY';
-    final source = preview['current'] as Map;
-    final archive = preview['archive'] as Map;
-    final blockers = preview['blockers'] as List;
-    final confirmation = preview['confirmation'];
-    final initialMigration = preview['initial_migration'] == true;
-    final workspace = preview['workspace'] as Map?;
-    final initialSync = preview['initial_sync'] as Map?;
-    final fleet = preview['fleet'] as Map?;
-    final coverage = destination['financial_coverage'] as Map?;
-    final suggestions =
-        (preview['accounting_suggestions'] as Map?)?['matches'] as List? ??
-            const [];
-    return TallyCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TallySectionTitle('Switch to $name'),
-          TallyDetailRow('Current workspace', '${source['name']}'),
-          if (tallyFinancialYear(source) case final String period)
-            TallyDetailRow('Current financial year', period),
-          if (tallyFinancialYear(destination) case final String period)
-            TallyDetailRow('Destination financial year', period),
-          TallyDetailRow('Customers to archive', '${archive['customers']}'),
-          TallyDetailRow('Orders to archive', '${archive['orders']}'),
-          TallyDetailRow('Open orders and drafts', '${archive['open_orders']}'),
-          if (archive.containsKey('reserved_orders'))
-            TallyDetailRow(
-                'Orders with reserved stock', '${archive['reserved_orders']}'),
-          if (archive.containsKey('pending_dispatches'))
-            TallyDetailRow(
-                'Awaiting dispatch', '${archive['pending_dispatches']}'),
-          if (archive.containsKey('pending_invoices'))
-            TallyDetailRow(
-                'Pending Tally invoices', '${archive['pending_invoices']}'),
-          TallyDetailRow(
-              'Customers in $name', '${preview['destination_customers']}'),
-          if (preview['destination_suppliers'] != null)
-            TallyDetailRow(
-                'Suppliers in $name', '${preview['destination_suppliers']}'),
-          if (preview['pending_sync'] != null)
-            TallyDetailRow('Pending synchronization requests',
-                '${preview['pending_sync']}'),
-          if (coverage != null)
-            TallyDetailRow('Verified financial coverage',
-                '${coverage['from']} to ${coverage['to']}'),
-          if (preview['invoice_configuration'] case final String state)
-            TallyDetailRow(
-                'Invoice configuration',
-                state == 'VERIFIED'
-                    ? 'Verified setup'
-                    : 'Review Invoice Setup'),
-          if (fleet != null) ...[
-            TallyDetailRow(
-                'Outgoing connector fleet',
-                switch (fleet['state']) {
-                  'DRAINED' => 'Drained',
-                  'DRAIN_BLOCKED' => 'Waiting for drain',
-                  _ => 'Active',
-                }),
-            for (final guidance in (fleet['guidance'] as List? ?? const []))
-              Text('$guidance'),
-          ],
-          if (initialSync?['status'] == 'CLAIMED')
-            TallyDetailRow('Importing masters',
-                "${initialSync?['received_batches']} of ${initialSync?['expected_batches']} batches"),
-          if (initialSync?['status'] == 'FAILED')
-            Text(tallyText(initialSync?['error'],
-                'Open the connector and retry the initial synchronization.')),
-          const Text('Items, stock and agents are shared across workspaces.'),
-          if (tallyCompany)
-            const Text(
-                'Review customer group assignments in the destination company.'),
-          if (suggestions.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const TallySectionTitle('Accounting setup suggestions'),
-            const Text('Review these in Invoice Setup after switching.'),
-            for (final suggestion in suggestions)
-              TallyDetailRow(
-                  '${suggestion['field']} · ${suggestion['name']}',
-                  switch (suggestion['status']) {
-                    'MATCH' => 'Matching name',
-                    'REVIEW' => 'Multiple matches',
-                    _ => 'Missing in this company',
-                  }),
-          ],
-          if (blockers.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const TallySectionTitle('Before switching'),
-            for (final blocker in blockers)
-              Text(_messages[blocker['code']] ??
-                  tallyText(blocker['code'], 'Workspace review required')
-                      .replaceAll('_', ' ')),
-          ],
-          if (preview['can_pause_for_switch'] == true && workspace != null)
-            OutlinedButton(
-              onPressed: _busy
-                  ? null
-                  : () => _pauseForSwitch(destination['id'] as int,
-                      '${workspace['company_id']}:${workspace['workspace']}'),
-              child: const Text('Pause connector fleet'),
-            ),
-          if (blockers.isNotEmpty)
-            TextButton(
-              onPressed: _busy
-                  ? null
-                  : () => _load(destination: destination['id'] as int),
-              child: const Text('Check switch readiness'),
-            ),
-          if (confirmation is String && blockers.isEmpty) ...[
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: _busy
-                  ? null
-                  : () => _switch(destination['id'] as int, name, confirmation,
-                      _scope(workspace), initialMigration, tallyCompany,
-                      pinRequired: preview['pin_required'] == true),
-              child: Text(initialMigration
-                  ? 'Review data migration'
-                  : tallyCompany
-                      ? 'Set as active'
-                      : 'Review and confirm'),
-            ),
-          ],
-        ],
-      ),
-    );
   }
 
   String _workspaceStatus(Map row) => switch (row['status']) {
@@ -590,7 +634,7 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     return 'Awaiting verification';
   }
 
-  String? _requiredAction(Map review) {
+  String? _requiredAction(Map review, {bool pinRequired = false}) {
     final initial = review['initial_sync'] as Map?;
     if (initial?['status'] == 'FAILED') {
       return tallyText(initial?['error'],
@@ -610,7 +654,9 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
       return 'Request verification for this company.';
     }
     if (initial?['status'] == 'COMPLETED') {
-      return 'Contact your reviewer for activation approval.';
+      return pinRequired
+          ? null
+          : 'Contact your reviewer for activation approval.';
     }
     if (initial == null) {
       return review['initial_automatic'] == true
@@ -788,6 +834,13 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     final canSwitch = _workspaces['switch_enabled'] != false;
     final preview = _preview;
     final selected = _selectedId;
+    if (selected != null && !_workspaceNeedsRefresh) {
+      final row = datasets.firstWhere((row) => row['id'] == selected,
+          orElse: () => const {});
+      if (canSwitch && row.isNotEmpty && row['status'] != 'ACTIVE') {
+        return _companyReview(row, preview);
+      }
+    }
     final companies = datasets.where((row) => row['mode'] == 'TALLY').toList()
       ..sort((left, right) => (right['status'] == 'ACTIVE' ? 1 : 0)
           .compareTo(left['status'] == 'ACTIVE' ? 1 : 0));
@@ -816,6 +869,8 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           if (_error != null) TallyErrorBox(_error!),
+          if (_switchNotice != null && _workspaceNeedsRefresh)
+            TallyErrorBox(_switchNotice!),
           if (_busy) const LinearProgressIndicator(),
           if (_workspaceNeedsRefresh)
             FilledButton(
@@ -921,7 +976,6 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
                 datasets.isEmpty &&
                 workspace != null)
               const TallyEmpty('No Tally company or archive is available.'),
-            if (preview != null) _buildPreview(preview),
           ],
         ],
       ),

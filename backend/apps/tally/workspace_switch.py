@@ -566,6 +566,13 @@ class WorkspaceSwitchView(APIView):
                 preview["confirmation"] = signing.dumps(
                     {"actor": request.user.pk, "preview": preview, "proof": proof}, salt=SALT,
                 )
+            # This display count includes local customers retained in the
+            # destination. The signed preview counts imported customer ledgers
+            # for reconciliation before activation.
+            if destination.status != CommercialDataset.Status.PREPARING:
+                preview["destination_existing_customers"] = Customer.objects.filter(
+                    company_id=brand, dataset=destination,
+                ).count()
             return Response(preview, headers=PRIVATE)
 
     def post(self, request, dataset_id=None):
