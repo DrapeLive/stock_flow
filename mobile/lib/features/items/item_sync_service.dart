@@ -1,17 +1,14 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 
 import '../../core/api/api_client.dart';
-import '../../core/cache/app_cache.dart';
 import '../../core/config/app_config.dart';
-import '../../data/catalogue_database.dart';
 import '../../data/item_store.dart';
 import '../../models/models.dart';
+import 'catalogue_image_cache.dart';
 import 'catalogue_sync.dart';
 
 /// Orchestrates incremental inventory sync into [ItemStore].
@@ -59,10 +56,6 @@ class ItemSyncService with WidgetsBindingObserver {
   Timer? _poll;
   StreamSubscription<List<ConnectivityResult>>? _connectivity;
   final snapshotItems = ValueNotifier<int?>(null);
-  Future<void>? _imageWork;
-  CancelToken? _imageCancel;
-  (String, String)? _checkedImages;
-  DateTime? _imageCheckTime;
 
   /// Registers the app-lifecycle observer so resuming re-syncs in the
   /// background. Safe to call repeatedly.
@@ -95,17 +88,14 @@ class ItemSyncService with WidgetsBindingObserver {
     unawaited(stopImagePrefetch());
   }
 
-  Future<void> stopImagePrefetch() async {
-    _checkedImages = null;
-    _imageCheckTime = null;
-    _imageCancel?.cancel();
-    await _imageWork;
-  }
+  Future<void> stopImagePrefetch() => CatalogueImageCache.instance.stop();
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       trigger();
+    } else {
+      unawaited(stopImagePrefetch());
     }
   }
 
@@ -156,7 +146,10 @@ class ItemSyncService with WidgetsBindingObserver {
             .synchronize(owner, (count) => snapshotItems.value = count);
         if (CatalogueSync.owner() == owner) {
           lastSynced.value = DateTime.now();
-          _startImagePrefetch(owner);
+          if (_attached &&
+              WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+            CatalogueImageCache.instance.schedule(owner);
+          }
         }
       } finally {
         revision.value++;
@@ -180,126 +173,9 @@ class ItemSyncService with WidgetsBindingObserver {
     lastSynced.value = DateTime.now();
   }
 
-  void _startImagePrefetch(String owner) {
-    if (kIsWeb || !_attached || _imageWork != null) return;
-    final cancel = CancelToken();
-    _imageCancel = cancel;
-    _imageWork = _prefetchImages(owner, cancel).catchError((Object _) {
-      // Media failures do not invalidate the committed catalogue.
-    }).whenComplete(() {
-      _imageCancel = null;
-      _imageWork = null;
-    });
-  }
-
-  Future<void> _prefetchImages(String owner, CancelToken cancel) async {
-    final store = CatalogueDatabase.instance;
-    final cursor = (await store.state(owner))?['cursor'] as String?;
-    final lastChecked = _imageCheckTime;
-    if (cursor == null ||
-        (_checkedImages == (owner, cursor) && lastChecked != null &&
-            DateTime.now().difference(lastChecked) < const Duration(days: 1))) {
-      return;
-    }
-    bool current() => !cancel.isCancelled && _attached && CatalogueSync.owner() == owner;
-    final urls = <String>{};
-    var before = 1 << 62;
-    while (current() && urls.length < AppCache.imageCacheCapacity) {
-      final page = await store.read(owner, limit: 100, before: before);
-      if (page == null || page.state['cursor'] != cursor || !current()) return;
-      for (final item in page.rows) {
-        for (final image in [
-          item['thumb'],
-          for (final variant in asList(item['variants'], (row) => row)) variant['image'],
-        ]) {
-          final url = productPrefetchUrl(image);
-          if (url != null && urls.length < AppCache.imageCacheCapacity) urls.add(url);
-        }
-      }
-      if (!page.more || page.rows.isEmpty) break;
-      before = page.rows.last['id'] as int;
-    }
-    if (!current()) return;
-    final beforeSync = AppCache.prefsBox.get('catalogue_images');
-    final previous = beforeSync is Map && beforeSync['owner'] == owner
-        ? (beforeSync['urls'] as List).cast<String>().toSet() : <String>{};
-    final cache = AppCache.imageCacheManager;
-    for (final url in previous.difference(urls)) {
-      if (!current()) return;
-      await cache.removeFile(url);
-    }
-    if (!current()) return;
-    await AppCache.prefsBox.put('catalogue_images', {'owner': owner, 'urls': urls.toList()});
-
-    final media = Dio(BaseOptions(
-      connectTimeout: const Duration(seconds: 6),
-      receiveTimeout: const Duration(seconds: 8),
-      followRedirects: false,
-    ));
-    try {
-      const maxRetainedBytes = 128 * 1024 * 1024;
-      var retainedBytes = 0;
-      for (final url in urls) {
-        if (!current()) return;
-        if (retainedBytes >= maxRetainedBytes) break;
-        final cached = await cache.getFileFromCache(url);
-        if (cached != null && cached.validTill.isAfter(DateTime.now()) &&
-            await cached.file.exists()) {
-          retainedBytes += await cached.file.length();
-          continue;
-        }
-        if (!current()) return;
-        final response = await media.get<ResponseBody>(url, cancelToken: cancel,
-          options: Options(responseType: ResponseType.stream,
-            validateStatus: (status) => status == 200 || status == 404 || status == 410));
-        final body = response.data;
-        if (body == null) continue;
-        final type = response.headers.value(Headers.contentTypeHeader)?.split(';').first;
-        final extension = const {'image/jpeg': 'jpg', 'image/png': 'png',
-          'image/webp': 'webp', 'image/gif': 'gif'}[type];
-        final bytes = BytesBuilder(copy: false);
-        const maxImageBytes = 5 * 1024 * 1024;
-        var usable = response.statusCode == 200 && extension != null;
-        await for (final chunk in body.stream) {
-          if (!usable || !current() ||
-              bytes.length + chunk.length > maxImageBytes ||
-              retainedBytes + bytes.length + chunk.length > maxRetainedBytes) {
-            usable = false;
-            break;
-          }
-          bytes.add(chunk);
-        }
-        if (usable && bytes.isNotEmpty && current()) {
-          retainedBytes += bytes.length;
-          await cache.putFile(url, bytes.takeBytes(),
-            fileExtension: extension!, maxAge: AppCache.imageCacheLifetime);
-        }
-      }
-      if (current()) {
-        _checkedImages = (owner, cursor);
-        _imageCheckTime = DateTime.now();
-      }
-    } finally {
-      media.close(force: true);
-    }
-  }
-
   @visibleForTesting
-  static String? productPrefetchUrl(Object? image) {
-    if (image is! String || image.isEmpty) return null;
-    final path = AppConfig.resolveImageUrl(image);
-    final uri = Uri.tryParse(path);
-    final backend = Uri.tryParse(ApiClient.dio.options.baseUrl);
-    if (uri == null || !const {'https', 'http'}.contains(uri.scheme) ||
-        uri.host.isEmpty || uri.userInfo.isNotEmpty || uri.hasFragment) {
-      return null;
-    }
-    final sameBackend = backend != null && backend.host.isNotEmpty &&
-        uri.origin == backend.origin && uri.path.startsWith('/media/');
-    final configuredMedia = AppConfig.mediaDomain.isNotEmpty &&
-        uri.origin == 'https://${AppConfig.mediaDomain}';
-    return sameBackend || configuredMedia ? path : null;
-  }
+  static String? productPrefetchUrl(Object? image) =>
+      AppConfig.catalogueImageUrl(image, ApiClient.dio.options.baseUrl);
 
   /// Full download, applied page by page so partial results are already
   /// renderable. Ends with a verify round that double-checks the store.

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,12 +7,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../core/config/app_config.dart';
+import '../core/api/api_client.dart';
 import '../core/cache/app_cache.dart';
 import '../core/theme/app_theme.dart';
 import '../core/utils/status_maps.dart';
 import '../core/utils/text_symbols.dart';
 import '../providers.dart';
 import '../models/models.dart';
+import '../features/items/catalogue_image_cache.dart';
+import '../features/items/catalogue_sync.dart';
 
 // ---------------------------------------------------------------------------
 // Status badge
@@ -487,7 +492,8 @@ class AppImage extends StatelessWidget {
       {super.key,
       this.fit = BoxFit.cover,
       this.iconSize = 22,
-      this.previewEnabled = false});
+      this.previewEnabled = false,
+      this.retainedCatalogue = true});
   final String? url;
   final BoxFit fit;
   final double iconSize;
@@ -497,6 +503,7 @@ class AppImage extends StatelessWidget {
   /// are reused. The tap target is the image only (wrapped with
   /// `HitTestBehavior.opaque`); empty images stay as non-tappable placeholders.
   final bool previewEnabled;
+  final bool retainedCatalogue;
 
   @override
   Widget build(BuildContext context) {
@@ -518,6 +525,10 @@ class AppImage extends StatelessWidget {
           dpr,
           fallback: iconSize,
         );
+        if (retainedCatalogue && _usesCatalogueImage(resolved)) {
+          return _ScopedCataloguePhoto(resolved, fit: fit, decodeSide: decodeSide,
+              placeholder: _placeholder());
+        }
         return CachedNetworkImage(
           imageUrl: resolved,
           fit: fit,
@@ -535,7 +546,7 @@ class AppImage extends StatelessWidget {
     if (!previewEnabled) return image;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => showImagePreview(context, url),
+      onTap: () => showImagePreview(context, url, retainedCatalogue: retainedCatalogue),
       child: image,
     );
   }
@@ -557,7 +568,8 @@ class AppImage extends StatelessWidget {
 /// `CachedNetworkImage` bytes are reused (no extra download). Does nothing
 /// when there is no actual image. Closes via Android back, the close button,
 /// or by tapping anywhere.
-Future<void> showImagePreview(BuildContext context, String? path) async {
+Future<void> showImagePreview(BuildContext context, String? path,
+    {bool retainedCatalogue = true}) async {
   final resolved = path == null || path.isEmpty ? '' : AppConfig.resolveImageUrl(path);
   if (resolved.isEmpty) return;
   await showGeneralDialog<void>(
@@ -568,13 +580,15 @@ Future<void> showImagePreview(BuildContext context, String? path) async {
     transitionDuration: const Duration(milliseconds: 200),
     transitionBuilder: (_, animation, __, child) =>
         FadeTransition(opacity: animation, child: child),
-    pageBuilder: (ctx, _, __) => _ImagePreview(resolved: resolved),
+    pageBuilder: (ctx, _, __) => _ImagePreview(
+        resolved: resolved, retainedCatalogue: retainedCatalogue),
   );
 }
 
 class _ImagePreview extends StatelessWidget {
-  const _ImagePreview({required this.resolved});
+  const _ImagePreview({required this.resolved, required this.retainedCatalogue});
   final String resolved;
+  final bool retainedCatalogue;
 
   @override
   Widget build(BuildContext context) {
@@ -586,7 +600,10 @@ class _ImagePreview extends StatelessWidget {
           children: [
             Positioned.fill(
               child: Center(
-                child: CachedNetworkImage(
+                child: retainedCatalogue && _usesCatalogueImage(resolved)
+                    ? _ScopedCataloguePhoto(resolved, fit: BoxFit.contain,
+                        placeholder: const Icon(Icons.image_outlined, color: Colors.white54))
+                    : CachedNetworkImage(
                   imageUrl: resolved,
                   fit: BoxFit.contain,
                   cacheManager: AppCache.imageCacheManager,
@@ -622,6 +639,60 @@ class _ImagePreview extends StatelessWidget {
       ),
     );
   }
+}
+
+bool _usesCatalogueImage(String url) => CatalogueImageCache.enabled &&
+    AppConfig.catalogueImageUrl(url, ApiClient.dio.options.baseUrl) != null;
+
+class _ScopedCataloguePhoto extends StatelessWidget {
+  const _ScopedCataloguePhoto(this.url,
+      {required this.fit, required this.placeholder, this.decodeSide});
+  final String url;
+  final BoxFit fit;
+  final Widget placeholder;
+  final int? decodeSide;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([ApiClient.commercialReadRevision,
+      CatalogueImageCache.instance.accessRevision]),
+    builder: (context, _) {
+      final owner = CatalogueSync.owner();
+      if (owner == null) return placeholder;
+      return _RetainedCataloguePhoto(
+          key: ValueKey((owner, url, CatalogueImageCache.instance.accessRevision.value)),
+          url: url, fit: fit, decodeSide: decodeSide, placeholder: placeholder);
+    },
+  );
+}
+
+class _RetainedCataloguePhoto extends StatefulWidget {
+  const _RetainedCataloguePhoto({super.key, required this.url, required this.fit,
+      required this.decodeSide, required this.placeholder});
+  final String url;
+  final BoxFit fit;
+  final int? decodeSide;
+  final Widget placeholder;
+
+  @override
+  State<_RetainedCataloguePhoto> createState() => _RetainedCataloguePhotoState();
+}
+
+class _RetainedCataloguePhotoState extends State<_RetainedCataloguePhoto> {
+  late final _image = CatalogueImageCache.instance.visible(widget.url);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<({File file, int deadline})?>(
+    future: _image,
+    builder: (context, snapshot) {
+      final image = snapshot.data;
+      if (image == null || image.deadline <= DateTime.now().millisecondsSinceEpoch) {
+        return widget.placeholder;
+      }
+      return Image.file(image.file, fit: widget.fit, cacheWidth: widget.decodeSide,
+          errorBuilder: (_, __, ___) => widget.placeholder);
+    },
+  );
 }
 
 const List<Color> _avatarPalette = [

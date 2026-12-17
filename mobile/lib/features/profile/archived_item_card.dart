@@ -47,7 +47,7 @@ class ArchivedItemCard extends StatelessWidget {
                     child: SizedBox(
                       width: 52,
                       height: 52,
-                      child: AppImage(thumbnail, iconSize: 20),
+                      child: AppImage(thumbnail, iconSize: 20, retainedCatalogue: false),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -154,7 +154,7 @@ class ArchivedItemCard extends StatelessWidget {
             child: SizedBox(
               width: 34,
               height: 34,
-              child: AppImage(v.image, iconSize: 16),
+              child: AppImage(v.image, iconSize: 16, retainedCatalogue: false),
             ),
           ),
           const SizedBox(width: 10),

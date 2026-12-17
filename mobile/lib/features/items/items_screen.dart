@@ -22,6 +22,7 @@ import '../../shared/scan_beep.dart';
 import '../../shared/widgets.dart';
 import 'display_order.dart';
 import 'catalogue_sync.dart';
+import 'catalogue_image_cache.dart';
 import 'item_sync_service.dart';
 
 enum StockTab { inStock, outOfStock, ordered }
@@ -107,6 +108,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     ItemSyncService.instance.lastError.addListener(_onSyncMetaChanged);
     ItemSyncService.instance.syncing.addListener(_onSyncMetaChanged);
     ItemSyncService.instance.snapshotItems.addListener(_onSyncMetaChanged);
+    CatalogueImageCache.instance.coverage.addListener(_onSyncMetaChanged);
     _load();
   }
 
@@ -116,6 +118,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     ItemSyncService.instance.lastError.removeListener(_onSyncMetaChanged);
     ItemSyncService.instance.syncing.removeListener(_onSyncMetaChanged);
     ItemSyncService.instance.snapshotItems.removeListener(_onSyncMetaChanged);
+    CatalogueImageCache.instance.coverage.removeListener(_onSyncMetaChanged);
     _catalogueExpiry?.cancel();
     _catalogueSearch?.cancel();
     super.dispose();
@@ -580,6 +583,11 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
           if (ItemSyncService.instance.snapshotItems.value
               case final int staged)
             Text('Downloaded $staged items'),
+          if (CatalogueImageCache.instance.coverage.value
+              case final images? when images.failed > 0 || images.unavailable > 0)
+            Text('Offline images: ${images.retained} of ${images.authorized} saved'
+                '${images.lowStorage ? ' · Storage is low' : ''}'
+                '${images.unavailable > 0 ? ' · ${images.unavailable} unavailable from the source' : ''}'),
           if (ItemSyncService.instance.lastError.value != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),

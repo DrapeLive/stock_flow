@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 import '../api/api_client.dart';
 import '../../features/items/catalogue_sync.dart';
 import '../../features/items/item_sync_service.dart';
+import '../../features/items/catalogue_image_cache.dart';
 import '../../data/repositories.dart';
 import '../cache/app_cache.dart';
 import '../config/app_config.dart';
@@ -385,6 +386,11 @@ class SyncClient with WidgetsBindingObserver {
     final workspace = _workspace;
 
     if (event.touchesItems) {
+      if (CatalogueImageCache.enabled &&
+          (event.entity == 'catalogue_access' || event.entity == 'agent_item' ||
+              event.isRemoval && event.entity != 'inventory')) {
+        CatalogueImageCache.instance.suspendAuthorization();
+      }
       _scheduleItemSync();
     } else if (event.entity == 'customer' && event.entityId != null) {
       if (LedgerMirror.enabled && event.isRemoval) {

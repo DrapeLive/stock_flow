@@ -13,6 +13,7 @@ import 'core/sync/sync_client.dart';
 import 'core/utils/perf.dart';
 import 'data/repositories.dart';
 import 'features/items/item_sync_service.dart';
+import 'features/items/catalogue_image_cache.dart';
 import 'features/items/catalogue_sync.dart';
 import 'models/models.dart';
 
@@ -206,7 +207,13 @@ class SessionController extends Notifier<Session?> {
   void _startCatalogue() {
     if (!AppConfig.localCatalogue) return;
     CatalogueSync.instance.onAuthorizationChanged =
-        () => unawaited(refreshProfile());
+        () {
+      if (CatalogueImageCache.enabled) {
+        CatalogueImageCache.instance.suspendAuthorization();
+        unawaited(CatalogueImageCache.instance.purge().catchError((Object _) {}));
+      }
+      unawaited(refreshProfile());
+    };
     CatalogueSync.instance.onInvalidated =
         () => ItemSyncService.instance.revision.value++;
     ItemSyncService.instance.attach();
@@ -220,7 +227,8 @@ class SessionController extends Notifier<Session?> {
     CatalogueSync.instance.onInvalidated = null;
     try {
       await Future.wait([
-        ItemSyncService.instance.stopImagePrefetch(),
+        if (CatalogueImageCache.enabled) CatalogueImageCache.instance.purge()
+        else ItemSyncService.instance.stopImagePrefetch(),
         CatalogueSync.instance.clear(),
         if (CatalogueSync.directoryEnabled) CatalogueSync.clearProtectedSession(),
       ]);

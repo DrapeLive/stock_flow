@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart' as cipher;
 
 import '../core/cache/app_cache.dart';
+import '../core/config/app_config.dart';
 import '../core/sync/offline_entitlement.dart';
 
 typedef CatalogueRow = Map<String, dynamic>;
@@ -32,7 +33,13 @@ class CatalogueDatabase {
   Future<Database> _open() async {
     if (!encrypted) {
       return openDatabase('${await getDatabasesPath()}/stockflow-catalogue.db',
-          version: 1, onConfigure: _configure, onCreate: _create);
+          version: 2, onConfigure: _configure, onCreate: _create,
+          onUpgrade: (db, from, _) async {
+        if (from < 2) {
+          await _createCatalogueImages(db);
+          await _indexExistingImages(db);
+        }
+      });
     }
     const secure = FlutterSecureStorage(
         aOptions: AndroidOptions(encryptedSharedPreferences: true));
@@ -98,7 +105,96 @@ class CatalogueDatabase {
       await _createFinancialBills(db);
       await _indexFinancialBills(db);
       await _indexVoucherSummaries(db);
+    } else {
+      await _createCatalogueImages(db);
     }
+  }
+
+  Future<void> _createCatalogueImages(Database db) async {
+    await db.execute('ALTER TABLE catalogue_state ADD COLUMN image_revision INTEGER NOT NULL DEFAULT 0');
+    await db.execute('CREATE TABLE catalogue_image_refs ('
+        'owner TEXT NOT NULL, slot INTEGER NOT NULL, item INTEGER NOT NULL, url TEXT NOT NULL, '
+        'PRIMARY KEY (owner, slot, item, url), '
+        'FOREIGN KEY (owner, slot, item) REFERENCES catalogue_items (owner, slot, id) ON DELETE CASCADE)');
+    await db.execute('CREATE INDEX catalogue_image_url ON catalogue_image_refs (owner, slot, url)');
+    await db.execute('CREATE TABLE catalogue_image_versions ('
+        'owner TEXT NOT NULL, url TEXT NOT NULL, hash TEXT, bytes INTEGER NOT NULL, '
+        'checked_at INTEGER NOT NULL, PRIMARY KEY (owner, url))');
+  }
+
+  static Set<String> _imageUrls(CatalogueRow row) => {
+      if (row['thumb'] case final String url when url.isNotEmpty) AppConfig.resolveImageUrl(url),
+      for (final variant in row['variants'] as List? ?? const [])
+        if (variant['image'] case final String url when url.isNotEmpty) AppConfig.resolveImageUrl(url),
+    };
+
+  void _indexImages(Batch batch, String owner, int slot, CatalogueRow row) {
+    for (final url in _imageUrls(row)) {
+      batch.insert('catalogue_image_refs', {
+        'owner': owner, 'slot': slot, 'item': row['id'], 'url': url,
+      });
+    }
+  }
+
+  Future<void> _indexExistingImages(Database db) async {
+    var after = 0;
+    while (true) {
+      final rows = await db.query('catalogue_items',
+          columns: ['rowid', 'owner', 'slot', 'payload'],
+          where: 'rowid > ?', whereArgs: [after], orderBy: 'rowid', limit: 100);
+      if (rows.isEmpty) return;
+      final batch = db.batch();
+      for (final row in rows) {
+        _indexImages(batch, row['owner'] as String, row['slot'] as int,
+            jsonDecode(row['payload'] as String) as CatalogueRow);
+      }
+      await batch.commit(noResult: true);
+      after = rows.last['rowid'] as int;
+    }
+  }
+
+  Future<List<String>> imageUrls(String owner, int slot, String after, int limit) async {
+    final rows = await (await _db()).rawQuery(
+        'SELECT DISTINCT url FROM catalogue_image_refs WHERE owner = ? AND slot = ? '
+        'AND url > ? ORDER BY url LIMIT ?', [owner, slot, after, limit]);
+    return [for (final row in rows) row['url'] as String];
+  }
+
+  Future<int?> imageDeadline(String owner, String url) async {
+    final db = await _db();
+    final rows = await db.rawQuery(
+        'SELECT s.expires_at FROM catalogue_state s WHERE s.owner = ? '
+        'AND ? >= s.saved_at AND ? < s.expires_at AND EXISTS ('
+        'SELECT 1 FROM catalogue_image_refs r WHERE r.owner = s.owner AND r.slot = s.slot AND r.url = ?)',
+        [owner, DateTime.now().millisecondsSinceEpoch, DateTime.now().millisecondsSinceEpoch, url]);
+    return rows.firstOrNull?['expires_at'] as int?;
+  }
+
+  Future<Map<String, Object?>?> imageVersion(String owner, String url) async {
+    final rows = await (await _db()).query('catalogue_image_versions',
+        where: 'owner = ? AND url = ?', whereArgs: [owner, url]);
+    return rows.firstOrNull;
+  }
+
+  Future<void> saveImageVersion(String owner, String url, String? hash, int bytes) async {
+    await (await _db()).insert('catalogue_image_versions', {
+      'owner': owner, 'url': url, 'hash': hash, 'bytes': bytes,
+      'checked_at': DateTime.now().millisecondsSinceEpoch,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<List<String>> obsoleteImages(String owner, int slot, int limit) async {
+    final rows = await (await _db()).rawQuery(
+        'SELECT v.url FROM catalogue_image_versions v WHERE v.owner = ? AND NOT EXISTS ('
+        'SELECT 1 FROM catalogue_image_refs r WHERE r.owner = v.owner AND r.url = v.url AND r.slot = ?) '
+        'LIMIT ?', [owner, slot, limit]);
+    return [for (final row in rows) row['url'] as String];
+  }
+
+  Future<void> forgetImageVersions([String? owner, String? url]) async {
+    await (await _db()).delete('catalogue_image_versions',
+        where: owner == null ? null : url == null ? 'owner = ?' : 'owner = ? AND url = ?',
+        whereArgs: owner == null ? null : [owner, if (url != null) url]);
   }
 
   Future<void> _addOfflineGrant(Database db) =>
@@ -638,6 +734,22 @@ class CatalogueDatabase {
         throw StateError('Catalogue checkpoint changed.');
       }
       final batch = tx.batch();
+      var imagesChanged = !encrypted && previous == null;
+      if (!encrypted && previous != null && (rows.isNotEmpty || removed.isNotEmpty)) {
+        final ids = [...removed, for (final row in rows) row['id'] as int];
+        final refs = await tx.query('catalogue_image_refs', columns: ['item', 'url'],
+            where: 'owner = ? AND slot = ? AND item IN (${ids.map((_) => '?').join(',')})',
+            whereArgs: [owner, slot, ...ids]);
+        final existing = <int, Set<String>>{};
+        for (final ref in refs) {
+          existing.putIfAbsent(ref['item'] as int, () => {}).add(ref['url'] as String);
+        }
+        imagesChanged = removed.any(existing.containsKey) || rows.any((row) {
+          final before = existing[row['id']] ?? const <String>{};
+          final after = _imageUrls(row);
+          return before.length != after.length || !before.containsAll(after);
+        });
+      }
       if (detailOwner != null) {
         for (final id in {...removed, ...rows.map((row) => row['id'] as int)}) {
           batch.delete('order_details',
@@ -690,6 +802,7 @@ class CatalogueDatabase {
         } else {
           batch.insert('catalogue_items', values, conflictAlgorithm: ConflictAlgorithm.replace);
         }
+        if (!encrypted) _indexImages(batch, owner, slot, row);
         if (customerFinance) {
           if (billRevision != null && billCount != null) {
             if (reusable == null) {
@@ -723,6 +836,10 @@ class CatalogueDatabase {
         batch.insert(
             'catalogue_state', {
               ...checkpoint,
+              if (!encrypted)
+                'image_revision': imagesChanged
+                    ? DateTime.now().microsecondsSinceEpoch
+                    : (saved?['image_revision'] as int?) ?? 0,
               if (previous != null && rows.isEmpty && removed.isEmpty)
                 'saved_at': saved!['saved_at'],
               'owner': owner,

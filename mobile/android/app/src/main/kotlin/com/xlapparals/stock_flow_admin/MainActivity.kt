@@ -1,6 +1,8 @@
 package com.xlapparals.stock_flow_admin
 
+import android.os.Build
 import android.os.SystemClock
+import android.os.storage.StorageManager
 import android.provider.Settings
 import android.util.Base64
 import io.flutter.embedding.android.FlutterActivity
@@ -13,6 +15,25 @@ import java.security.spec.X509EncodedKeySpec
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "stockflow/image-storage",
+            io.flutter.plugin.common.StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue())
+            .setMethodCallHandler { call, result ->
+                if (call.method != "availableBytes") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val actual = filesDir.usableSpace
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    result.success(actual)
+                    return@setMethodCallHandler
+                }
+                val available = runCatching {
+                    val storage = getSystemService(StorageManager::class.java)
+                    minOf(actual, storage.getAllocatableBytes(storage.getUuidForPath(filesDir)))
+                }.getOrDefault(actual)
+                result.success(available)
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "stockflow/offline-time")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

@@ -34,4 +34,20 @@ class AppConfig {
     final base = mediaDomain.isNotEmpty ? 'https://$mediaDomain' : baseUrl;
     return '$base${path.startsWith('/') ? path : '/$path'}';
   }
+
+  static String? catalogueImageUrl(Object? image, String backendUrl) {
+    if (image is! String || image.isEmpty) return null;
+    final path = resolveImageUrl(image);
+    final uri = Uri.tryParse(path);
+    final backend = Uri.tryParse(backendUrl);
+    if (uri == null || !const {'https', 'http'}.contains(uri.scheme) ||
+        uri.host.isEmpty || uri.userInfo.isNotEmpty || uri.hasFragment) {
+      return null;
+    }
+    final sameBackend = backend != null && backend.host.isNotEmpty &&
+        uri.origin == backend.origin && uri.path.startsWith('/media/');
+    final configuredMedia =
+        mediaDomain.isNotEmpty && uri.origin == 'https://$mediaDomain';
+    return sameBackend || configuredMedia ? path : null;
+  }
 }
