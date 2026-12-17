@@ -323,6 +323,7 @@ class CatalogueDatabase {
       required int offset,
       String search = '',
       int? connectionId,
+      int? afterId,
       bool vouchers = false}) async {
     final db = await _db();
     return db.transaction((tx) async {
@@ -338,9 +339,9 @@ class CatalogueDatabase {
       final args = [owner, meta!['slot'], if (needle.isNotEmpty) needle];
       final rows = await tx.query('catalogue_items',
           columns: ['payload'],
-          where: where,
-          whereArgs: args,
-          orderBy: vouchers ? 'voucher_date DESC, id DESC' : 'name, id',
+          where: '$where${afterId == null ? '' : ' AND id > ?'}',
+          whereArgs: [...args, if (afterId != null) afterId],
+          orderBy: afterId != null ? 'id' : vouchers ? 'voucher_date DESC, id DESC' : 'name, id',
           limit: limit,
           offset: offset);
       final count = Sqflite.firstIntValue(await tx.rawQuery(
@@ -437,6 +438,14 @@ class CatalogueDatabase {
     });
   }
 
+  static String _stagingOwner(String owner) => '$owner#snapshot';
+
+  Future<CatalogueRow?> pendingSnapshot(String owner) async {
+    final saved = await state(_stagingOwner(owner));
+    if (saved == null) return null;
+    return jsonDecode(saved['options'] as String) as CatalogueRow;
+  }
+
   Future<int> beginSnapshot(String owner) async {
     final db = await _db();
     return db.transaction((tx) async {
@@ -444,6 +453,10 @@ class CatalogueDatabase {
       final slot = saved?['slot'] == 0 ? 1 : 0;
       await tx.delete('catalogue_items',
           where: 'owner = ? AND slot = ?', whereArgs: [owner, slot]);
+      if (encrypted) {
+        await tx.delete('catalogue_state', where: 'owner = ?',
+            whereArgs: [_stagingOwner(owner)]);
+      }
       return slot;
     });
   }
@@ -455,6 +468,7 @@ class CatalogueDatabase {
     List<int> removed, {
     required bool Function() current,
     Map<String, Object?>? checkpoint,
+    CatalogueRow? snapshotProgress,
     String? previous,
     bool customerFinance = false,
     String? detailOwner,
@@ -541,7 +555,21 @@ class CatalogueDatabase {
         if (previous == null) {
           batch.delete('catalogue_items',
               where: 'owner = ? AND slot <> ?', whereArgs: [owner, slot]);
+          if (encrypted) {
+            batch.delete('catalogue_state', where: 'owner = ?',
+                whereArgs: [_stagingOwner(owner)]);
+          }
         }
+      }
+      if (snapshotProgress != null) {
+        // The staged slot and its continuation are committed together. It has
+        // no authorization grant and is never the readable projection state.
+        batch.insert('catalogue_state', {
+          'owner': _stagingOwner(owner), 'slot': slot,
+          'scope': snapshotProgress['scope'], 'cursor': snapshotProgress['cursor'],
+          'saved_at': 0, 'expires_at': 0, 'archive_days': 0, 'server_offset': 0,
+          'options': jsonEncode({...snapshotProgress, 'slot': slot}),
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
       await batch.commit(noResult: true);
       if (!current()) throw StateError('Catalogue session changed.');
@@ -566,6 +594,8 @@ class CatalogueDatabase {
             whereArgs: owner == null ? null : [owner]);
       }
       if (encrypted && owner != null) {
+        await tx.delete('catalogue_state', where: 'owner = ?',
+            whereArgs: [_stagingOwner(owner)]);
         await tx.delete('order_details',
             where: 'owner = ?', whereArgs: ['customer:$owner']);
       }

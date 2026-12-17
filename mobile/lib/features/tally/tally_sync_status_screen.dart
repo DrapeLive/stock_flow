@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/ledger_mirror.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
 import 'tally_sync_control.dart';
@@ -262,6 +263,22 @@ class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
                 padding: const EdgeInsets.all(16),
                 children: [
                   if (_error != null) TallyErrorBox(_error!),
+                  ValueListenableBuilder(
+                    valueListenable: ApiClient.commercialReadRevision,
+                    builder: (context, revision, child) => ValueListenableBuilder(
+                      valueListenable: repos.tally.ledgerHistoryStatus,
+                      builder: (context, status, child) {
+                        if (status == null ||
+                            status.scope != LedgerMirror.sessionScope()) {
+                          return const SizedBox.shrink();
+                        }
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: TallyCard(child: Text(status.text)),
+                        );
+                      },
+                    ),
+                  ),
                   TallyConnectionDropdown(
                     connections: _connections,
                     value: _connectionId,

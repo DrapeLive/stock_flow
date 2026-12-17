@@ -28,6 +28,7 @@ class SyncClient with WidgetsBindingObserver {
         () => SyncSignals.instance.financial.value++;
     CatalogueSync.finance.onAuthorizationChanged = () {
       SyncSignals.instance.financial.value++;
+      repos.tally.clearLedgerHistoryStatus();
       unawaited(LedgerMirror.instance.clear().catchError((Object _) {}));
     };
   }
@@ -387,8 +388,12 @@ class SyncClient with WidgetsBindingObserver {
       _scheduleItemSync();
     } else if (event.entity == 'customer' && event.entityId != null) {
       if (LedgerMirror.enabled && event.isRemoval) {
-        await LedgerMirror.instance.clear();
+        final session = LedgerMirror.sessionScope();
         await CatalogueSync.finance.invalidateCustomerFinance(event.entityId!);
+        repos.tally.clearLedgerHistoryStatus();
+        if (session != null) {
+          await LedgerMirror.instance.forgetCustomer(session, event.entityId!);
+        }
         notify(SyncSignals.instance.financial);
         if (CatalogueSync.isAgent) {
           await CatalogueSync.ledgerMasters.invalidateMasterEntitlement();

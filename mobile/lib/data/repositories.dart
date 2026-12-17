@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' show min;
+import 'dart:math' show max, min;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import '../core/api/api_client.dart';
 import '../core/cache/app_cache.dart';
@@ -1679,6 +1680,13 @@ class DashboardRepo {
 class TallyRepo {
   Future<void>? _historySync;
   bool _historyPending = false;
+  final ledgerHistoryStatus = ValueNotifier<({String scope, String text})?>(null);
+  Timer? _historyStatusExpiry;
+
+  void clearLedgerHistoryStatus() {
+    _historyStatusExpiry?.cancel();
+    ledgerHistoryStatus.value = null;
+  }
 
   Future<void> syncLedgerHistory() {
     if (!LedgerMirror.enabled || CatalogueSync.isAgent ||
@@ -1707,11 +1715,11 @@ class TallyRepo {
         ApiClient.commercialReadRevision.value == revision &&
         !ApiClient.commercialRefreshPending;
 
-    Future<bool> syncCustomer(int id) async {
+    Future<LedgerBackfillCoverage?> syncCustomer(int id) async {
       try {
         final target = await CatalogueSync.finance.retainedLedger(id);
-        if (target == null || !current()) return true;
-        await LedgerMirror.instance.prefetch(
+        if (target == null || !current()) return null;
+        return await LedgerMirror.instance.prefetch(
             id,
             target,
             (query) => ledgerStatement(target.ledger, customerId: id, mirror: query),
@@ -1730,33 +1738,73 @@ class TallyRepo {
             rethrow;
           }
         });
-        return true;
       } on DioException catch (error) {
-        return !AppCache.isNetworkFailure(error) &&
-            !{401, 403, 409, 429, 503}.contains(error.response?.statusCode);
+        if (AppCache.isNetworkFailure(error) ||
+            {401, 429, 503}.contains(error.response?.statusCode)) rethrow;
+        if ({403, 404}.contains(error.response?.statusCode) && current()) {
+          final session = LedgerMirror.sessionScope();
+          if (session != null) await LedgerMirror.instance.forgetCustomer(session, id);
+        }
+        return null;
       } catch (_) {
-        return false;
+        return null;
       }
     }
 
     const chunk = 48;
+    var last = 0;
+    var attempted = 0;
+    var statements = 0;
+    var incomplete = 0;
+    var rows = 0;
+    var documents = 0;
+    int? expiresAt;
+    void status(String prefix) {
+      final session = LedgerMirror.sessionScope();
+      if (!current() || expiresAt == null || session == null) return;
+      _historyStatusExpiry?.cancel();
+      ledgerHistoryStatus.value = (scope: session,
+          text: '$prefix. $statements of $attempted statements saved, '
+          '$documents of $rows voucher documents saved'
+          '${incomplete == 0 ? '.' : '. $incomplete statements have incomplete source coverage.'}');
+      _historyStatusExpiry = Timer(Duration(milliseconds: max(0, expiresAt -
+          DateTime.now().millisecondsSinceEpoch)),
+          clearLedgerHistoryStatus);
+    }
     try {
-      for (var offset = 0; current(); offset += chunk) {
+      while (current()) {
         final saved = await CatalogueSync.finance.readDirectory(
-            limit: chunk, offset: offset, search: '');
-        if (saved == null || saved.rows.isEmpty || !current()) return;
+            limit: chunk, offset: 0, search: '', afterId: last);
+        if (saved == null || !current()) return;
+        expiresAt = saved.expiresAt;
+        if (saved.rows.isEmpty) {
+          if (attempted == 0) {
+            clearLedgerHistoryStatus();
+            return;
+          }
+          status(statements == attempted && documents == rows && incomplete == 0
+              ? 'Offline financial backfill complete' : 'Offline financial coverage is incomplete');
+          return;
+        }
+        last = saved.rows.last['id'] as int;
         final customers = saved.rows
             .where((row) => row['ledger_history'] is Map)
             .map((row) => row['id'] as int);
         for (final group in _customerBatches(customers)) {
           if (!current()) return;
           final results = await Future.wait(group.map(syncCustomer));
-          if (results.contains(false)) return;
+          attempted += group.length;
+          for (final result in results.nonNulls) {
+            statements++;
+            rows += result.rows;
+            documents += result.documents;
+            if (!result.sourceComplete) incomplete++;
+          }
+          status('Saving offline financial history');
         }
-        if (offset + chunk >= saved.count) return;
       }
     } catch (_) {
-      // The committed directory can be reused when the scheduled client retries.
+      status('Offline financial backfill paused');
     }
   }
 

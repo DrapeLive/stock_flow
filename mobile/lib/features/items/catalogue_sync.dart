@@ -129,11 +129,11 @@ class CatalogueSync {
   }
 
   Future<({List<CatalogueRow> rows, int count, int expiresAt})?> readDirectory(
-      {required int limit, required int offset, required String search}) async {
+      {required int limit, required int offset, required String search, int? afterId}) async {
     final identity = _owner();
     if (identity == null) return null;
     final result = await _store.directoryPage(identity,
-        limit: limit, offset: offset, search: search);
+        limit: limit, offset: offset, search: search, afterId: afterId);
     if (_owner() != identity) return null;
     if (result == null || entity != 'customers' || _revokingCustomers.isEmpty) {
       return result;
@@ -528,16 +528,24 @@ class CatalogueSync {
         _invalidateView();
       }
       if (!current()) return;
-      final slot = await _store.beginSnapshot(identity);
-      String? next;
-      String? scope;
-      String? cursor;
-      String options = '{}';
-      var count = 0;
-      var last = 0;
-      do {
+      final pending = _customerFinance ? await _store.pendingSnapshot(identity) : null;
+      var slot = pending?['slot'] as int? ?? await _store.beginSnapshot(identity);
+      var next = pending?['next'] as String?;
+      var scope = pending?['scope'] as String?;
+      var cursor = pending?['cursor'] as String?;
+      var options = pending?['options'] as String? ?? '{}';
+      var count = pending?['count'] as int? ?? 0;
+      var last = pending?['last'] as int? ?? 0;
+      while (scope == null || next != null) {
         final page = await _request(
             identity, current, {if (next != null) 'snapshot': next});
+        if (next != null && page['mode'] == 'reset') {
+          slot = await _store.beginSnapshot(identity);
+          next = scope = cursor = null;
+          options = '{}';
+          count = last = 0;
+          continue;
+        }
         if (page['mode'] != 'snapshot' ||
             (scope != null &&
                 (scope != page['scope'] || cursor != page['cursor']))) {
@@ -560,15 +568,20 @@ class CatalogueSync {
         if (next != null && rows.isEmpty) {
           throw StateError('Empty catalogue continuation.');
         }
-        await _store.write(identity, slot, rows, const [],
-            current: current, customerFinance: _billProjection);
         count += rows.length;
+        await _store.write(identity, slot, rows, const [],
+            current: current, customerFinance: _billProjection,
+            snapshotProgress: _customerFinance ? {
+              'next': next, 'scope': scope, 'cursor': cursor,
+              'count': count, 'last': last, 'options': options,
+            } : null);
         progress(count);
-      } while (next != null);
+      }
       final published = await _changes(
-          identity, slot, scope, cursor, options, current,
+          identity, slot, scope, cursor!, options, current,
           staging: true);
       if (!published) {
+        if (_customerFinance && current()) await _store.beginSnapshot(identity);
         throw StateError('Catalogue snapshot expired during synchronization.');
       }
       if (_accountingList && current()) _invalidateView();
@@ -618,6 +631,9 @@ class CatalogueSync {
           customerFinance: _billProjection,
           detailOwner: entity == 'customers' ? 'customer:$identity'
               : entity == 'orders' ? identity : null,
+          snapshotProgress: _customerFinance && staging && more
+              ? {'scope': scope, 'cursor': next, 'options': options}
+              : null,
           checkpoint: staging && more ? null : _checkpoint(page, options));
       if (!more) {
         if (!staging && changed && _accountingList && current())
