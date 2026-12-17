@@ -3,10 +3,6 @@ __pycache__/
 *$py.class
 *.so
 
-.env
-.env.*
-!.env.example
-
 venv/
 .venv/
 env/
@@ -14,8 +10,41 @@ ENV/
 
 media/
 staticfiles/
-db.sqlite3
-backups/
+# Database files, restored backups, keys and local logs must never reach the builder.
+**/*.7z
+**/*.bak
+**/*.backup
+**/*.db
+**/*.db-journal
+**/*.db-shm
+**/*.db-wal
+**/*.dump
+**/*.err
+**/*.gz
+**/*.jks
+**/*.key
+**/*.keystore
+**/*.log
+**/*.p12
+**/*.pem
+**/*.pfx
+**/*.rar
+**/*.sql
+**/*.sqlite
+**/*.sqlite3
+**/*.tar
+**/*.tgz
+**/*.xz
+**/*.zip
+**/.env
+**/.env.*
+!.env.example
+**/.pgpass
+**/firebase-service-account.json
+**/local_settings.py
+**/restore/
+~/
+**/backups/
 
 .git/
 .gitignore

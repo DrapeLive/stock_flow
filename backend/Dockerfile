@@ -10,7 +10,14 @@ COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt
 
-COPY . .
+COPY apps/ ./apps/
+COPY config/ ./config/
+COPY scripts/ ./scripts/
+COPY seed_data/ ./seed_data/
+COPY transports/ ./transports/
+COPY manage.py .
+
+RUN python scripts/check_release_artifacts.py /app
 
 RUN SECRET_KEY=build DEBUG=False ALLOWED_HOSTS=build \
     DB_NAME=x DB_USER=x DB_PASSWORD=x DB_HOST=x DB_PORT=5432 \
