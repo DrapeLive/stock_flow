@@ -87,6 +87,8 @@ This table identifies release work, not a claim that every row has already passe
 
 The baseline's recorded test counts and device samples are in the [final optimization report](tally/PHASE_13_FINAL_OPTIMIZATION_CLOSURE.md) and [deployment evidence](realtime-sync-deployment.md). The [17 December offline and realtime results](OFFLINE_REALTIME_LAPTOP_VERIFICATION.md#unattended-offline-and-realtime-verification--17-december-2026) add specific physical and automated controls. The application-wide gates remain open.
 
+The [17 December follow-up](OFFLINE_REALTIME_LAPTOP_VERIFICATION.md#17-december-follow-up-during-tally-downtime) records the signed build 104 samples, the latest 30-reader result and each gate's remaining evidence. The [surface coverage matrix](OFFLINE_REALTIME_SURFACE_COVERAGE.md) records the native and browser retention boundaries.
+
 ## 4. Mandatory release gate register
 
 | Gate | Pass condition | Current status |

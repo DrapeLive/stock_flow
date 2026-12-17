@@ -116,3 +116,77 @@ PostgreSQL passed 42 durable-sync, 23 Analytics and workspace, 95 selected invoi
 Source commits are `e851d238` for invoice evidence reads, `0a9318d4`, `ef135bca` and `9db500e1` for Analytics, `b0c3fb8b` for customer profiles and `2bebba36` for order invoice status. Graphify updated the AST graph to 17,466 nodes and 49,860 edges. Logs and private screenshots are under `D:\dev-cache\stockflow-development-builds\phase13-tally-testing\unattended-20261217`. [Evidence hashes](evidence/offline-realtime/2026-12-17-unattended.sha256)
 
 The two-second financial reports gate under representative load stays open. This session did not run the 100, 250 or 500 distinct-user workloads. The next installed provider run requires the exact disposable Tally company to be available and separate operator authorization for a controlled invoice send and a test voucher change. Standalone PWA and second-phone acceptance require the intended installed test client and a second physical device. Production remains **NO-GO**.
+
+## 17 December follow-up during Tally downtime
+
+The follow-up started from local `b1deb64b`. The fetched `origin/tally-integration` remained at `8a01dc27`.
+
+| Work | State |
+| --- | --- |
+| 30-reader PostgreSQL report performance and commercial overlap | The distinct-token baseline completed on the original disposable PostgreSQL 18 instance. Admission dominated the measured delay. The candidate uses one authorized query for current ledger lines and retained openings. |
+| Protected financial documents and coverage | Chunk storage, exact voucher versions and separate missing/oversized counts are implemented. Full authorized HTTP coverage remains open. |
+| Reconnect and lost socket hints | All five targeted Flutter cases passed. The signed Samsung invoice recovered without a tap after reconnect. |
+| Browser drafts and concurrent tabs | Five new regressions passed on the existing cart. Installed PWA and cross-device acceptance remain open. |
+| Previously failing invoice and lifecycle fixtures | Both 16 December failures passed on correctly isolated PostgreSQL fixtures. The compound lifecycle rehearsal passed after correcting its fixture enrollments and report replay. |
+| Installed provider, native annual split and multiple open companies | Live Tally is unavailable. Existing evidence remains applicable to its original builds and fixtures. |
+
+### Implemented and verified
+
+- `dfdffdfb` starts authorized HTTP catch-up while the socket handshakes and on an established socket drop. It cancels superseded ticket attempts on session change. The five focused tests include slow handshake, ticket 503, lost socket hints and replacement-session recovery. The same commit stores up to 8 MiB per voucher in 64 KiB SQLCipher chunks, preserves pre-upgrade rows and checks exact retained document versions. The existing authorization lease remains 15 minutes and is capped by session expiry. The 22 local-finance controls passed. Full-volume authorized HTTP activation and on-device storage of an above-200 KiB document remain separate qualification cases.
+- `b687a12d` keeps an uncertain browser draft at the exact operation, revision and payload that its outstanding response can confirm. The existing cart reauthorizes a customer before reloading a peer-tab change. A delayed acknowledgement cannot replace a newer draft or navigate into the wrong workspace. Row removal follows item identity after another tab changes the row order. The final web suite passed all 152 tests. TypeScript and focused lint passed.
+- `d8bf5592` clears decoded, live and pending Android images at the account boundary, alongside the existing bounded disk cache. The final targeted analysis and 13 Flutter tests passed. The new cases include a previous session's late decode. Installed image revocation, replacement and large-catalogue prefetch remain open.
+- Guarded PostgreSQL 18.6 executed all 19 financial report and admission tests. The newer closing observation retained the verified earlier opening and its original provenance. The suite also verified authorization, no report queries during late rendering and independent commercial writes while reports and publications were in flight. The commercial controls observed 114–307 ms under fixture overlap and left the shared stock control at 37 sets.
+- The 16 December Optional voucher fixture passed claim, exact readback and regularization on PostgreSQL 16.15 with simulated connector responses. The earlier empty claim did not recur. The detached-generation test passed on PostgreSQL 18.6 with the existing authorized lifecycle role and exact database validation. Neither case used live Tally.
+- The compound PostgreSQL lifecycle rehearsal initially enrolled extra devices and left their drain acknowledgments outstanding. It also reconstructed an Optional report without a legacy explicit-null field. The fixture now reuses its original fleet and checks the exact saved report digest. The final run passed in 88.070 s, including positive drain, A → B → restored A, historical access and stale connector rejection. The two separate financial controls passed document export and a simulated cancelled invoice capture. No fleet guard or accounting validation changed.
+- A separate PostgreSQL run passed all 276 invoice setup, Sales Rule, Optional invoice, sync, orders and workspace tests. The Windows connector passed 571 tests and skipped two opt-in cases for the installed Windows fleet bridge and live Tally stock/HSN readback. The final realtime-enabled Flutter suite passed 495 tests with one opt-in case skipped. The first suite attempt overlapped a file edit and showed a transient compilation failure. The stable-source run passed.
+- The full Flutter analyzer found three warnings in unchanged order and test code. The final cleanup removed them without changing app behavior. All 17 focused tests passed and analysis with informational diagnostics treated as advisory completed with zero errors or warnings. The remaining 106 findings are informational.
+- The authorized ledger-history revision now follows the customer's changes, company-wide financial invalidations and the durable feed's retention floor. The regression confirms that an order operation and another customer's financial update leave the sampled ledger's revision intact. A scoped or company-wide financial update changes it. Existing clients take a fresh authorized index under the new scope and keep cached documents whose exact voucher versions still match.
+
+### Signed Samsung fixture
+
+The Samsung SM-S901E upgraded in place to `0.2.93+104` with fixture package `com.xlapparals.stock_flow_admin.fixture`, app ID 10396 and signing certificate SHA-256 `331ee202c6fd1e372f399592b0ae0aedae136fcca191f66e0a874284a0eff444`. APK SHA-256 is `49d384a60afc2c11fea512b51c899d72bf940e0575969971f0b26fba8b2bbcf0`. The native source is `dfdffdfb` with the same isolated Android fixture configuration. The subsequent image cleanup is outside build 104.
+
+With the USB API route removed before the cold start, the upgraded app reopened retained orders and the sampled statement for 1 April through 16 December 2026. The statement showed six movements, ₹51,534 Dr opening and ₹48,149 Dr closing. The invoice `FY2627KER033` displayed all five item rows, 160 pieces and a ₹58,149.00 total. A second control restored the route with the invoice open. The retained invoice and last-sync notice were visible at 2.726 s. The document was hidden in the 5.433 s and 7.744 s samples while authorization and data refreshed. The same live invoice was visible at 10.076 s without a tap. These are sampled reconnect bounds including accessibility inspection. They do not measure a new accounting commit or Tally detection.
+
+An earlier launch with the previous day's retained order lease expired showed the unavailable order state. The successful cold-start control followed authorized synchronization before disconnection. The run verifies sampled statements and documents from the protected mirror. It does not establish the number of fully retained documents across the company.
+
+Private fixture screenshots, accessibility trees and test logs are under `D:\dev-cache\stockflow-development-builds\phase13-tally-testing\followup-20261217`. The product surfaces and missing acceptance cases are recorded in the [offline and realtime coverage matrix](OFFLINE_REALTIME_SURFACE_COVERAGE.md). [Evidence hashes](evidence/offline-realtime/2026-12-17-followup.sha256)
+
+Company A remained at `dataset:15@15`, checkpoint ID 11, publication 534, 2,108 vouchers and zero outbound invoice jobs on connection 8. A read-only count found 1,423 authorized customers and 1,423 verified Company A ledger links for the fixture administrator. That gives the server-side ledger denominator. The stored document count on the handset remains unverified.
+
+The reconnect API log recorded the ticket response at 06:48:21 IST and the authenticated voucher response at 06:48:26 IST. Seven projection requests also appeared in that window. The trace uses one-second server timestamps and leaves the interval between ticket, workspace confirmation and the first document request unresolved.
+
+### PostgreSQL 30-reader performance
+
+Both complete runs used a guarded loopback PostgreSQL 18.6 fixture, four admission slots, 30 distinct JWT readers, one outsider and four commercial workers. Each completed the 25 extra orders and 164 successful commercial mutations with four expected rejections. One setup attempt used a database name outside the existing rehearsal prefix and was rejected by the identity guard. The full runs used separate authorized test databases. These are in-process Django API client measurements from request entry to response completion.
+
+| Measurement | Current-branch baseline | Combined balance query |
+| --- | ---: | ---: |
+| Successful reports / unexpected responses | 1,321 / 0 | 1,424 / 0 |
+| End-to-end p50 / p95 / p99 | 13.469 / 22.688 / 25.618 s | 6.994 / 10.588 / 24.686 s |
+| Admission p95 / admitted work p95 | 20.156 / 3.575 s | 9.437 / 1.564 s |
+| SQL client time p95 / SQL statements p95 | 1.699 s / 20 | 0.926 s / 19 |
+| Successful reports per second | 2.111 | 4.067 |
+| Process CPU / peak DB sessions | 637.047 s / 37 | 390.250 s / 36 |
+| Successful commercial mutation p95 | 4.659 s | 3.026 s |
+
+Both runs peaked at nine open database transactions and drained to zero. The query combines current balance rows and earlier verified openings within the existing accounting and authorization scope. The laptop also ran build and regression work, with different overlaps in each run. The SQL statement count is direct evidence of the removed query. The elapsed times describe these observations and cannot isolate the code change's effect. The historical 6.439 s distinct-token p95 also remains on record. The candidate failed the 2.000 s gate, and the 100-, 250- and 500-client runs remain gated.
+
+### Release gate review
+
+| Gate | Evidence from this follow-up | Status and remaining qualification |
+| --- | --- | --- |
+| OR-01 Offline coverage | Larger protected documents, image cleanup and signed Android ledger and invoice samples. | OPEN. Qualify remaining customer details, reference views, oversized finance and installed PWA surfaces. |
+| OR-02 Draft durability | Existing browser cart and concurrent-tab regressions preserve the draft and operation identity. | OPEN. Installed restart, upgrade and cross-company draft matrices are still required. |
+| OR-03 Authoritative writes | PostgreSQL order and sync suite passed. The browser controls preserve uncertain submissions and release the edit hold after a definite conflict. | OPEN. Qualify installed duplicate, reassignment and lost-response reservation cases. |
+| OR-04 Automatic freshness | Immediate native HTTP recovery, exact finance revision invalidation and a sampled installed invoice reconnect. | OPEN. Record visible mutations across remaining surfaces, reporting dates, roles and devices. |
+| OR-05 Recovery | Flutter socket and HTTP controls and PostgreSQL pruned-cursor cases passed. | OPEN. Complete installed storage-loss, interruption and reconnect matrix. |
+| OR-06 Authorization and storage | Scoped expiry, stale-response guards, bounded SQLCipher writes and memory image eviction regressions passed. | OPEN. Qualify installed expiry, logout, key loss, reassignment and workspace isolation on intended clients. |
+| OR-07 Flutter acceptance | Build 104 installed and opened an authorized retained ledger and invoice. | OPEN. Test all roles, large encrypted documents and session and workspace transitions on the release candidate. |
+| OR-08 Browser and PWA acceptance | Browser unit suite, IndexedDB draft cases and prior optimized desktop Chrome samples. | OPEN. Requires permitted standalone PWA testing and the Android and iPhone browser matrix. |
+| OR-09 Financial capacity | The cache checks exact retained voucher versions. Device evidence covers sampled records. | OPEN. Compare stored counts and reconciliation with the authorized full-volume HTTP fixture. |
+| OR-10 Performance | 30-reader PostgreSQL workload measured against the existing admission budget. | FAILED. Keep the 2.000 s p95 budget and the prerequisite for 100, 250 and 500 clients. |
+| OR-11 Commercial independence | Scoped PostgreSQL overlap controls passed and the baseline completed 164 successful mutations while reports ran. | OPEN. Qualify representative load and installed commercial operations together. |
+| OR-12 Provider and lifecycle | Simulated connector readback and reconciled financial fixtures plus existing installed A → B → A evidence. | OPEN. Requires live Tally, annual carry-forward, multi-open source isolation and controlled invoice execution. |
+| OR-13 Migration and rollback | Earlier text documents reopened after the native storage schema change in regression coverage. | OPEN. Requires isolated deployment migration, restore and rollback rehearsal for the intended build. |
+| OR-14 Multi-device switching | Earlier Samsung round trip and scoped automated workspace response checks. | OPEN. Requires a second physical device, installed PWA and commit-to-visible times for each role and session. |

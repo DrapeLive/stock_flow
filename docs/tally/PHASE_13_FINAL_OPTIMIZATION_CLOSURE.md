@@ -2,6 +2,8 @@
 
 15 December 2026 · **Production NO-GO.** The optimization improved repeated reads, and the release performance gate failed. The 30-reader p95 reached 2.858 s for identical sessions and 6.439 s with distinct credentials. The budget remains 2.000 s, including queue time.
 
+The 17 December follow-up combined two authorized balance reads and reran the distinct-credential workload. The candidate reported a 10.588 s end-to-end p95, including 9.437 s admission p95, with all 1,424 reports successful and 164 successful commercial mutations. The 2.000 s gate remains failed. The record includes both runs, laptop load differences, installed Android evidence and the remaining acceptance gates. [17 December follow-up](../OFFLINE_REALTIME_LAPTOP_VERIFICATION.md#17-december-follow-up-during-tally-downtime)
+
 ## Changes and fixture
 
 - Financial summary requests in the same worker can share one normal authorized read when their credential, workspace, route, query and request headers match exactly. Requests can join only while the read is waiting for admission. The worker shares only successful non-streaming, non-cacheable responses without response cookies. The result is discarded after delivery. The scope and cancellation regression covers workspace, token, query, follower cancellation and requests arriving after admission. [Admission](../../backend/apps/tally/report_admission.py) · [Regression](../../backend/apps/tally/test_report_admission.py)
