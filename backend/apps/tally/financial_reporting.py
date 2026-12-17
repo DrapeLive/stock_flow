@@ -550,19 +550,26 @@ def read_reports(company, customers, query, *, include_exposure, connection_id=N
             scope.get(key) == active_scope.get(key) for key in ("source_epoch", "period_start", "base_currency")
         ):
             movement_balances.add(snapshot.pk)
+    current_ids = set(current) | movement_balances
+    opening_ids = set(opening_ids) if balances else set()
+    line_scope = Q(snapshot_id__in=current_ids) | Q(
+        snapshot_id__in=opening_ids, source_evidence__opening_balance__isnull=False,
+    )
+    lines = financial_lines(company, current_ids | opening_ids, authorized_ledgers=authorized).filter(
+        line_scope, customer_id__in=connections,
+    ).select_related(None).only("customer_id", "snapshot_id", "currency", "source_evidence",
+                                "receivable_amount", "credit_amount").order_by("-snapshot__snapshot_at", "-pk")
     prior_opening = {}
-    if balances:
-        for row in financial_lines(company, opening_ids, authorized_ledgers=authorized).filter(
-            customer_id__in=connections, source_evidence__opening_balance__isnull=False,
-        ).select_related(None).only("customer_id", "currency", "source_evidence", "snapshot_id").order_by("-snapshot__snapshot_at", "-pk"):
+    current_lines = []
+    for row in lines.iterator(chunk_size=500):
+        if row.snapshot_id in opening_ids and "opening_balance" in row.source_evidence:
             prior_opening.setdefault((row.customer_id, row.currency), {
                 "amount": row.source_evidence["opening_balance"], "source": origin(by_snapshot[row.snapshot_id]),
             })
+        if row.snapshot_id in current_ids:
+            current_lines.append(row)
     seen_balances = set()
-    for row in financial_lines(company, current + list(movement_balances), authorized_ledgers=authorized).filter(
-        customer_id__in=connections,
-    ).select_related(None).only("customer_id", "snapshot_id", "currency", "source_evidence",
-                                "receivable_amount", "credit_amount").order_by("-snapshot__snapshot_at", "-pk"):
+    for row in current_lines:
         evidence = row.source_evidence
         metadata = origin(by_snapshot[row.snapshot_id])
         if metadata["report"] == OUTSTANDING:

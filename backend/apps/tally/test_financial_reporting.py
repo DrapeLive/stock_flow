@@ -332,6 +332,16 @@ class FinancialReportingTests(fixtures.ActivationFixture):
             "history": history, "posting": record, "corrected": after, "preservation_before": before,
             "preservation_after": self.fingerprint(), "additional_outbound_accounting_operations": 0}, default=str), flush=True)
 
+    def test_latest_closing_keeps_verified_opening_from_earlier_capture(self):
+        self.capture_balances([self.row("33000.00", opening_balance="725.20")], "LEDGER_BALANCE")
+        self.capture_balances([self.row("34000.00")], "LEDGER_BALANCE")
+
+        [balance] = self.read()["ledger_balance"]
+        self.assertEqual(balance["closing_amount"], "34000.00")
+        self.assertEqual(balance["opening"]["amount"], "725.20")
+        self.assertEqual(balance["opening"]["basis"], "RETAINED_OBSERVATION")
+        self.assertNotEqual(balance["opening"]["source"]["capture_id"], balance["source"]["capture_id"])
+
     def test_native_projection_pages_and_scopes_current_observations(self):
         zero, zero_ledger = self.linked_customer("Projection explicit zero")
         missing, _ = self.linked_customer("Projection no evidence")
@@ -372,6 +382,21 @@ class FinancialReportingTests(fixtures.ActivationFixture):
         self.assertEqual([row["id"] for row in changed["rows"]], [self.customer.pk])
         self.assertNotEqual(changed["rows"][0]["ledger_history"]["revision"],
                             original["ledger_history"]["revision"])
+        changed_revision = changed["rows"][0]["ledger_history"]["revision"]
+        record_change(self.brand.pk, "order", 1, "updated", dataset_id=self.a.pk)
+        record_change(self.brand.pk, "financial", zero.pk, "invalidated", dataset_id=self.a.pk)
+        fresh = page()
+        while fresh["rows"][0]["id"] != self.customer.pk:
+            self.assertIsNotNone(fresh["next_snapshot"])
+            fresh = page(snapshot=fresh["next_snapshot"])
+        self.assertEqual(fresh["rows"][0]["ledger_history"]["revision"], changed_revision)
+
+        record_change(self.brand.pk, "financial", 0, "invalidated", dataset_id=self.a.pk)
+        refreshed = page()
+        while refreshed["rows"][0]["id"] != self.customer.pk:
+            self.assertIsNotNone(refreshed["next_snapshot"])
+            refreshed = page(snapshot=refreshed["next_snapshot"])
+        self.assertNotEqual(refreshed["rows"][0]["ledger_history"]["revision"], changed_revision)
         assigned = page(self.agent.user)
         self.assertEqual([row["id"] for row in assigned["rows"]], [self.customer.pk])
         self.assertNotIn("ledger_history", assigned["rows"][0])

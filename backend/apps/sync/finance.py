@@ -4,7 +4,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 
 from django.contrib.auth import get_user_model
-from django.db.models import Count, F, Q, Value
+from django.db.models import Count, F, Max, Q, Value
 from django.db.models.functions import Lower, Replace
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
@@ -23,7 +23,8 @@ from apps.tally.services import canonical_hash
 from apps.tally.supplier_finance import _population, retained_supplier_rows
 from apps.tally.voucher_classification import category, qualified_catalog
 
-from .events import flush_publication_changes, tail_cursor
+from .events import flush_publication_changes, pruned_through
+from .models import SyncChange
 from .projection import numeric_targets, projection_page
 from .visibility import visible_changes
 
@@ -70,7 +71,7 @@ def customer_finance(request, limit):
         master_epoch = masters.values_list("source__epoch", flat=True).first()
         generation = canonical_hash([connection_id, checkpoint.get("epoch"), master_epoch,
                                      checkpoint.get("period_start"), checkpoint.get("period_end"),
-                                     "ledger-history-1"])
+                                     "ledger-history-2"])
         scope = f"{scope}:{generation}"
 
         def serialize(customers, count):
@@ -81,7 +82,17 @@ def customer_finance(request, limit):
                                             connection_id=connection_id, include_activity=False)
             tracking = masters.values_list("evidence__records", flat=True).first() or {}
             history = ledger_associations(company, people) if actor.role == "ADMIN" else {}
-            history_revision = f"{generation}:{tail_cursor(company.pk)}" if history else None
+            history_versions = {}
+            history_floor = 0
+            if history:
+                history_versions = dict(SyncChange.objects.filter(
+                    company_id=company.pk, commercial_scope=context.event_scope,
+                ).filter(
+                    Q(entity__in=("customer", "financial"), entity_id__in=[str(pk) for pk in history])
+                    | Q(entity="financial", entity_id="0"),
+                ).order_by().values("entity_id").annotate(last=Max("seq")).values_list("entity_id", "last"))
+                # Pruned evidence can no longer distinguish older versions of a ledger.
+                history_floor = max(pruned_through(company.pk), history_versions.get("0", 0))
             rows = []
             for customer_id in people:
                 report = reports[customer_id]
@@ -94,7 +105,10 @@ def customer_finance(request, limit):
                 link = history.get(customer_id) if association else None
                 rows.append({
                     "id": customer_id, "name": people[customer_id],
-                    **({"ledger_history": {"ledger_id": link[2], "revision": history_revision}}
+                    **({"ledger_history": {
+                        "ledger_id": link[2],
+                        "revision": f"{generation}:{max(history_floor, history_versions.get(str(customer_id), 0))}",
+                    }}
                        if link and link[0] == connection_id else {}),
                     "overview": FinancialReports.customer_overview(report),
                     "bill_summary": {
