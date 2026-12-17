@@ -530,8 +530,9 @@ def read_reports(company, customers, query, *, include_exposure, connection_id=N
 
     # These exact ledger PKs already passed direct or restored authority in this locked workspace.
     authorized = [row[2] for row in connections.values()]
-    history_scope = {"published": [row.pk for row in history], "authorized_ledgers": authorized}
     by_run = {row.sync_run_id: row for row in history}
+    # These runs already have verified, scoped snapshots under the report transaction.
+    history_scope = {"published_runs": by_run.keys(), "authorized_ledgers": authorized}
     balances = {pk: value for (pk, kind), value in published.items() if kind == BALANCE}
     official = {connection: snapshot.pk for (connection, kind), snapshot in published.items()
                 if kind == OUTSTANDING and snapshot.reconciliation[FINANCIAL]["protocol"] == ACTUAL_FINANCE}
@@ -692,7 +693,7 @@ def read_reports(company, customers, query, *, include_exposure, connection_id=N
     if not include_activity:
         return reports, period, attempts, published
     # A newer verified revision outside the requested period still supersedes an older hold.
-    held_sources = [snapshot.pk for snapshot in history if snapshot.has_held_versions]
+    held_sources = [snapshot.sync_run_id for snapshot in history if snapshot.has_held_versions]
     # For a specific customer, use the exact authorized posting ledger. Tally
     # can set PARTYLEDGERNAME to the bank on receipts and payments.
     activity_ledger = connections.get(voucher_customer) if period else None
@@ -733,7 +734,7 @@ def read_reports(company, customers, query, *, include_exposure, connection_id=N
             voucher["source"] = origin(snapshot)
             reports[version.customer_id]["vouchers"].append(voucher)
     held_seen = set()
-    for version in voucher_versions(company, held=True, published=held_sources,
+    for version in voucher_versions(company, held=True, published_runs=held_sources,
                                     authorized_ledgers=authorized).filter(customer_id__in=connections).annotate(
         voucher_day=KeyTextTransform("voucher_date", "evidence"),
     ).values(
@@ -861,6 +862,9 @@ class FinancialReports:
         else:
             raise PermissionDenied()
         with _reporting_operation(company.pk) as (context, shared):
+            ready = getattr(request, "financial_report_scope_ready", None)
+            if ready is not None:
+                ready()
             actors = historical_administrators(company.pk, explicit_platform=True) if archive else get_user_model().objects.filter(is_active=True)
             actor = _report_member(actors.filter(pk=request.user.pk), shared)
             if not actor or actor.role != request.user.role or (

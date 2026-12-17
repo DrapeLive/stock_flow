@@ -9,10 +9,14 @@ from hashlib import sha256
 from threading import Condition, Lock, local
 from time import monotonic
 
-from asgiref.sync import iscoroutinefunction
+from asgiref.sync import iscoroutinefunction, sync_to_async
 from django.conf import settings
 from django.http import HttpResponse, JsonResponse
 from django.utils.decorators import sync_and_async_middleware
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework_simplejwt.settings import api_settings as jwt_settings
+
+from apps.accounts.authentication import HTTPJWTAuthentication
 
 
 _OUTSTANDING = re.compile(r"/api/tally/(?:outstanding/(?:summary|agents?)|customers/[0-9]+/outstanding)/")
@@ -20,28 +24,53 @@ _SUPPLIERS = re.compile(r"/api/tally/supplier-payables(?:/[0-9]+)?/")
 _SHAREABLE = {"/api/tally/outstanding/summary/", "/api/tally/outstanding/agent/"}
 
 
-def _report_key(request):
-    if (not settings.TALLY_REPORT_SHARE_INFLIGHT or request.method != "GET"
-            or request.path_info not in _SHAREABLE or request.GET.get("report") != "financial"
-            or request.headers.get("X-StockFlow-Commercial-Protocol") != "2"
-            or not request.headers.get("X-StockFlow-Workspace")):
+def _bearer_authority(request):
+    authentication = HTTPJWTAuthentication()
+    header = authentication.get_header(request)
+    if header is None:
         return None
+    try:
+        raw = authentication.get_raw_token(header)
+        if raw is None:
+            return None
+        token = authentication.get_validated_token(raw)
+    except AuthenticationFailed:
+        return None
+    if token.get("browser") is True or token.get(jwt_settings.USER_ID_CLAIM) is None:
+        return None
+    # Each credential is verified independently, including session revocation.
+    # The leader still checks the shared principal and workspace in the view.
+    instance_claims = {jwt_settings.JTI_CLAIM, "exp", "iat", "nbf", "session", "session_expires"}
+    return tuple(sorted((name, value) for name, value in token.payload.items() if name not in instance_claims))
+
+
+def _uses_report_sharing(request):
+    return (settings.TALLY_REPORT_SHARE_INFLIGHT and request.method == "GET"
+            and request.path_info in _SHAREABLE and request.GET.get("report") == "financial"
+            and request.headers.get("X-StockFlow-Commercial-Protocol") == "2"
+            and bool(request.headers.get("X-StockFlow-Workspace")))
+
+
+def _report_key(request, bearer_authority):
     authorization = request.headers.get("Authorization", "")
     if not (authorization.startswith("Bearer ") or (
         not authorization and request.is_secure()
         and request.COOKIES.get("__Host-sf-access") and request.headers.get("X-StockFlow-Browser-Session")
     )):
         return None
-    # The leader runs normal authentication and the current workspace checks.
-    # Match the entire request envelope, including proxy/CSRF and renderer headers.
+    # All noncredential request headers, including proxy and renderer headers,
+    # still match. Browser requests continue to match their exact cookie envelope.
+    headers = sorted((name, value) for name, value in request.headers.items()
+                     if bearer_authority is None or name.lower() != "authorization")
     envelope = (request.scheme, request.path, request.META.get("QUERY_STRING"),
-                request.META.get("REMOTE_ADDR"), sorted(request.headers.items()))
+                request.META.get("REMOTE_ADDR"), headers, bearer_authority)
     return sha256(repr(envelope).encode()).digest()
 
 
 class QueuedReports:
     def __init__(self, max_followers):
         self.pending = {}
+        self.running = {}
         self.followers = 0
         self.max_followers = max_followers
         self.lock = Lock()
@@ -50,23 +79,44 @@ class QueuedReports:
         with self.lock:
             if key not in self.pending:
                 future = self.pending[key] = Future()
-                return future, True
+                return future, True, self.running.get(key)
             if self.followers < self.max_followers:
                 self.followers += 1
-                return self.pending[key], False
-        return None, False
+                return self.pending[key], False, None
+        return None, False, None
 
     def leave(self):
         with self.lock:
             self.followers -= 1
 
-    def seal(self, key, future):
-        # Stop taking followers before the leader starts authentication or
-        # reads data. Every sharing request must overlap the authorized read.
-        if future is not None:
-            with self.lock:
-                if self.pending.get(key) is future:
-                    self.pending.pop(key)
+    def seal(self, key, future, *, serialize=False):
+        with self.lock:
+            if self.pending.get(key) is future:
+                self.pending.pop(key)
+                if serialize:
+                    self.running[key] = future
+
+    def finish(self, key, future, result):
+        with self.lock:
+            if self.pending.get(key) is future:
+                self.pending.pop(key)
+            if self.running.get(key) is future:
+                self.running.pop(key)
+        future.set_result(result)
+
+
+def _prepare_report_read(request, reports, key, future, authority):
+    if authority is None or jwt_settings.CHECK_REVOKE_TOKEN:
+        reports.seal(key, future, serialize=authority is not None)
+        return
+
+    def scope_ready():
+        # A cohort can form while its leader waits for publication, then seals
+        # before the view rereads membership or any report data.
+        reports.seal(key, future, serialize=True)
+        request.financial_report_scope_ready = None
+
+    request.financial_report_scope_ready = scope_ready
 
 
 def _shareable_result(response, admitted_at):
@@ -173,6 +223,7 @@ class AsyncReportAdmission:
 def financial_report_admission(get_response):
     if iscoroutinefunction(get_response):
         loop_state = local()
+        validate_bearer = sync_to_async(_bearer_authority)
 
         async def async_middleware(request):
             limit = _report_limit(request)
@@ -186,8 +237,12 @@ def financial_report_admission(get_response):
             gate = registered[2]
             request.financial_admission_queue_depth = gate.waiters
             start = monotonic()
-            key = _report_key(request)
-            future, leader = gate.reports.join(key) if key else (None, False)
+            authority, key = None, None
+            if _uses_report_sharing(request):
+                if request.headers.get("Authorization", "").startswith("Bearer "):
+                    authority = await validate_bearer(request)
+                key = _report_key(request, authority)
+            future, leader, previous = gate.reports.join(key) if key else (None, False, None)
             if future is not None and not leader:
                 try:
                     async with asyncio.timeout(gate.timeout):
@@ -197,28 +252,34 @@ def financial_report_admission(get_response):
                     return _busy()
                 finally:
                     gate.reports.leave()
-                if shared is not None:
+                if shared is not None and (authority is None or await validate_bearer(request) == authority):
                     return _shared_response(request, shared, start)
             result = None
             admitted = False
             try:
+                if previous is not None:
+                    try:
+                        async with asyncio.timeout(gate.timeout):
+                            await asyncio.shield(asyncio.wrap_future(previous))
+                    except TimeoutError:
+                        request.financial_admission_wait = monotonic() - start
+                        return _busy()
                 admitted = await gate.acquire()
                 admitted_at = monotonic()
                 request.financial_admission_wait = admitted_at - start
-                if leader:
-                    gate.reports.seal(key, future)
                 if not admitted:
                     return _busy()
-                response = await get_response(request)
                 if leader:
+                    _prepare_report_read(request, gate.reports, key, future, authority)
+                response = await get_response(request)
+                if leader and getattr(request, "financial_report_scope_ready", None) is None:
                     result = _shareable_result(response, admitted_at)
                 return response
             finally:
-                if leader:
-                    gate.reports.seal(key, future)
-                    future.set_result(result)
                 if admitted:
                     gate.release()
+                if leader:
+                    gate.reports.finish(key, future, result)
 
         return async_middleware
 
@@ -229,8 +290,12 @@ def financial_report_admission(get_response):
         gate = _gate(limit)
         request.financial_admission_queue_depth = len(gate.waiters)
         start = monotonic()
-        key = _report_key(request)
-        future, leader = gate.reports.join(key) if key else (None, False)
+        authority, key = None, None
+        if _uses_report_sharing(request):
+            if request.headers.get("Authorization", "").startswith("Bearer "):
+                authority = _bearer_authority(request)
+            key = _report_key(request, authority)
+        future, leader, previous = gate.reports.join(key) if key else (None, False, None)
         if future is not None and not leader:
             try:
                 shared = future.result(timeout=gate.timeout)
@@ -239,27 +304,32 @@ def financial_report_admission(get_response):
                 return _busy()
             finally:
                 gate.reports.leave()
-            if shared is not None:
+            if shared is not None and (authority is None or _bearer_authority(request) == authority):
                 return _shared_response(request, shared, start)
         result = None
         admitted = False
         try:
+            if previous is not None:
+                try:
+                    previous.result(timeout=gate.timeout)
+                except TimeoutError:
+                    request.financial_admission_wait = monotonic() - start
+                    return _busy()
             admitted = gate.acquire()
             admitted_at = monotonic()
             request.financial_admission_wait = admitted_at - start
-            if leader:
-                gate.reports.seal(key, future)
             if not admitted:
                 return _busy()
-            response = get_response(request)
             if leader:
+                _prepare_report_read(request, gate.reports, key, future, authority)
+            response = get_response(request)
+            if leader and getattr(request, "financial_report_scope_ready", None) is None:
                 result = _shareable_result(response, admitted_at)
             return response
         finally:
-            if leader:
-                gate.reports.seal(key, future)
-                future.set_result(result)
             if admitted:
                 gate.release()
+            if leader:
+                gate.reports.finish(key, future, result)
 
     return middleware

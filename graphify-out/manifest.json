@@ -7284,9 +7284,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/voucher_history.py": {
-    "mtime": 1797281008.626671,
-    "seen": 1797282611.2442355,
-    "ast_hash": "5bb6193d01d09db2e5a787a778635a99",
+    "mtime": 1797507887.2612717,
+    "seen": 1797509656.0435915,
+    "ast_hash": "5beabb60b0dd5b4644bf0faa2473f6e5",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Http/SyntheticVoucherHistory.cs": {
@@ -7308,14 +7308,14 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/financial_reporting.py": {
-    "mtime": 1797492704.9488294,
-    "seen": 1797494339.9913242,
-    "ast_hash": "236c0e793d785c08df031f9a09f83805",
+    "mtime": 1797508932.370744,
+    "seen": 1797509656.0090551,
+    "ast_hash": "65c35832604442177756f2d0341569db",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_financial_reporting.py": {
-    "mtime": 1797470565.1077995,
-    "seen": 1797471028.709716,
+    "mtime": 1797508448.5009372,
+    "seen": 1797509656.037022,
     "ast_hash": "9491d4dd156fcadde6a5b8cb2d8bf1ea",
     "semantic_hash": ""
   },
@@ -9612,15 +9612,15 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/report_admission.py": {
-    "mtime": 1797301278.0805697,
-    "seen": 1797303743.5376072,
-    "ast_hash": "3048e9f77f40c5ad0958df2166c09387",
+    "mtime": 1797508932.371449,
+    "seen": 1797509656.0300229,
+    "ast_hash": "abd6104b0bc56129ace6876fbb7e0ccb",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_report_admission.py": {
-    "mtime": 1797301510.833899,
-    "seen": 1797303743.5426078,
-    "ast_hash": "18f7dfc95f7e174c6d7accd2689ca8d4",
+    "mtime": 1797508970.4454918,
+    "seen": 1797509656.040566,
+    "ast_hash": "6c3588880d9475e6f43deef8118cdecc",
     "semantic_hash": ""
   },
   "frontend/lib/api/browserSession.ts": {
@@ -9678,9 +9678,9 @@
     "semantic_hash": ""
   },
   "docs/OFFLINE_REALTIME_RELEASE_GATES.md": {
-    "mtime": 1797494077.1449885,
-    "seen": 1797494341.448599,
-    "ast_hash": "6bbbaa1576911b75bfd106e173fe6db1",
+    "mtime": 1797509616.4862304,
+    "seen": 1797509656.2209866,
+    "ast_hash": "46cec6e7fcab0fa85fdbe08138524739",
     "semantic_hash": ""
   },
   "docs/evidence/offline-realtime/backend-test-dependencies.txt": {
@@ -9690,9 +9690,9 @@
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_FINAL_OPTIMIZATION_CLOSURE.md": {
-    "mtime": 1797470891.574552,
-    "seen": 1797471028.9218235,
-    "ast_hash": "e3e7e6e0b0303cf127a94213dce5954c",
+    "mtime": 1797494568.8728435,
+    "seen": 1797509656.232815,
+    "ast_hash": "648551be4f63b9cef8c8214344de2c87",
     "semantic_hash": ""
   },
   "docs/OFFLINE_REALTIME_LAPTOP_VERIFICATION.md": {
@@ -9840,15 +9840,21 @@
     "semantic_hash": ""
   },
   "docs/OFFLINE_REALTIME_2026-12-17_CONTROLLED_FOLLOWUP.md": {
-    "mtime": 1797493955.360161,
-    "seen": 1797494341.4460177,
-    "ast_hash": "384f2fedfbfb1cbe3edfa1bc8d3d77cb",
+    "mtime": 1797495179.7880218,
+    "seen": 1797509656.2195053,
+    "ast_hash": "801bc6470ad275a44ec898d5aaeb7152",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_WINDOWS_CONNECTOR_SHELL_ACCEPTANCE.md": {
     "mtime": 1797494077.147507,
     "seen": 1797494341.5297637,
     "ast_hash": "871fa2c4b6000baad1784bfaedda4319",
+    "semantic_hash": ""
+  },
+  "docs/tally/PHASE_13_P01_REPORT_PERFORMANCE.md": {
+    "mtime": 1797509553.7811804,
+    "seen": 1797509656.232815,
+    "ast_hash": "4b117b470fc9a139defb636d36d0ec79",
     "semantic_hash": ""
   }
 }

@@ -660,12 +660,13 @@ def movement_evidence_for_report():
                 arg_joiner=" - ", output_field=JSONField())
 
 
-def voucher_versions(company, *, held=False, retained=False, published=None, authorized_ledgers=None):
-    if published is None:
+def voucher_versions(company, *, held=False, retained=False, published=None, published_runs=None, authorized_ledgers=None):
+    if published is None and published_runs is None:
         published = financial_snapshots(company, HISTORY).filter(
             status__in=("COMPLETE", "SUPERSEDED"), reconciliation__verified=True,
         )
-    rows = TallyVoucherVersion.objects.filter(run__snapshot__in=published,
+    publication = Q(run_id__in=published_runs) if published_runs is not None else Q(run__snapshot__in=published)
+    rows = TallyVoucherVersion.objects.filter(publication,
         run__status__in=("COMPLETED", "SUPERSEDED"), disposition="HELD" if held else "VERIFIED",
         party_ledger__connection_id=F("run__connection_id"), party_ledger__customer_id=F("customer_id"),
         customer__tally_ledger_id=F("party_ledger_id"), customer__company=company, customer__is_active=True,
@@ -682,7 +683,7 @@ def voucher_versions(company, *, held=False, retained=False, published=None, aut
     if retained:
         return rows
     newer_hold = TallyVoucherVersion.objects.filter(
-        run__snapshot__in=published, run__status__in=("COMPLETED", "SUPERSEDED"), disposition="HELD",
+        publication, run__status__in=("COMPLETED", "SUPERSEDED"), disposition="HELD",
         run__connection_id=OuterRef("run__connection_id"), customer_id=OuterRef("customer_id"),
         external_id=OuterRef("external_id"), run__source_snapshot_at__gte=OuterRef("run__source_snapshot_at"),
     )

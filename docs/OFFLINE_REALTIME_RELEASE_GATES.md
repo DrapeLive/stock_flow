@@ -121,7 +121,9 @@ The existing financial-report end-to-end p95 budget is **at most 2.000 seconds i
 
 The 15 December baseline report recorded 2.858 seconds for shared credentials and 6.439 seconds for distinct credentials at 30 readers. Both failed the existing 2.000-second gate. The 100-, 250- and 500-client financial tiers were not run because the prerequisite failed.
 
-The latest matched 30-reader runs measured 15.673 seconds p95 at baseline and 10.112 seconds after reusing locked workspace rows. Admission wait remained the largest measured component. The 2.000-second criterion and higher-tier prerequisite remain in force. [Controlled follow-up](OFFLINE_REALTIME_2026-12-17_CONTROLLED_FOLLOWUP.md#financial-report-performance)
+Earlier matched 30-reader runs measured 15.673 seconds p95 at baseline and 10.112 seconds after reusing locked workspace rows. Admission wait remained the largest measured component. The 2.000-second criterion and higher-tier prerequisite remain in force. [Controlled follow-up](OFFLINE_REALTIME_2026-12-17_CONTROLLED_FOLLOWUP.md#financial-report-performance)
+
+P01 passed the controlled 30-distinct-credential rehearsal twice at four admission slots with in-flight sharing enabled. Report p95 measured 1.109 s and 0.855 s against the 2.000 s criterion. Both runs preserved publication ordering, financial results and commercial progress. This qualifies the measured 30-reader prerequisite in the tested configuration. [P01 evidence](tally/PHASE_13_P01_REPORT_PERFORMANCE.md)
 
 Include all attempts, overload responses, timeouts and retries. Do not present post-admission processing alone as end-to-end latency. Report admission, server/database work, transport and visible rendering as separate measured boundaries where available.
 

@@ -6,7 +6,9 @@ from unittest.mock import patch
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, override_settings
 
-from .report_admission import AsyncReportAdmission, ReportAdmission, financial_report_admission
+from rest_framework_simplejwt.tokens import AccessToken
+
+from .report_admission import AsyncReportAdmission, QueuedReports, ReportAdmission, _bearer_authority, financial_report_admission
 
 
 @override_settings(TALLY_REPORT_CONCURRENCY=1)
@@ -116,11 +118,16 @@ class ReportAdmissionTests(SimpleTestCase):
                 await finish.wait()
             return HttpResponse(str(sequence), headers={"Cache-Control": "private, no-store"})
 
+        async def wait_until(predicate):
+            async with asyncio.timeout(5):
+                while not predicate():
+                    await asyncio.sleep(.001)
+
         middleware = financial_report_admission(respond)
         await gate.acquire()
         with patch("apps.tally.report_admission.AsyncReportAdmission", return_value=gate):
             leader = asyncio.create_task(middleware(request()))
-            await asyncio.sleep(0)
+            await wait_until(lambda: gate.waiters == 1)
             shared = asyncio.create_task(middleware(request()))
             cancelled = asyncio.create_task(middleware(request()))
             others = [
@@ -128,7 +135,7 @@ class ReportAdmissionTests(SimpleTestCase):
                 asyncio.create_task(middleware(request(token="second"))),
                 asyncio.create_task(middleware(request(part="customers"))),
             ]
-            await asyncio.sleep(0)
+            await wait_until(lambda: gate.reports.followers == 2 and gate.waiters == 4)
             self.assertEqual(gate.reports.followers, 2)
             self.assertEqual(gate.waiters, 4)
             cancelled.cancel()
@@ -137,7 +144,7 @@ class ReportAdmissionTests(SimpleTestCase):
             gate.release()
             await asyncio.wait_for(entered.wait(), 5)
             late = asyncio.create_task(middleware(request()))
-            await asyncio.sleep(0)
+            await wait_until(lambda: gate.waiters == 4)
             finish.set()
             first, duplicate, *independent = await asyncio.wait_for(
                 asyncio.gather(leader, shared, *others, late), 5,
@@ -147,3 +154,89 @@ class ReportAdmissionTests(SimpleTestCase):
             self.assertIsNot(first, duplicate)
             self.assertEqual({row.content for row in independent}, {b"2", b"3", b"4", b"5"})
             self.assertEqual((gate.reports.followers, gate.reports.pending), (0, {}))
+
+    @override_settings(TALLY_REPORT_SHARE_INFLIGHT=True)
+    def test_verified_bearers_share_only_matching_authority_with_session_recheck(self):
+        factory = RequestFactory()
+        gate = ReportAdmission(1)
+        entered, finish, joined = Event(), Event(), Event()
+        revoked = set()
+        served = []
+
+        def request(user, session):
+            token = AccessToken()
+            token["user_id"] = str(user)
+            token["session"] = session
+            return factory.get(
+                "/api/tally/outstanding/summary/?report=financial",
+                HTTP_AUTHORIZATION=f"Bearer {token}", HTTP_X_STOCKFLOW_WORKSPACE="1:dataset:7@8",
+                HTTP_X_STOCKFLOW_COMMERCIAL_PROTOCOL="2",
+            )
+
+        def respond(incoming):
+            authority = _bearer_authority(incoming)
+            if authority is None:
+                return HttpResponse(status=401)
+            served.append(dict(authority)["user_id"])
+            if len(served) == 1:
+                entered.set()
+                if not finish.wait(5):
+                    raise TimeoutError("The test did not release the report")
+            incoming.financial_report_scope_ready()
+            return HttpResponse(served[-1], headers={"Cache-Control": "private, no-store"})
+
+        original_join = gate.reports.join
+
+        def join(key):
+            reservation = original_join(key)
+            if gate.reports.followers == 2 and len(gate.reports.pending) == 2:
+                joined.set()
+            return reservation
+
+        with (patch("apps.tally.report_admission._gate", return_value=gate),
+              patch("apps.accounts.authentication.active_access", side_effect=lambda session: session not in revoked),
+              patch.object(gate.reports, "join", side_effect=join), ThreadPoolExecutor(4) as pool):
+            middleware = financial_report_admission(respond)
+            tasks = [pool.submit(middleware, request(1, "first"))]
+            try:
+                self.assertTrue(entered.wait(5))
+                tasks.extend(pool.submit(middleware, request(user, session)) for user, session in (
+                    (1, "second"), (1, "revoked"), (2, "different-user"),
+                ))
+                self.assertTrue(joined.wait(5))
+                revoked.add("revoked")
+            finally:
+                finish.set()
+            responses = [task.result(timeout=5) for task in tasks]
+        self.assertEqual([response.status_code for response in responses], [200, 200, 401, 200])
+        self.assertEqual([response.content for response in responses], [b"1", b"1", b"", b"2"])
+        self.assertCountEqual(served, ["1", "2"])
+        self.assertEqual((gate.reports.followers, gate.reports.pending, gate.reports.running, gate.active), (0, {}, {}, 0))
+
+    def test_next_cohort_waits_for_its_scope_and_cancellation_preserves_the_active_read(self):
+        reports = QueuedReports(2)
+        first, leader, previous = reports.join(b"one")
+        self.assertTrue(leader)
+        self.assertIsNone(previous)
+        reports.seal(b"one", first, serialize=True)
+
+        second, leader, previous = reports.join(b"one")
+        self.assertTrue(leader)
+        self.assertIs(previous, first)
+        self.assertEqual(reports.join(b"one"), (second, False, None))
+        independent, leader, previous = reports.join(b"two")
+        self.assertTrue(leader)
+        self.assertIsNone(previous)
+
+        reports.finish(b"one", second, None)
+        self.assertIsNone(second.result(timeout=0))
+        reports.leave()
+        replacement, leader, previous = reports.join(b"one")
+        self.assertTrue(leader)
+        self.assertIs(previous, first)
+        reports.finish(b"one", first, "first read")
+        self.assertEqual(first.result(timeout=0), "first read")
+        reports.seal(b"one", replacement, serialize=True)
+        reports.finish(b"one", replacement, "new read")
+        reports.finish(b"two", independent, "other scope")
+        self.assertEqual((reports.followers, reports.pending, reports.running), (0, {}, {}))
