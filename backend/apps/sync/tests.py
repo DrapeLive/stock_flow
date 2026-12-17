@@ -133,6 +133,24 @@ class CustomerDirectoryTests(SyncTestBase):
         request.auth["browser"] = True
         self.assertIsNone(native_entitlement(request, **args))
 
+    def test_native_entitlement_denied_after_session_revocation(self):
+        from apps.accounts.authentication import revoke_access
+
+        token = AccessToken.for_user(self.admin)
+        token["session"] = f"db:offline-{uuid4()}"
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}",
+                                HTTP_X_STOCKFLOW_OFFLINE_DEVICE="a" * 64)
+        path = "/api/sync/snapshot/"
+        query = {"entity": "customers", "profile": "native-v1", "protocol": 2}
+        snapshot = self.client.get(path, query, secure=True)
+        self.assertEqual(snapshot.status_code, 200)
+        query.update(scope=snapshot.data["scope"], since=snapshot.data["cursor"])
+        self.assertIn("offline_entitlement", self.client.get(path, query, secure=True).data)
+        revoke_access(token)
+        denied = self.client.get(path, query, secure=True)
+        self.assertEqual(denied.status_code, 401)
+        self.assertNotIn("offline_entitlement", denied.data)
+
     def test_initial_pages_catch_up_changes_and_minimize_personal_fields(self):
         self.client.force_authenticate(self.admin)
         first = Customer.objects.create(company=self.brand, name="First", contact="9876", address="Private address")

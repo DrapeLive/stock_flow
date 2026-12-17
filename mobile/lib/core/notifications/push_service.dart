@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -94,15 +95,20 @@ class PushService {
   }
 
   /// Called on logout. Best-effort; failures are swallowed.
-  Future<void> unregisterForUser() async {
+  Future<void> unregisterForUser({required String? access}) async {
     if (!_available) return;
     try {
       final token = await FirebaseMessaging.instance.getToken();
-      if (token != null && token.isNotEmpty) {
+      if (token != null && token.isNotEmpty && access != null) {
         try {
           await ApiClient.dio.post(
             '/api/notification/unregister-token/',
             data: {'token': token},
+            options: Options(
+              headers: {'Authorization': 'Bearer $access'},
+              sendTimeout: const Duration(seconds: 4),
+              receiveTimeout: const Duration(seconds: 4),
+            ),
           );
         } catch (e) {
           debugPrint('[push] unregister-token failed: $e');

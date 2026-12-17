@@ -32,6 +32,7 @@ class SessionController extends Notifier<Session?> {
 
   Session? _current;
   Future<void>? _renewal;
+  Future<void>? _signOut;
 
   Future<void> _renewIfExpiring() async {
     final pending = _renewal;
@@ -103,6 +104,7 @@ class SessionController extends Notifier<Session?> {
   }
 
   Future<void> login(String login, String password) async {
+    await _signOut;
     final session = await repos.auth.login(login, password);
     final previousUser = (_current ?? state)?.user;
     final identityChanged = previousUser != null &&
@@ -178,23 +180,27 @@ class SessionController extends Notifier<Session?> {
         'user': session.user.toJson(),
       });
 
-  Future<void> logout() async {
+  Future<void> logout() => _signOut ??= _logout().whenComplete(() => _signOut = null);
+
+  Future<void> _logout() async {
     final access = (_current ?? state)?.access;
-    await SyncClient.instance.stop();
-    await PushService.instance.unregisterForUser();
     _current = null;
     ApiClient.setToken(null);
     AppCache.clearDecodedImages();
     state = null;
-    if (access != null) unawaited(ApiClient.revokeSession(access));
+    final stop = SyncClient.instance.stop();
+    final push = PushService.instance.unregisterForUser(access: access);
+    await AppCache.clearSession();
     if (AppConfig.localCatalogue) await _clearCatalogue();
     await _clearLedgerMirror();
     await AppCache.clearAll();
     await AppCache.clearSync();
-    await AppCache.clearSession();
     await AppCache.clearImageFiles();
     await AppCache.clearItemSync();
     ItemSyncService.instance.revision.value++;
+    await stop;
+    await push;
+    if (access != null) unawaited(ApiClient.revokeSession(access));
   }
 
   void _startCatalogue() {

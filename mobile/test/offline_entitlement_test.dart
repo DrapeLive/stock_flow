@@ -1,5 +1,12 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/core/sync/offline_entitlement.dart';
+import 'package:stock_flow_admin/providers.dart';
+
+import 'helpers.dart';
 
 void main() {
   const start = (boot: 7, elapsed: 1000000);
@@ -63,5 +70,39 @@ void main() {
         accept({...envelope, 'expires_at': 2000000000 + duration + 1}), isNull);
     expect(accept({...envelope, 'expires_at': 2000000000}), isNull);
     expect(accept({...envelope, 'expires_at': 2000000001}), isNotNull);
+  });
+
+  testSessionWidgets('definitive sign-out hides access before cleanup finishes',
+      (tester) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const connectivity =
+        MethodChannel('dev.fluttercommunity.plus/connectivity_status');
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    final cache =
+        Directory.systemTemp.createTempSync('stockflow-signout-fixture-');
+    messenger.setMockMethodCallHandler(connectivity, (_) async => null);
+    messenger.setMockMethodCallHandler(paths, (_) async => cache.path);
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(connectivity, null);
+      messenger.setMockMethodCallHandler(paths, null);
+    });
+    await resetTestInfra();
+    seedAdminSession();
+    mockPost('/api/auth/logout/');
+    mockPost('/api/sync/ws-ticket/');
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await tester.runAsync(() async {
+      expect(container.read(sessionProvider), isNotNull);
+      expect(ApiClient.hasToken, isTrue);
+      final controller = container.read(sessionProvider.notifier);
+      final first = controller.logout();
+      expect(identical(controller.logout(), first), isTrue);
+      expect(ApiClient.hasToken, isFalse);
+      expect(container.read(sessionProvider), isNull);
+      await first;
+    });
+    await tester.pump();
   });
 }
