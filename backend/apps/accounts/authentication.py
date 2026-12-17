@@ -83,9 +83,20 @@ def revoke_browser_cookie(request):
         revoke_access(token)
 
 
-def rotating_session(user, *, browser=False):
+def credentials_current(user, token):
+    # Existing JWTs without this claim continue until the first reset for that user.
+    return token.get("credential_generation", 0) == user.credential_generation
+
+
+def login_refresh(user):
     refresh = RefreshToken.for_user(user)
+    refresh["credential_generation"] = user.credential_generation
     refresh["session"] = f"db:{refresh['jti']}"
+    return refresh
+
+
+def rotating_session(user, *, browser=False):
+    refresh = login_refresh(user)
     refresh["session_expires"] = refresh["exp"]
     refresh["session_authority"] = [user.brand_id, user.role, user.business]
     if browser:
@@ -119,6 +130,8 @@ def rotate_refresh(raw_token, *, testing_brand=None, browser=False):
         if family is None or family.expires_at != expires + 1 or not active_access(session):
             return None
         user = get_user_model().objects.filter(pk=token["user_id"], is_active=True).first()
+        if user is None or not credentials_current(user, token):
+            return None
         if testing_brand is not None and (user is None or user.is_superuser or user.brand_id != testing_brand):
             return None
         authority = [user.brand_id, user.role, user.business] if user else None
@@ -158,6 +171,12 @@ class HTTPJWTAuthentication(JWTAuthentication):
             raise AuthenticationFailed("This session has ended.")
         SessionAuthentication().enforce_csrf(request)
         return user, token
+
+    def get_user(self, token):
+        user = super().get_user(token)
+        if not credentials_current(user, token):
+            raise AuthenticationFailed("This session has ended.")
+        return user
 
     def get_validated_token(self, raw_token):
         token = super().get_validated_token(raw_token)

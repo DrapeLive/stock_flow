@@ -1,7 +1,11 @@
-import uuid
 from datetime import timedelta
+from hashlib import sha256
+from secrets import token_hex
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.middleware.csrf import get_token, rotate_token
 from django.core.mail import send_mail
 from django.utils import timezone
@@ -12,11 +16,10 @@ from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import PasswordResetToken
 from .authentication import (
-    BROWSER_REFRESH_COOKIE, clear_browser_session, require_browser_session,
+    BROWSER_REFRESH_COOKIE, clear_browser_session, login_refresh, require_browser_session,
     revoke_access, revoke_browser_cookie, rotate_refresh, rotating_session, set_browser_session,
 )
 from .permissions import check_admin_pin
@@ -76,8 +79,7 @@ class LoginView(APIView):
         elif request.data.get("session_mode") == "rotating":
             credentials = rotating_session(user)
         else:
-            refresh = RefreshToken.for_user(user)
-            refresh["session"] = f"db:{refresh['jti']}"
+            refresh = login_refresh(user)
             credentials = {"access": str(refresh.access_token), "refresh": str(refresh)}
         response = Response(
             {
@@ -188,15 +190,17 @@ class ForgotPasswordView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        PasswordResetToken.objects.filter(user=user, used=False).update(used=True)
+        raw_token = token_hex(32)
+        with transaction.atomic():
+            User.objects.select_for_update().only("pk").get(pk=user.pk)
+            PasswordResetToken.objects.filter(user=user, used=False).update(used=True)
+            PasswordResetToken.objects.create(
+                user=user,
+                token_digest=sha256(raw_token.encode("utf-8")).hexdigest(),
+                expires_at=timezone.now() + timedelta(minutes=30),
+            )
 
-        token = PasswordResetToken.objects.create(
-            user=user,
-            token=uuid.uuid4().hex,
-            expires_at=timezone.now() + timedelta(minutes=30),
-        )
-
-        reset_link = f"https://xlapparals.in/reset-password?token={token.token}"
+        reset_link = f"https://xlapparals.in/reset-password?token={raw_token}"
 
         send_mail(
             subject="XL Apparals - Reset your password",
@@ -234,54 +238,42 @@ class ForgotPasswordView(APIView):
 
 
 class ResetPasswordView(APIView):
+    authentication_classes = []
     permission_classes = []
 
     def post(self, request):
-        token_str = request.data.get("token", "").strip()
-        new_password = request.data.get("password", "")
+        raw_token = request.data.get("token")
+        new_password = request.data.get("password")
+        if not isinstance(raw_token, str) or not isinstance(new_password, str) or not raw_token or not new_password:
+            return Response({"error": "Token and new password are required."}, status=status.HTTP_400_BAD_REQUEST)
+        if len(raw_token) > 64 or len(new_password) > 4096:
+            return Response({"error": "Invalid password reset request."}, status=status.HTTP_400_BAD_REQUEST)
 
-        if not token_str or not new_password:
-            return Response(
-                {"error": "Token and new password are required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        from apps.sync.tickets import notify_credentials_reset
 
-        if len(new_password) < 8:
-            return Response(
-                {"error": "Password must be at least 8 characters."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            token = PasswordResetToken.objects.select_related("user").get(
-                token=token_str,
-                used=False,
-            )
-        except PasswordResetToken.DoesNotExist:
-            return Response(
-                {"error": "Invalid or expired reset link."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if token.expires_at < timezone.now():
-            token.used = True
-            token.save()
-            return Response(
-                {"error": "This reset link has expired. Please request a new one."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        user = token.user
-        user.set_password(new_password)
-        user.save()
-
-        token.used = True
-        token.save()
-
-        return Response(
-            {"message": "Password updated successfully. You can now sign in."},
-            status=status.HTTP_200_OK,
+        invalid = {"error": "Invalid or expired reset link."}
+        tokens = PasswordResetToken.objects.filter(
+            token_digest=sha256(raw_token.encode("utf-8")).hexdigest(), used=False,
         )
+        with transaction.atomic():
+            owner_id = tokens.values_list("user_id", flat=True).first()
+            # Lock the account first so different valid links cannot reset it concurrently.
+            user = User.objects.select_for_update().filter(pk=owner_id, is_active=True).first()
+            if user is None or not tokens.filter(user=user, expires_at__gt=timezone.now()).exists():
+                return Response(invalid, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                validate_password(new_password, user=user)
+            except ValidationError as exc:
+                return Response({"error": " ".join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+            user.set_password(new_password)
+            user.credential_generation += 1
+            user.save(update_fields=["password", "credential_generation"])
+            PasswordResetToken.objects.filter(user=user, used=False).update(used=True)
+            transaction.on_commit(lambda: notify_credentials_reset(user.pk, user.credential_generation))
+
+        response = Response({"message": "Password updated successfully. You can now sign in."})
+        add_never_cache_headers(response)
+        return response
 
 
 class VerifyPinView(APIView):

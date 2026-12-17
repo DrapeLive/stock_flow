@@ -1160,7 +1160,7 @@ class SyncConsumerTests(TestCase):
 
         async def run():
             socket = WebsocketCommunicator(application, "/ws/v1/sync/?ticket=test&mode=hint")
-            identity = {"company_id": 1, "role": "AGENT"}
+            identity = {"company_id": 1, "role": "AGENT", "user_id": 1}
             with patch("apps.sync.consumers._identity", new=AsyncMock(return_value=identity)), patch(
                 "apps.sync.consumers._cursor", new=AsyncMock(side_effect=[10, 14]),
             ), patch("apps.sync.consumers._live_identity", new=AsyncMock(return_value=True)):

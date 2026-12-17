@@ -25,6 +25,7 @@ class User(AbstractUser):
     )
     display_name = models.CharField(max_length=255, blank=True, default="")
     pin = models.CharField(max_length=128, blank=True, default="")
+    credential_generation = models.PositiveBigIntegerField(default=0)
 
     def set_pin(self, raw_pin):
         self.pin = make_password(str(raw_pin))
@@ -47,7 +48,7 @@ class PasswordResetToken(models.Model):
         on_delete=models.CASCADE,
         related_name="custom_password_reset_tokens",
     )
-    token = models.CharField(max_length=64, unique=True)
+    token_digest = models.CharField(max_length=64, unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     used = models.BooleanField(default=False)

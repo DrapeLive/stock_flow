@@ -12,7 +12,7 @@ from apps.accounts.authentication import active_access
 
 from .events import COMMERCIAL_ENTITIES, flush_publication_changes, group_name, tail_cursor
 from .models import SyncChange
-from .tickets import redeem_ticket
+from .tickets import credential_group, redeem_ticket
 from .visibility import visible_changes
 
 CLOSE_UNAUTHORIZED = 4401
@@ -47,6 +47,7 @@ def _identity(ticket):
         "workspace": actor_context(user).event_scope or "closed",
         "session_until": session_until,
         "access_session": access_session,
+        "credential_generation": user.credential_generation,
     }
 
 
@@ -65,7 +66,8 @@ def _commercial_delivery(identity, payload, scope):
     if time.time() >= identity.get("session_until", float("inf")) or not active_access(identity.get("access_session")):
         return None
     user = get_user_model().objects.filter(pk=identity["user_id"], role=identity["role"], is_active=True).first()
-    if user is None or user.brand_id != identity["company_id"]:
+    if (user is None or user.brand_id != identity["company_id"]
+            or user.credential_generation != identity.get("credential_generation", 0)):
         return None
     context = actor_context(user)
     if (context.event_scope or "closed") != identity["workspace"]:
@@ -90,7 +92,7 @@ def _live_identity(identity, *, check_workspace=False):
     user = get_user_model().objects.filter(
         pk=identity["user_id"], brand_id=identity["company_id"] or None, role=identity["role"], is_active=True,
     ).first()
-    if user is None:
+    if user is None or user.credential_generation != identity.get("credential_generation", 0):
         return False
     if user.role == "AGENT" and not (
         getattr(user, "agent", None) and user.agent.is_active and user.agent.pk == identity["agent_id"]
@@ -134,10 +136,15 @@ class SyncConsumer(AsyncJsonWebsocketConsumer):
 
         self.identity = identity
         self.company_id = identity["company_id"]
-        groups = [group_name(self.company_id)]
+        groups = [group_name(self.company_id), credential_group(identity["user_id"])]
         self.joined_groups = groups
         for group in groups:
             await self.channel_layer.group_add(group, self.channel_name)
+
+        # A reset can commit between ticket redemption and joining the user group.
+        if not await _live_identity(identity):
+            await self.close(code=CLOSE_UNAUTHORIZED)
+            return
 
         await self.accept()
         self._last_pong = time.monotonic()
@@ -188,6 +195,10 @@ class SyncConsumer(AsyncJsonWebsocketConsumer):
             self._last_pong = time.monotonic()
         elif kind == "ping":
             await self.send_json({"type": "pong", "ts": int(time.time())})
+
+    async def credentials_reset(self, event):
+        if self.identity["credential_generation"] < event["generation"]:
+            await self.close(code=CLOSE_UNAUTHORIZED)
 
     async def sync_event(self, event):
         payload = event["payload"]
