@@ -4,7 +4,7 @@ from django.conf import settings
 from django.db import connection as database
 from django.db.models import BooleanField, CharField, Exists, F, Func, OuterRef, Q, Subquery, Sum, prefetch_related_objects
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
-from django.db.models.functions import Cast
+from django.db.models.functions import Cast, Lower
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
@@ -15,7 +15,7 @@ from .company_observations import credential_fingerprint
 from .connection_lifecycle import guid, normalized_guid
 from .models import (
     TallyAgent, TallyCustomerOutstanding, TallyLedger, TallyLedgerSyncJob, TallyManagementAudit,
-    TallyMasterCheckpoint, TallyOutstandingSnapshot, TallySyncBatch, TallySyncRun, TallyVoucher,
+    TallyInvoiceSyncJob, TallyMasterCheckpoint, TallyOutstandingSnapshot, TallySyncBatch, TallySyncRun, TallyVoucher,
 )
 from .operating_scope import operational_connections, require_operational_connection
 from .stock_mapping import completed_master_runs
@@ -461,8 +461,6 @@ def finalize_financial_capture(run, snapshot, actor):
                 record_change(run.company_id, "supplier", row.ledger_id, "invalidated",
                               scope="administrators", dataset_id=run.connection.dataset_id)
     elif actual and capture.get("movement_base") and published.get("movements_verified"):
-        from django.db.models.functions import Lower
-
         native = set(published.get("outstanding_affected", ()))
         native.update(row["ledger_guid"] for row in capture.get("movement_balances", ()))
         affected = TallyLedger.objects.filter(company_id=run.company_id, connection_id=run.connection_id
@@ -477,6 +475,15 @@ def finalize_financial_capture(run, snapshot, actor):
     if actual and capture["capture_type"] == HISTORY and published.get("movements_verified"):
         # Resolve held rows against the retained identity too. Their current client summary must be withdrawn.
         changed = run.voucher_versions.filter(disposition__in=("VERIFIED", "HELD")).values("external_id")
+        invoice_ids = TallyInvoiceSyncJob.objects.filter(
+            company_id=run.company_id, connection_id=run.connection_id, workspace_revision=run.workspace_revision,
+            verified_at__lte=run.source_snapshot_at, invoice__isnull=False,
+            invoice__dataset_id=run.connection.dataset_id, invoice_snapshot__source_epoch=capture["source_epoch"],
+        ).alias(native=Lower("tally_voucher_identifier")).filter(native__in=changed
+        ).order_by("invoice_id").values_list("invoice_id", flat=True).distinct()
+        for invoice_id in invoice_ids.iterator(chunk_size=200):
+            record_change(run.company_id, "invoice", invoice_id, "invalidated", "administrators",
+                          dataset_id=run.connection.dataset_id)
         voucher_ids = list(TallyVoucher.objects.filter(company_id=run.company_id, connection_id=run.connection_id,
             external_id__in=changed).order_by("pk").values_list("pk", flat=True)[:201])
         for voucher_id in voucher_ids if len(voucher_ids) <= 200 else (0,):

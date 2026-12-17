@@ -1,7 +1,9 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/features/tally/tally_data_viewer_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_customer_mapping_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_voucher_detail_screen.dart';
@@ -83,6 +85,90 @@ void main() {
     expect(find.text('Verify the accounting currency before publishing.'), findsOneWidget);
     expect(find.text('Showing the last verified snapshot.'), findsOneWidget);
     expect(find.text('Bill-wise information unavailable'), findsOneWidget);
+  });
+
+  testSessionWidgets('voucher publication refreshes only the visible voucher tab',
+      (tester) async {
+    useTallSurface(tester);
+    mockTabs();
+    var reads = 0;
+    var number = 'Published voucher';
+    final requests = InterceptorsWrapper(onRequest: (request, handler) {
+      if (request.path != '/api/tally/vouchers/' ||
+          request.queryParameters['page_size'] != 50) {
+        handler.next(request);
+        return;
+      }
+      reads++;
+      handler.resolve(Response(requestOptions: request, statusCode: 200, data: {
+        'count': 1,
+        'results': [{'id': 9, 'voucher_number': number}],
+      }));
+    });
+    ApiClient.dio.interceptors.add(requests);
+    addTearDown(() => ApiClient.dio.interceptors.remove(requests));
+    await pumpScreen(tester, const TallyDataViewerScreen(), container);
+    await tester.pumpAndSettle();
+    final signal = SyncSignals.instance.vouchers;
+    signal.value = {9};
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(reads, 0);
+    final tab = find.widgetWithText(Tab, 'Vouchers');
+    await tester.ensureVisible(tab);
+    await tester.tap(tab);
+    signal.value = {9};
+    signal.value = {9};
+    await tester.pumpAndSettle();
+    expect(reads, 1);
+    expect(find.text('Published voucher'), findsOneWidget);
+
+    number = 'Newly published voucher';
+    final start = tester.binding.clock.now();
+    signal.value = {9};
+    signal.value = {9};
+    final visible = find.text(number);
+    for (var frame = 0; frame < 20 && visible.evaluate().isEmpty; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(visible, findsOneWidget);
+    expect(reads, 2);
+    final elapsed = tester.binding.clock.now().difference(start).inMilliseconds;
+    debugPrint('P07 signal to visible voucher list, simulated frame clock: ${elapsed}ms');
+  });
+
+  testSessionWidgets('open voucher detail reloads its own publication and hides after workspace changes',
+      (tester) async {
+    useTallSurface(tester);
+    ApiClient.setWorkspace('11:dataset:15@1');
+    var label = 'Previous verified entry';
+    final documents = InterceptorsWrapper(onRequest: (request, handler) {
+      if (request.path != '/api/tally/vouchers/9/') {
+        handler.next(request);
+        return;
+      }
+      handler.resolve(Response(requestOptions: request, statusCode: 200, data: {
+        'entries': [{'ledger_name': label, 'amount': '10.00'}],
+      }));
+    });
+    ApiClient.dio.interceptors.add(documents);
+    addTearDown(() => ApiClient.dio.interceptors.remove(documents));
+    await pumpScreen(tester, const TallyVoucherDetailScreen(voucherId: 9), container);
+    await tester.pumpAndSettle();
+    expect(find.text('Previous verified entry'), findsOneWidget);
+
+    label = 'New verified entry';
+    SyncSignals.instance.vouchers.value = {10};
+    await tester.pumpAndSettle();
+    expect(find.text('Previous verified entry'), findsOneWidget);
+    expect(find.text('New verified entry'), findsNothing);
+
+    SyncSignals.instance.vouchers.value = {9};
+    await tester.pumpAndSettle();
+    expect(find.text('New verified entry'), findsOneWidget);
+    ApiClient.setWorkspace('11:dataset:16@2');
+    await tester.pumpAndSettle();
+    expect(find.text('New verified entry'), findsNothing);
+    expect(find.text('Reopen this voucher in the current workspace.'), findsOneWidget);
   });
 
   testSessionWidgets('customer mapping includes nested customer ledger without GSTIN',

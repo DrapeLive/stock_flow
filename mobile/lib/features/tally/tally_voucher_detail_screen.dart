@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/api_client.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/repositories.dart';
 import 'tally_ui.dart';
@@ -23,8 +25,40 @@ class TallyVoucherDetailScreen extends StatefulWidget {
 }
 
 class _TallyVoucherDetailScreenState extends State<TallyVoucherDetailScreen> {
-  late final Future<Map<String, dynamic>> _detail = repos.tally
+  late final int _openedRevision;
+  late Future<Map<String, dynamic>> _detail = _load();
+  final _changes = SyncSignals.instance.vouchers;
+
+  @override
+  void initState() {
+    super.initState();
+    _openedRevision = ApiClient.commercialReadRevision.value;
+    _changes.addListener(_refreshIfAffected);
+  }
+
+  @override
+  void dispose() {
+    _changes.removeListener(_refreshIfAffected);
+    super.dispose();
+  }
+
+  Future<Map<String, dynamic>> _load() => repos.tally
       .voucherDetail(widget.voucherId, postedVersion: widget.postedVersion);
+
+  void _refreshIfAffected() {
+    if (widget.postedVersion != null ||
+        ApiClient.commercialRefreshPending ||
+        _openedRevision != ApiClient.commercialReadRevision.value) {
+      return;
+    }
+    final affected = _changes.value;
+    if (affected.contains(0) || affected.contains(widget.voucherId)) {
+      final next = _load();
+      setState(() {
+        _detail = next;
+      });
+    }
+  }
 
   String _value(Map<String, dynamic> map, String key, [String fallback = '—']) {
     final value = map[key];
@@ -114,7 +148,20 @@ class _TallyVoucherDetailScreenState extends State<TallyVoucherDetailScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+        valueListenable: ApiClient.commercialReadRevision,
+        builder: (context, revision, _) => revision == _openedRevision &&
+                !ApiClient.commercialRefreshPending
+            ? _buildVoucher(context)
+            : TallyPage(
+                title: 'Voucher',
+                body: const Center(
+                  child: Text('Reopen this voucher in the current workspace.'),
+                ),
+              ),
+      );
+
+  Widget _buildVoucher(BuildContext context) {
     final initial = widget.voucher ?? {};
     return TallyPage(
       title: _value(

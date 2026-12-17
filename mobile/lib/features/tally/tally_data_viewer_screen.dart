@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../data/repositories.dart';
 import '../items/catalogue_sync.dart';
 import 'tally_customer_mapping_screen.dart';
@@ -52,12 +53,17 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
   Timer? _retainedExpiry;
   bool _checkingLedgerPublication = false;
   String? _ledgerPublication;
+  bool _vouchersDirty = false;
+  int _voucherRead = 0;
+  Timer? _voucherRefresh;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 8, vsync: this);
     _tabController.addListener(_watchLedgerPublications);
+    _tabController.addListener(_refreshVisibleVouchers);
+    SyncSignals.instance.vouchers.addListener(_onVoucherPublication);
     ApiClient.commercialReadRevision.addListener(_scopeChanged);
     CatalogueSync.ledgerGroups.directoryRevision.addListener(_loadGroups);
     CatalogueSync.ledgerMasters.directoryRevision
@@ -72,7 +78,9 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
     CatalogueSync.ledgerGroups.directoryRevision.removeListener(_loadGroups);
     CatalogueSync.ledgerMasters.directoryRevision
         .removeListener(_onLedgerProjection);
+    SyncSignals.instance.vouchers.removeListener(_onVoucherPublication);
     _ledgerRefresh?.cancel();
+    _voucherRefresh?.cancel();
     _retainedExpiry?.cancel();
     _tabController.dispose();
     _searchController.dispose();
@@ -244,6 +252,7 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
       _loading = false;
     });
     _watchRetainedExpiry();
+    _refreshVisibleVouchers();
   }
 
   void _watchRetainedExpiry() {
@@ -344,8 +353,36 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
     }
   }
 
-  Future<void> _loadVouchers() async {
+  void _onVoucherPublication() {
+    _vouchersDirty = true;
+    _refreshVisibleVouchers();
+  }
+
+  void _refreshVisibleVouchers() {
+    if (!_vouchersDirty ||
+        _loading ||
+        _tabController.index != 2 ||
+        _voucherRefresh != null ||
+        ApiClient.commercialRefreshPending) {
+      return;
+    }
+    _voucherRefresh = Timer(const Duration(milliseconds: 125), () {
+      _voucherRefresh = null;
+      if (!mounted ||
+          _loading ||
+          _tabController.index != 2 ||
+          ApiClient.commercialRefreshPending) {
+        return;
+      }
+      _vouchersDirty = false;
+      unawaited(_loadVouchers(background: true));
+    });
+  }
+
+  Future<void> _loadVouchers({bool background = false}) async {
     final revision = _loadRevision;
+    final read = ++_voucherRead;
+    bool current() => mounted && revision == _loadRevision && read == _voucherRead;
     try {
       final query = _searchController.text.trim();
       final res = await repos.tally.vouchers(
@@ -353,14 +390,19 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
         search: query.isEmpty ? null : query,
         pageSize: _pageSize,
       );
-      if (!mounted || revision != _loadRevision) return;
+      if (!current()) return;
       setState(() {
         _vouchersData = res;
       });
+      _watchRetainedExpiry();
     } catch (e) {
-      if (!mounted || revision != _loadRevision) return;
+      if (!current()) return;
+      final problem = ApiClient.mapError(e);
+      final denied = problem.statusCode == 401 || problem.statusCode == 403;
+      if (background && !denied) return;
       setState(() {
-        _error = e.toString();
+        if (denied) _vouchersData = {};
+        _error = problem.message;
       });
     }
   }
@@ -387,6 +429,9 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
   }
 
   void _clearFilteredData() {
+    _voucherRefresh?.cancel();
+    _voucherRefresh = null;
+    _vouchersDirty = false;
     _retainedExpiry?.cancel();
     _searchController.clear();
     _selectedGroup = null;

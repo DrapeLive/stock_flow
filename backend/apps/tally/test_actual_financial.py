@@ -1258,17 +1258,33 @@ class ActualFinancialTests(ActivationFixture):
     def test_movement_observes_a_regularized_invoice_without_rewriting_verified_execution(self):
         movement = self.voucher_row()
         movement["reference_number"] = "INV-13-01"
+        movement["invoice"] = {"source_observed": True, "entry_mode": "Accounting Voucher View",
+            "voucher_class": "", "narration": "", "party_name": self.ledger.name,
+            "party_address": "", "party_gstin": "", "item_lines": [], "ledger_lines": [
+                {"ledger": self.ledger.name, "amount": "-20.00", "tax_rate": "", "is_party": True},
+                {"ledger": self.counter.name, "amount": "20.00", "tax_rate": "", "is_party": False},
+            ]}
         original = TallyVoucher.objects.create(company=self.brand, connection=self.first,
             external_id=movement["voucher_guid"], reference_number=movement["reference_number"],
             source_transport="XML", alter_id=72, is_optional=True, raw_xml="Original readback")
-        job = TallyInvoiceSyncJob.objects.create(company=self.brand, connection=self.first, order=self.order,
-            customer=self.customer, invoice_number=original.reference_number, idempotency_key="financial-readback",
-            workspace_revision=operating_context(self.brand.pk).revision, verified_at=self.clock,
-            tally_voucher_identifier=original.external_id, status="OPTIONAL_PENDING",
-            invoice_snapshot={"source_epoch": self.scope["epoch"]},
-            reconciliation_details={"creation_receipt": {"master_id": movement["master_id"], "company_guid": self.company}})
+        job = self.job
+        job.invoice_number = original.reference_number
+        job.verified_at = self.clock
+        job.tally_voucher_identifier = original.external_id.upper()
+        job.status = "OPTIONAL_PENDING"
+        job.invoice_snapshot = {"source_epoch": self.scope["epoch"]}
+        job.reconciliation_details = {"creation_receipt": {"master_id": movement["master_id"], "company_guid": self.company}}
+        job.save()
         original_values = TallyVoucher.objects.values().get(pk=original.pk)
         job_values = TallyInvoiceSyncJob.objects.values().get(pk=job.pk)
+        admin = self.admin_api()
+        sync_path = "/api/sync/snapshot/"
+        sync_params = {"entity": "orders", "protocol": 2, "profile": "native-history-v1"}
+        initial = admin.get(sync_path, sync_params, **headers(self.brand))
+        self.assertEqual(initial.status_code, 200, initial.data)
+        order, = initial.data["rows"]
+        self.assertNotIn("retained_document", order["dispatch_invoices"][0])
+        since = {**sync_params, "since": initial.data["cursor"], "scope": initial.data["scope"]}
 
         mismatched = {**movement, "reference_number": "Different reference"}
         scope, start, batch, url = self.prepare(actual.HISTORY, [mismatched], movement_currency="INR")
@@ -1276,22 +1292,37 @@ class ActualFinancialTests(ActivationFixture):
             self.start_batch(start, batch, url)
             self.assertEqual(self.connector_post(url + "/finalize/").status_code, 409)
             self.assertFalse(TallyFinancialCheckpoint.objects.exists())
+        self.assertEqual(admin.get(sync_path, since, **headers(self.brand)).data["rows"], [])
 
         scope, start, batch, url = self.prepare(actual.HISTORY, [movement], movement_currency="INR")
         with self.settings(TALLY_ACTUAL_MASTER_BASELINE=scope):
             self.start_batch(start, batch, url)
+            started = perf_counter()
             response = self.connector_post(url + "/finalize/")
+            finalize_ms = (perf_counter() - started) * 1000
             self.assertEqual(response.status_code, 200, response.data)
         version = TallyVoucherVersion.objects.get(disposition="VERIFIED")
         self.assertEqual((version.voucher_id, version.evidence["state"]), (original.pk, "REGULAR"))
         self.assertEqual(TallyFinancialCheckpoint.objects.get().publication_id, version.run_id)
         self.assertEqual(TallyVoucher.objects.values().get(pk=original.pk), original_values)
         self.assertEqual(TallyInvoiceSyncJob.objects.values().get(pk=job.pk), job_values)
+        started = perf_counter()
+        delta = admin.get(sync_path, since, **headers(self.brand))
+        delta_ms = (perf_counter() - started) * 1000
+        self.assertEqual(delta.status_code, 200, delta.data)
+        if os.environ.get("STOCKFLOW_P07_TIMINGS"):
+            print(f"P07 finalize {finalize_ms:.1f}ms, native delta {delta_ms:.1f}ms, {len(delta.content)} bytes")
+        retained, = delta.data["rows"]
+        self.assertEqual(retained["id"], self.order.pk)
+        self.assertEqual(retained["dispatch_invoices"][0]["retained_document"],
+                         {"ledger": self.ledger.pk, "version": version.pk, "voucher": original.pk})
+        self.assertFalse(delta.data["removed_ids"])
+        empty = admin.get(sync_path, {**since, "since": delta.data["cursor"]}, **headers(self.brand))
+        self.assertEqual(empty.data["rows"], [])
         current_voucher = actual.current_invoice_voucher(job)
         self.assertEqual((current_voucher["state"], current_voucher["number"]), ("REGULAR", movement["voucher_number"]))
         job.invoice_snapshot = {"source_epoch": str(uuid4())}
         self.assertIsNone(actual.current_invoice_voucher(job))
-        admin = self.admin_api()
         listed = admin.get("/api/tally/vouchers/", {"ledger": self.counter.pk}, **headers(self.brand))
         self.assertEqual(listed.status_code, 200, listed.data)
         row, = listed.data["results"]

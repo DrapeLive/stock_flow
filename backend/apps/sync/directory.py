@@ -66,6 +66,8 @@ def _workspace_projection(request, agent, limit, entity, queryset, serialize, *,
         labels = Q(agent_id__in=[pk for kind, pk in targets if kind == "agent_label"])
         if entity == "order":
             labels |= Q(customer_id__in=[pk for kind, pk in targets if kind == "order_customer_label"])
+            if profile == NATIVE_ORDER_PROFILE:
+                labels |= Q(shipment_invoices__pk__in=[pk for kind, pk in targets if kind == "invoice"])
         related = set()
         if entity in ("customer", "order"):
             related = set(rows.filter(labels).order_by("pk").values_list("pk", flat=True).distinct()[:DELTA_LIMIT + 1])
@@ -77,6 +79,8 @@ def _workspace_projection(request, agent, limit, entity, queryset, serialize, *,
     }.get(entity, (entity,))
     if profile == NATIVE_ORDER_PROFILE:
         topics += ("order_history_revoked",)
+        if user.role == "ADMIN":
+            topics += ("invoice",)
 
     response = projection_page(
         request, rows, company=company, scope=scope, limit=limit, serialize=serialize,

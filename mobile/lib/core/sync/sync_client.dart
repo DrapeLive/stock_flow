@@ -580,6 +580,8 @@ class SyncClient with WidgetsBindingObserver {
     final expectedWorkspace = _workspace;
     final notifications = <ValueNotifier<int>>{};
     final orderDetails = <int>{};
+    final vouchers = <int>{};
+    var invoiceChanged = false;
     final catalogue = <SyncEvent>[];
     void notifyPage() {
       if (generation != _generation || expectedWorkspace != _workspace) return;
@@ -587,10 +589,17 @@ class SyncClient with WidgetsBindingObserver {
         signal.value++;
       }
       notifications.clear();
+      if (orderDetails.isNotEmpty || invoiceChanged) {
+        unawaited(CatalogueSync.orders.refreshDirectory());
+        invoiceChanged = false;
+      }
       if (orderDetails.isNotEmpty) {
-        CatalogueSync.orders.refreshDirectory();
         SyncSignals.instance.orderDetails.value = Set.of(orderDetails);
         orderDetails.clear();
+      }
+      if (vouchers.isNotEmpty) {
+        SyncSignals.instance.vouchers.value = Set.of(vouchers);
+        vouchers.clear();
       }
       if (catalogue.isNotEmpty) {
         SyncSignals.instance.catalogue.value = List.of(catalogue);
@@ -637,6 +646,10 @@ class SyncClient with WidgetsBindingObserver {
             await _apply(event, notifications.add);
             if ((event.entity == 'order' || event.entity == 'order_history_revoked') && event.entityId != null) {
               orderDetails.add(event.entityId!);
+            }
+            if (event.entity == 'invoice') invoiceChanged = true;
+            if (event.entity == 'voucher_summary' && event.entityId != null) {
+              vouchers.add(event.entityId!);
             }
             if (event.touchesItems) catalogue.add(event);
           }
