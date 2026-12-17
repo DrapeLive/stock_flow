@@ -2303,6 +2303,8 @@ class TallyRepo {
     String? to,
   }) async* {
     final session = LedgerMirror.enabled ? LedgerMirror.sessionScope() : null;
+    final projectedBills = customerId != null && connectionId == null &&
+        nativeId == null && from == null && to == null && part == 'bills';
     final scope = session == null
         ? null
         : LedgerMirror.reportScope(
@@ -2316,9 +2318,11 @@ class TallyRepo {
         (session == null || LedgerMirror.sessionScope() == session);
     Map<String, dynamic>? saved;
     if (scope != null && session != null) {
-      try {
-        saved = await LedgerMirror.instance.readDocument(scope, session);
-      } catch (_) {}
+      if (!projectedBills) {
+        try {
+          saved = await LedgerMirror.instance.readDocument(scope, session);
+        } catch (_) {}
+      }
       if (customerId != null &&
           connectionId == null &&
           nativeId == null &&
@@ -2357,7 +2361,7 @@ class TallyRepo {
           to: to);
       if (!current()) return;
       yield result;
-      if (scope != null && session != null) {
+      if (scope != null && session != null && !projectedBills) {
         try {
           if (result['mode'] == 'TALLY') {
             await LedgerMirror.instance.saveDocument(scope, session, result);

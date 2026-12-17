@@ -513,7 +513,7 @@ class CatalogueSync {
         (!isDirectory || revision == ApiClient.commercialReadRevision.value);
     try {
       final saved = _accountingReadBlocked ? null : await _store.state(identity);
-      if (saved != null) {
+      if (saved != null && (!_customerFinance || saved['scope'] != '')) {
         final result = await _changes(
             identity,
             saved['slot'] as int,
@@ -522,9 +522,14 @@ class CatalogueSync {
             saved['options'] as String,
             current,
             staging: false);
-        if (result) return;
+        if (result) {
+          if (_customerFinance) await _restoreUnpagedBills(identity, current);
+          return;
+        }
         if (!current()) return;
-        await _store.clear(identity);
+        if (!_customerFinance || (await _store.state(identity))?['scope'] != '') {
+          await _store.clear(identity);
+        }
         _invalidateView();
       }
       if (!current()) return;
@@ -569,6 +574,7 @@ class CatalogueSync {
           throw StateError('Empty catalogue continuation.');
         }
         count += rows.length;
+        if (_customerFinance) await _prepareBills(identity, rows, current);
         await _store.write(identity, slot, rows, const [],
             current: current, customerFinance: _billProjection,
             snapshotProgress: _customerFinance ? {
@@ -603,6 +609,11 @@ class CatalogueSync {
       final page =
           await _request(identity, current, {'scope': scope, 'since': cursor});
       if (page['mode'] == 'reset') {
+        if (_customerFinance && !staging && page['scope'] == scope && current()) {
+          // Keep encrypted bill bodies for matching fingerprints during the
+          // replacement. A reset requires a new grant before any old row can serve.
+          await _store.retainUnservableFinance(identity, cursor);
+        }
         if (entity == 'customers') {
           _detailRevision++;
           await _store.removeRetainedDetail('customer:$identity');
@@ -622,6 +633,12 @@ class CatalogueSync {
       final removed =
           (page[isDirectory ? 'removed_ids' : 'removed_item_ids'] as List)
               .cast<int>();
+      if (_customerFinance) {
+        for (final id in removed) {
+          await _store.forgetDirectoryRecord(identity, id);
+        }
+        await _prepareBills(identity, rows, current);
+      }
       changed = changed || rows.isNotEmpty || removed.isNotEmpty;
       if ((entity == 'customers' || entity == 'orders') &&
           (rows.isNotEmpty || removed.isNotEmpty)) _detailRevision++;
@@ -647,6 +664,100 @@ class CatalogueSync {
     return true;
   }
 
+  static const _billObservation = {
+    'snapshot_row_id', 'as_of', 'source', 'aging_as_of', 'aging_status',
+    'aging_bucket',
+  };
+
+  Future<void> _prepareBills(String identity, List<CatalogueRow> rows,
+      bool Function() current) async {
+    for (final row in rows) {
+      if (row['bill_revision'] case final String revision) {
+        await _downloadBills(identity, row['id'] as int, revision,
+            row['bill_count'] as int, current);
+      }
+    }
+  }
+
+  Future<CatalogueRow> _billRequest(String identity, int id,
+      bool Function() current, CatalogueRow query) async {
+    try {
+      return await _request(identity, current, {'bill_customer': id, ...query});
+    } on DioException catch (error) {
+      if (current() && error.response?.statusCode == 404) {
+        await _store.forgetDirectoryRecord(identity, id);
+        _invalidateView();
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _downloadBills(String identity, int id, String revision, int count,
+      bool Function() current) async {
+    var after = await _store.billProgress(identity, id, revision, count, current);
+    while (after < count) {
+      final page = await _billRequest(identity, id, current,
+          {'bill_revision': revision, 'bill_after': after});
+      if (page['mode'] != 'bill-index' || page['revision'] != revision ||
+          page['count'] != count || page['after'] != after) {
+        throw StateError('Outstanding publication changed during synchronization.');
+      }
+      final entries = (page['entries'] as List).cast<List>();
+      final observations = (page['observations'] as List).cast<CatalogueRow>();
+      final keys = [for (final entry in entries) entry.first as String];
+      final end = after + keys.length;
+      if (keys.isEmpty || keys.length > 50 || keys.toSet().length != keys.length ||
+          end > count || page['next_after'] != (end == count ? null : end)) {
+        throw const FormatException('Invalid outstanding page.');
+      }
+      final saved = await _store.reusableBills(identity, id, keys);
+      final missing = keys.where((key) => !saved.containsKey(key)).toList();
+      var downloaded = <String, dynamic>{};
+      if (missing.isNotEmpty) {
+        final result = await _billRequest(identity, id, current,
+            {'bill_revision': revision, 'bill_key': missing});
+        if (result['mode'] != 'bill-details' || result['revision'] != revision) {
+          throw StateError('Outstanding publication changed during synchronization.');
+        }
+        downloaded = result['details'] as CatalogueRow;
+        if (downloaded.length != missing.length ||
+            !missing.every(downloaded.containsKey)) {
+          throw const FormatException('Outstanding page details are incomplete.');
+        }
+      }
+      await _store.stageBillPage(identity, id, revision, count, after, {
+        for (final entry in entries)
+          entry.first as String: {
+            ...? (downloaded[entry.first] as CatalogueRow? ??
+                (saved[entry.first]?..removeWhere((key, _) => _billObservation.contains(key)))),
+            ...observations[entry.last as int],
+          }
+      }, current);
+      after = end;
+    }
+  }
+
+  Future<void> _restoreUnpagedBills(String identity, bool Function() current) async {
+    var after = 0;
+    while (current()) {
+      final rows = await _store.unpagedBills(identity, after, 25);
+      if (rows.isEmpty) return;
+      for (final row in rows) {
+        final id = row['id'] as int;
+        final plan = await _billRequest(identity, id, current, {});
+        if (plan['mode'] != 'bill-plan') {
+          throw const FormatException('Outstanding plan is unavailable.');
+        }
+        final count = plan['count'] as int;
+        final revision = plan['revision'] as String;
+        if (count > 0) await _downloadBills(identity, id, revision, count, current);
+        await _store.publishUnpagedBills(identity, id, revision, count,
+            plan['summary'] as CatalogueRow, current);
+        after = id;
+      }
+    }
+  }
+
   Future<CatalogueRow> _request(
       String identity, bool Function() current, CatalogueRow params) async {
     if (!current()) throw StateError('Catalogue session changed.');
@@ -664,6 +775,7 @@ class CatalogueSync {
           'protocol': 2,
           if (isDirectory) 'entity': entity,
           if (entity == 'customers') 'profile': 'native-v1',
+          if (_customerFinance) 'bill_pages': '1',
           ...params
         },
         options: ApiClient.pinWorkspace(isDirectory ? workspace : null)

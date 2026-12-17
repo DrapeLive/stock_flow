@@ -2472,8 +2472,8 @@
     "semantic_hash": "e38fe0d2e86faf5f44f0a3e73e7fb736"
   },
   "mobile/android/app/build.gradle.kts": {
-    "mtime": 1797273638.062704,
-    "seen": 1797274504.9082081,
+    "mtime": 1797514926.7241416,
+    "seen": 1797515061.5038214,
     "ast_hash": "9e5ee225afc3c0cbacfdd7b7ae1c716d",
     "semantic_hash": ""
   },
@@ -2622,9 +2622,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/data/repositories.dart": {
-    "mtime": 1797510636.0803628,
-    "seen": 1797512757.5971236,
-    "ast_hash": "bb672d85e5f1fc972b9e619d425a3cda",
+    "mtime": 1797514045.6988199,
+    "seen": 1797515061.512073,
+    "ast_hash": "e26a9d45f9488e9be0288bc7a674fa4f",
     "semantic_hash": ""
   },
   "mobile/lib/features/analytics/analytics_screen.dart": {
@@ -7308,15 +7308,15 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/financial_reporting.py": {
-    "mtime": 1797508932.370744,
-    "seen": 1797509656.0090551,
-    "ast_hash": "65c35832604442177756f2d0341569db",
+    "mtime": 1797513921.3182087,
+    "seen": 1797515061.3601985,
+    "ast_hash": "226fc2d1443d1bc39c3dbfd636209613",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_financial_reporting.py": {
-    "mtime": 1797508448.5009372,
-    "seen": 1797509656.037022,
-    "ast_hash": "9491d4dd156fcadde6a5b8cb2d8bf1ea",
+    "mtime": 1797514930.2919679,
+    "seen": 1797515061.4024885,
+    "ast_hash": "3ffc16b16b1b835ddeab68c4321fc119",
     "semantic_hash": ""
   },
   "docs/tally/examples/PHASE_9C_SYNTHETIC_CUSTOMER_AND_AGENT_FINANCIAL_REPORTING.json": {
@@ -7338,9 +7338,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/tally/tally_financial_panel.dart": {
-    "mtime": 1797479413.4852867,
-    "seen": 1797479761.5397522,
-    "ast_hash": "d4e61f96c7b5a1665cee52bc870e74ca",
+    "mtime": 1797514627.931182,
+    "seen": 1797515061.5225613,
+    "ast_hash": "f8cf996e2c4d3578df1be15ae1a2c3f0",
     "semantic_hash": ""
   },
   "mobile/test/tally_financial_panel_test.dart": {
@@ -9498,15 +9498,15 @@
     "semantic_hash": ""
   },
   "mobile/lib/data/catalogue_database.dart": {
-    "mtime": 1797510243.7280486,
-    "seen": 1797512757.5961196,
-    "ast_hash": "b75e595c9237b2d100d6d4d73e2ffb0c",
+    "mtime": 1797514773.3646498,
+    "seen": 1797515061.512073,
+    "ast_hash": "6fe86f9175b82483c89f9606dd852a79",
     "semantic_hash": ""
   },
   "mobile/lib/features/items/catalogue_sync.dart": {
-    "mtime": 1797510636.082374,
-    "seen": 1797512757.5991576,
-    "ast_hash": "62e2c8b94d776fbf71a2a737115f5e95",
+    "mtime": 1797514773.3848112,
+    "seen": 1797515061.5142467,
+    "ast_hash": "0ae2e6a62afac8964f273882c6ccfd30",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.d81fe3d91b.txt": {
@@ -9594,9 +9594,9 @@
     "semantic_hash": ""
   },
   "backend/apps/sync/finance.py": {
-    "mtime": 1797470552.5647871,
-    "seen": 1797471028.669209,
-    "ast_hash": "a3ce752f1492de3b43779c2df96ee366",
+    "mtime": 1797513975.8339655,
+    "seen": 1797515061.346383,
+    "ast_hash": "30b679d7fd1a7ec04a6c24c59665aea6",
     "semantic_hash": ""
   },
   "frontend/lib/sync/useActiveTransports.ts": {
@@ -9858,15 +9858,27 @@
     "semantic_hash": ""
   },
   "mobile/integration_test/authorized_ledger_backfill_device_test.dart": {
-    "mtime": 1797512490.8817673,
-    "seen": 1797512757.5871205,
-    "ast_hash": "e7111eb19e4bce68cefae8e1403fe58c",
+    "mtime": 1797514582.1282382,
+    "seen": 1797515061.504356,
+    "ast_hash": "679facc1dbee718261c50e1439850048",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_P02_OFFLINE_FINANCIAL_BACKFILL.md": {
-    "mtime": 1797512756.0860486,
-    "seen": 1797512757.714286,
-    "ast_hash": "18dd28ef2c6925f7e50af707449ef0f7",
+    "mtime": 1797513602.443147,
+    "seen": 1797515061.6179636,
+    "ast_hash": "f8211585db65621bbb906b6003793765",
+    "semantic_hash": ""
+  },
+  "mobile/integration_test/outstanding_pages_device_test.dart": {
+    "mtime": 1797514511.5916727,
+    "seen": 1797515061.5060463,
+    "ast_hash": "c78d08d75dd717d496e238241d9297ef",
+    "semantic_hash": ""
+  },
+  "docs/tally/PHASE_13_P03_OFFLINE_OUTSTANDING_PAGINATION.md": {
+    "mtime": 1797514919.1361148,
+    "seen": 1797515061.6179636,
+    "ast_hash": "bd77e668748f514a168636a6f0b1ad71",
     "semantic_hash": ""
   }
 }

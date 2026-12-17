@@ -400,6 +400,8 @@ class _FinancialResultState extends State<_FinancialResult> {
                 ],
                 if (data['availability'] == 'UNAVAILABLE')
                   const Text('No verified amounts are available.'),
+                if (coverage == 'COVERED_SUBTOTAL')
+                  const Text('Pending bills reflect the captured observations.'),
                 if (data['verified_zero_bills'] case final Map source) ...[
                   Text(source['currency'] == null
                       ? 'No outstanding bills or bill credits in this Tally snapshot.'
@@ -473,7 +475,11 @@ class _FinancialResultState extends State<_FinancialResult> {
                     Text(
                         "Bill date ${row['bill_date'] ?? 'unavailable'} · Due ${row['due_date'] ?? 'unavailable'}"),
                     if (row['aging_bucket'] != null)
-                      Text("Aging · ${_caption(row['aging_bucket'])}"),
+                      Text([
+                        "Aging · ${_caption(row['aging_bucket'])}",
+                        if (row['aging_as_of'] ?? row['as_of'] case final String date)
+                          'as of $date',
+                      ].join(' · ')),
                     for (final settlement
                         in _rows(row['settlement_observations']))
                       Text(

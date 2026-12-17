@@ -49,7 +49,7 @@ class CatalogueDatabase {
     }
     return cipher.openDatabase(path,
         password: key,
-        version: 6,
+        version: 7,
         onConfigure: _configure,
         onCreate: _create, onUpgrade: (db, from, to) async {
       if (from < 2) await _createOrderDetails(db);
@@ -57,6 +57,7 @@ class CatalogueDatabase {
       if (from < 4) await _createFinancialBills(db);
       if (from < 5) await _indexVoucherSummaries(db);
       if (from < 6) await _addOfflineGrant(db);
+      if (from < 7) await _indexFinancialBills(db);
     });
   }
 
@@ -95,6 +96,7 @@ class CatalogueDatabase {
       await _createOrderDetails(db);
       await _createLocalOrderDrafts(db);
       await _createFinancialBills(db);
+      await _indexFinancialBills(db);
       await _indexVoucherSummaries(db);
     }
   }
@@ -112,6 +114,151 @@ class CatalogueDatabase {
       'amount TEXT NOT NULL, due_date TEXT, payload TEXT NOT NULL, '
       'PRIMARY KEY (owner, slot, customer, ordinal), '
       'FOREIGN KEY (owner, slot, customer) REFERENCES catalogue_items (owner, slot, id) ON DELETE CASCADE)');
+
+  Future<void> _indexFinancialBills(Database db) async {
+    await db.execute('ALTER TABLE financial_bills ADD COLUMN fingerprint TEXT');
+    await db.execute(
+        'CREATE INDEX financial_bill_fingerprint ON financial_bills (owner, slot, customer, fingerprint)');
+  }
+
+  static String _billStage(String owner) => '$owner#bills';
+
+  Future<List<CatalogueRow>> unpagedBills(
+      String owner, int after, int limit) async {
+    final db = await _db();
+    final rows = await db.rawQuery(
+        'SELECT item.payload FROM catalogue_items item JOIN catalogue_state s '
+        'ON s.owner = item.owner AND s.slot = item.slot '
+        r"WHERE item.owner = ? AND item.id > ? AND json_extract(item.payload, '$.bill_count') IS NULL "
+        'ORDER BY item.id LIMIT ?', [owner, after, limit]);
+    return [for (final row in rows) jsonDecode(row['payload'] as String) as CatalogueRow];
+  }
+
+  Future<CatalogueRow?> _billRecord(DatabaseExecutor db, String owner, int slot, int id) async {
+    final rows = await db.query('catalogue_items', columns: ['payload'],
+        where: 'owner = ? AND slot = ? AND id = ?', whereArgs: [owner, slot, id]);
+    return rows.isEmpty ? null : jsonDecode(rows.single['payload'] as String) as CatalogueRow;
+  }
+
+  Future<int?> _savedBillSlot(DatabaseExecutor db, String owner, int id, String revision, int count) async {
+    final rows = await db.query('catalogue_items', columns: ['slot', 'payload'],
+        where: 'owner = ? AND id = ?', whereArgs: [owner, id]);
+    for (final row in rows) {
+      final metadata = jsonDecode(row['payload'] as String) as CatalogueRow;
+      if (metadata['bill_revision'] != revision || metadata['bill_count'] != count) continue;
+      final slot = row['slot'] as int;
+      if (await _savedBillCount(db, owner, slot, id) == count) return slot;
+    }
+    return null;
+  }
+
+  Future<int> _savedBillCount(DatabaseExecutor db, String owner, int slot, int id) async =>
+      Sqflite.firstIntValue(await db.rawQuery(
+          'SELECT COUNT(*) FROM financial_bills WHERE owner = ? AND slot = ? AND customer = ?',
+          [owner, slot, id]))!;
+
+  Future<int> billProgress(String owner, int id, String revision, int count,
+      bool Function() current) async {
+    final db = await _db();
+    return db.transaction((tx) async {
+      if (!current()) throw StateError('Catalogue session changed.');
+      if (await _savedBillSlot(tx, owner, id, revision, count) != null) return count;
+      final shadow = _billStage(owner);
+      final stage = await _billRecord(tx, shadow, 0, id);
+      if (stage?['revision'] == revision && stage?['count'] == count) {
+        final after = stage!['after'] as int;
+        if (await _savedBillCount(tx, shadow, 0, id) == after) return after;
+      }
+      await tx.insert('catalogue_items', {
+        'owner': shadow, 'slot': 0, 'id': id, 'name': '', 'category': '',
+        'payload': jsonEncode({'revision': revision, 'count': count, 'after': 0}),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      return 0;
+    });
+  }
+
+  Future<Map<String, CatalogueRow>> reusableBills(String owner, int id, List<String> keys) async {
+    final rows = await (await _db()).query('financial_bills', columns: ['fingerprint', 'payload'],
+        where: 'owner = ? AND customer = ? AND fingerprint IN (${keys.map((_) => '?').join(',')})',
+        whereArgs: [owner, id, ...keys]);
+    return {for (final row in rows) row['fingerprint'] as String:
+        jsonDecode(row['payload'] as String) as CatalogueRow};
+  }
+
+  Future<void> stageBillPage(String owner, int id, String revision, int count,
+      int after, Map<String, CatalogueRow> bills, bool Function() current) async {
+    final db = await _db();
+    await db.transaction((tx) async {
+      if (!current()) throw StateError('Catalogue session changed.');
+      final shadow = _billStage(owner);
+      final stage = await _billRecord(tx, shadow, 0, id);
+      if (stage?['revision'] != revision || stage?['after'] != after ||
+          stage?['count'] != count || after + bills.length > count) {
+        throw StateError('Outstanding checkpoint changed.');
+      }
+      final batch = tx.batch();
+      for (final (index, bill) in bills.entries.indexed) {
+        batch.insert('financial_bills', _billValues(shadow, 0, id, after + index,
+            bill.value, fingerprint: bill.key));
+      }
+      batch.update('catalogue_items', {
+        'payload': jsonEncode({...stage!, 'after': after + bills.length}),
+      }, where: 'owner = ? AND slot = 0 AND id = ?', whereArgs: [shadow, id]);
+      await batch.commit(noResult: true);
+      if (!current()) throw StateError('Catalogue session changed.');
+    });
+  }
+
+  static CatalogueRow _billValues(String owner, int slot, int id, int ordinal,
+      CatalogueRow bill, {String? fingerprint}) => {
+    'owner': owner, 'slot': slot, 'customer': id, 'ordinal': ordinal,
+    'currency': bill['currency'], 'amount': bill['pending_amount'],
+    'due_date': bill['due_date'], 'payload': jsonEncode(bill),
+    'fingerprint': fingerprint,
+  };
+
+  void _copyBills(Batch batch, String source, int from, String owner, int slot, int id) {
+    batch.rawInsert(
+        'INSERT INTO financial_bills (owner, slot, customer, ordinal, currency, amount, due_date, payload, fingerprint) '
+        'SELECT ?, ?, customer, ordinal, currency, amount, due_date, payload, fingerprint '
+        'FROM financial_bills WHERE owner = ? AND slot = ? AND customer = ?',
+        [owner, slot, source, from, id]);
+  }
+
+  Future<void> publishUnpagedBills(String owner, int id, String revision, int count,
+      CatalogueRow summary, bool Function() current) async {
+    final db = await _db();
+    await db.transaction((tx) async {
+      if (!current()) throw StateError('Catalogue session changed.');
+      final active = await state(owner, tx);
+      if (active == null) return;
+      final slot = active['slot'] as int;
+      final row = await _billRecord(tx, owner, slot, id);
+      if (row == null || row['bill_count'] != null) return;
+      final batch = tx.batch();
+      if (count > 0) await _publishStagedBills(tx, batch, owner, slot, id, revision, count);
+      batch.update('catalogue_items', {'payload': jsonEncode({
+        ...row, 'bill_count': count, if (count > 0) 'bill_revision': revision,
+        'bill_summary': {...row['bill_summary'] as Map, ...summary},
+        '_bills_saved_at': DateTime.now().millisecondsSinceEpoch,
+      })}, where: 'owner = ? AND slot = ? AND id = ?', whereArgs: [owner, slot, id]);
+      await batch.commit(noResult: true);
+      if (!current()) throw StateError('Catalogue session changed.');
+    });
+  }
+
+  Future<void> _publishStagedBills(DatabaseExecutor tx, Batch batch, String owner,
+      int slot, int id, String revision, int count) async {
+    final shadow = _billStage(owner);
+    final stage = await _billRecord(tx, shadow, 0, id);
+    if (stage?['revision'] != revision || stage?['after'] != count ||
+        await _savedBillCount(tx, shadow, 0, id) != count) {
+      throw StateError('Outstanding pages are incomplete.');
+    }
+    _copyBills(batch, shadow, 0, owner, slot, id);
+    batch.delete('catalogue_items', where: 'owner = ? AND slot = 0 AND id = ?',
+        whereArgs: [shadow, id]);
+  }
 
   Future<void> _indexVoucherSummaries(Database db) async {
     await db
@@ -149,7 +296,8 @@ class CatalogueDatabase {
         report = row['overview'] as CatalogueRow;
       } else {
         final count = row['bill_count'] as int?;
-        if (count == null) return null;
+        if (count == null ||
+            await _savedBillCount(tx, owner, active['slot'] as int, id) != count) return null;
         final bills = await tx.query('financial_bills',
             columns: ['payload'],
             where: 'owner = ? AND slot = ? AND customer = ?',
@@ -170,7 +318,8 @@ class CatalogueDatabase {
       return {
         ...report,
         'mode': 'TALLY',
-        '_retained_at': active['saved_at'],
+        '_retained_at': part == 'bills'
+            ? row['_bills_saved_at'] ?? active['saved_at'] : active['saved_at'],
         '_retained_until': expiresAt,
       };
     });
@@ -263,7 +412,7 @@ class CatalogueDatabase {
   Future<void> forgetDirectoryRecord(String owner, int id) async {
     final db = await _db();
     await db.delete('catalogue_items',
-        where: 'owner = ? AND id = ?', whereArgs: [owner, id]);
+        where: 'owner IN (?, ?) AND id = ?', whereArgs: [owner, _billStage(owner), id]);
   }
 
   Future<void> _createOrderDetails(Database db) => db.execute(
@@ -440,6 +589,13 @@ class CatalogueDatabase {
 
   static String _stagingOwner(String owner) => '$owner#snapshot';
 
+  Future<void> retainUnservableFinance(String owner, String cursor) async {
+    final db = await _db();
+    await db.update('catalogue_state', {
+      'scope': '', 'expires_at': 0, 'offline_grant': null,
+    }, where: 'owner = ? AND cursor = ?', whereArgs: [owner, cursor]);
+  }
+
   Future<CatalogueRow?> pendingSnapshot(String owner) async {
     final saved = await state(_stagingOwner(owner));
     if (saved == null) return null;
@@ -492,12 +648,19 @@ class CatalogueDatabase {
         batch.delete('catalogue_items',
             where: 'owner = ? AND slot = ? AND id = ?',
             whereArgs: [owner, slot, id]);
+        if (customerFinance) {
+          batch.delete('catalogue_items', where: 'owner = ? AND slot = 0 AND id = ?',
+              whereArgs: [_billStage(owner), id]);
+        }
       }
       for (final row in rows) {
         final id = row['id'] as int;
-        batch.insert(
-            'catalogue_items',
-            {
+        final billRevision = row['bill_revision'] as String?;
+        final billCount = row['bill_count'] as int?;
+        final reusable = customerFinance && billRevision != null && billCount != null
+            ? await _savedBillSlot(tx, owner, id, billRevision, billCount) : null;
+        final existing = reusable == null ? null : await _billRecord(tx, owner, reusable, id);
+        final values = <String, Object?>{
               'owner': owner,
               'slot': slot,
               'id': id,
@@ -513,22 +676,36 @@ class CatalogueDatabase {
                   DateTime.tryParse(row['out_of_stock_since'] as String? ?? '')
                       ?.millisecondsSinceEpoch,
               'payload': jsonEncode(customerFinance
-                  ? (Map<String, dynamic>.of(row)..remove('bills'))
+                  ? (<String, dynamic>{
+                      ...row,
+                      if (billCount != null)
+                        '_bills_saved_at': existing?['_bills_saved_at'] ??
+                            DateTime.now().millisecondsSinceEpoch,
+                    }..remove('bills'))
                   : row),
-            },
-            conflictAlgorithm: ConflictAlgorithm.replace);
+        };
+        if (reusable == slot) {
+          batch.update('catalogue_items', values,
+              where: 'owner = ? AND slot = ? AND id = ?', whereArgs: [owner, slot, id]);
+        } else {
+          batch.insert('catalogue_items', values, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
         if (customerFinance) {
-          for (final (ordinal, bill) in (row['bills'] as List).indexed) {
-            batch.insert('financial_bills', {
-              'owner': owner,
-              'slot': slot,
-              'customer': id,
-              'ordinal': ordinal,
-              'currency': bill['currency'],
-              'amount': bill['pending_amount'],
-              'due_date': bill['due_date'],
-              'payload': jsonEncode(bill),
-            });
+          if (billRevision != null && billCount != null) {
+            if (reusable == null) {
+              await _publishStagedBills(tx, batch, owner, slot, id, billRevision, billCount);
+            } else if (reusable != slot) {
+              _copyBills(batch, owner, reusable, owner, slot, id);
+            }
+          } else {
+            for (final (ordinal, bill) in (row['bills'] as List).indexed) {
+              batch.insert('financial_bills', _billValues(owner, slot, id, ordinal,
+                  (bill as Map).cast<String, dynamic>()));
+            }
+            if (billCount == 0) {
+              batch.delete('catalogue_items', where: 'owner = ? AND slot = 0 AND id = ?',
+                  whereArgs: [_billStage(owner), id]);
+            }
           }
         }
         for (final variant in row['variants'] as List? ?? const []) {
@@ -594,6 +771,7 @@ class CatalogueDatabase {
             whereArgs: owner == null ? null : [owner]);
       }
       if (encrypted && owner != null) {
+        await tx.delete('catalogue_items', where: 'owner = ?', whereArgs: [_billStage(owner)]);
         await tx.delete('catalogue_state', where: 'owner = ?',
             whereArgs: [_stagingOwner(owner)]);
         await tx.delete('order_details',

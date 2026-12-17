@@ -33,7 +33,9 @@ class ServerEvidence extends Interceptor {
 
   @override
   void onRequest(RequestOptions request, RequestInterceptorHandler handler) {
-    final type = request.path == '/api/sync/snapshot/'
+    final type = request.queryParameters.containsKey('bill_customer')
+        ? 'bill-projection'
+        : request.path == '/api/sync/snapshot/'
         ? request.queryParameters.containsKey('snapshot')
             ? 'snapshot-continuation'
             : request.queryParameters.containsKey('since')

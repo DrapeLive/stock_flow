@@ -408,6 +408,85 @@ class FinancialReportingTests(fixtures.ActivationFixture):
         self.capture_balances([self.row("32000.00")])
         self.assertEqual(page(since=changed["cursor"], scope=first["scope"])["mode"], "reset")
 
+    def test_native_outstanding_pages_are_exact_revision_bound_and_scoped(self):
+        bills = [self.bill(f"Page bill {n:03}", "15.25" if n != 3 else "-10.50",
+                           due_date="2026-10-10" if n % 2 else "2026-10-31")
+                 for n in range(237)]
+        self.complete([], bills)
+        assigned = self.agent.user
+        other = fixtures.user(self.brand, "paged-unassigned", role="AGENT")
+        Agent.objects.create(user=other)
+        def page(actor=assigned, **params):
+            return self.admin_api(actor).get("/api/sync/snapshot/", {
+                "entity": "customer-finance", "protocol": "2", "bill_pages": "1", **params,
+            }, **headers(self.brand))
+
+        initial = page()
+        self.assertEqual(initial.status_code, 200, initial.data)
+        row, = initial.data["rows"]
+        self.assertEqual((row["id"], row["bill_count"], row["bills"]), (self.customer.pk, 237, []))
+        def read_revision(revision, count, known=None):
+            result = {}
+            downloaded = set()
+            after = 0
+            while after is not None:
+                prefix = {"bill_customer": self.customer.pk, "bill_revision": revision}
+                manifest = page(**prefix, bill_after=after)
+                self.assertEqual(manifest.status_code, 200, manifest.data)
+                self.assertIn("no-store", manifest["Cache-Control"])
+                self.assertEqual(manifest.data["count"], count)
+                entries = manifest.data["entries"]
+                self.assertLessEqual(len(entries), 50)
+                needed = [key for key, _ in entries if key not in (known or {})]
+                details = {}
+                if needed:
+                    response = page(**prefix, bill_key=needed)
+                    self.assertEqual(response.status_code, 200, response.data)
+                    details = response.data["details"]
+                    self.assertEqual(set(details), set(needed))
+                    downloaded.update(needed)
+                for key, index in entries:
+                    self.assertNotIn(key, result)
+                    detail = details[key] if key in details else known[key][0]
+                    result[key] = (detail, manifest.data["observations"][index])
+                after = manifest.data["next_after"]
+            return result, downloaded
+
+        revision = row["bill_revision"]
+        original, initial_download = read_revision(revision, 237)
+        self.assertEqual(len(initial_download), 237)
+        self.assertEqual({detail["bill_guid"]: detail["pending_amount"] for detail, _ in original.values()},
+                         {bill["bill_guid"]: bill["amount"] for bill in bills})
+        self.assertEqual({observed["aging_bucket"] for _, observed in original.values()},
+                         {"CURRENT", "OVERDUE_1_30", None})
+        self.assertEqual(page(other, bill_customer=self.customer.pk, bill_revision=revision).status_code, 404)
+        self.assertEqual(page(bill_customer=self.customer.pk, bill_revision=revision,
+                              bill_key=list(original)[:51]).status_code, 400)
+
+        changed = deepcopy(bills)
+        changed[0]["amount"] = "5.25"
+        changed[1].update(amount="0.00", balance_type="ZERO")
+        changed[2]["due_date"] = "2026-10-20"
+        changed.append(self.bill("Added bill", "55.55", due_date="2026-10-25"))
+        self.complete([], changed)
+        record_change(self.brand.pk, "financial", self.customer.pk, "invalidated", dataset_id=self.a.pk)
+        delta = page(since=initial.data["cursor"], scope=initial.data["scope"])
+        self.assertEqual(delta.status_code, 200, delta.data)
+        if delta.data["mode"] == "reset":
+            # This synthetic history capture explicitly invalidates the whole workspace.
+            # The bill revision remains incremental even after a directory replacement.
+            delta = page()
+        updated, = delta.data["rows"]
+        self.assertNotEqual(updated["bill_revision"], revision)
+        self.assertEqual(page(bill_customer=self.customer.pk, bill_revision=revision).data["mode"], "bill-reset")
+        current, changed_download = read_revision(updated["bill_revision"], 238, original)
+        self.assertEqual(len(changed_download), 4)
+        self.assertEqual({detail["bill_guid"] for detail, _ in current.values()},
+                         {bill["bill_guid"] for bill in changed})
+        self.assignment.delete()
+        self.assertEqual(page(bill_customer=self.customer.pk,
+                              bill_revision=updated["bill_revision"]).status_code, 404)
+
     def test_native_master_projection_preserves_identity_and_agent_scope(self):
         private = TallyLedger.objects.create(company=self.brand, connection=self.first, external_id=str(uuid4()),
             name="Private master", bank_account_number="private fixture field")

@@ -2,12 +2,15 @@
 
 from collections import defaultdict
 from contextlib import contextmanager
+from re import fullmatch
 
 from django.contrib.auth import get_user_model
 from django.db.models import Count, F, Max, Q, Value
 from django.db.models.functions import Lower, Replace
 from django.utils import timezone
-from rest_framework.exceptions import PermissionDenied
+from django.utils.cache import add_never_cache_headers
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.response import Response
 
 from apps.accounts.permissions import admin_business
 from apps.agents.models import Agent
@@ -27,6 +30,79 @@ from .events import flush_publication_changes, pruned_through
 from .models import SyncChange
 from .projection import numeric_targets, projection_page
 from .visibility import visible_changes
+
+
+BILL_PAGE_SIZE = 50
+BILL_OBSERVATION_FIELDS = ("snapshot_row_id", "as_of", "source", "aging_as_of", "aging_status", "aging_bucket")
+
+
+def bill_projection(bills):
+    """Separate unchanged bill details from observations about a publication."""
+    records = []
+    for bill in sorted(bills, key=lambda row: row["_identity"]):
+        detail = {key: value for key, value in bill.items()
+                  if key not in BILL_OBSERVATION_FIELDS and key != "_identity"}
+        observed = {key: bill[key] for key in BILL_OBSERVATION_FIELDS if key in bill}
+        fingerprint = canonical_hash([bill["_identity"], detail])
+        records.append((fingerprint, detail, observed))
+    revision = canonical_hash([
+        [fingerprint, {**observed, "source": {
+            key: value for key, value in observed["source"].items() if key != "freshness"
+        }}] for fingerprint, _, observed in records
+    ])
+    return revision, records
+
+
+def customer_bill_page(request, queryset, *, company, context, connection_id, scope):
+    query = request.query_params
+    customer = query["bill_customer"]
+    revision = query.get("bill_revision")
+    after = query.get("bill_after", "0")
+    keys = query.getlist("bill_key")
+    if (not fullmatch(r"[1-9][0-9]{0,17}", customer)
+            or (revision is not None and not fullmatch(r"[0-9a-f]{64}", revision))
+            or not fullmatch(r"[0-9]{1,10}", after) or len(keys) > BILL_PAGE_SIZE or len(set(keys)) != len(keys)
+            or any(not fullmatch(r"[0-9a-f]{64}", key) for key in keys)):
+        raise ValidationError("Use the customer, revision and bill page from the financial projection.")
+    person = queryset.filter(pk=customer).values_list("pk", "name").first()
+    if not person:
+        raise NotFound()
+    reports, _, _, _ = read_reports(company, dict([person]), {}, include_exposure=False,
+                                    connection_id=connection_id, include_activity=False, include_bill_identity=True)
+    report = reports[person[0]]
+    actual_revision, records = bill_projection(report["bills"])
+    def respond(**values):
+        response = Response({"schema": 2, "scope": scope, "workspace": context.event_scope, **values})
+        add_never_cache_headers(response)
+        return response
+
+    if revision is None and not keys and after == "0":
+        return respond(mode="bill-plan", revision=actual_revision, count=len(records),
+                       summary=FinancialReports.bill_availability(report))
+    if actual_revision != revision:
+        return respond(mode="bill-reset")
+    if keys:
+        requested = set(keys)
+        details = {key: detail for key, detail, _ in records if key in requested}
+        if len(details) != len(keys):
+            raise NotFound()
+        return respond(mode="bill-details", revision=revision, details=details)
+    start = int(after)
+    if start > len(records):
+        raise ValidationError("Bill page is outside the current revision.")
+    page = records[start:start + BILL_PAGE_SIZE]
+    observations = []
+    observation_ids = {}
+    entries = []
+    for key, _, observed in page:
+        signature = canonical_hash(observed)
+        if signature not in observation_ids:
+            observation_ids[signature] = len(observations)
+            observations.append(observed)
+        entries.append([key, observation_ids[signature]])
+    end = start + len(page)
+    return respond(mode="bill-index", revision=revision, count=len(records), after=start,
+                   next_after=end if end < len(records) else None, entries=entries, observations=observations)
 
 
 @contextmanager
@@ -73,13 +149,19 @@ def customer_finance(request, limit):
                                      checkpoint.get("period_start"), checkpoint.get("period_end"),
                                      "ledger-history-2"])
         scope = f"{scope}:{generation}"
+        queryset = authorized_customers(actor, company_id=company.pk)
+        paged_bills = request.query_params.get("bill_pages") == "1"
+        if "bill_customer" in request.query_params:
+            return customer_bill_page(request, queryset, company=company, context=context,
+                                      connection_id=connection_id, scope=scope)
 
         def serialize(customers, count):
             people = dict(customers.order_by("pk").values_list("pk", "name")[:count])
             if not people:
                 return []
             reports, _, _, _ = read_reports(company, people, {}, include_exposure=False,
-                                            connection_id=connection_id, include_activity=False)
+                                            connection_id=connection_id, include_activity=False,
+                                            include_bill_identity=paged_bills)
             tracking = masters.values_list("evidence__records", flat=True).first() or {}
             history = ledger_associations(company, people) if actor.role == "ADMIN" else {}
             history_versions = {}
@@ -99,9 +181,8 @@ def customer_finance(request, limit):
                 bills = report["bills"]
                 association = report["association"]
                 observation = tracking.get(association["ledger_guid"], {}).get("bill_wise") if association else None
-                # shortcut: very large bill sets still use the existing paged report until
-                # the projection can page large individual customer records independently.
-                retained_bills = len(bills) <= 200
+                retained_bills = not paged_bills and len(bills) <= 200
+                bill_revision = bill_projection(bills)[0] if paged_bills and bills else None
                 link = history.get(customer_id) if association else None
                 rows.append({
                     "id": customer_id, "name": people[customer_id],
@@ -116,7 +197,8 @@ def customer_finance(request, limit):
                         "bill_tracking": ("BILL_WISE" if observation else "NON_BILL_WISE")
                         if type(observation) is bool else "UNKNOWN",
                     },
-                    "bill_count": len(bills) if retained_bills else None,
+                    "bill_count": len(bills) if paged_bills or retained_bills else None,
+                    **({"bill_revision": bill_revision} if bill_revision else {}),
                     "bills": bills if retained_bills else [],
                 })
             return rows
@@ -126,7 +208,7 @@ def customer_finance(request, limit):
             return ids, ids
 
         return projection_page(
-            request, authorized_customers(actor, company_id=company.pk),
+            request, queryset,
             company=company.pk, scope=scope, limit=limit, serialize=serialize,
             visible=lambda changes: visible_changes(
                 changes.filter(entity__in=("customer", "financial")), actor, agent_id, context,

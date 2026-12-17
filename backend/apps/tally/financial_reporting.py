@@ -464,7 +464,7 @@ def report_voucher_versions(company, customer_ids, *, period=None, **scope):
 
 
 def read_reports(company, customers, query, *, include_exposure, connection_id=None, voucher_customer=None,
-                 include_activity=True):
+                 include_activity=True, include_bill_identity=False):
     now = timezone.now()
     ids = customers.keys()
     connections = ledger_associations(company, ids)
@@ -689,6 +689,8 @@ def read_reports(company, customers, query, *, include_exposure, connection_id=N
             bill["aging_status"] = "OVERDUE" if row.due_date < age_date else "CURRENT"
         aging = {**observation, "as_of": age_date.isoformat()} if age_date else observation
         bill["aging_bucket"] = aging_bucket(aging) if bill["status"] == "PENDING" else None
+        if include_bill_identity:
+            bill["_identity"] = row.source_identity
         reports[row.customer_id]["bills"].append(bill)
     if not include_activity:
         return reports, period, attempts, published
