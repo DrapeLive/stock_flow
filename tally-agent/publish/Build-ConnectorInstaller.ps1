@@ -5,7 +5,10 @@ param(
     [string] $Wix = 'wix',
     [ValidatePattern('^(\d{1,3}\.){2}\d{1,5}$')][string] $Version = '1.0.2',
     [ValidatePattern('^[A-Fa-f0-9]{64}$')][string] $IsolatedTlsPin,
-    [switch] $IsolatedProfile
+    [switch] $IsolatedProfile,
+    [ValidatePattern('^[A-Fa-f0-9]{40}$')][string] $PublisherThumbprint,
+    [uri] $TimestampUrl,
+    [string] $SignTool = 'signtool.exe'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +19,63 @@ if (!$BackendOrigin.IsAbsoluteUri -or $BackendOrigin.Scheme -ne 'https' -or $Bac
 if (($IsolatedProfile -and (!$BackendOrigin.IsLoopback -or !$IsolatedTlsPin)) -or ($IsolatedTlsPin -and !$IsolatedProfile)) {
     throw 'An isolated installer requires an HTTPS localhost backend and a SHA-256 certificate pin.'
 }
+if ($IsolatedProfile) {
+    if ($PublisherThumbprint -or $TimestampUrl) {
+        throw 'Publisher signing is only available for the non-fixture connector release.'
+    }
+} else {
+    if (!$PublisherThumbprint -or !$TimestampUrl -or !$TimestampUrl.IsAbsoluteUri -or
+        $TimestampUrl.Scheme -ne 'https' -or $TimestampUrl.UserInfo -or $TimestampUrl.Fragment) {
+        throw 'A connector release requires the approved publisher thumbprint and an HTTPS timestamp service.'
+    }
+    $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$PublisherThumbprint" -ErrorAction SilentlyContinue
+    if (!$certificate -or !$certificate.HasPrivateKey) {
+        throw 'The approved connector publisher certificate and private key are unavailable.'
+    }
+    $signToolPath = (Get-Command $SignTool -CommandType Application).Source
+}
+
+function Protect-ReleaseFile([string] $Path) {
+    & $signToolPath sign /sha1 $PublisherThumbprint /s My /fd SHA256 /tr $TimestampUrl.AbsoluteUri /td SHA256 $Path
+    if ($LASTEXITCODE -ne 0) { throw 'Connector publisher signing failed.' }
+    & $signToolPath verify /pa /all /tw $Path
+    if ($LASTEXITCODE -ne 0) { throw 'Connector Authenticode verification failed.' }
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode' -or
+        $signature.SignerCertificate.Thumbprint -ne $PublisherThumbprint -or !$signature.TimeStamperCertificate) {
+        throw 'The connector signature does not match the approved publisher and trusted timestamp.'
+    }
+}
+
+function Confirm-InstallerIdentity([string] $Path, [version] $ExpectedVersion) {
+    $installerApi = New-Object -ComObject WindowsInstaller.Installer
+    $database = $null
+    $view = $null
+    try {
+        $database = $installerApi.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installerApi, @($Path, 0))
+        $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @('SELECT `Property`, `Value` FROM `Property`'))
+        $null = $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
+        $properties = @{}
+        while ($record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)) {
+            try {
+                $name = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @(1))
+                $properties[$name] = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @(2))
+            } finally {
+                $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($record)
+            }
+        }
+        if ($properties.ProductName -ne 'XL Apparals Tally Connector' -or $properties.Manufacturer -ne 'XL Apparals' -or
+            $properties.UpgradeCode -ne '{DB3FDCF1-AAF3-4C80-87EF-B0C7EEF9A7C5}' -or
+            [version]$properties.ProductVersion -ne $ExpectedVersion) {
+            throw 'The MSI product, publisher, upgrade family or version does not match the connector release.'
+        }
+    } finally {
+        foreach ($handle in @($view, $database, $installerApi)) {
+            if ($null -ne $handle) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($handle) }
+        }
+    }
+}
+
 $origin = $BackendOrigin.GetLeftPart([UriPartial]::Authority)
 $source = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
 $outputDirectory = [IO.Path]::GetFullPath($Output)
@@ -24,12 +84,32 @@ $null = New-Item -ItemType Directory -Path $payload -Force
 $scopeFlags = @("-p:StockFlowBackendOrigin=$origin")
 if ($IsolatedProfile) {
     $scopeFlags += '-p:StockFlowIsolatedBackendProfile=true'
-    if ($IsolatedTlsPin) { $scopeFlags += "-p:StockFlowIsolatedTlsSha256=$IsolatedTlsPin" }
+    $scopeFlags += "-p:StockFlowIsolatedTlsSha256=$IsolatedTlsPin"
 }
 $publish = @('-c','Release','-r','win-x64','--self-contained','true','-p:DebugType=None')
 & dotnet publish (Join-Path $source 'StockFlowTallyAgent.Desktop/StockFlowTallyAgent.Desktop.csproj') @publish @scopeFlags -o $payload
 if ($LASTEXITCODE -ne 0) { throw 'Windows connector publish failed.' }
-$installer = Join-Path $outputDirectory 'XL-Apparals-Tally-Connector-Setup.msi'
-$intermediate = Join-Path $outputDirectory 'wix-work'
-& $Wix build (Join-Path $PSScriptRoot 'ConnectorInstaller.wxs') -arch x64 -d "Payload=$payload" -d "Version=$Version" -intermediatefolder $intermediate -o $installer
-if ($LASTEXITCODE -ne 0) { throw 'Windows installer build failed.' }
+$desktop = Join-Path $payload 'StockFlowTallyAgent.Desktop.exe'
+if (!(Test-Path -LiteralPath $desktop -PathType Leaf)) { throw 'Connector desktop executable is missing.' }
+$ownedBinaries = @(Get-ChildItem -LiteralPath $payload -File | Where-Object {
+    $_.Name -like 'StockFlowTallyAgent.*' -and $_.Extension -in '.exe', '.dll'
+})
+if (!$IsolatedProfile) {
+    foreach ($binary in $ownedBinaries) { Protect-ReleaseFile $binary.FullName }
+}
+
+$installerName = 'XL-Apparals-Tally-Connector-Setup.msi'
+$installer = Join-Path $outputDirectory $installerName
+$intermediate = Join-Path $outputDirectory ('wix-work-' + [guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $intermediate
+$candidate = Join-Path $intermediate $installerName
+& $Wix build (Join-Path $PSScriptRoot 'ConnectorInstaller.wxs') -arch x64 -d "Payload=$payload" -d "Version=$Version" -intermediatefolder $intermediate -o $candidate
+if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'Windows installer build failed.' }
+if (!$IsolatedProfile) {
+    Confirm-InstallerIdentity $candidate ([version]$Version)
+    Protect-ReleaseFile $candidate
+}
+Move-Item -LiteralPath $candidate -Destination $installer -Force
+foreach ($artifact in @($installer) + $ownedBinaries.FullName) {
+    Get-FileHash -LiteralPath $artifact -Algorithm SHA256
+}
