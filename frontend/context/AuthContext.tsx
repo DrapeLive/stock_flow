@@ -240,6 +240,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isReady) return;
 
+    const openRoute = (route: string) => {
+      if (localCatalogueEnabled && !navigator.onLine) window.location.replace(route);
+      else router.replace(route);
+    };
     const publicRoutes = ["/", "/forgot-password", "/reset-password"];
 
     const isPublicRoute = publicRoutes.some(
@@ -249,24 +253,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Not logged in
     if (!accessToken) {
       if (!isPublicRoute) {
-        router.replace("/");
+        openRoute("/");
       }
       return;
     }
 
     // Logged in
     if (pathname === "/") {
-      if (role === "ADMIN") {
-        router.replace("/admin");
-      } else {
-        router.replace("/agent");
-      }
+      if (role === "ADMIN") openRoute("/admin");
+      if (role === "AGENT") openRoute("/agent");
       return;
     }
 
     // Prevent non-admin access
     if (pathname.startsWith("/admin") && role !== "ADMIN") {
-      router.replace("/agent");
+      openRoute("/agent");
     }
   }, [accessToken, role, router, isReady, pathname]);
   return (

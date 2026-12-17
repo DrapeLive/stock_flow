@@ -28,7 +28,60 @@ function catalogueAsset(url) {
     [...url.searchParams].every(([key, value]) => /^(v|dpl)$/.test(key) && /^[\w.-]{1,80}$/.test(value));
 }
 
+function navigationShell(path) {
+  if (offlineOrders && path === "/") return "start";
+  if (["/admin/items", "/agent/items"].includes(path)) return "catalogue";
+  if (offlineDirectory && ["/admin/order/new", "/agent/order/new"].includes(path)) return "customer-picker";
+  if (!offlineOrders) return false;
+  if (["/admin", "/agent", "/agent/history"].includes(path)) return "order-list";
+  if (path === "/admin/analytics") return "analytics-summary";
+  return isOrderDetail(path) ? "order-detail" : false;
+}
+
+function approvedShell(response, shell) {
+  return response.ok && !response.redirected && response.headers.get("X-StockFlow-Offline-Shell") === shell;
+}
+
+async function warmStandalone(role) {
+  const home = role === "ADMIN" ? "/admin" : "/agent";
+  const routes = ["/", home, `${home}/items`, `${home}/order/new`];
+  if (role === "AGENT") routes.push("/agent/history");
+  const cache = await caches.open(catalogueShellCache);
+  for (const path of routes) {
+    const url = new URL(path, self.location.origin);
+    try {
+      const response = await fetch(url.href, {
+        headers: { Accept: "text/html" }, credentials: path === "/" ? "omit" : "same-origin", cache: "no-store",
+      });
+      if (!approvedShell(response, navigationShell(path))) continue;
+      const html = await response.clone().text();
+      const assets = new Set([...html.matchAll(/(?:src|href)="(\/_next\/static\/[^"]+)"/g)]
+        .map((match) => new URL(match[1].replaceAll("&amp;", "&"), url))
+        .filter(catalogueAsset).map((asset) => asset.href));
+      for (const asset of assets) {
+        if (await cache.match(asset)) continue;
+        const result = await fetch(asset, { credentials: "omit" });
+        if (!result.ok || result.redirected) throw new Error("Required application asset unavailable");
+        await cache.put(asset, result);
+      }
+      await cache.put(url.href, response);
+    } catch {
+      // A failed warmup keeps the previously available shell.
+    }
+  }
+}
+
+const warming = new Map();
 if (offlineCatalogue) self.addEventListener("message", (event) => {
+  if (offlineOrders && event.data?.type === "standalone-start-shells" &&
+      (event.data.role === "ADMIN" || event.data.role === "AGENT")) {
+    const role = event.data.role;
+    if (!warming.has(role)) {
+      warming.set(role, warmStandalone(role).catch(() => {}).finally(() => warming.delete(role)));
+    }
+    event.waitUntil(warming.get(role));
+    return;
+  }
   if (offlineOrders && event.data?.type === "retained-order-shell" && typeof event.data.path === "string") {
     const url = new URL(event.data.path, self.location.origin);
     if (url.origin !== self.location.origin || url.search || !isOrderDetail(url.pathname)) return;
@@ -57,13 +110,7 @@ if (offlineCatalogue) self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
 
-  const shell = request.mode === "navigate" && !url.search && (
-    ["/admin/items", "/agent/items"].includes(url.pathname) ? "catalogue" :
-      offlineDirectory && ["/admin/order/new", "/agent/order/new"].includes(url.pathname) ? "customer-picker" :
-        offlineOrders && ["/admin", "/agent", "/agent/history"].includes(url.pathname) ? "order-list" :
-          offlineOrders && url.pathname === "/admin/analytics" ? "analytics-summary" :
-            offlineOrders && isOrderDetail(url.pathname) ? "order-detail" : false
-  );
+  const shell = request.mode === "navigate" && !url.search && navigationShell(url.pathname);
   const asset = catalogueAsset(url);
   if (!shell && !asset) return;
 
@@ -74,7 +121,8 @@ if (offlineCatalogue) self.addEventListener("fetch", (event) => {
     }
     try {
       const response = await fetch(request);
-      if (response.ok && !response.redirected && (!shell || response.headers.get("X-StockFlow-Offline-Shell") === shell)) {
+      if (shell === "start") return response; // Only the anonymous warmup may populate this entry.
+      if (shell ? approvedShell(response, shell) : response.ok && !response.redirected) {
         try {
           const cache = await caches.open(catalogueShellCache);
           if (shell === "order-detail") await saveOrderShell(cache, url.href, response.clone());

@@ -54,6 +54,11 @@ function worker(search: string) {
       listeners.get("activate")?.({ waitUntil: (work: Promise<unknown>) => { promise = work; } });
       return promise;
     },
+    message(data: object) {
+      let promise: Promise<unknown> | undefined;
+      listeners.get("message")?.({ data, waitUntil: (work: Promise<unknown>) => { promise = work; } });
+      return promise;
+    },
   };
 }
 
@@ -105,4 +110,55 @@ test("worker activation claims clients and cleanup is limited to the offline she
   expect(disabled.remove).toHaveBeenCalledExactlyOnceWith(shellCache);
   expect(disabled.entries.size).toBe(0);
   expect(disabled.navigate("/agent/history")).toBeUndefined();
+});
+
+test("the signed-in startup warms the manifest root and agent routes before their first navigation", async () => {
+  const sw = worker("?catalogue=1&directory=1&orders=1");
+  const routes = new Map([["/", "start"], ["/agent", "order-list"], ["/agent/items", "catalogue"],
+    ["/agent/order/new", "customer-picker"], ["/agent/history", "order-list"]]);
+  const asset = "/_next/static/chunks/start.js";
+  sw.fetch.mockImplementation(async (request) => {
+    const url = new URL(typeof request === "string" ? request : request.url);
+    if (url.pathname === asset) return new Response("script");
+    const shell = routes.get(url.pathname);
+    if (!shell) throw new Error("Unexpected route");
+    return new Response(`<script src="${asset}"></script>${shell}`, {
+      headers: { "X-StockFlow-Offline-Shell": shell },
+    });
+  });
+  await sw.message({ type: "standalone-start-shells", role: "AGENT", path: "/admin/tally" });
+  expect(sw.fetch).toHaveBeenCalledWith(origin + "/", expect.objectContaining({ credentials: "omit" }));
+  expect(sw.entries.has(origin + asset)).toBe(true);
+  expect(sw.entries.has(origin + "/admin/tally")).toBe(false);
+  expect(sw.entries.has(origin + "/admin")).toBe(false);
+  sw.fetch.mockRejectedValue(new TypeError("Offline"));
+  await sw.activate();
+  for (const [path, shell] of routes) {
+    expect(await (await sw.navigate(path))?.text()).toContain(shell);
+  }
+  expect(sw.navigate("/?account=other")).toBeUndefined();
+});
+
+test("startup never caches a personalized root, a redirected page or a shell missing its assets", async () => {
+  const sw = worker("?catalogue=1&directory=1&orders=1");
+  const root = new Response("live root", { headers: { "X-StockFlow-Offline-Shell": "start" } });
+  sw.fetch.mockResolvedValueOnce(root);
+  expect(await sw.navigate("/")).toBe(root);
+  expect(sw.entries.has(origin + "/")).toBe(false);
+
+  sw.fetch.mockImplementation(async (request) => {
+    const url = new URL(typeof request === "string" ? request : request.url);
+    if (url.pathname === "/") {
+      return new Response('<script src="/_next/static/chunks/not-ready.js"></script>', {
+        headers: { "X-StockFlow-Offline-Shell": "start" },
+      });
+    }
+    if (url.pathname.startsWith("/_next/static/")) return new Response("", { status: 404 });
+    return Response.redirect(origin + "/");
+  });
+  await sw.message({ type: "standalone-start-shells", role: "ADMIN" });
+  expect(sw.entries.size).toBe(0);
+  const calls = sw.fetch.mock.calls.length;
+  expect(sw.message({ type: "standalone-start-shells", role: "/admin/tally" })).toBeUndefined();
+  expect(sw.fetch).toHaveBeenCalledTimes(calls);
 });

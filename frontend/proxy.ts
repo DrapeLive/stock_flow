@@ -47,6 +47,11 @@ export function proxy(request: NextRequest) {
   }
 
   const response = NextResponse.next();
+  if (pathname === "/" && !request.nextUrl.search && request.headers.get("accept")?.includes("text/html") &&
+      process.env.NEXT_PUBLIC_LOCAL_CATALOGUE === "true" && process.env.NEXT_PUBLIC_LOCAL_DIRECTORY === "true" &&
+      process.env.NEXT_PUBLIC_LOCAL_ORDERS === "true") {
+    response.headers.set("X-StockFlow-Offline-Shell", "start");
+  }
   if (process.env.NEXT_PUBLIC_LOCAL_CATALOGUE === "true" &&
       token && !request.nextUrl.search && request.headers.get("accept")?.includes("text/html")) {
     if (pathname === "/admin/items" || pathname === "/agent/items") {
