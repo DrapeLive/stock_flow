@@ -22,6 +22,7 @@ Installed financial company switching is also a mandatory production gate. The i
 - Retained data must identify its freshness and coverage. A bounded subset must not be presented as the complete server history.
 - Local data must remain scoped to API origin, tenant/Brand, user, role, business, dataset/workspace revision and applicable permissions.
 - Retained access lasts only for the authorized offline lease, capped by session expiry. Expired or definitively denied content must be hidden, including on an already-open screen.
+- Eligible encrypted Android projections have an approved maximum of eight hours under a signed entitlement. Expiry preserves encrypted records, exact document versions, eligible drafts and synchronization cursors. Renewal requires an authenticated catch-up for the current scope. Only a genuine cursor or scope reset rebuilds the affected projection. [Technical contract](realtime-sync-deployment.md#native-offline-entitlement)
 - Local order drafts must preserve items, sizes, quantities, displayed prices, notes, delivery fields, operation identity and uncertain submission state across restarts and supported upgrades.
 - Reconnection must recover the current authorized state automatically. An eligible draft is placed only after the user explicitly submits it online.
 - Stock reservation, packing confirmation, dispatch, invoices and accounting effects require authoritative server acknowledgment. An offline draft does not reserve stock or promise availability.
@@ -88,6 +89,8 @@ This table identifies release work, not a claim that every row has already passe
 The baseline's recorded test counts and device samples are in the [final optimization report](tally/PHASE_13_FINAL_OPTIMIZATION_CLOSURE.md) and [deployment evidence](realtime-sync-deployment.md). The [17 December offline and realtime results](OFFLINE_REALTIME_LAPTOP_VERIFICATION.md#unattended-offline-and-realtime-verification--17-december-2026) add specific physical and automated controls. The application-wide gates remain open.
 
 The [17 December follow-up](OFFLINE_REALTIME_LAPTOP_VERIFICATION.md#17-december-follow-up-during-tally-downtime) records the signed build 104 samples, the latest 30-reader result and each gate's remaining evidence. The [surface coverage matrix](OFFLINE_REALTIME_SURFACE_COVERAGE.md) records the native and browser retention boundaries.
+
+The [native entitlement verification](OFFLINE_REALTIME_LAPTOP_VERIFICATION.md#eight-hour-native-entitlement-and-incremental-renewal) adds more than 16 minutes of actual disconnected Samsung access, cold restart, same-package upgrade and delta-only reconnect evidence. The complete installed expiry, revocation and device matrix remains open under OR-06 and OR-07.
 
 ## 4. Mandatory release gate register
 
