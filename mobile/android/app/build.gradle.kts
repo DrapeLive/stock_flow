@@ -1,3 +1,10 @@
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.cert.X509Certificate
+import javax.naming.ldap.LdapName
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -10,6 +17,53 @@ val stockflowCatalogueFixture = stockflowProductFixture &&
     providers.gradleProperty("stockflowCatalogueFixture").orNull == "true"
 val stockflowCapacityFixture = stockflowProductFixture &&
     providers.gradleProperty("stockflowCapacityFixture").orNull == "true"
+
+val releaseSigningVariables = listOf(
+    "STOCKFLOW_ANDROID_KEYSTORE",
+    "STOCKFLOW_ANDROID_STORE_PASSWORD",
+    "STOCKFLOW_ANDROID_KEY_ALIAS",
+    "STOCKFLOW_ANDROID_KEY_PASSWORD",
+    "STOCKFLOW_ANDROID_SIGNER_SHA256",
+)
+val releaseSigning = releaseSigningVariables.associateWith {
+    providers.environmentVariable(it).orNull?.takeIf { value -> value.isNotBlank() }
+}
+val releaseKeystore = releaseSigning["STOCKFLOW_ANDROID_KEYSTORE"]?.let { file(it) }
+
+val verifyStockFlowReleaseSigning = tasks.register("verifyStockFlowReleaseSigning") {
+    doLast {
+        check(!stockflowProductFixture) { "StockFlow fixture builds must use the debug build type." }
+        val missing = releaseSigningVariables.filter { releaseSigning[it] == null }
+        check(missing.isEmpty()) { "StockFlow Android release signing requires ${missing.joinToString()}." }
+        check(releaseKeystore?.isFile == true) { "The configured StockFlow Android release keystore is unavailable." }
+
+        val alias = releaseSigning.getValue("STOCKFLOW_ANDROID_KEY_ALIAS")!!
+        val expected = releaseSigning.getValue("STOCKFLOW_ANDROID_SIGNER_SHA256")!!
+        check(!alias.equals("androiddebugkey", ignoreCase = true) && expected.matches(Regex("[0-9A-Fa-f]{64}"))) {
+            "Configure a release or upload key alias and its certificate SHA-256, using 64 hex digits."
+        }
+        val certificate = try {
+            val keyStore = KeyStore.getInstance(
+                releaseKeystore,
+                releaseSigning.getValue("STOCKFLOW_ANDROID_STORE_PASSWORD")!!.toCharArray(),
+            )
+            if (keyStore.isKeyEntry(alias)) keyStore.getCertificate(alias) as? X509Certificate else null
+        } catch (_: GeneralSecurityException) {
+            null
+        } catch (_: IOException) {
+            null
+        }
+        checkNotNull(certificate) { "The configured Android release signing entry is unavailable." }
+        check(LdapName(certificate.subjectX500Principal.name).rdns.none {
+            it.type.equals("CN", ignoreCase = true) && it.value.toString().equals("Android Debug", ignoreCase = true)
+        }) { "A debug certificate cannot sign the StockFlow Android release." }
+        val actual = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
+            .joinToString("") { "%02x".format(it) }
+        check(actual.equals(expected, ignoreCase = true)) {
+            "The Android release keystore certificate does not match the approved SHA-256."
+        }
+    }
+}
 
 // The isolated fixture uses its own package and has no Firebase credentials.
 if (!stockflowProductFixture && file("google-services.json").exists()) {
@@ -54,17 +108,28 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("stockflowRelease") {
+            storeFile = releaseKeystore
+            storePassword = releaseSigning["STOCKFLOW_ANDROID_STORE_PASSWORD"]
+            keyAlias = releaseSigning["STOCKFLOW_ANDROID_KEY_ALIAS"]
+            keyPassword = releaseSigning["STOCKFLOW_ANDROID_KEY_PASSWORD"]
+        }
+    }
+
     buildTypes {
         debug {
             manifestPlaceholders["stockflowCleartext"] = "true"
         }
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("stockflowRelease")
             proguardFiles("proguard-rules.pro")
         }
     }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(verifyStockFlowReleaseSigning)
 }
 
 flutter {
