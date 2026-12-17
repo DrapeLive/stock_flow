@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:hive_ce/hive.dart';
@@ -81,6 +82,20 @@ class AppCache {
       maxNrOfCacheObjects: 2000,
     ),
   );
+
+  /// Drop pending, decoded and live images at an authentication boundary.
+  static void clearDecodedImages() {
+    imageCache.clear();
+    imageCache.clearLiveImages();
+  }
+
+  static Future<void> clearImageFiles() async {
+    try {
+      await imageCacheManager.emptyCache();
+    } catch (_) {
+      // A failed temporary-file cleanup must not prevent signing out.
+    }
+  }
 
   static Future<void> init() async {
     commercialWorkspaceConfirmed = false;

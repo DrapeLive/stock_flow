@@ -43,7 +43,9 @@ class SessionController extends Notifier<Session?> {
       final claims = jsonDecode(utf8.decode(base64Url.decode(payload))) as Map;
       if (claims['session_expires'] == null ||
           (claims['exp'] as int) * 1000 >
-              DateTime.now().millisecondsSinceEpoch + 30000) return;
+              DateTime.now().millisecondsSinceEpoch + 30000) {
+        return;
+      }
     } catch (_) {
       return;
     }
@@ -102,6 +104,12 @@ class SessionController extends Notifier<Session?> {
 
   Future<void> login(String login, String password) async {
     final session = await repos.auth.login(login, password);
+    final previousUser = (_current ?? state)?.user;
+    final identityChanged = previousUser != null &&
+        (previousUser.id != session.user.id ||
+            previousUser.brandId != session.user.brandId ||
+            previousUser.business != session.user.business ||
+            previousUser.role != session.user.role);
     if (AppConfig.localCatalogue &&
         _current?.user.id != session.user.id &&
         _current != null) {
@@ -111,9 +119,11 @@ class SessionController extends Notifier<Session?> {
     if (previous != null && previous != session.access) {
       unawaited(ApiClient.revokeSession(previous));
     }
+    if (identityChanged) await AppCache.clearImageFiles();
     await _persist(session);
     _current = session;
     ApiClient.setToken(session.access);
+    if (identityChanged) AppCache.clearDecodedImages();
     state = session;
     unawaited(PushService.instance.registerForUser());
     unawaited(refreshProfile());
@@ -162,6 +172,7 @@ class SessionController extends Notifier<Session?> {
     await PushService.instance.unregisterForUser();
     _current = null;
     ApiClient.setToken(null);
+    AppCache.clearDecodedImages();
     state = null;
     if (access != null) unawaited(ApiClient.revokeSession(access));
     if (AppConfig.localCatalogue) await _clearCatalogue();
@@ -172,8 +183,8 @@ class SessionController extends Notifier<Session?> {
     }
     await AppCache.clearAll();
     await AppCache.clearSync();
-    await AppCache.imageCacheManager.emptyCache();
     await AppCache.clearSession();
+    await AppCache.clearImageFiles();
     await AppCache.clearItemSync();
     ItemSyncService.instance.revision.value++;
   }
