@@ -182,6 +182,28 @@ void main() {
     await rejected;
   });
 
+  test('background retention requires the exact returned voucher version', () async {
+    await resetTestInfra();
+    ApiClient.setToken('fixture');
+    ApiClient.setWorkspace('8:dataset:10@1');
+    ApiClient.init();
+    var returnedVersion = 4;
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (request, handler) {
+        expect(request.queryParameters['exact'], '1');
+        handler.resolve(Response(requestOptions: request,
+            data: {'document_version': returnedVersion, 'total': '490.00'}));
+      },
+    ));
+    Future<Map<String, dynamic>> backfill() => repos.tally.ledgerVoucherDocument(
+      1, 2, version: 3, kind: 'capture', retain: false, allowOffline: false,
+      requireExactVersion: true,
+    );
+    await expectLater(backfill(), throwsStateError);
+    returnedVersion = 3;
+    expect((await backfill())['document_version'], 3);
+  });
+
   testSessionWidgets('archive displays original generation and clears on restoration',
       (tester) async {
     await resetTestInfra();

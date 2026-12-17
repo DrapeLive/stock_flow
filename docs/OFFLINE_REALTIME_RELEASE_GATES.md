@@ -121,6 +121,8 @@ The existing financial-report end-to-end p95 budget is **at most 2.000 seconds i
 
 The 15 December baseline report recorded 2.858 seconds for shared credentials and 6.439 seconds for distinct credentials at 30 readers. Both failed the existing 2.000-second gate. The 100-, 250- and 500-client financial tiers were not run because the prerequisite failed.
 
+The latest matched 30-reader runs measured 15.673 seconds p95 at baseline and 10.112 seconds after reusing locked workspace rows. Admission wait remained the largest measured component. The 2.000-second criterion and higher-tier prerequisite remain in force. [Controlled follow-up](OFFLINE_REALTIME_2026-12-17_CONTROLLED_FOLLOWUP.md#financial-report-performance)
+
 Include all attempts, overload responses, timeouts and retries. Do not present post-admission processing alone as end-to-end latency. Report admission, server/database work, transport and visible rendering as separate measured boundaries where available.
 
 ### Proposed additional targets

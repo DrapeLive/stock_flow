@@ -991,6 +991,7 @@ class ActualFinancialTests(ActivationFixture):
         self.assertEqual(pending.status_code, 200, pending.data)
         self.assertEqual(pending.data["business"], {"name": self.first.name})
         self.assertEqual(pending.data["source_detail_state"], "PENDING")
+        self.assertEqual(pending.data["document_version"], previous.pk)
 
         details = {"source_observed": True, "entry_mode": "Accounting Voucher View", "voucher_class": "",
                    "narration": "Original receipt narration", "party_name": "Imported party", "party_address": "",
@@ -1018,7 +1019,13 @@ class ActualFinancialTests(ActivationFixture):
         loaded = api.get(document, query, **headers(self.brand))
         self.assertEqual(loaded.status_code, 200, loaded.data)
         self.assertEqual(loaded.data["source_detail_state"], "AVAILABLE")
+        self.assertEqual(loaded.data["document_version"], current.pk)
         self.assertEqual(loaded.data["narration"], details["narration"])
+        exact_old = api.get(document, {**query, "exact": "1"}, **headers(self.brand))
+        self.assertEqual(exact_old.status_code, 409, exact_old.data)
+        exact_current = api.get(document, {**query, "version": current.pk, "exact": "1"}, **headers(self.brand))
+        self.assertEqual(exact_current.status_code, 200, exact_current.data)
+        self.assertEqual(exact_current.data["document_version"], current.pk)
         self.assertEqual(actual.voucher_detail_state({"invoice": {**details, "entry_mode": "Item Invoice"}}),
                          "SOURCE_UNAVAILABLE")
 

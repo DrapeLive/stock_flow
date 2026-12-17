@@ -819,19 +819,22 @@ def _reporting_operation(brand_id, *, committed_snapshot=False):
         with connection.cursor() as cursor:
             cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ" if committed_snapshot else
                            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-            brand = Brand.objects.filter(pk=brand_id).values_list("commercial_pause_id", flat=True)
+            fields = ("commercial_pause_id", "is_active", "first_managed_at", "workspace_revision")
+            brand = Brand.objects.filter(pk=brand_id).values_list(*fields)
             cursor.execute(*_share_sql(brand))
             row = cursor.fetchone()
             if row is None:
                 raise NotFound()
             if row[0] is not None:
                 raise CommercialMaintenance()
-            datasets = CommercialDataset.objects.filter(brand_id=brand_id).order_by("pk").values_list("pk", flat=True)
+            locked_brand = dict(zip(fields, row, strict=True))
+            datasets = CommercialDataset.objects.filter(brand_id=brand_id).order_by("pk").values_list("pk", "status", "mode")
             cursor.execute(*_share_sql(datasets))
+            locked_datasets = cursor.fetchall()
         # Accounting publishers use this lane exclusively to keep all report queries on committed evidence.
         if not committed_snapshot:
             lock_operation_lane(brand_id, "accounting", shared=True)
-        with commercial_report_context(brand_id) as context:
+        with commercial_report_context(brand_id, locked_brand=locked_brand, locked_datasets=locked_datasets) as context:
             yield context, True
 
 

@@ -214,6 +214,21 @@ public class FleetWorkerTests
         }
         await fixture.Journal.SignOutAsync();
         var restarted = fixture.Reopen();
+        var otherBackend = new SqliteSettingsRepository(
+            Path.Combine(ConnectorBackendOrigin.ProfileDirectory(fixture.Root, "https://other.invalid:8014", origin), "settings.db"),
+            Mock.Of<IFileLogger>());
+        Assert.Null((await otherBackend.GetAsync()).AuthToken);
+        Assert.Empty(await otherBackend.ReadCompanyProfilesAsync(default));
+        Assert.Null(otherBackend.OpenLedgerAttempt(scope));
+        Assert.Null(otherBackend.ReadInitialFinancePage<string>("test:checkpoint"));
+        var secondServer = new PairingTransport();
+        using var secondHttp = new HttpClient(secondServer);
+        var secondSetup = new ConnectorSetup(otherBackend, new TallyBackendClient(secondHttp, NullLogger<TallyBackendClient>.Instance));
+        var secondEnrollment = await secondSetup.SignInAsync("https://other.invalid:8014",
+            "admin@second-business.invalid", "fixture-password", default);
+        Assert.NotEqual(active.PairedCompanyIdentifier, secondEnrollment.PairedCompanyIdentifier);
+        Assert.NotEqual(active.FleetInstallation, secondEnrollment.FleetInstallation);
+        Assert.NotEqual(setup.DeviceId, secondSetup.DeviceId);
         var signedOut = await restarted.GetAsync();
         Assert.True(signedOut.SignedOut);
         Assert.False(signedOut.AutoSyncEnabled);
@@ -448,6 +463,7 @@ public class FleetWorkerTests
         public TallyBackendClient Backend { get; }
         public FleetWorker Worker { get; }
         public ConnectionSettings Settings { get; }
+        public string Root => _path;
         public long JournalBytes => new FileInfo(Path.Combine(_path, "settings.db")).Length;
 
         public JournalFixture(HttpMessageHandler handler)

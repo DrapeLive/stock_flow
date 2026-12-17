@@ -63,6 +63,10 @@ void main() {
               reopened, [scope, legacy, oversized, missing]),
           {scope: true, legacy: true, oversized: false},
         );
+        expect(await LedgerDocumentStore.countHistory(
+            reopened, 'workspace:1|ledger:1|history:owner|'), 3);
+        expect(await LedgerDocumentStore.countHistory(
+            reopened, 'workspace:2|ledger:1|history:owner|'), 0);
       } finally {
         await reopened.close();
         await cipher.deleteDatabase(path);

@@ -10,7 +10,8 @@ class LedgerDocumentStore {
   static const chunkBytes = 64 * 1024;
   static const _chunksPerRead = 4;
   static const _tooLarge = -1;
-  static final _limitMarker = Uint8List.fromList(ascii.encode('$maxBytes'));
+  static const _limitMarkerText = '$maxBytes';
+  static final _limitMarker = Uint8List.fromList(ascii.encode(_limitMarkerText));
   static const _chunks = 'ledger_document_chunks';
   static const _legacy = 'ledger_documents';
   static const tables = [_legacy, _chunks];
@@ -142,11 +143,24 @@ class LedgerDocumentStore {
     final rows = await db.rawQuery(
         'SELECT scope, 1 AS retained FROM $_legacy WHERE scope IN ($keys) '
         'UNION ALL SELECT scope, ordinal = 0 AS retained FROM $_chunks '
-        'WHERE scope IN ($keys) AND (ordinal = 0 OR (ordinal = $_tooLarge AND payload = ?))',
-        [...scopes, ...scopes, _limitMarker]);
+        'WHERE scope IN ($keys) AND '
+        '(ordinal = 0 OR (ordinal = $_tooLarge AND CAST(payload AS TEXT) = ?))',
+        [...scopes, ...scopes, _limitMarkerText]);
     return {
       for (final row in rows) row['scope'] as String: row['retained'] == 1
     };
+  }
+
+  static Future<int> countHistory(DatabaseExecutor db, String prefix) async {
+    // A history scope ends in '|'. '}' sorts after every key in that scope.
+    final end = '${prefix.substring(0, prefix.length - 1)}}';
+    final rows = await db.rawQuery(
+        'SELECT COUNT(*) FROM ('
+        'SELECT scope FROM $_legacy WHERE scope >= ? AND scope < ? '
+        'UNION SELECT scope FROM $_chunks WHERE scope >= ? AND scope < ? '
+        'AND (ordinal = 0 OR (ordinal = $_tooLarge AND CAST(payload AS TEXT) = ?)))',
+        [prefix, end, prefix, end, _limitMarkerText]);
+    return Sqflite.firstIntValue(rows) ?? 0;
   }
 
   static Future<void> pruneManual(

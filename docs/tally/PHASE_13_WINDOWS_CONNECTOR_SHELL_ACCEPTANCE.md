@@ -21,6 +21,8 @@ Logout stops new work, waits for current connector work and secures the retained
 
 ## Local evidence
 
+The controlled follow-up verified cancelled logout, waiting for simulated in-flight work, and a distinct enrollment in a second synthetic backend profile. The Windows Release build completed with zero warnings under warnings-as-errors. The higher native monitor DPI and real two-backend round trip remain open. [Controlled follow-up](../OFFLINE_REALTIME_2026-12-17_CONTROLLED_FOLLOWUP.md#connector-and-verification)
+
 Builds, the regression TRX and screenshots are in `D:\dev-cache\stockflow-development-builds\connector-shell-20261217`. The WPF screenshots use a disposable display fixture. The standard Release build was compiled for verification and was not installed over an existing connector.
 
 | Artifact | Location relative to the evidence folder |

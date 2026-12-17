@@ -497,6 +497,8 @@ def _voucher_document(request, company, actor, context, ledger, voucher_id):
     version = query.get("version", "")
     if not version.isascii() or not version.isdigit() or len(version) > 18 or query.get("kind") not in ("capture", "installed"):
         raise NotFound()
+    if query.get("exact") == "1" and query.get("latest") == "1":
+        raise ValidationError({"exact": "Request an exact voucher version or the latest version."})
     document = {"business": {"name": ledger.connection.name}, "customer": _customer(company, context, ledger),
                 "ledger_name": ledger.name, "item_lines": [], "postings": [], "allocations": []}
     snapshots, published = _snapshots(request, company, ledger)
@@ -510,6 +512,7 @@ def _voucher_document(request, company, actor, context, ledger, voucher_id):
         facts = readback["accounting"]
         regular = action.action == REGULARIZED
         summary = {**document, "category": "sales", "state": "REGULAR" if regular else "OPTIONAL",
+                "document_version": action.pk,
                 "voucher_type": facts["voucher_type"], "voucher_number": readback["voucher_number"],
                 "voucher_date": facts["invoice_date"], "observed_at": action.created_at,
                 "invoice_reference": action.job.invoice_number, "currency": "INR"}
@@ -533,6 +536,8 @@ def _voucher_document(request, company, actor, context, ledger, voucher_id):
     else:
         row = voucher_versions.filter(pk=version).first()
     if row is None:
+        if query.get("exact") == "1":
+            raise SyncConflict("This voucher changed. Refresh the ledger to open the current version.")
         row = voucher_versions.first()
         if row is None:
             raise NotFound()
@@ -583,7 +588,8 @@ def _voucher_document(request, company, actor, context, ledger, voucher_id):
         # In receipt exports Tally may designate the receiving bank as its party.
         # A single credit to the opened ledger identifies the payer in this view.
         invoice["customer"] = {**document["customer"], "name": ledger.name}
-    return {**document, **{key: evidence[key] for key in ("voucher_type", "voucher_number", "voucher_date", "state")},
+    return {**document, "document_version": row.pk,
+            **{key: evidence[key] for key in ("voucher_type", "voucher_number", "voucher_date", "state")},
             "accounting_effect": evidence["accounting_effect"],
             "category": category, "observed_at": row.run.source_snapshot_at,
             "receipt_amount": receipt, "bank_ledger": bank_ledger,

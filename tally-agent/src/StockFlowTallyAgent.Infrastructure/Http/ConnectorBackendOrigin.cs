@@ -1,10 +1,21 @@
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace StockFlowTallyAgent.Infrastructure.Http;
 
 public static class ConnectorBackendOrigin
 {
+    public static string ProfileDirectory(string root, string? origin, string? installedOrigin)
+    {
+        if (origin is null || origin == installedOrigin) return root;
+        if (HttpsOrigin(origin) != origin)
+            throw new ArgumentException("Use a canonical HTTPS origin for the connector profile.", nameof(origin));
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(origin)));
+        return Path.Combine(root, "backends", key);
+    }
+
     public static string? HttpsOrigin(string? input)
     {
         if (input is null || input.IndexOfAny(['\\', '?', '#', '@']) >= 0

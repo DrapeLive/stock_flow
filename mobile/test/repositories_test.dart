@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http_mock_adapter/http_mock_adapter.dart';
 
@@ -13,6 +17,34 @@ const _pagination = <String, dynamic>{'page': 1, 'page_size': 50};
 void main() {
   setUp(() async {
     await resetTestInfra();
+  });
+
+  test('category fallback is scoped to the authorized catalogue account', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    addTearDown(AppCache.clearSession);
+    final expires = DateTime.now().add(const Duration(minutes: 10));
+    final claims = base64Url.encode(utf8.encode(jsonEncode({
+      'exp': expires.millisecondsSinceEpoch ~/ 1000,
+    })));
+    final token = 'fixture.$claims.signature';
+    await AppCache.saveSession({
+      'access': token,
+      'user': {'id': 1, 'brand_id': 7, 'role': 'ADMIN'},
+    });
+    ApiClient.setToken(token);
+    mockGet('/api/items/categories/', body: [{'id': 21, 'name': 'Shirts'}]);
+    expect((await repos.item.categories()).single.name, 'Shirts');
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(onRequest: (request, handler) {
+      handler.reject(DioException(
+        requestOptions: request, type: DioExceptionType.connectionError,
+      ));
+    }));
+    expect((await repos.item.categories()).single.name, 'Shirts');
+    await AppCache.saveSession({
+      'access': token,
+      'user': {'id': 2, 'brand_id': 7, 'role': 'ADMIN'},
+    });
+    await expectLater(repos.item.categories(), throwsA(isA<DioException>()));
   });
 
   group('AuthRepo', () {

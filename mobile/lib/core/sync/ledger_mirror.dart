@@ -362,9 +362,12 @@ class LedgerMirror {
           historyRevision: target.revision)) {
         return;
       }
-    } else if (saved?['_voucher_history_checked_limit'] ==
-        LedgerDocumentStore.maxBytes) {
-      return;
+    } else if (saved?['_voucher_history_checked_limit'] == LedgerDocumentStore.maxBytes) {
+      final coverage = saved?['_voucher_history_coverage'] as Map?;
+      final total = coverage?['total'];
+      if (total is int && await LedgerDocumentStore.countHistory(db, scope) == total) {
+        return;
+      }
     }
     var total = 0;
     var retained = 0;

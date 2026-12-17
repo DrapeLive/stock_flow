@@ -1,8 +1,10 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/core/cache/app_cache.dart';
 import 'package:stock_flow_admin/core/sync/offline_entitlement.dart';
 import 'package:stock_flow_admin/providers.dart';
 
@@ -88,7 +90,12 @@ void main() {
       messenger.setMockMethodCallHandler(paths, null);
     });
     await resetTestInfra();
+    FlutterSecureStorage.setMockInitialValues({});
     seedAdminSession();
+    await tester.runAsync(() => AppCache.saveSession({
+      for (final key in ['access', 'refresh', 'user'])
+        key: AppCache.sessionBox.get(key),
+    }));
     mockPost('/api/auth/logout/');
     mockPost('/api/sync/ws-ticket/');
     final container = makeTestContainer();

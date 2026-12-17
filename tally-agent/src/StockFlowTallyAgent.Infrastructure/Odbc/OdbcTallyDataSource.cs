@@ -413,7 +413,7 @@ public class OdbcTallyDataSource : ITallyDataSource
         {
             var v = rdr[name];
             if (v == null || v == DBNull.Value) return 0m;
-            var s2 = v.ToString().Trim();
+            var s2 = v.ToString()?.Trim();
             if (decimal.TryParse(s2, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var d)) return d;
             if (decimal.TryParse(s2, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.CurrentCulture, out d)) return d;
             return 0m;
@@ -457,10 +457,8 @@ public class OdbcTallyDataSource : ITallyDataSource
         return await GetStockMastersAsync(dsnOrConnectionString, ct);
     }
 
-    public virtual async Task<IReadOnlyList<VoucherType>> GetVoucherTypesAsync(string dsnOrConnectionString, CancellationToken ct = default)
-    {
-        return Array.Empty<VoucherType>();
-    }
+    public virtual Task<IReadOnlyList<VoucherType>> GetVoucherTypesAsync(string dsnOrConnectionString, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<VoucherType>>(Array.Empty<VoucherType>());
 
     public virtual async Task<IReadOnlyList<VoucherType>> GetVoucherTypesVerifiedAsync(string dsnOrConnectionString, string expectedCompanyName, string expectedCompanyGuid, CancellationToken ct = default)
     {
@@ -468,10 +466,8 @@ public class OdbcTallyDataSource : ITallyDataSource
         return await GetVoucherTypesAsync(dsnOrConnectionString, ct);
     }
 
-    public virtual async Task<IReadOnlyList<StockGroup>> GetStockGroupsAsync(string dsnOrConnectionString, CancellationToken ct = default)
-    {
-        return Array.Empty<StockGroup>();
-    }
+    public virtual Task<IReadOnlyList<StockGroup>> GetStockGroupsAsync(string dsnOrConnectionString, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<StockGroup>>(Array.Empty<StockGroup>());
 
     public virtual async Task<IReadOnlyList<StockGroup>> GetStockGroupsVerifiedAsync(string dsnOrConnectionString, string expectedCompanyName, string expectedCompanyGuid, CancellationToken ct = default)
     {
@@ -479,10 +475,8 @@ public class OdbcTallyDataSource : ITallyDataSource
         return await GetStockGroupsAsync(dsnOrConnectionString, ct);
     }
 
-    public virtual async Task<IReadOnlyList<UnitOfMeasure>> GetUnitsOfMeasureAsync(string dsnOrConnectionString, CancellationToken ct = default)
-    {
-        return Array.Empty<UnitOfMeasure>();
-    }
+    public virtual Task<IReadOnlyList<UnitOfMeasure>> GetUnitsOfMeasureAsync(string dsnOrConnectionString, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<UnitOfMeasure>>(Array.Empty<UnitOfMeasure>());
 
     public virtual async Task<IReadOnlyList<UnitOfMeasure>> GetUnitsOfMeasureVerifiedAsync(string dsnOrConnectionString, string expectedCompanyName, string expectedCompanyGuid, CancellationToken ct = default)
     {

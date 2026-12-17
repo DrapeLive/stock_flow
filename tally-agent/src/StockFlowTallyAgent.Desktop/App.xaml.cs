@@ -127,11 +127,7 @@ public partial class App : Application
         var originHash = SHA256.HashData(Encoding.UTF8.GetBytes(BackendOrigin!));
         dataDir = Path.Combine(dataDir, "profiles", Convert.ToHexString(originHash));
 #else
-        if (BackendOrigin is { } selected && selected != InstalledOrigin)
-        {
-            var originHash = SHA256.HashData(Encoding.UTF8.GetBytes(selected));
-            dataDir = Path.Combine(dataDir, "backends", Convert.ToHexString(originHash));
-        }
+        dataDir = ConnectorBackendOrigin.ProfileDirectory(dataDir, BackendOrigin, InstalledOrigin);
 #endif
 #endif
 

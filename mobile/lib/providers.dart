@@ -211,6 +211,7 @@ class SessionController extends Notifier<Session?> {
         () => ItemSyncService.instance.revision.value++;
     ItemSyncService.instance.attach();
     unawaited(ItemSyncService.instance.trigger(force: true));
+    unawaited(repos.item.categories().then<void>((_) {}, onError: (Object _) {}));
   }
 
   Future<void> _clearCatalogue() async {
@@ -219,6 +220,7 @@ class SessionController extends Notifier<Session?> {
     CatalogueSync.instance.onInvalidated = null;
     try {
       await Future.wait([
+        ItemSyncService.instance.stopImagePrefetch(),
         CatalogueSync.instance.clear(),
         if (CatalogueSync.directoryEnabled) CatalogueSync.clearProtectedSession(),
       ]);

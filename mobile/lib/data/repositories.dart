@@ -310,8 +310,9 @@ class OrderRepo {
               detailRevision)
           .catchError((Object _) {}));
     }
-    if (!CatalogueSync.ordersEnabled)
+    if (!CatalogueSync.ordersEnabled) {
       await SyncStore.instance.save('order', id, data);
+    }
     return Order.fromJson(data);
   }
 
@@ -878,9 +879,34 @@ class ItemVariantPayload {
 
 class ItemRepo {
   Future<List<ItemCategory>> categories() async {
-    final res =
-        await ApiClient.dio.get<List<dynamic>>('/api/items/categories/');
-    return _fromList(res.data, ItemCategory.fromJson);
+    final owner = CatalogueSync.owner();
+    final revision = SyncSignals.instance.categories.value;
+    const namespace = 'item-categories';
+    bool current() => owner != null && owner == CatalogueSync.owner() &&
+        revision == SyncSignals.instance.categories.value;
+    try {
+      final res =
+          await ApiClient.dio.get<List<dynamic>>('/api/items/categories/');
+      if (owner != null && !current()) {
+        throw StateError('Catalogue session changed.');
+      }
+      if (current() && res.data != null) {
+        await AppCache.write(namespace, owner!, res.data);
+        if (!current()) throw StateError('Catalogue session changed.');
+      }
+      return _fromList(res.data, ItemCategory.fromJson);
+    } on DioException catch (error) {
+      if (current() && AppCache.isNetworkFailure(error)) {
+        final retained = await AppCache.read(namespace, owner!);
+        if (retained is List && current()) {
+          return _fromList(retained, ItemCategory.fromJson);
+        }
+      }
+      if (current() && {401, 403}.contains(error.response?.statusCode)) {
+        await AppCache.invalidate(namespace);
+      }
+      rethrow;
+    }
   }
 
   Future<ItemCategory> createCategory(String name) async {
@@ -888,6 +914,7 @@ class ItemRepo {
       '/api/items/categories/',
       data: {'name': name},
     );
+    await AppCache.invalidate('item-categories');
     return ItemCategory.fromJson(_asMap(res.data));
   }
 
@@ -896,11 +923,13 @@ class ItemRepo {
       '/api/items/categories/$id/',
       data: {'name': name},
     );
+    await AppCache.invalidate('item-categories');
     return ItemCategory.fromJson(_asMap(res.data));
   }
 
   Future<void> deleteCategory(int id) async {
     await ApiClient.dio.delete<void>('/api/items/categories/$id/');
+    await AppCache.invalidate('item-categories');
   }
 
   /// Fetched once and cached for a week — mirrors the SizeRangeContext cache.
@@ -1686,9 +1715,21 @@ class TallyRepo {
             id,
             target,
             (query) => ledgerStatement(target.ledger, customerId: id, mirror: query),
-            (row) => ledgerVoucherDocument(target.ledger, row['id'] as int,
+            (row) async {
+          try {
+            return await ledgerVoucherDocument(target.ledger, row['id'] as int,
                 version: row['version'] as int, kind: row['kind'] as String,
-                customerId: id, allowOffline: false, retain: false));
+                customerId: id, allowOffline: false, retain: false,
+                requireExactVersion: true);
+          } on DioException catch (error) {
+            // A replaced document remains pending until the ledger index
+            // catches up. Other documents and ledgers can still be retained.
+            if (current() && {404, 409}.contains(error.response?.statusCode)) {
+              return {};
+            }
+            rethrow;
+          }
+        });
         return true;
       } on DioException catch (error) {
         return !AppCache.isNetworkFailure(error) &&
@@ -2778,7 +2819,8 @@ class TallyRepo {
       int? customerId,
       bool allowOffline = true,
       bool retain = true,
-      bool followLatest = false}) async {
+      bool followLatest = false,
+      bool requireExactVersion = false}) async {
     final session = LedgerMirror.enabled ? LedgerMirror.sessionScope() : null;
     final revision = ApiClient.commercialReadRevision.value;
     final scope = session == null
@@ -2790,15 +2832,25 @@ class TallyRepo {
         queryParameters: {
           'version': version,
           'kind': kind,
+          if (requireExactVersion) 'exact': '1',
           if (followLatest && kind == 'capture') 'latest': '1',
           if (customerId != null) 'customer': customerId
         },
       );
+      if (revision != ApiClient.commercialReadRevision.value) {
+        throw ApiException('Refresh the commercial workspace before retrying.',
+            statusCode: 409);
+      }
       final document = response.data ?? <String, dynamic>{};
+      final documentVersion = document['document_version'];
+      if (requireExactVersion && documentVersion != version) {
+        throw StateError('The voucher version changed during synchronization.');
+      }
       if (retain && !followLatest && scope != null && session != null &&
-          document.isNotEmpty) {
-        if (LedgerMirror.sessionScope() != session)
+          documentVersion == version) {
+        if (LedgerMirror.sessionScope() != session) {
           throw StateError('The active workspace changed.');
+        }
         try {
           await LedgerMirror.instance.saveDocument(scope, session, document);
         } catch (_) {

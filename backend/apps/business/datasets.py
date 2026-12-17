@@ -116,6 +116,10 @@ def _load_operating_context(brand_id):
              "has_legacy_tally", "commercial_pause_id").first()
     if not brand:
         return OperatingContext(brand_id, None, None, False)
+    return _operating_context_from_workspace(brand_id, brand)
+
+
+def _operating_context_from_workspace(brand_id, brand):
     revision = brand["workspace_revision"]
     managed = bool(brand["first_managed_at"] or revision)
     kwargs = {"revision": revision, "managed": managed, "paused": brand["commercial_pause_id"] is not None}
@@ -124,7 +128,7 @@ def _load_operating_context(brand_id):
     if brand["active_id"] is not None:
         return OperatingContext(brand_id, brand["active_id"], brand["active_mode"], False, **kwargs)
     # PREPARING alone represents staging. An archive is evidence of prior cutover.
-    legacy = not brand["has_archive"] and not managed
+    legacy = not managed and not brand["has_archive"]
     mode = ("TALLY" if brand["has_legacy_tally"] else "STANDALONE") if legacy else None
     return OperatingContext(brand_id, None, mode, legacy, **kwargs)
 
@@ -147,9 +151,15 @@ def platform_legacy(queryset, brand_paths):
 
 
 @contextmanager
-def commercial_report_context(brand_id):
-    """Reuse one report's scope while its caller holds the shared row locks."""
-    context = _load_operating_context(brand_id)
+def commercial_report_context(brand_id, *, locked_brand=None, locked_datasets=()):
+    """Reuse managed scope from the Brand and ordered dataset rows locked by the report."""
+    if locked_brand is None or not (locked_brand["first_managed_at"] or locked_brand["workspace_revision"]):
+        context = _load_operating_context(brand_id)
+    else:
+        active = next(((pk, mode) for pk, status, mode in locked_datasets if status == CommercialDataset.Status.ACTIVE),
+                      (None, None))
+        context = _operating_context_from_workspace(brand_id, {**locked_brand,
+            "active_id": active[0], "active_mode": active[1]})
     token = _report_context.set(context)
     try:
         yield context

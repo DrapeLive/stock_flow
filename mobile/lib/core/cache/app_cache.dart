@@ -75,11 +75,13 @@ class AppCache {
   /// product photos stay local across restarts and are not refetched on
   /// revisits. Bounded by a 2000-file LRU cap, images expire after a year.
   /// Wiped on logout for privacy.
+  static const imageCacheCapacity = 2000;
+  static const imageCacheLifetime = Duration(days: 365);
   static final CacheManager imageCacheManager = CacheManager(
     Config(
       'app_images',
-      stalePeriod: const Duration(days: 365),
-      maxNrOfCacheObjects: 2000,
+      stalePeriod: imageCacheLifetime,
+      maxNrOfCacheObjects: imageCacheCapacity,
     ),
   );
 
@@ -91,7 +93,10 @@ class AppCache {
 
   static Future<void> clearImageFiles() async {
     try {
-      await imageCacheManager.emptyCache();
+      await Future.wait([
+        prefsBox.delete('catalogue_images'),
+        imageCacheManager.emptyCache(),
+      ]);
     } catch (_) {
       // A failed temporary-file cleanup must not prevent signing out.
     }

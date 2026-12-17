@@ -492,6 +492,7 @@ class SyncClient with WidgetsBindingObserver {
       await AppCache.invalidate('transports');
       notify(SyncSignals.instance.transports);
     } else if (event.entity == 'item_category') {
+      await AppCache.invalidate('item-categories');
       notify(SyncSignals.instance.categories);
     }
 

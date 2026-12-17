@@ -2,6 +2,8 @@
 
 **Reviewed 17 December 2026. Production NO-GO.**
 
+The controlled follow-up adds native image prefetch, a scoped category fallback, and exact voucher revision checks for the offline download. [Controlled follow-up](OFFLINE_REALTIME_2026-12-17_CONTROLLED_FOLLOWUP.md#retained-records-and-screens)
+
 The matrix records what the existing routes can serve or refresh, the evidence available for those routes, and the next acceptance case. A retained projection can cover fewer records or fields than its live counterpart. Installed results qualify the original device, build, role and fixture. [Installed evidence](OFFLINE_REALTIME_LAPTOP_VERIFICATION.md) · [Mandatory release gates](OFFLINE_REALTIME_RELEASE_GATES.md)
 
 | Surface | Android offline | Browser and installed PWA offline | Connected refresh and remaining acceptance |
