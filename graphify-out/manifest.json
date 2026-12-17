@@ -72,9 +72,9 @@
     "semantic_hash": "d41d8cd98f00b204e9800998ecf8427e"
   },
   "backend/apps/accounts/models.py": {
-    "mtime": 1797258825.4963543,
-    "seen": 1797259932.5556805,
-    "ast_hash": "9fac26db4cec35ccb28fccd3f400614f",
+    "mtime": 1797536858.2202842,
+    "seen": 1797537118.0087402,
+    "ast_hash": "0e573b3367b0c92ff207e50784408307",
     "semantic_hash": ""
   },
   "backend/apps/accounts/permissions.py": {
@@ -102,9 +102,9 @@
     "semantic_hash": ""
   },
   "backend/apps/accounts/views.py": {
-    "mtime": 1797281315.691428,
-    "seen": 1797282611.1788821,
-    "ast_hash": "33b3a9ae48dcc20c8e9f5489e66c64c2",
+    "mtime": 1797536858.2989006,
+    "seen": 1797537118.0097425,
+    "ast_hash": "23fb52a3bf57e2f676ad6d2237645c5f",
     "semantic_hash": ""
   },
   "backend/apps/admins/__init__.py": {
@@ -864,9 +864,9 @@
     "semantic_hash": "67b73625f58d87258c3c58fba348950d"
   },
   "backend/config/settings.py": {
-    "mtime": 1797301278.0774887,
-    "seen": 1797303743.545612,
-    "ast_hash": "3a4b17b08b77d7ba5e9a950fb041dda1",
+    "mtime": 1797536858.2999005,
+    "seen": 1797537118.0906377,
+    "ast_hash": "36122d55e79ca8fc2a3cfdb931545572",
     "semantic_hash": ""
   },
   "backend/config/settings_local_test.py": {
@@ -2472,9 +2472,9 @@
     "semantic_hash": "e38fe0d2e86faf5f44f0a3e73e7fb736"
   },
   "mobile/android/app/build.gradle.kts": {
-    "mtime": 1797533997.107588,
-    "seen": 1797534115.9077034,
-    "ast_hash": "9e5ee225afc3c0cbacfdd7b7ae1c716d",
+    "mtime": 1797536733.2507186,
+    "seen": 1797537118.1710572,
+    "ast_hash": "385b895b96f7108518d0b5827293b4fe",
     "semantic_hash": ""
   },
   "mobile/android/app/google-services.json": {
@@ -4476,9 +4476,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/tally/tally_data_viewer_screen.dart": {
-    "mtime": 1797268544.021296,
-    "seen": 1797268880.8129928,
-    "ast_hash": "c5031cb839e7894612960e0d96c58e1c",
+    "mtime": 1797536950.5101514,
+    "seen": 1797537118.1890643,
+    "ast_hash": "4a6518e236bd3a52f27364879b8d4759",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0006_alter_tallycompanyconnection_external_id_and_more.py": {
@@ -4500,9 +4500,9 @@
     "semantic_hash": ""
   },
   "mobile/test/tally_data_viewer_test.dart": {
-    "mtime": 1797422906.852638,
-    "seen": 1797424795.7850237,
-    "ast_hash": "8120e85df525a9658a5da44dd490cabc",
+    "mtime": 1797536950.5124168,
+    "seen": 1797537118.2038274,
+    "ast_hash": "b7fd7f2dcc9fcc97c416d7c4a8d81b66",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Core/bin/Release/net8.0/StockFlowTallyAgent.Core.deps.json": {
@@ -4740,9 +4740,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/tally/tally_voucher_detail_screen.dart": {
-    "mtime": 1796590037.278414,
-    "seen": 1796590120.4768262,
-    "ast_hash": "4555d3673c4e81f448c696672d32830c",
+    "mtime": 1797536950.5112262,
+    "seen": 1797537118.1931088,
+    "ast_hash": "5f1dbfa9ca5e38c2352d83ed1a88979b",
     "semantic_hash": ""
   },
   "backend/apps/customers/migrations/0009_alter_customer_contact.py": {
@@ -5082,9 +5082,9 @@
     "semantic_hash": ""
   },
   "backend/apps/sync/consumers.py": {
-    "mtime": 1797246769.4904363,
-    "seen": 1797246788.317585,
-    "ast_hash": "47cf09b75be20932c333930c9c9e8f3a",
+    "mtime": 1797536858.2238743,
+    "seen": 1797537118.0454907,
+    "ast_hash": "eb57ff0c6d49b227256c6cd1d14e2400",
     "semantic_hash": ""
   },
   "backend/apps/sync/events.py": {
@@ -5130,15 +5130,15 @@
     "semantic_hash": ""
   },
   "backend/apps/sync/tests.py": {
-    "mtime": 1797533752.130342,
-    "seen": 1797534115.7925332,
-    "ast_hash": "a042f7f06f71dd54e6c67ad6b8961de8",
+    "mtime": 1797536858.2254465,
+    "seen": 1797537118.0485718,
+    "ast_hash": "fd8374d4e11f5b061a9f7e0c9f91af8e",
     "semantic_hash": ""
   },
   "backend/apps/sync/tickets.py": {
-    "mtime": 1797259566.3003564,
-    "seen": 1797259932.598817,
-    "ast_hash": "1f2b52832cb34b10b90702a577580419",
+    "mtime": 1797536858.2262118,
+    "seen": 1797537118.0485718,
+    "ast_hash": "145eaf27d5b899f19dec717ae835a963",
     "semantic_hash": ""
   },
   "backend/apps/sync/urls.py": {
@@ -5166,9 +5166,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/core/sync/sync_client.dart": {
-    "mtime": 1797533162.9126797,
-    "seen": 1797534115.9107037,
-    "ast_hash": "cde4cda6e533f9918f54e47f8a897655",
+    "mtime": 1797536950.5079415,
+    "seen": 1797537118.1750472,
+    "ast_hash": "0f254c7eee762e8012bdf550ba97e5e0",
     "semantic_hash": ""
   },
   "mobile/lib/core/sync/sync_event.dart": {
@@ -5244,9 +5244,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/core/sync/sync_signals.dart": {
-    "mtime": 1797443669.716819,
-    "seen": 1797444890.0735471,
-    "ast_hash": "983726fefc62c2b941dd1a5f7e0a0b8d",
+    "mtime": 1797536950.509075,
+    "seen": 1797537118.1750472,
+    "ast_hash": "eb17b8a475a592696b3959e0e120c241",
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/bin/Release/net8.0/StockFlowTallyAgent.Tests.deps.json": {
@@ -6588,9 +6588,9 @@
     "semantic_hash": ""
   },
   "backend/apps/accounts/authentication.py": {
-    "mtime": 1797282712.5560524,
-    "seen": 1797284539.806762,
-    "ast_hash": "0efe3e6fb6c78be30977eac86d24c623",
+    "mtime": 1797536858.2182076,
+    "seen": 1797537118.0060577,
+    "ast_hash": "af5eb7144f38e2fba623596e4dc7df9e",
     "semantic_hash": ""
   },
   "backend/apps/business/migrations/0006_accounting_projection_guards.py": {
@@ -7206,9 +7206,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/financial_capture.py": {
-    "mtime": 1797280976.6874151,
-    "seen": 1797282611.2159295,
-    "ast_hash": "9a1a407c67600aae44255b98afe8778f",
+    "mtime": 1797536950.504089,
+    "seen": 1797537118.0545614,
+    "ast_hash": "880cd8363c7551f63744681f8e0ed577",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0046_financial_capture_provenance.py": {
@@ -8022,9 +8022,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/test_actual_financial.py": {
-    "mtime": 1797492852.7710264,
-    "seen": 1797494340.0842333,
-    "ast_hash": "7f45eae335c77d704e0020e59edc9c5a",
+    "mtime": 1797536950.5057209,
+    "seen": 1797537118.0786285,
+    "ast_hash": "92c41d379d5bdc3bd155e83fd369d827",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/App.g.cs": {
@@ -9006,9 +9006,9 @@
     "semantic_hash": ""
   },
   "tally-agent/publish/Build-ConnectorInstaller.ps1": {
-    "mtime": 1797185813.030935,
-    "seen": 1797186460.521041,
-    "ast_hash": "3c070f29fdd6faa8b1885a8d0ce5403a",
+    "mtime": 1797536733.3399143,
+    "seen": 1797537118.2113764,
+    "ast_hash": "aada3c5022ac55134653f98552d94171",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.deps.json": {
@@ -9516,9 +9516,9 @@
     "semantic_hash": ""
   },
   "backend/apps/sync/directory.py": {
-    "mtime": 1797533752.1056876,
-    "seen": 1797534115.7905354,
-    "ast_hash": "3133004218db4eb747242d6877803fe5",
+    "mtime": 1797536950.5029821,
+    "seen": 1797537118.0454907,
+    "ast_hash": "37ae5c9ba55ad5e767db1313f24220af",
     "semantic_hash": ""
   },
   "backend/apps/sync/projection.py": {
@@ -9951,6 +9951,90 @@
     "mtime": 1797535091.5546477,
     "seen": 1797535253.1086223,
     "ast_hash": "bc229859e623a72bb8a0b01f0bc91e39",
+    "semantic_hash": ""
+  },
+  "backend/apps/accounts/migrations/0008_password_recovery_credentials.py": {
+    "mtime": 1797536858.2197473,
+    "seen": 1797537118.007731,
+    "ast_hash": "1b327ba5f69f87161f583383bea61a18",
+    "semantic_hash": ""
+  },
+  "backend/apps/accounts/recovery_limits.py": {
+    "mtime": 1797536858.2969167,
+    "seen": 1797537118.0087402,
+    "ast_hash": "b8d845d3f9f87a52aa1ca3572f3ffe6a",
+    "semantic_hash": ""
+  },
+  "backend/apps/accounts/tasks.py": {
+    "mtime": 1797536858.2979033,
+    "seen": 1797537118.0087402,
+    "ast_hash": "51ec2948325da0bb74422634003bc886",
+    "semantic_hash": ""
+  },
+  "backend/apps/accounts/test_password_recovery.py": {
+    "mtime": 1797536858.2989006,
+    "seen": 1797537118.0087402,
+    "ast_hash": "1ad34ed66bcc012d728536df9a489d8f",
+    "semantic_hash": ""
+  },
+  "backend/scripts/check_release_artifacts.py": {
+    "mtime": 1797536733.2996075,
+    "seen": 1797537118.0977042,
+    "ast_hash": "68b9a6160ceb91f9c208517af93a9dcb",
+    "semantic_hash": ""
+  },
+  "frontend/tests/fixtures/pwa-loopback-proxy.mjs": {
+    "mtime": 1797536950.5779028,
+    "seen": 1797537118.16333,
+    "ast_hash": "60bbf32fb91e56e7f27edc12dce398f3",
+    "semantic_hash": ""
+  },
+  "frontend/tests/lib/standalonePwaPreparation.test.ts": {
+    "mtime": 1797536950.5779028,
+    "seen": 1797537118.1670513,
+    "ast_hash": "01e07efaa961532f6408954282cd54e6",
+    "semantic_hash": ""
+  },
+  "docs/tally/PHASE_13_P07_REALTIME_SYNC.md": {
+    "mtime": 1797537098.4390402,
+    "seen": 1797537118.280378,
+    "ast_hash": "8ed9641cb7947013c97cf5d867c582f4",
+    "semantic_hash": ""
+  },
+  "docs/tally/PHASE_13_P10_STANDALONE_PWA.md": {
+    "mtime": 1797536950.5763848,
+    "seen": 1797537118.280378,
+    "ast_hash": "b06b2ff44848d7d396bed84149eab1da",
+    "semantic_hash": ""
+  },
+  "docs/tally/PHASE_13_S01_PASSWORD_RESET.md": {
+    "mtime": 1797537073.4265652,
+    "seen": 1797537118.281358,
+    "ast_hash": "1a7e80e3463f3464d93d913d6cf06af3",
+    "semantic_hash": ""
+  },
+  "docs/tally/PHASE_13_S03_ANDROID_RELEASE_SIGNING.md": {
+    "mtime": 1797536733.2497115,
+    "seen": 1797537118.281358,
+    "ast_hash": "535ba216d4f880a361c50a7ff01e0f0b",
+    "semantic_hash": ""
+  },
+  "docs/tally/PHASE_13_S04_BACKEND_BUILD_ARTIFACTS.md": {
+    "mtime": 1797536733.300614,
+    "seen": 1797537118.281358,
+    "ast_hash": "77dfa9e6db4f936b9095d70c0eba601f",
+    "semantic_hash": ""
+  },
+  "docs/tally/PHASE_13_S05_PASSWORD_RECOVERY_THROTTLING.md": {
+    "mtime": 1797536858.3013036,
+    "seen": 1797537118.281358,
+    "ast_hash": "5957686fc9a61ed2b35c55677810dc2c",
+    "semantic_hash": ""
+  },
+  "docs/tally/PHASE_13_S07_CONNECTOR_RELEASE_SIGNING.md": {
+    "mtime": 1797536733.3379123,
+    "seen": 1797537118.281358,
+    "ast_hash": "335075ac58358e6918bc6ecb22c84db6",
     "semantic_hash": ""
   }
 }

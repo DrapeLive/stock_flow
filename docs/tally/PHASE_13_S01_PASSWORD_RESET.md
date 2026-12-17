@@ -10,4 +10,6 @@ The focused disposable PostgreSQL run verified concurrent resets for the same li
 
 **S01 implementation and isolated acceptance · PASS.** Integrated release acceptance remains open.
 
+A separate fixture with PostgreSQL and Redis Channels closed the resetting account's socket in 332.4 ms from request start. Another account in the same company stayed connected. The combined recovery and realtime regression run on the integrated branch passed all 54 PostgreSQL tests in 63.683 seconds. The measurements and full logs are in the batch's `s01-evidence` and `integration-evidence` directories.
+
 See [OWASP password recovery](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) and [Django row-lock behavior](https://docs.djangoproject.com/en/5.2/ref/models/querysets/#select-for-update).

@@ -12,4 +12,6 @@ On 18 December 2026, the isolated offline Gradle probe passed three controls in 
 
 Read-only `aapt` and `apksigner` checks on the existing P06 APK separately verified `com.xlapparals.stock_flow_admin.fixture.orderhistory` and that Debug certificate. No APK was built or installed for this probe. Evidence is under `D:\dev-cache\stockflow-development-builds\controlled-batch2-20261218\release-evidence`.
 
+An additional offline Gradle rehearsal used a throwaway certificate limited to the isolated evidence directory. `preReleaseBuild` passed with its actual SHA-256 in 43.851 seconds and rejected the wrong SHA-256 at the signer check in 40.373 seconds. This rehearsal did not assemble an APK or use a production signing identity.
+
 **Signing controls PASS. Production artifact and update continuity acceptance BLOCKED pending the approved signer and an isolated release check.**
