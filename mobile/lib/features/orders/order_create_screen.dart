@@ -597,11 +597,11 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
             const OfflineBanner(),
             if (_local != null &&
                 (ref.watch(connectivityProvider).valueOrNull == false ||
-                    _local!.pending))
+                    _local.pending))
               Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                child: Text(_local!.pending
+                child: Text(_local.pending
                     ? 'Submission unconfirmed. Use Place Order to check the same submission.'
                     : 'Draft saved on this device. Reconnect to place the order.'),
               ),
