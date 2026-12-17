@@ -6,6 +6,7 @@ import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api/axios";
 import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commercialWorkspace";
 import { syncClient } from "@/lib/sync/syncClient";
+import { financialConnection, useFinancialConnection } from "@/lib/sync/useFinancialConnection";
 import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
 
 type Amounts = { currency: string } & Record<string, string | undefined>;
@@ -184,15 +185,6 @@ export function TallyVoucherContents({ document: result }: { document: VoucherDo
   </div>;
 }
 
-function subscribeConnectivity(listener: () => void) {
-  window.addEventListener("online", listener);
-  window.addEventListener("offline", listener);
-  return () => {
-    window.removeEventListener("online", listener);
-    window.removeEventListener("offline", listener);
-  };
-}
-
 export default function FinancialPanel({ customerId, administrator = false }: { customerId?: number; administrator?: boolean }) {
   const { user, accessToken } = useAuth();
   const userId = user?.id;
@@ -205,9 +197,11 @@ export default function FinancialPanel({ customerId, administrator = false }: { 
   const [range, setRange] = useState<{ from: string; to: string }>();
   const [result, setResult] = useState<{ scope: string; token: string; data?: FinancialReport }>();
   const [revision, setRevision] = useState(0);
-  const online = useSyncExternalStore(subscribeConnectivity, () => navigator.onLine, () => false);
+  const connection = useFinancialConnection();
+  const online = connection !== null;
   const request = useRef<object | null>(null);
-  const scope = JSON.stringify([userId, workspace, administrator, customerId, part, page, nativeId, range, revision]);
+  const scope = JSON.stringify([userId, user?.role, user?.business, workspace, administrator, customerId, part, page,
+    nativeId, range, revision, connection]);
 
   useEffect(() => {
     if (!open) return;
@@ -226,21 +220,20 @@ export default function FinancialPanel({ customerId, administrator = false }: { 
       return (event.entity === "customer" && Number(event.entity_id) === customerId) ||
         (event.entity === "financial" && [0, customerId].includes(Number(event.entity_id)));
     }, async () => invalidate(), invalidate);
-    const stopConnectivity = subscribeConnectivity(invalidate);
     window.addEventListener("focus", invalidate);
     return () => {
       stopEvents();
-      stopConnectivity();
       window.removeEventListener("focus", invalidate);
     };
   }, [customerId, open]);
 
   useEffect(() => {
-    if (!open || !authorized || !accessToken || !workspace || !online || !navigator.onLine) return;
+    if (!open || !authorized || !accessToken || !workspace || !online || financialConnection() !== connection) return;
     const identity = {};
     const controller = new AbortController();
     request.current = identity;
-    const valid = () => request.current === identity && !controller.signal.aborted && captureCommercialWorkspace() === workspace;
+    const valid = () => request.current === identity && !controller.signal.aborted &&
+      captureCommercialWorkspace() === workspace && financialConnection() === connection;
     const path = customerId ? `/api/tally/customers/${customerId}/outstanding/`
       : `/api/tally/outstanding/${administrator ? "summary" : "agent"}/`;
     void api.get<FinancialReport>(path, {
@@ -256,7 +249,7 @@ export default function FinancialPanel({ customerId, administrator = false }: { 
       }
     });
     return () => controller.abort();
-  }, [open, authorized, accessToken, workspace, online, administrator, customerId, part, page, nativeId, range, scope]);
+  }, [open, authorized, accessToken, workspace, online, administrator, customerId, part, page, nativeId, range, scope, connection]);
 
   const navigate = (tab: string, id?: string) => {
     setPart(tab);

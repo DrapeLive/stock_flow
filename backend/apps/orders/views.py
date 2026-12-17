@@ -2417,7 +2417,7 @@ class InvoiceView(APIView):
 
         serializer = InvoiceSerializer(order, context={"request": request})
 
-        return Response(serializer.data)
+        return Response(serializer.data, headers={"Cache-Control": "private, no-store"})
 
 
 class DispatchInvoiceView(CommercialWriteMixin, APIView):
@@ -2456,7 +2456,7 @@ class DispatchInvoiceView(CommercialWriteMixin, APIView):
         biz = admin_business(request.user)
         if biz and not invoice.dispatch_order.items.filter(item_type=biz).exists():
             return Response({"error": "Not found"}, status=404)
-        return Response(DispatchInvoiceSerializer(invoice).data)
+        return Response(DispatchInvoiceSerializer(invoice).data, headers={"Cache-Control": "private, no-store"})
 
     def post(self, request, invoice_id):
         action = request.data.get("action")

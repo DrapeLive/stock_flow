@@ -8,6 +8,7 @@ const fixture = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   get: vi.fn(),
 }));
+let online: boolean;
 
 vi.mock("@/context/AuthContext", () => ({
   useAuth: () => ({ user: fixture.accessToken ? { id: 1, role: fixture.role } : null, accessToken: fixture.accessToken }),
@@ -37,9 +38,19 @@ beforeEach(() => {
   fixture.accessToken = "fixture-session";
   fixture.role = "AGENT";
   fixture.workspace = "8:dataset:10@1";
+  online = true;
+  vi.spyOn(window.navigator, "onLine", "get").mockImplementation(() => online);
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function changeConnection(connected: boolean) {
+  online = connected;
+  window.dispatchEvent(new Event(connected ? "online" : "offline"));
+}
 
 function response(workspace: string, amount: string, mode = "TALLY") {
   return { data: { workspace, mode, currencies: [{ currency: "INR", receivable: amount }] } };
@@ -98,6 +109,37 @@ it("opens the exact imported invoice with its items and collapsed accounting", a
   expect(fixture.get.mock.calls[2][1].params).toEqual({ customer: 101, kind: "capture", version: 30 });
 });
 
+it("hides supplier figures offline and applies only the post-reconnect read", async () => {
+  fixture.role = "ADMIN";
+  const scope = { workspace: { company_id: 8, workspace: "dataset:10@1" }, availability: "VERIFIED" };
+  const amount = (gross_payable: string) => ({ data: { ...scope, currencies: [{ currency: "INR", gross_payable }] } });
+  let abandoned: (value: unknown) => void = () => {};
+  let fresh: (value: unknown) => void = () => {};
+  fixture.get.mockResolvedValueOnce(amount("120.00"))
+    .mockImplementationOnce(() => new Promise((resolve) => { abandoned = resolve; }))
+    .mockImplementationOnce(() => new Promise((resolve) => { fresh = resolve; }));
+  render(<SupplierPayables />);
+  fireEvent.click(screen.getByRole("button", { name: "Supplier payables" }));
+  expect(await screen.findByText("INR 120.00")).toBeTruthy();
+  act(() => changeConnection(false));
+  expect(screen.queryByText("INR 120.00")).toBeNull();
+  expect(screen.getByText("Verified outstanding amounts are unavailable.")).toBeTruthy();
+  expect(fixture.get).toHaveBeenCalledTimes(1);
+  act(() => changeConnection(true));
+  await waitFor(() => expect(fixture.get).toHaveBeenCalledTimes(2));
+  act(() => {
+    changeConnection(false);
+    changeConnection(true);
+  });
+  await waitFor(() => expect(fixture.get).toHaveBeenCalledTimes(3));
+  expect(fixture.get.mock.calls[1][1].signal.aborted).toBe(true);
+  await act(async () => abandoned(amount("120.01")));
+  expect(screen.queryByText("INR 120.00")).toBeNull();
+  expect(screen.queryByText("INR 120.01")).toBeNull();
+  await act(async () => fresh(amount("121.00")));
+  expect(screen.getByText("INR 121.00")).toBeTruthy();
+});
+
 it("opens an archived invoice from the chosen source and capture", async () => {
   fixture.role = "ADMIN";
   const data = { workspace: fixture.workspace };
@@ -121,6 +163,16 @@ it("opens an archived invoice from the chosen source and capture", async () => {
   expect(await screen.findByText("Archived item")).toBeTruthy();
   expect(fixture.get.mock.lastCall?.[1].params).toMatchObject({ part: "voucher_document", connection: "7",
     dataset: "4", capture: "year-end", version: "19" });
+
+  let restored: (value: unknown) => void = () => {};
+  fixture.get.mockImplementationOnce(() => new Promise((resolve) => { restored = resolve; }));
+  act(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+  expect(screen.queryByText("Archived item")).toBeNull();
+  act(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await waitFor(() => expect(fixture.get).toHaveBeenCalledTimes(6));
+  expect(screen.queryByText("Archived item")).toBeNull();
+  await act(async () => restored({ data: { ...data, document: { voucher_number: "S-1 confirmed" } } }));
+  expect(screen.getByText(/S-1 confirmed/)).toBeTruthy();
 });
 
 it("uses the scoped administrator report and links to the administrator customer page", async () => {

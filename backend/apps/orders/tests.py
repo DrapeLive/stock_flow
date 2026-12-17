@@ -204,6 +204,12 @@ class DispatchInvoiceGroupingTests(TestCase):
         self.assertEqual(data["grouped_lines"][0]["amount"], "6600.00")
         self.assertTrue(data["grouped_totals_reconcile"])
 
+        client = APIClient()
+        client.force_authenticate(user)
+        response = client.get(f"/api/orders/invoices/{invoice.pk}/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+
     def test_same_rate_incompatible_stock_masters_remain_separate(self):
         brand = Brand.objects.create(
             name="Stock Mapping Brand",
@@ -1270,6 +1276,7 @@ class AnalyticsKPITotalsTests(DraftTestBase):
                 f"/api/orders/{order_id}/invoice/"
             )
             self.assertEqual(invoice_response.status_code, status.HTTP_200_OK)
+            self.assertEqual(invoice_response["Cache-Control"], "private, no-store")
             invoice_total += invoice_response.data["total_price"]
 
         self.assertEqual(response.data["kpis"]["total_value"], invoice_total)

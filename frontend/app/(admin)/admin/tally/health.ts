@@ -5,6 +5,7 @@ import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api/axios";
 import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commercialWorkspace";
 import { syncClient } from "@/lib/sync/syncClient";
+import { financialConnection, useFinancialConnection } from "@/lib/sync/useFinancialConnection";
 import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
 
 type ScopedResponse = { workspace: string | { company_id: number; workspace: string } };
@@ -14,24 +15,27 @@ export function useTallyRead<T extends ScopedResponse>(
 ) {
   const { user, accessToken } = useAuth();
   const scope = useSyncExternalStore(syncClient.subscribeWorkspace, captureCommercialWorkspace, () => null);
+  const connection = useFinancialConnection();
   const company = scope?.split(":")[0];
   const authorized = Boolean(scope && company && accessToken && user?.role === "ADMIN");
-  const key = JSON.stringify([path, query, refresh, scope, accessToken, user?.id]);
+  const key = JSON.stringify([path, query, refresh, scope, accessToken, user?.id, user?.business, connection]);
   const [response, setResponse] = useState<{ key: string; data: T | null }>();
 
   useEffect(() => {
-    if (!path || !scope || !company || !authorized) return;
+    if (!path || !scope || !company || !authorized || connection === null) return;
     const controller = new AbortController();
     let next: ReturnType<typeof setTimeout> | undefined;
     let request = 0;
     const save = (current: number, data: T | null) => {
-      if (current !== request || controller.signal.aborted || captureCommercialWorkspace() !== scope) return;
+      if (current !== request || controller.signal.aborted || captureCommercialWorkspace() !== scope ||
+          financialConnection() !== connection) return;
       setResponse({ key, data });
       if (data && poll?.(data)) next = setTimeout(read, 5000);
     };
     const params = Object.fromEntries(new URLSearchParams(query));
     const read = async () => {
       clearTimeout(next);
+      if (controller.signal.aborted || financialConnection() !== connection) return;
       const current = ++request;
       try {
         const { data } = await api.get<T>(path, {
@@ -51,10 +55,11 @@ export function useTallyRead<T extends ScopedResponse>(
       controller.abort();
       if (unsubscribe) unsubscribe();
     };
-  }, [authorized, company, key, live, path, poll, query, scope]);
+  }, [authorized, company, connection, key, live, path, poll, query, scope]);
 
-  const current = authorized && response?.key === key;
-  return { data: current ? response.data : null, pending: Boolean(authorized && path && !current), scope, company, key };
+  const ready = authorized && connection !== null;
+  const current = ready && response?.key === key;
+  return { data: current ? response.data : null, pending: Boolean(ready && path && !current), scope, company, key };
 }
 
 export type Delivery = {

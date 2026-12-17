@@ -5,10 +5,19 @@ import TallyInvoicePreparation from "@/components/pages/admin/order-item/TallyIn
 import { CompanyOperations } from "@/app/(admin)/admin/tally/CompanyOperations";
 import { syncClient, type SyncEvent } from "@/lib/sync/syncClient";
 
-const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const { get, post, auth } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(),
+  auth: { accessToken: "fixture-session", user: { id: 1, role: "ADMIN" } },
+}));
+vi.mock("@/context/AuthContext", () => ({ useAuth: () => auth }));
 vi.mock("@/lib/api/axios", () => ({ api: { get, post, defaults: { headers: { common: { "X-StockFlow-Workspace": "1:dataset:2@3" } } } } }));
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.resetAllMocks(); });
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+  auth.user.role = "ADMIN";
+  auth.accessToken = "fixture-session";
+});
 
 test("verifies the selected class and prepares the displayed shipment once", async () => {
   const preview = {
@@ -95,6 +104,27 @@ test("shows a prepared shipment invoice without accounting actions before execut
   expect(screen.queryByRole("button", { name: "Send Optional Invoice to Tally" })).toBeNull();
 });
 
+test("revalidates an open dispatch invoice after reconnect without displaying a previous response", async () => {
+  let online = true;
+  vi.spyOn(window.navigator, "onLine", "get").mockImplementation(() => online);
+  const view = render(<TallyInvoiceReview invoiceId={7} />);
+  const invoice = (total: string) => ({ data: {
+    invoice_number: "INV-7", customer_name: "Fixture Buyer", operating_mode: "TALLY", grouped_lines: [], total,
+    tally_mapping: { ledger_name: "Fixture Buyer", status: "NOT_QUEUED" },
+  } });
+  get.mockResolvedValueOnce(invoice("81.00")).mockResolvedValueOnce(invoice("82.00"));
+  expect(await screen.findByText("81.00")).toBeTruthy();
+  act(() => { online = false; window.dispatchEvent(new Event("offline")); });
+  expect(screen.queryByText("81.00")).toBeNull();
+  expect(screen.getByText("Reconnect to view this dispatch invoice.")).toBeTruthy();
+  act(() => { online = true; window.dispatchEvent(new Event("online")); });
+  expect(screen.queryByText("81.00")).toBeNull();
+  expect(await screen.findByText("82.00")).toBeTruthy();
+  auth.user.role = "AGENT";
+  view.rerender(<TallyInvoiceReview invoiceId={7} />);
+  expect(screen.queryByText("82.00")).toBeNull();
+});
+
 test("refreshes a checking invoice from its own durable job event", async () => {
   const base = {
     invoice_number: "INV-30-01", customer_name: "Fixture Buyer", review_status: "APPROVED", operating_mode: "TALLY",
@@ -114,6 +144,29 @@ test("refreshes a checking invoice from its own durable job event", async () => 
   expect(await screen.findByText("Optional Sales verified in Tally · FY26TEST019")).toBeTruthy();
   view.unmount();
   expect(unsubscribe).toHaveBeenCalled();
+});
+
+test("an invoice action cannot refresh a replaced session's view", async () => {
+  const invoice = {
+    invoice_number: "INV-9", customer_name: "Fixture Buyer", operating_mode: "TALLY", grouped_lines: [],
+    tally_mapping: { ledger_name: "Fixture Buyer", status: "NOT_QUEUED", can_prepare: true },
+  };
+  let finish: (value: unknown) => void = () => {};
+  const oldAction = new Promise((resolve) => { finish = resolve; });
+  post.mockReturnValueOnce(oldAction);
+  get.mockResolvedValueOnce({ data: { ...invoice, total: "91.00" } })
+    .mockResolvedValueOnce({ data: { ...invoice, total: "92.00" } });
+  const view = render(<TallyInvoiceReview invoiceId={9} />);
+  expect(await screen.findByText("91.00")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Prepare Optional Sales" }));
+  expect(post).toHaveBeenCalledTimes(1);
+  auth.accessToken = "replacement-fixture-session";
+  view.rerender(<TallyInvoiceReview invoiceId={9} />);
+  expect(await screen.findByText("92.00")).toBeTruthy();
+  await act(async () => finish({ data: {} }));
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("92.00")).toBeTruthy();
+  expect(screen.queryByText("91.00")).toBeNull();
 });
 
 test("lists an awaiting-review invoice separately from connector jobs", async () => {

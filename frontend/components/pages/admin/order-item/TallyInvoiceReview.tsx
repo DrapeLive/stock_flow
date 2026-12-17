@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api/axios";
 import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commercialWorkspace";
 import { syncClient } from "@/lib/sync/syncClient";
+import { financialConnection, useFinancialConnection } from "@/lib/sync/useFinancialConnection";
 import { subscribeSyncRefresh } from "@/lib/sync/useSyncEvents";
 import { toastError } from "@/lib/toast";
 
@@ -43,26 +45,38 @@ type Invoice = {
 };
 
 export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number }) {
-  const [invoice, setInvoice] = useState<Invoice>();
+  const { user, accessToken } = useAuth();
+  const connection = useFinancialConnection();
+  const [result, setResult] = useState<{ scope: string; data?: Invoice }>();
   const [busy, setBusy] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
+  const [workspaceChanged, setWorkspaceChanged] = useState(false);
   const latestRefresh = useRef(0);
   const submitting = useRef(false);
+  const activeScope = useRef<string | null>(null);
   const [workspace] = useState(captureCommercialWorkspace);
+  const scope = accessToken && user?.role === "ADMIN" && connection !== null && !workspaceChanged
+    ? JSON.stringify([workspace, accessToken, user.id, user.business, invoiceId, connection]) : null;
+  const view = scope && result?.scope === scope ? result : null;
+  const invoice = view?.data;
   const endpoint = `/api/orders/invoices/${invoiceId}/`;
+  useEffect(() => {
+    activeScope.current = scope;
+    return () => { activeScope.current = null; };
+  }, [scope]);
+  const authorized = useCallback(() => Boolean(scope && activeScope.current === scope &&
+    connection === financialConnection() && workspace === captureCommercialWorkspace()), [connection, scope, workspace]);
+
   const refresh = useCallback(async (signal?: AbortSignal) => {
-    if (signal?.aborted || workspace !== captureCommercialWorkspace()) return;
+    if (!scope || signal?.aborted || !authorized()) return;
     const current = ++latestRefresh.current;
+    const valid = () => current === latestRefresh.current && !signal?.aborted && authorized();
     try {
       const { data } = await api.get<Invoice>(endpoint, { ...commercialRequest(workspace), signal });
-      if (current === latestRefresh.current && !signal?.aborted && workspace === captureCommercialWorkspace()) {
-        setInvoice(data);
-        setUnavailable(false);
-      }
+      if (valid()) setResult({ scope, data });
     } catch {
-      if (current === latestRefresh.current && !signal?.aborted) setUnavailable(true);
+      if (valid()) setResult({ scope });
     }
-  }, [endpoint, workspace]);
+  }, [authorized, endpoint, scope]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -73,8 +87,8 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
     const unsubscribeWorkspace = syncClient.subscribeWorkspace(() => {
       if (workspace === captureCommercialWorkspace()) return;
       latestRefresh.current++;
-      setInvoice(undefined);
-      setUnavailable(true);
+      setResult(undefined);
+      setWorkspaceChanged(true);
     });
     queueMicrotask(() => {
       if (!controller.signal.aborted) void refresh(controller.signal);
@@ -93,7 +107,7 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
   }, [active, refresh]);
 
   async function submit(approve: boolean) {
-    if (submitting.current || workspace !== captureCommercialWorkspace() || (!approve && mapping?.connection_message)) return;
+    if (!authorized() || submitting.current || (!approve && mapping?.connection_message)) return;
     const execute = !approve && (mapping?.can_send_optional || mapping?.can_request_optional);
     if (execute && !window.confirm(
       `Send Optional invoice ${invoice?.invoice_number} for ₹${invoice?.total}${invoice?.tally_invoice_date ? ` dated ${invoice.tally_invoice_date}` : ""} to Tally?`
@@ -107,17 +121,18 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
       }, commercialRequest(workspace));
       await refresh();
     } catch (error) {
-      toastError(error);
+      if (authorized()) toastError(error);
     } finally {
       submitting.current = false;
       setBusy(false);
     }
   }
 
-  if (!invoice && !unavailable) return <p role="status">Loading dispatch invoice…</p>;
-  if (unavailable) return workspace === captureCommercialWorkspace()
-    ? <button type="button" onClick={() => void refresh()}>Reload dispatch invoice</button>
-    : <p role="status">Reopen this invoice in the current workspace.</p>;
+  if (workspaceChanged) return <p role="status">Reopen this invoice in the current workspace.</p>;
+  if (connection === null) return <p role="status">Reconnect to view this dispatch invoice.</p>;
+  if (!scope) return null;
+  if (!view) return <p role="status">Loading dispatch invoice…</p>;
+  if (!invoice) return <button type="button" onClick={() => void refresh()}>Reload dispatch invoice</button>;
   if (!invoice || invoice.operating_mode !== "TALLY" || !mapping) return null;
   const itemInvoice = mapping.invoice_representation === "INVENTORY";
   const current = mapping.current_tally_voucher;
