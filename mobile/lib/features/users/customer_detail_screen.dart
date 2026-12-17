@@ -253,7 +253,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   Future<void> _startEdit() async {
     setState(() => _loadingAgents = true);
     try {
-      final agents = await repos.agent.list();
+      final agents = await repos.agent.list(options: true);
       if (!mounted) return;
       setState(() {
         _agents = agents;

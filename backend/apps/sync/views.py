@@ -16,11 +16,11 @@ from apps.orders.serializers import OrderSerializer
 from apps.orders.views import readable_orders, recent_orders, tenant_orders
 from apps.tally.customer_workflow import authorized_customers
 
-from .directory import agent_directory, customer_directory, order_directory, supplier_directory
+from .directory import agent_directory, customer_directory, order_directory, shared_reference, supplier_directory
 from .events import (
     COMMERCIAL_ENTITIES, cursor_bounds, event_payload, flush_publication_changes, pruned_through, tail_cursor,
 )
-from .finance import customer_finance, ledger_masters, supplier_finance, voucher_summaries
+from .finance import MASTER_REFERENCES, customer_finance, ledger_masters, master_reference, supplier_finance, voucher_summaries
 from .models import SyncChange
 from .tickets import issue_ticket
 from .visibility import visible_changes
@@ -132,6 +132,12 @@ class SyncSnapshotView(APIView):
 
     def get(self, request):
         entity = request.query_params.get("entity", "")
+        if request.query_params.get("protocol") == "2":
+            if entity in ("item-categories", "transports"):
+                return shared_reference(request, _limit(request, default=100, maximum=100),
+                                        "item_category" if entity == "item-categories" else "transport")
+            if entity in MASTER_REFERENCES:
+                return master_reference(request, _limit(request, default=100, maximum=100), entity)
         if entity == "customer-finance" and request.query_params.get("protocol") == "2":
             return customer_finance(request, _limit(request, default=25, maximum=25))
         if entity == "supplier-finance" and request.query_params.get("protocol") == "2":

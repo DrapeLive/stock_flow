@@ -15,8 +15,15 @@ from .models import PendingPublicationChanges, SyncChange, SyncSequence
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
+MASTER_REFERENCE_TOPICS = {
+    "units": "tally_unit",
+    "stock_masters": "tally_stock_item",
+    "stock_groups": "tally_stock_group",
+    "voucher_types": "tally_voucher_type",
+    "gst_registrations": "tally_gst_registration",
+}
 COMMERCIAL_ENTITIES = ("customer", "order", "order_customer_label", "invoice", "financial", "tally_status", "supplier", "ledger_group", "ledger_master",
-                       "voucher_summary", "tally_configuration", "order_read")
+                       "voucher_summary", "tally_configuration", "order_read", *MASTER_REFERENCE_TOPICS.values())
 TRANSACTIONAL_ENTITIES = (*COMMERCIAL_ENTITIES, "agent", "agent_label", "item", "item_variant", "inventory", "catalogue_access", "workspace",
                           "item_category", "transport")
 _publication_changes = ContextVar("published_customer_changes", default=None)

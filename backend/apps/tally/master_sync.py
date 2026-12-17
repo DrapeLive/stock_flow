@@ -2,6 +2,7 @@
 
 import json
 from collections import defaultdict
+from hashlib import sha256
 from re import fullmatch
 
 from django.conf import settings
@@ -59,6 +60,13 @@ CATALOG_FIELDS = {
     "units": {"external_id", "guid", "name", "formal_name", "decimal_places"},
     "stock_masters": {"external_id", "guid", "name", "parent_group", "unit"},
 }
+
+
+def catalog_reference_id(identity):
+    # Keep read-only catalog rows distinct from materialized master primary keys.
+    return 2**52 + int(sha256(identity.encode("ascii")).hexdigest()[:13], 16)
+
+
 ACTUAL_COMPONENTS = {ACTUAL: COMPONENTS.keys(), ACTUAL_CUSTOMERS: {"ledger_groups", "ledgers"},
                      ACTUAL_LEDGER_ADDITIONS: {"ledger_groups", "ledgers"},
                      ACTUAL_CATALOG: {"ledger_groups", "ledgers", *CATALOG_FIELDS},
@@ -837,7 +845,7 @@ def _verify_ledger_edits(run, contract, packets, previous, identities, groups, c
 
 
 def finalize_master(run, snapshot, actor):
-    from apps.sync.events import record_change
+    from apps.sync.events import MASTER_REFERENCE_TOPICS, record_change
     from .customer_workflow import publish_customers
     from .incidents import enqueue_work
     from .services import (
@@ -1050,6 +1058,22 @@ def finalize_master(run, snapshot, actor):
             for pk in sorted(ids) if len(ids) <= 200 else (0,):
                 record_change(run.company_id, topic, pk, "invalidated", "administrators", dataset_id=run.connection.dataset_id)
             record_change(run.company_id, topic, 0, "invalidated", dataset_id=run.connection.dataset_id)
+    for component, topic in MASTER_REFERENCE_TOPICS.items():
+        if component not in contract["components"]:
+            continue
+        before = checkpoints[component].evidence["records"] if component in checkpoints else {}
+        changed = {key for key in changes.get(component, {})
+                   if before.get(key, {}).get("hash") != records[component][key]["hash"]}
+        changed.update(prior.get(component, set()) ^ usable[component])
+        if changed:
+            if component in CATALOG_FIELDS and (catalog or routine) and not rich_catalog:
+                ids = {catalog_reference_id(key) for key in changed}
+                ids.update(pk for _, pk in _projection_ids(run, component, changed, company_guid).values())
+            else:
+                ids = {pk for _, pk in _projection_ids(run, component, changed, company_guid).values()}
+            for pk in sorted(ids) if len(changed) <= len(ids) <= 200 else (0,):
+                record_change(run.company_id, topic, pk, "invalidated", "administrators",
+                              dataset_id=run.connection.dataset_id)
     if "ledgers" in contract["components"] or changed_groups:
         changed_ids = set(affected_ledgers.values())
         if missing and previous_suppliers:

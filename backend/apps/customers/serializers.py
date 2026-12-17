@@ -72,6 +72,8 @@ class CustomerSerializer(serializers.ModelSerializer):
                 if self.instance is not None:
                     permitted = permitted.none()
         agent_field.queryset = permitted
+        transport_field = fields["preferred_transport"]
+        transport_field.queryset = transport_field.queryset.filter(is_active=True)
         return fields
 
     def _has_owned_ledger(self, obj):

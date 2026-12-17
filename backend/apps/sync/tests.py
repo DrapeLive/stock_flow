@@ -405,6 +405,34 @@ class DirectoryLabelTests(SyncTestBase):
 
 
 class NamedDirectoryTests(SyncTestBase):
+    def test_shared_transport_pages_and_deltas_do_not_depend_on_workspace(self):
+        from transports.models import Transport
+
+        first = Transport.objects.create(name="First transport")
+        second = Transport.objects.create(name="Second transport")
+        Transport.objects.create(name="Inactive", is_active=False)
+        self.client.force_authenticate(self.agent_user)
+        path = "/api/sync/snapshot/"
+        params = {"protocol": 2, "entity": "transports", "limit": 1}
+        initial = self.client.get(path, params)
+        self.assertEqual(initial.status_code, 200, initial.data)
+        self.assertEqual(initial.data["workspace"], f"references:{self.brand.pk}")
+        self.assertEqual([row["id"] for row in initial.data["rows"]], [first.pk])
+        continuation = self.client.get(path, {**params, "snapshot": initial.data["next_snapshot"]})
+        self.assertEqual([row["id"] for row in continuation.data["rows"]], [second.pk])
+        first.name = "Renamed transport"
+        first.save(update_fields=["name"])
+        second.is_active = False
+        second.save(update_fields=["is_active"])
+        third = Transport.objects.create(name="New transport")
+        delta = self.client.get(path, {**params, "limit": 100, "scope": initial.data["scope"],
+                                       "since": continuation.data["cursor"]})
+        self.assertEqual([(row["id"], row["name"]) for row in delta.data["rows"]],
+                         [(first.pk, first.name), (third.pk, third.name)])
+        self.assertEqual(delta.data["removed_ids"], [second.pk])
+        self.assertEqual(self.client.get(path, {**params, "entity": "agents", "reference_scope": "shared"}).status_code, 403)
+        self.assertEqual(self.client.get(path, {**params, "entity": "tally-units"}).status_code, 403)
+
     def test_agents_are_admin_only_and_deactivation_removes_the_retained_row(self):
         path = "/api/sync/snapshot/"
         params = {"protocol": 2, "entity": "agents"}
@@ -426,6 +454,73 @@ class NamedDirectoryTests(SyncTestBase):
         removed = self.client.get(path, {**params, "since": updated.data["cursor"]})
         self.assertEqual(removed.data["rows"], [])
         self.assertEqual(removed.data["removed_ids"], [self.agent.id])
+
+    def test_master_reference_uses_verified_coverage_and_workspace_revision(self):
+        from apps.tally.models import TallyUnitOfMeasure
+
+        dataset, connection, observation = accounting_fixture(self.brand)
+        bind(self.brand, dataset, connection, observation)
+        CommercialDataset.objects.filter(pk=dataset.pk).update(status="ACTIVE")
+        Brand.objects.filter(pk=self.brand.pk).update(first_managed_at=timezone.now(), workspace_revision=1)
+        unit = TallyUnitOfMeasure.objects.create(company=self.brand, connection=connection,
+                                                name="Verified unit", external_id=str(uuid4()))
+        TallyUnitOfMeasure.objects.create(company=self.brand, connection=connection,
+                                         name="Unpublished unit", external_id=str(uuid4()))
+        run = TallySyncRun.objects.create(company=self.brand, connection=connection, workspace_revision=1,
+                                        status="COMPLETED", source_snapshot_at=timezone.now())
+        verified = unit.external_id.replace("-", "")
+        checkpoint = TallyMasterCheckpoint.objects.create(connection=connection, workspace_revision=1,
+            component="units", baseline=run, publication=run, source={}, cursor=1, evidence={"usable": {verified: True}})
+        self.client.force_authenticate(self.admin)
+        path = "/api/sync/snapshot/"
+        params = {"protocol": 2, "entity": "tally-units"}
+        headers = {"HTTP_X_STOCKFLOW_COMMERCIAL_PROTOCOL": "2",
+                   "HTTP_X_STOCKFLOW_WORKSPACE": f"{self.brand.pk}:dataset:{dataset.pk}@1"}
+        initial = self.client.get(path, params, **headers)
+        self.assertEqual(initial.status_code, 200, initial.data)
+        self.assertEqual([row["id"] for row in initial.data["rows"]], [unit.pk])
+        checkpoint.evidence = {"usable": {}}
+        checkpoint.save(update_fields=["evidence"])
+        record_change(self.brand.pk, "tally_unit", unit.pk, "invalidated", "administrators", dataset_id=dataset.pk)
+        delta = self.client.get(path, {**params, "scope": initial.data["scope"], "since": initial.data["cursor"]}, **headers)
+        self.assertEqual(delta.status_code, 200, delta.data)
+        self.assertEqual(delta.data["rows"], [])
+        self.assertEqual(delta.data["removed_ids"], [unit.pk])
+        Brand.objects.filter(pk=self.brand.pk).update(workspace_revision=2)
+        self.assertEqual(self.client.get(path, params, **headers).status_code, 409)
+        self.assertEqual(self.client.get(path, {**params, "entity": "transports"}, **headers).status_code, 200)
+
+    def test_read_only_catalog_reference_is_bounded_and_keeps_source_identity(self):
+        from apps.tally.master_sync import ACTUAL_CATALOG, catalog_reference_id
+
+        dataset, connection, observation = accounting_fixture(self.brand)
+        bind(self.brand, dataset, connection, observation)
+        CommercialDataset.objects.filter(pk=dataset.pk).update(status="ACTIVE")
+        Brand.objects.filter(pk=self.brand.pk).update(first_managed_at=timezone.now(), workspace_revision=1)
+        identities = sorted((str(uuid4()), str(uuid4())), key=catalog_reference_id)
+        run = TallySyncRun.objects.create(company=self.brand, connection=connection, workspace_revision=1,
+                                        status="COMPLETED", source_snapshot_at=timezone.now())
+        checkpoint = TallyMasterCheckpoint.objects.create(connection=connection, workspace_revision=1,
+            component="units", baseline=run, publication=run, source={"version": ACTUAL_CATALOG}, cursor=1,
+            evidence={"usable": {identity.replace("-", ""): True for identity in identities},
+                      "records": {identity: {"name": f"Unit {i}", "formal_name": f"Unit {i}", "decimal_places": 0}
+                                  for i, identity in enumerate(identities)}})
+        self.client.force_authenticate(self.admin)
+        args = {"protocol": 2, "entity": "tally-units", "limit": 1}
+        headers = {"HTTP_X_STOCKFLOW_COMMERCIAL_PROTOCOL": "2",
+                   "HTTP_X_STOCKFLOW_WORKSPACE": f"{self.brand.pk}:dataset:{dataset.pk}@1"}
+        path = "/api/sync/snapshot/"
+        self.assertEqual(self.client.get(path, args, **headers).status_code, 403)
+        with patch("apps.tally.views._catalog_checkpoint", return_value=checkpoint):
+            first = self.client.get(path, args, **headers)
+            self.assertEqual(first.status_code, 200, first.data)
+            self.assertTrue(first.data["reference_options"]["catalog_only"])
+            row = first.data["rows"][0]
+            self.assertEqual(row["id"], catalog_reference_id(identities[0]))
+            self.assertEqual(row["external_id"], identities[0])
+            self.assertTrue(row["catalog_only"])
+            last = self.client.get(path, {**args, "snapshot": first.data["next_snapshot"]}, **headers)
+            self.assertEqual(last.data["rows"][0]["external_id"], identities[1])
 
     def test_unbound_supplier_workspace_returns_no_directory_rows(self):
         params = {"protocol": 2, "entity": "suppliers"}
@@ -486,7 +581,7 @@ class ChangeLogTests(SyncTestBase):
         self.assertEqual(self.client.get("/api/orders/my-viewed-ids/").data, [])
         self.assertEqual(self.client.get("/api/sync/changes/", {"cursor": marker}).data["changes"], [])
 
-    def test_shared_reference_mutations_publish_only_durable_invalidations(self):
+    def test_shared_reference_mutations_publish_exact_durable_changes(self):
         from apps.items.models import ItemCategory
         from transports.models import Transport
 
@@ -496,6 +591,7 @@ class ChangeLogTests(SyncTestBase):
             transport = Transport.objects.create(name="Reference test transport")
             transport.is_active = False
             transport.save(update_fields=["is_active"])
+            category_id = category.pk
             category.delete()
         with transaction.atomic():
             Transport.objects.create(name="Rolled back reference")
@@ -504,10 +600,10 @@ class ChangeLogTests(SyncTestBase):
         for company in (self.brand, other):
             changes = SyncChange.objects.filter(company_id=company.pk).order_by("seq")
             self.assertEqual(list(changes.values_list("entity", "scope", "entity_id", "action")), [
-                ("item_category", "company", "0", "invalidated"),
-                ("transport", "company", "0", "invalidated"),
-                ("transport", "company", "0", "invalidated"),
-                ("item_category", "company", "0", "invalidated"),
+                ("item_category", "company", str(category_id), "updated"),
+                ("transport", "company", str(transport.pk), "updated"),
+                ("transport", "company", str(transport.pk), "updated"),
+                ("item_category", "company", str(category_id), "deleted"),
             ])
 
     def test_tally_configuration_and_fleet_pause_events_are_administrator_only(self):

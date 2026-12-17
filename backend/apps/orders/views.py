@@ -467,6 +467,17 @@ def _revert_edit(order):
         order.save()
 
 
+def _active_transport(value, field="preferred_transport"):
+    if value is None or value == "":
+        return None
+    from transports.models import Transport
+
+    try:
+        return Transport.objects.get(pk=value, is_active=True)
+    except (Transport.DoesNotExist, ValueError, TypeError):
+        raise ValidationError({field: "This transport is no longer available. Choose an active transport."})
+
+
 def place_draft_order(order, data):
     """Place a DRAFT order and transition to PENDING.
 
@@ -477,7 +488,6 @@ def place_draft_order(order, data):
 
     admin_ids = set()
     expected_delivery_date = data.get("expected_delivery_date")
-    preferred_transport = data.get("preferred_transport")
     notes = data.get("notes")
 
     with transaction.atomic():
@@ -493,6 +503,7 @@ def place_draft_order(order, data):
         if actor is None:
             raise ValidationError({"customer": "Order has no authorized owner."})
         validate_customer_access(actor, order.customer)
+        preferred_transport = _active_transport(data.get("preferred_transport", order.preferred_transport_id))
         notice = _order_notice(order)
         admins = User.objects.filter(brand_id=notice["brand_id"], role="ADMIN", is_active=True)
         admin_ids.update(admins.filter(is_superuser=True).values_list("id", flat=True))
@@ -616,15 +627,7 @@ def place_draft_order(order, data):
         if expected_delivery_date:
             order.expected_delivery_date = expected_delivery_date
 
-        if preferred_transport:
-            from transports.models import Transport
-
-            try:
-                order.preferred_transport = Transport.objects.get(
-                    id=preferred_transport
-                )
-            except Transport.DoesNotExist:
-                pass
+        order.preferred_transport = preferred_transport
         if notes:
             order.notes = notes
 
@@ -1100,7 +1103,7 @@ class SaveEditView(OrderCommercialWriteMixin, APIView):
                 order_item.save(update_fields=["stock_reserved"])
 
             expected_delivery_date = request.data.get("expected_delivery_date")
-            preferred_transport = request.data.get("preferred_transport")
+            preferred_transport = _active_transport(request.data.get("preferred_transport"))
             notes = request.data.get("notes")
 
             order.reservation_snapshot = []
@@ -1113,17 +1116,7 @@ class SaveEditView(OrderCommercialWriteMixin, APIView):
             else:
                 order.expected_delivery_date = None
 
-            if preferred_transport:
-                from transports.models import Transport
-
-                try:
-                    order.preferred_transport = Transport.objects.get(
-                        id=preferred_transport
-                    )
-                except Transport.DoesNotExist:
-                    pass
-            else:
-                order.preferred_transport = None
+            order.preferred_transport = preferred_transport
 
             if notes:
                 order.notes = notes
@@ -1723,7 +1716,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 {"error": "dispatch_type must be 'full' or 'partial'"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        transport_company_id = request.data.get("transport_company")
+        transport_company = _active_transport(request.data.get("transport_company"), "transport_company")
         lr_number = request.data.get("lr_number", "")
         stockflow_only = request.data.get("stockflow_only", False)
         sales_rule_id = requested_rule_id(request.data)
@@ -1903,14 +1896,8 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
 
                 order.status = "DISPATCHED"
                 order.dispatched_at = now
-                if transport_company_id:
-                    from transports.models import Transport
-
-                    transport_company = Transport.objects.filter(
-                        id=transport_company_id
-                    ).first()
-                    if transport_company is not None:
-                        order.transport_company = transport_company
+                if transport_company is not None:
+                    order.transport_company = transport_company
                 if lr_number:
                     order.lr_number = lr_number
                 order.save()
@@ -2001,15 +1988,8 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             order.status = "DISPATCHED"
             order.dispatched_at = timezone.now()
 
-            if transport_company_id:
-                from transports.models import Transport
-
-                try:
-                    order.transport_company = Transport.objects.get(
-                        id=transport_company_id
-                    )
-                except Transport.DoesNotExist:
-                    pass
+            if transport_company is not None:
+                order.transport_company = transport_company
 
             if lr_number:
                 order.lr_number = lr_number

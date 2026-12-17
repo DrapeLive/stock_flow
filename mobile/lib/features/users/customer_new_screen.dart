@@ -10,6 +10,7 @@ import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../shared/admin_shell.dart';
 import '../../shared/widgets.dart';
+import '../items/catalogue_sync.dart';
 
 /// Mirrors `app/(admin)/admin/users/customers/new/page.tsx`.
 class CustomerNewScreen extends ConsumerStatefulWidget {
@@ -37,6 +38,8 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
   int? _transport;
   String _gstRegistrationType = 'REGULAR';
   bool _loading = true;
+  bool _agentsAvailable = false;
+  bool _transportsAvailable = false;
   bool _submitting = false;
 
   static final _gstRegex =
@@ -48,11 +51,15 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
     super.initState();
     _load();
     SyncSignals.instance.transports.addListener(_refreshTransports);
+    CatalogueSync.transports.directoryRevision.addListener(_readTransports);
+    CatalogueSync.agents.directoryRevision.addListener(_readAgents);
   }
 
   @override
   void dispose() {
     SyncSignals.instance.transports.removeListener(_refreshTransports);
+    CatalogueSync.transports.directoryRevision.removeListener(_readTransports);
+    CatalogueSync.agents.directoryRevision.removeListener(_readAgents);
     _nameCtrl.dispose();
     _addressCtrl.dispose();
     _contactCtrl.dispose();
@@ -64,37 +71,49 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
     super.dispose();
   }
 
-  Future<void> _refreshTransports() async {
+  void _refreshTransports() {
+    _loadTransports(forceRefresh: true);
+  }
+
+  void _readTransports() {
+    _loadTransports();
+  }
+
+  void _readAgents() {
+    _loadAgents();
+  }
+
+  Future<void> _loadTransports({bool forceRefresh = false}) async {
     try {
-      final transports = await repos.transport.active(forceRefresh: true);
+      final transports = await repos.transport.active(forceRefresh: forceRefresh);
       if (!mounted) return;
-      final previous = _transports.where((row) => row.id == _transport);
-      setState(() => _transports = [
-            ...transports,
-            if (previous.isNotEmpty &&
-                !transports.any((row) => row.id == _transport))
-              previous.first,
-          ]);
+      setState(() {
+        _transports = transports;
+        _transportsAvailable = true;
+        if (!transports.any((row) => row.id == _transport)) _transport = null;
+      });
     } catch (_) {
-      // Keep the form and its selections when reference data cannot be read.
+      if (mounted) setState(() => _transportsAvailable = false);
+    }
+  }
+
+  Future<void> _loadAgents() async {
+    try {
+      final agents = await repos.agent.list(options: true);
+      if (!mounted) return;
+      setState(() {
+        _agents = agents;
+        _agentsAvailable = true;
+        if (!agents.any((row) => row.id == _agent)) _agent = null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _agentsAvailable = false);
     }
   }
 
   Future<void> _load() async {
-    try {
-      final results = await Future.wait([
-        repos.agent.list(),
-        repos.transport.active(),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _agents = results[0] as List<Agent>;
-        _transports = results[1] as List<Transport>;
-        _loading = false;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
-    }
+    await Future.wait([_loadAgents(), _loadTransports()]);
+    if (mounted) setState(() => _loading = false);
   }
 
   String? _validateName(String? v) {
@@ -209,14 +228,14 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
                           _label('Assigned Agent'),
                           DropdownButtonFormField<int?>(
                             value: _agent,
-                            hint: const Text('Select agent...'),
+                            hint: Text(_agentsAvailable ? 'Select agent...' : 'Agent options are unavailable'),
                             items: [
                               for (final a in _agents)
                                 DropdownMenuItem(
                                     value: a.id, child: Text(a.displayName)),
                             ],
                             decoration: _fieldDecoration(),
-                            onChanged: (v) => setState(() => _agent = v),
+                            onChanged: _agentsAvailable ? (v) => setState(() => _agent = v) : null,
                           ),
                           const SizedBox(height: 16),
                           _label('Customer / Shop Name'),
@@ -327,7 +346,7 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
                           _label('Preferred Transport'),
                           DropdownButtonFormField<int?>(
                             value: _transport,
-                            hint: const Text('None'),
+                            hint: Text(_transportsAvailable ? 'None' : 'Transport options are unavailable'),
                             items: [
                               const DropdownMenuItem<int?>(
                                   value: null, child: Text('None')),
@@ -336,7 +355,7 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
                                     value: t.id, child: Text(t.name)),
                             ],
                             decoration: _fieldDecoration(),
-                            onChanged: (v) => setState(() => _transport = v),
+                            onChanged: _transportsAvailable ? (v) => setState(() => _transport = v) : null,
                           ),
                         ],
                       ),

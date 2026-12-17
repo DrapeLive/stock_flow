@@ -11,6 +11,7 @@ import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
 import '../../shared/widgets.dart';
+import '../items/catalogue_sync.dart';
 import 'order_flow_utils.dart';
 
 /// Step 4 - choose variant + size group + quantity, then add or update the
@@ -150,6 +151,7 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
         lastKnown = true;
       }
       if (lastKnown && local != null) {
+        sizeRanges = await CatalogueSync.instance.retainedOptions();
         stockItems = await local.products(qr: widget.qr, id: widget.itemId);
         if (stockItems.firstOrNull case final ItemStockEntry entry when hasQr) {
           resolved = ItemQR(

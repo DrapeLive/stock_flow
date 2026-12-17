@@ -475,6 +475,7 @@ class SyncClient with WidgetsBindingObserver {
       }
     } else if (event.entity == 'agent') {
       await AppCache.invalidate('agents');
+      unawaited(CatalogueSync.agents.refreshDirectory());
       notify(SyncSignals.instance.agents);
     } else if (event.entity == 'order_read') {
       notify(SyncSignals.instance.viewedOrders);
@@ -492,6 +493,8 @@ class SyncClient with WidgetsBindingObserver {
       unawaited(CatalogueSync.ledgerMasters.refreshDirectory());
     } else if (event.entity == 'ledger_group') {
       unawaited(CatalogueSync.ledgerGroups.refreshDirectory());
+    } else if (CatalogueSync.masterReferences[event.entity] case final projection?) {
+      unawaited(projection.refreshDirectory());
     } else if (event.entity == 'tally_status' || event.entity == 'invoice') {
       notify(SyncSignals.instance.tallyStatus);
       if (event.entity == 'invoice') {
@@ -499,11 +502,14 @@ class SyncClient with WidgetsBindingObserver {
       }
     } else if (event.entity == 'tally_configuration') {
       notify(SyncSignals.instance.tallyConfiguration);
+      unawaited(CatalogueSync.voucherTypes.refreshDirectory());
     } else if (event.entity == 'transport') {
       await AppCache.invalidate('transports');
+      unawaited(CatalogueSync.transports.refreshDirectory());
       notify(SyncSignals.instance.transports);
     } else if (event.entity == 'item_category') {
       await AppCache.invalidate('item-categories');
+      unawaited(CatalogueSync.itemCategories.refreshDirectory());
       notify(SyncSignals.instance.categories);
     }
 

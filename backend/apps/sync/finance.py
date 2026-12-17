@@ -19,14 +19,18 @@ from apps.tally.customer_workflow import authorized_customers
 from apps.tally.financial_reporting import (FinancialReports, _movement_versions, _posted_snapshots, _report_member,
                                             _reporting_operation, _tally_sides, ledger_associations,
                                             provenance, read_reports)
-from apps.tally.models import (TallyAgentGroupAssignment, TallyFinancialCheckpoint, TallyLedger, TallyLedgerGroup,
-                               TallyMasterCheckpoint, TallyVoucher)
+from apps.tally.models import (TallyAgentGroupAssignment, TallyFinancialCheckpoint, TallyGstRegistration,
+                               TallyLedger, TallyLedgerGroup, TallyMasterCheckpoint, TallyStockGroup,
+                               TallyStockMaster, TallyUnitOfMeasure, TallyVoucher, TallyVoucherType)
+from apps.tally.connection_lifecycle import normalized_guid
+from apps.tally.serializers import (TallyGstRegistrationSerializer, TallyStockGroupSerializer, TallyStockMasterSerializer,
+                                    TallyUnitOfMeasureSerializer, TallyVoucherTypeSerializer)
 from apps.tally.operating_scope import operational_connections
 from apps.tally.services import canonical_hash
 from apps.tally.supplier_finance import _population, retained_supplier_rows
 from apps.tally.voucher_classification import category, qualified_catalog
 
-from .events import flush_publication_changes, pruned_through
+from .events import MASTER_REFERENCE_TOPICS, flush_publication_changes, pruned_through
 from .models import SyncChange
 from .projection import numeric_targets, projection_page
 from .visibility import visible_changes
@@ -34,6 +38,19 @@ from .visibility import visible_changes
 
 BILL_PAGE_SIZE = 50
 BILL_OBSERVATION_FIELDS = ("snapshot_row_id", "as_of", "source", "aging_as_of", "aging_status", "aging_bucket")
+
+MASTER_REFERENCES = {
+    "tally-units": ("units", TallyUnitOfMeasure, TallyUnitOfMeasureSerializer),
+    "tally-stock-items": ("stock_masters", TallyStockMaster, TallyStockMasterSerializer),
+    "tally-stock-groups": ("stock_groups", TallyStockGroup, TallyStockGroupSerializer),
+    "tally-voucher-types": ("voucher_types", TallyVoucherType, TallyVoucherTypeSerializer),
+    "tally-gst-registrations": ("gst_registrations", TallyGstRegistration, TallyGstRegistrationSerializer),
+}
+DESCRIPTIVE_MASTER_FIELDS = {
+    "units": {"formal_name": "formal_name", "decimal_places": "decimal_places"},
+    "stock_masters": {"unit": "unit", "parent_group": "parent"},
+    "stock_groups": {"parent_external_id": "parent"},
+}
 
 
 def bill_projection(bills):
@@ -314,7 +331,75 @@ def ledger_masters(request, limit, *, groups):
             row_key="rows", removal_key="removed_ids", reset_on=(topic, "0"),
             reset_entities=("customer",) if agent_id else (),
             metadata={"workspace": context.event_scope, "connection_id": connection_id,
-                      "dataset_id": context.dataset_id, "source_generation": generation},
+                      "dataset_id": context.dataset_id, "source_generation": generation,
+                      "connection_name": operational_connections(company.pk, context=context)
+                          .filter(pk=connection_id).values_list("name", flat=True).get()},
+        )
+
+
+def master_reference(request, limit, entity):
+    from apps.tally.gst import INDIAN_STATES
+    from apps.tally.master_sync import catalog_reference_id
+    from apps.tally.views import _catalog_checkpoint
+
+    component, model, serializer = MASTER_REFERENCES[entity]
+    topic = MASTER_REFERENCE_TOPICS[component]
+    with tally_workspace(request, roles=("ADMIN",)) as (actor, company, _, context, connection_id, scope):
+        checkpoint = TallyMasterCheckpoint.objects.filter(
+            connection_id=connection_id, workspace_revision=context.provenance, component=component,
+            recovery_reason="", publication__status="COMPLETED",
+        ).select_related("connection").first()
+        if not checkpoint:
+            raise PermissionDenied("This active company has no verified reference publication.")
+        usable = checkpoint.evidence.get("usable", {})
+        rows = model.objects.filter(company=company, connection_id=connection_id).select_related("connection").alias(
+            source_key=normalized_guid("external_id"),
+        ).filter(source_key__in=usable)
+        descriptive = None
+        if rows.count() != len(usable):
+            fields = DESCRIPTIVE_MASTER_FIELDS.get(component)
+            if not fields or _catalog_checkpoint(company, str(connection_id), component, context=context) != checkpoint:
+                raise PermissionDenied("This active company has no complete verified reference publication.")
+            descriptive = {}
+            for identity, source in checkpoint.evidence["records"].items():
+                if identity.replace("-", "") in usable:
+                    pk = catalog_reference_id(identity)
+                    descriptive[pk] = {
+                        "id": pk, "name": source["name"], "external_id": identity, "catalog_only": True,
+                        "connection": connection_id, "connection_name": checkpoint.connection.name,
+                        **{field: source.get(key) for field, key in fields.items()},
+                    }
+            if len(descriptive) != len(usable):
+                raise PermissionDenied("The active company reference identities are inconsistent.")
+        options = {"catalog_only": descriptive is not None}
+        if descriptive is not None:
+            options["master_profile"] = checkpoint.source.get("version")
+        if component == "units":
+            options["indian_states"] = [{"code": code, "name": name} for code, (_, name) in sorted(INDIAN_STATES.items())]
+        classified = qualified_catalog(checkpoint.connection) if component == "voucher_types" else {}
+        generation = canonical_hash([connection_id, checkpoint.source.get("epoch"), checkpoint.source.get("company_guid"),
+                                     options, classified.get("parents"), classified.get("categories")])
+
+        def serialize(selected, count):
+            data = serializer(selected.order_by("pk")[:count], many=True).data
+            if component == "voucher_types":
+                for row in data:
+                    row["native_parent"] = classified.get("parents", {}).get(row["external_id"], {}).get("parent")
+                    row["category"] = category(row["name"], classified.get("categories", {}))
+            return data
+
+        def affected(events):
+            ids = {pk for _, pk in numeric_targets(events)}
+            return ids, ids
+
+        return projection_page(
+            request, rows, company=company.pk, scope=f"{scope}:{generation}", limit=limit, serialize=serialize,
+            visible=lambda stream: visible_changes(stream.filter(entity=topic), actor, None, context),
+            affected=affected, minutes=15, salt=f"stockflow.{topic}.snapshot.v1",
+            row_key="rows", removal_key="removed_ids", reset_on=(topic, "0"),
+            initial={"reference_options": options}, metadata={"workspace": context.event_scope,
+                "connection_id": connection_id, "connection_name": checkpoint.connection.name},
+            keyed_rows=descriptive,
         )
 
 

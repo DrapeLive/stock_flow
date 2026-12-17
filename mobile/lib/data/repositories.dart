@@ -880,6 +880,13 @@ class ItemVariantPayload {
 
 class ItemRepo {
   Future<List<ItemCategory>> categories() async {
+    if (CatalogueSync.directoryEnabled) {
+      final retained = await CatalogueSync.itemCategories.allDirectoryRows();
+      if (retained != null) return retained.map(ItemCategory.fromJson).toList();
+      final response = await ApiClient.dio.get<List<dynamic>>('/api/items/categories/');
+      if (response.data == null) throw StateError('Category options are unavailable.');
+      return _fromList(response.data, ItemCategory.fromJson);
+    }
     final owner = CatalogueSync.owner();
     final revision = SyncSignals.instance.categories.value;
     const namespace = 'item-categories';
@@ -916,6 +923,7 @@ class ItemRepo {
       data: {'name': name},
     );
     await AppCache.invalidate('item-categories');
+    await CatalogueSync.itemCategories.refreshDirectory();
     return ItemCategory.fromJson(_asMap(res.data));
   }
 
@@ -925,16 +933,23 @@ class ItemRepo {
       data: {'name': name},
     );
     await AppCache.invalidate('item-categories');
+    await CatalogueSync.itemCategories.refreshDirectory();
     return ItemCategory.fromJson(_asMap(res.data));
   }
 
   Future<void> deleteCategory(int id) async {
     await ApiClient.dio.delete<void>('/api/items/categories/$id/');
     await AppCache.invalidate('item-categories');
+    await CatalogueSync.itemCategories.refreshDirectory();
   }
 
-  /// Fetched once and cached for a week — mirrors the SizeRangeContext cache.
+  /// The published catalogue already carries the same size definitions.
   Future<Map<String, dynamic>> sizeRanges() async {
+    if (AppConfig.localCatalogue) {
+      final retained = await CatalogueSync.instance.retainedOptions();
+      if (retained?['order_creation_sizes_by_type'] is Map &&
+          retained?['item_creation_sizes_by_type'] is Map) return retained!;
+    }
     final data = await AppCache.staleWhileRevalidate(
       'sizeRanges',
       'all',
@@ -1032,6 +1047,23 @@ class ItemRepo {
 
   /// Every variant across all items — used by agent item assignment.
   Future<List<VariantAllItem>> allVariants() async {
+    if (CatalogueSync.directoryEnabled && AppConfig.localCatalogue && !CatalogueSync.isAgent) {
+      final rows = await CatalogueSync.instance.allDirectoryRows();
+      if (rows != null) {
+        final items = rows.map(ItemStockEntry.fromJson);
+        return [
+          for (final item in items)
+            for (final variant in item.variants)
+              VariantAllItem(
+                id: variant.id, itemId: item.id, itemName: item.name,
+                itemType: item.type ?? '', itemPrice: item.price, qrCode: variant.qrCode,
+                image: variant.image, sizes: variant.sizes,
+                totalStock: variant.sizes.fold(0, (total, size) => total + size.stock),
+                uniqueSizes: variant.sizes.map((size) => size.sizeRange).toSet().toList(),
+              ),
+        ];
+      }
+    }
     final data = await AppCache.staleWhileRevalidate(
       'items',
       'variants',
@@ -1378,10 +1410,25 @@ class CustomerRepo {
 // ---------------------------------------------------------------------------
 
 class AgentRepo {
-  Future<List<Agent>> list({bool live = false}) async {
+  Future<List<Agent>> list({bool live = false, bool options = false}) async {
     Future<List<dynamic>?> fetch() async =>
         (await ApiClient.dio.get<List<dynamic>>('/api/agents/')).data;
     if (live) return _fromList(await fetch(), Agent.fromJson);
+    if (options && CatalogueSync.directoryEnabled) {
+      final retained = await CatalogueSync.agents.allDirectoryRows();
+      if (retained != null) {
+        return [
+          for (final row in retained)
+            Agent.fromJson({...row, 'user': {
+              'id': row['user_id'], 'username': row['username'], 'display_name': row['name'],
+            }}),
+        ];
+      }
+      if (CatalogueSync.isAgent) throw StateError('Agent options require administrator access.');
+      final response = await fetch();
+      if (response == null) throw StateError('Agent options are unavailable.');
+      return _fromList(response, Agent.fromJson);
+    }
     final data = await AppCache.networkFirst(
       'agents',
       'all',
@@ -1516,10 +1563,16 @@ class AgentRepo {
 
 class TransportRepo {
   Future<List<Transport>> active({bool forceRefresh = false}) async {
-    Future<dynamic> fetch() async {
-      final response =
-          await ApiClient.dio.get<List<dynamic>>('/api/transports/active/');
-      return response.data;
+    Future<List<dynamic>?> fetch() async =>
+        (await ApiClient.dio.get<List<dynamic>>('/api/transports/active/')).data;
+
+    if (CatalogueSync.directoryEnabled) {
+      if (forceRefresh) await CatalogueSync.transports.refreshDirectory();
+      final retained = await CatalogueSync.transports.allDirectoryRows();
+      if (retained != null) return retained.map(Transport.fromJson).toList();
+      final response = await fetch();
+      if (response == null) throw StateError('Transport options are unavailable.');
+      return _fromList(response, Transport.fromJson);
     }
 
     final data = forceRefresh
@@ -1686,6 +1739,34 @@ class TallyRepo {
   void clearLedgerHistoryStatus() {
     _historyStatusExpiry?.cancel();
     ledgerHistoryStatus.value = null;
+  }
+
+  Future<Map<String, dynamic>> _referenceList(CatalogueSync projection,
+      String path, Map<String, dynamic> query, {bool preferRetained = false}) async {
+    Future<Map<String, dynamic>?> retained() async {
+      final options = await projection.retainedOptions();
+      if (options == null ||
+          (options['catalog_only'] == true && query['catalog'] != 'true')) return null;
+      return projection.accountingPage(
+        connectionId: query['connection'] as int?,
+        search: query['search'] as String?,
+        page: query['page'] as int? ?? 1,
+        pageSize: query['page_size'] as int? ?? 500);
+    }
+    if (preferRetained) {
+      final saved = await retained();
+      if (saved != null) return saved;
+    }
+    try {
+      final res = await ApiClient.dio.get<Map<String, dynamic>>(path, queryParameters: query);
+      return res.data ?? {};
+    } on DioException catch (error) {
+      if (AppCache.isNetworkFailure(error)) {
+        final saved = await retained();
+        if (saved != null) return saved;
+      }
+      rethrow;
+    }
   }
 
   Future<void> syncLedgerHistory() {
@@ -2085,17 +2166,14 @@ class TallyRepo {
     String? search,
     int pageSize = 100,
     bool catalog = false,
+    bool preferRetained = false,
   }) async {
-    final res = await ApiClient.dio.get<Map<String, dynamic>>(
-      '/api/tally/stock-masters/',
-      queryParameters: {
+    return _referenceList(CatalogueSync.stockItems, '/api/tally/stock-masters/', {
         if (connectionId != null) 'connection': connectionId,
         if (catalog) 'catalog': 'true',
         if (search != null && search.isNotEmpty) 'search': search,
         'page_size': pageSize,
-      },
-    );
-    return res.data ?? {};
+      }, preferRetained: preferRetained);
   }
 
   Future<Map<String, dynamic>> createStockMasterConfiguration(
@@ -2150,10 +2228,28 @@ class TallyRepo {
     return res.data ?? {};
   }
 
-  Future<List<dynamic>> connections() async {
-    final res =
-        await ApiClient.dio.get<List<dynamic>>('/api/tally/connections/');
-    return res.data ?? [];
+  Future<List<dynamic>> connections({bool allowRetained = false}) async {
+    try {
+      final res = await ApiClient.dio.get<List<dynamic>>('/api/tally/connections/');
+      return res.data ?? [];
+    } on DioException catch (error) {
+      if (allowRetained && AppCache.isNetworkFailure(error)) {
+        Map<String, dynamic>? connection;
+        for (final projection in [CatalogueSync.ledgerGroups, CatalogueSync.units, CatalogueSync.stockItems]) {
+          final options = await projection.retainedOptions();
+          final id = options?['connection_id'];
+          final name = options?['connection_name'];
+          if (id is int && name is String) {
+            connection ??= {'id': id, 'name': name};
+            if (options?['master_profile'] case final String profile) {
+              connection['master_profile'] = profile;
+            }
+          }
+        }
+        if (connection != null) return [connection];
+      }
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> preparedLedgers(int connectionId,
@@ -2222,14 +2318,43 @@ class TallyRepo {
     await ApiClient.dio.delete('/api/tally/connections/$connectionId/');
   }
 
-  Future<Map<String, dynamic>> customerGroups({int? connectionId}) async {
-    final res = await ApiClient.dio.get<Map<String, dynamic>>(
-      '/api/tally/customer-groups/',
-      queryParameters: {
-        if (connectionId != null) 'connection': connectionId,
-      },
-    );
-    return res.data ?? {};
+  Future<Map<String, dynamic>> customerGroups(
+      {int? connectionId, bool allowRetained = false}) async {
+    try {
+      final res = await ApiClient.dio.get<Map<String, dynamic>>('/api/tally/customer-groups/',
+          queryParameters: {if (connectionId != null) 'connection': connectionId});
+      return res.data ?? {};
+    } on DioException catch (error) {
+      if (allowRetained && AppCache.isNetworkFailure(error)) {
+        final revision = ApiClient.commercialReadRevision.value;
+        final options = await CatalogueSync.ledgerGroups.retainedOptions();
+        final groups = await CatalogueSync.ledgerGroups.allDirectoryRows();
+        final customers = await CatalogueSync.directory.allDirectoryRows();
+        final groupsUntil = await CatalogueSync.ledgerGroups.retainedDeadline();
+        final customersUntil = await CatalogueSync.directory.retainedDeadline();
+        if (groups != null && customers != null &&
+            groupsUntil != null && customersUntil != null &&
+            (connectionId == null || options?['connection_id'] == connectionId) &&
+            revision == ApiClient.commercialReadRevision.value) {
+          final byGroup = <int, List<Map<String, dynamic>>>{};
+          for (final customer in customers) {
+            if (customer['group_id'] case final int id) {
+              byGroup.putIfAbsent(id, () => []).add({
+                'id': customer['id'], 'name': customer['name'], 'group': id,
+                'ledger': customer['tally_ledger_id'], 'gst': (customer['profile'] as Map?)?['gst'],
+                'is_active': customer['is_active'],
+              });
+            }
+          }
+          return {'_retained_until': min(groupsUntil, customersUntil), 'results': [
+            for (final group in groups)
+              if (byGroup.containsKey(group['id']))
+                {...group, 'customers': byGroup[group['id']]},
+          ]};
+        }
+      }
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> managementAudit({
@@ -2527,45 +2652,34 @@ class TallyRepo {
     String? search,
     int pageSize = 500,
   }) async {
-    final res = await ApiClient.dio.get<Map<String, dynamic>>(
-      '/api/tally/voucher-types/',
-      queryParameters: {
+    return _referenceList(CatalogueSync.voucherTypes, '/api/tally/voucher-types/', {
         if (connectionId != null) 'connection': connectionId,
         if (search != null && search.isNotEmpty) 'search': search,
         'page_size': pageSize,
-      },
-    );
-    return res.data ?? {};
+      });
   }
 
   Future<List<dynamic>> indianStates() async {
-    final res =
-        await ApiClient.dio.get<List<dynamic>>('/api/tally/indian-states/');
+    final options = await CatalogueSync.units.retainedOptions();
+    if (options?['indian_states'] case final List<dynamic> states) return states;
+    final res = await ApiClient.dio.get<List<dynamic>>('/api/tally/indian-states/');
     return res.data ?? [];
   }
 
   Future<Map<String, dynamic>> units(
-      {int? connectionId, String? search, bool catalog = false}) async {
-    final res = await ApiClient.dio.get<Map<String, dynamic>>(
-      '/api/tally/units/',
-      queryParameters: {
+      {int? connectionId, String? search, bool catalog = false, bool preferRetained = false}) async {
+    return _referenceList(CatalogueSync.units, '/api/tally/units/', {
         if (connectionId != null) 'connection': connectionId,
         if (catalog) 'catalog': 'true',
         if (search != null && search.isNotEmpty) 'search': search,
         'page_size': 500,
-      },
-    );
-    return res.data ?? {};
+      }, preferRetained: preferRetained);
   }
 
   Future<Map<String, dynamic>> gstRegistrations({int? connectionId}) async {
-    final res = await ApiClient.dio.get<Map<String, dynamic>>(
-      '/api/tally/gst-registrations/',
-      queryParameters: {
+    return _referenceList(CatalogueSync.gstRegistrations, '/api/tally/gst-registrations/', {
         if (connectionId != null) 'connection': connectionId,
-      },
-    );
-    return res.data ?? {};
+      });
   }
 
   Future<Map<String, dynamic>> testCompanyAuthorization(
@@ -2660,8 +2774,20 @@ class TallyRepo {
   }
 
   Future<List<dynamic>> agents() async {
-    final res = await ApiClient.dio.get<List<dynamic>>('/api/tally/agents/');
-    return res.data ?? [];
+    try {
+      final res = await ApiClient.dio.get<List<dynamic>>('/api/tally/agents/');
+      return res.data ?? [];
+    } on DioException catch (error) {
+      if (AppCache.isNetworkFailure(error)) {
+        final saved = await CatalogueSync.agents.allDirectoryRows();
+        if (saved != null) {
+          return [
+            for (final row in saved) {...row, 'display_name': row['name'], 'is_active': true},
+          ];
+        }
+      }
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> assignGroup({

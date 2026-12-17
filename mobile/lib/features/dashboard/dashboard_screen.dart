@@ -341,7 +341,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   Future<void> _loadAgents() async {
     try {
-      final agents = await repos.agent.list();
+      final agents = await repos.agent.list(options: true);
       if (mounted) setState(() => _agents = agents);
     } catch (_) {}
   }

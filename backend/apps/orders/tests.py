@@ -95,6 +95,22 @@ class LocalOrderSubmissionTests(TestCase):
         order.refresh_from_db()
         self.assertEqual(order.notes, "Deliver together")
 
+    def test_stale_transport_rejects_offline_submission_without_reserving_stock(self):
+        from transports.models import Transport
+
+        transport = Transport.objects.create(name="Inactive transport", is_active=False)
+        self.body["preferred_transport"] = transport.pk
+        response = self.submit()
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("preferred_transport", response.data)
+        transport.delete()
+        self.assertEqual(self.submit().status_code, 400)
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 5)
+        self.assertFalse(LocalOrderSubmission.objects.exists())
+        self.body["preferred_transport"] = None
+        self.assertEqual(self.submit().status_code, 200)
+
 
 class ConcurrentLocalOrderSubmissionTests(TransactionTestCase):
     setUp = LocalOrderSubmissionTests.setUp

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -39,6 +41,8 @@ class _TallyImportedMastersScreenState
   bool _loading = true;
   String? _error;
   int? _section;
+  Timer? _retainedExpiry;
+  int? _retainedUntil;
   bool get _ledgerOnly => _connections.whereType<Map>().any((row) =>
       row['id'] == _connectionId &&
       row['master_profile'] == 'TALLY_XML_CUSTOMERS_V1');
@@ -48,6 +52,9 @@ class _TallyImportedMastersScreenState
     super.initState();
     SyncSignals.instance.customers.addListener(_refreshCustomers);
     CatalogueSync.ledgerGroups.directoryRevision.addListener(_refreshGroups);
+    CatalogueSync.stockItems.directoryRevision.addListener(_refreshStockAndUnits);
+    CatalogueSync.units.directoryRevision.addListener(_refreshStockAndUnits);
+    ApiClient.commercialReadRevision.addListener(_clearReferences);
     _load();
   }
 
@@ -55,11 +62,67 @@ class _TallyImportedMastersScreenState
   void dispose() {
     SyncSignals.instance.customers.removeListener(_refreshCustomers);
     CatalogueSync.ledgerGroups.directoryRevision.removeListener(_refreshGroups);
+    CatalogueSync.stockItems.directoryRevision.removeListener(_refreshStockAndUnits);
+    CatalogueSync.units.directoryRevision.removeListener(_refreshStockAndUnits);
+    ApiClient.commercialReadRevision.removeListener(_clearReferences);
+    _retainedExpiry?.cancel();
     _search.dispose();
     super.dispose();
   }
 
   void _refreshCustomers() => _load(background: true);
+
+  void _clearReferences() {
+    _request++;
+    _retainedExpiry?.cancel();
+    _retainedUntil = null;
+    setState(() {
+      _connectionId = null;
+      _connections = [];
+      _customers = [];
+      _groups = [];
+      _stock = [];
+      _units = [];
+      _stockTotal = 0;
+      _groupTotal = 0;
+      _loading = false;
+      _error = 'Reconnect to verify access to the active company’s masters.';
+    });
+    if (ApiClient.workspace != null && !ApiClient.commercialRefreshPending) {
+      unawaited(_load(background: true));
+    }
+  }
+
+  void _watchRetainedExpiry(Iterable<Map?> pages, {bool replace = false}) {
+    if (replace) _retainedUntil = null;
+    for (final page in pages) {
+      if (page?['_retained_until'] case final int expiresAt) {
+        if (_retainedUntil == null || expiresAt < _retainedUntil!) _retainedUntil = expiresAt;
+      }
+    }
+    _retainedExpiry?.cancel();
+    if (_retainedUntil case final int expiresAt) {
+      final delay = expiresAt - DateTime.now().millisecondsSinceEpoch;
+      _retainedExpiry = Timer(Duration(milliseconds: delay < 0 ? 0 : delay), _clearReferences);
+    }
+  }
+
+  Future<void> _refreshStockAndUnits() async {
+    final connection = _connectionId;
+    if (connection == null || _loading) return;
+    final revision = ApiClient.commercialReadRevision.value;
+    final stock = await CatalogueSync.stockItems.accountingPage(connectionId: connection, page: 1, pageSize: 500);
+    final units = await CatalogueSync.units.accountingPage(connectionId: connection, page: 1, pageSize: 500);
+    if (!mounted || connection != _connectionId || revision != ApiClient.commercialReadRevision.value) return;
+    setState(() {
+      if (stock != null) {
+        _stock = stock['results'] as List;
+        _stockTotal = stock['count'] as int;
+      }
+      if (units != null) _units = units['results'] as List;
+    });
+    _watchRetainedExpiry([stock, units]);
+  }
 
   Future<void> _refreshGroups() async {
     final connection = _connectionId;
@@ -75,6 +138,7 @@ class _TallyImportedMastersScreenState
       _groups = rows['results'] as List;
       _groupTotal = rows['count'] as int;
     });
+    _watchRetainedExpiry([rows]);
   }
 
   Future<void> _load({bool background = false}) async {
@@ -86,7 +150,7 @@ class _TallyImportedMastersScreenState
       });
     }
     try {
-      final connections = await repos.tally.connections();
+      final connections = await repos.tally.connections(allowRetained: true);
       if (!mounted || request != _request) return;
       final selected = connections.whereType<Map>().firstOrNull?['id'] as int?;
       if (selected == null) {
@@ -108,12 +172,12 @@ class _TallyImportedMastersScreenState
           row['id'] == selected &&
           _catalogProfiles.contains(row['master_profile']));
       final results = await Future.wait([
-        repos.tally.customerGroups(connectionId: selected),
+        repos.tally.customerGroups(connectionId: selected, allowRetained: true),
         repos.tally.stockMasters(
-            connectionId: selected, pageSize: 500, catalog: catalog),
+            connectionId: selected, pageSize: 500, catalog: catalog, preferRetained: true),
         repos.tally.groups(
             connectionId: selected, pageSize: 500, preferRetained: true),
-        repos.tally.units(connectionId: selected, catalog: catalog),
+        repos.tally.units(connectionId: selected, catalog: catalog, preferRetained: true),
       ]);
       if (!mounted || request != _request) return;
       final customerGroups = results[0];
@@ -142,6 +206,7 @@ class _TallyImportedMastersScreenState
         _error = null;
         _loading = false;
       });
+      _watchRetainedExpiry(results, replace: true);
     } catch (e) {
       if (!mounted || request != _request) return;
       setState(() {
@@ -278,10 +343,11 @@ class _TallyImportedMastersScreenState
         ],
         body: _loading
             ? const Center(child: CircularProgressIndicator())
-            : section != null
+            : _error != null
+                ? Padding(padding: const EdgeInsets.all(16), child: TallyErrorBox(_error!))
+                : section != null
                 ? Column(
                     children: [
-                      if (_error != null) TallyErrorBox(_error!),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
                         child: _companyBanner(company),
@@ -310,7 +376,6 @@ class _TallyImportedMastersScreenState
                       physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.all(16),
                       children: [
-                        if (_error != null) TallyErrorBox(_error!),
                         TallyCompanyCard(
                             company: company, onTap: _switchCompany),
                         if (company.isNotEmpty) ...[

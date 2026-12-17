@@ -17,7 +17,7 @@ DELTA_LIMIT = 100
 
 def projection_page(request, queryset, *, company, scope, limit, serialize, visible,
                     affected, minutes, salt, row_key, removal_key, metadata=None, initial=None,
-                    reset_on=None, reset_entities=(), delta_limit=DELTA_LIMIT):
+                    reset_on=None, reset_entities=(), delta_limit=DELTA_LIMIT, keyed_rows=None):
     """Use the same commit boundary for snapshot continuations and catch-up."""
     query = request.query_params
     now = timezone.now()
@@ -67,14 +67,20 @@ def projection_page(request, queryset, *, company, scope, limit, serialize, visi
             # A single dependency event can affect more rows than the event window.
             # Rebuild through signed snapshot pages instead of acknowledging a partial delta.
             return respond(mode="reset")
-        rows = serialize(queryset.filter(pk__in=ids), delta_limit) if ids else []
+        if keyed_rows is not None:
+            rows = [keyed_rows[pk] for pk in sorted(ids & keyed_rows.keys())]
+        else:
+            rows = serialize(queryset.filter(pk__in=ids), delta_limit) if ids else []
         return respond(mode="delta", cursor=str(changes[-1][0] if more else boundary), has_more=more,
                        **{row_key: rows, removal_key: sorted(possible_removals - {row["id"] for row in rows})})
     else:
         start, after = boundary, 0
-        upper = queryset.aggregate(upper=Max("pk"))["upper"] or 0
+        upper = max(keyed_rows, default=0) if keyed_rows is not None else queryset.aggregate(upper=Max("pk"))["upper"] or 0
 
-    page = serialize(queryset.filter(pk__gt=after, pk__lte=upper), limit + 1)
+    if keyed_rows is not None:
+        page = [keyed_rows[pk] for pk in sorted(pk for pk in keyed_rows if after < pk <= upper)[:limit + 1]]
+    else:
+        page = serialize(queryset.filter(pk__gt=after, pk__lte=upper), limit + 1)
     rows = page[:limit]
     continuation = signing.dumps([scope, start, upper, rows[-1]["id"]], salt=salt) if len(page) > limit else None
     return respond(mode="snapshot", cursor=str(start), next_snapshot=continuation,

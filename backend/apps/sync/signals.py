@@ -45,17 +45,18 @@ def _item_company(item):
 @receiver(post_delete, sender="items.ItemCategory")
 @receiver(post_save, sender="transports.Transport")
 @receiver(post_delete, sender="transports.Transport")
-def shared_reference_changed(sender, instance, raw=False, **kwargs):
+def shared_reference_changed(sender, instance, signal, raw=False, **kwargs):
     if raw:
         return
     from apps.business.models import Brand
 
     entity = "item_category" if sender._meta.label_lower == "items.itemcategory" else "transport"
-    # These two reference tables are already shared by the read APIs. Publish only
-    # the invalidation, with one cursor in each Brand's existing feed.
+    action = "deleted" if signal is post_delete else "updated"
+    # These tables are already shared by the read APIs. Publish the identity in
+    # each Brand's existing feed, so each reader can advance by a scoped delta.
     for brand_id in Brand.objects.filter(is_active=True).values_list("pk", flat=True).order_by("pk").iterator():
-        _emit(brand_id, entity, 0, "invalidated")
-    _emit(0, entity, 0, "invalidated")
+        _emit(brand_id, entity, instance.pk, action)
+    _emit(0, entity, instance.pk, action)
 
 
 @receiver(post_save, sender="tally.TallyFleetState")

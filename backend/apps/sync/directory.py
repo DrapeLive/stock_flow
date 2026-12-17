@@ -9,6 +9,7 @@ from apps.accounts.permissions import admin_business
 from apps.agents.models import Agent
 from apps.business.commercial_views import check_workspace
 from apps.business.datasets import actor_context
+from apps.items.models import ItemCategory
 from apps.orders.serializers import OrderSerializer
 from apps.orders.utils import get_piece_count
 from apps.orders.views import readable_orders, recent_orders, tenant_orders
@@ -16,6 +17,7 @@ from apps.tally.customer_workflow import authorized_customers
 from apps.tally.models import TallyMasterCheckpoint
 from apps.tally.operating_scope import operational_connections
 from apps.tally.supplier_finance import _population
+from transports.models import Transport
 
 from .events import flush_publication_changes
 from .projection import DELTA_LIMIT, numeric_targets, projection_page
@@ -114,9 +116,41 @@ def agent_directory(request, agent, limit):
             name=Coalesce(NullIf("user__display_name", Value("")), "user__username"),
         )[:count])
 
-    return _workspace_projection(request, agent, limit, "agent", lambda user, _: Agent.objects.filter(
-        user__brand_id=user.brand_id, user__role="AGENT", user__is_active=True, is_active=True,
-    ), serialize)
+    population = Agent.objects.filter(
+        user__brand_id=request.user.brand_id, user__role="AGENT", user__is_active=True, is_active=True,
+    )
+    if request.query_params.get("reference_scope") == "shared":
+        return shared_reference(request, limit, "agent", population, serialize)
+    return _workspace_projection(request, agent, limit, "agent", lambda user, _: population, serialize)
+
+
+def shared_reference(request, limit, topic, queryset=None, serialize=None):
+    user = request.user
+    if not user.brand_id or not user.brand.is_active or user.role not in ("ADMIN", "AGENT"):
+        raise PermissionDenied()
+    agent = None
+    if user.role == "AGENT":
+        agent = Agent.objects.filter(user=user, is_active=True).values_list("id", flat=True).first()
+        if agent is None or topic == "agent":
+            raise PermissionDenied()
+    workspace = f"references:{user.brand_id}"
+    scope = f"{user.brand_id}:{user.pk}:{user.role}:{admin_business(user) or ''}:{agent or 0}:{workspace}"
+    if queryset is None:
+        queryset = ItemCategory.objects.all() if topic == "item_category" else Transport.objects.filter(is_active=True)
+        fields = ("pk", "name") if topic == "item_category" else ("pk", "name", "is_active", "created_at")
+        def serialize(query, count):
+            return [{"id": row.pop("pk"), **row} for row in query.order_by("pk").values(*fields)[:count]]
+
+    def affected(events):
+        ids = {pk for _, pk in numeric_targets(events)}
+        return ids, ids
+
+    return projection_page(
+        request, queryset, company=user.brand_id, scope=scope, limit=limit, serialize=serialize,
+        visible=lambda stream: stream.filter(entity=topic, scope="administrators" if topic == "agent" else "company"),
+        affected=affected, minutes=30, salt=f"stockflow.references.{topic}.v1",
+        row_key="rows", removal_key="removed_ids", reset_on=(topic, "0"), metadata={"workspace": workspace},
+    )
 
 
 def supplier_directory(request, agent, limit):

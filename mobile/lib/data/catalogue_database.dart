@@ -616,6 +616,31 @@ class CatalogueDatabase {
   Future<int?> offlineDeadline(String owner) async =>
       _readDeadline(await state(owner));
 
+  Future<CatalogueRow?> readOptions(String owner, bool Function() current) async {
+    final saved = await state(owner);
+    if (await _readDeadline(saved) == null || !current()) return null;
+    return jsonDecode(saved!['options'] as String) as CatalogueRow;
+  }
+
+  Future<List<CatalogueRow>?> readDirectoryRows(String owner, bool Function() current) async {
+    final db = await _db();
+    return db.transaction((tx) async {
+      final saved = await state(owner, tx);
+      if (await _readDeadline(saved) == null || !current()) return null;
+      final result = <CatalogueRow>[];
+      var after = 0;
+      while (current()) {
+        final rows = await tx.query('catalogue_items', columns: ['id', 'payload'],
+            where: 'owner = ? AND slot = ? AND id > ?',
+            whereArgs: [owner, saved!['slot'], after], orderBy: 'id', limit: 100);
+        if (rows.isEmpty) return await _readDeadline(saved) != null && current() ? result : null;
+        result.addAll(rows.map((row) => jsonDecode(row['payload'] as String) as CatalogueRow));
+        after = rows.last['id'] as int;
+      }
+      return null;
+    });
+  }
+
   Future<int?> _readDeadline(Map<String, Object?>? state) async {
     if (state == null) return null;
     if (!encrypted) {

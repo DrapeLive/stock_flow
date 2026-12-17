@@ -84,6 +84,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     _load();
     _loadTransports();
     SyncSignals.instance.transports.addListener(_refreshTransportOptions);
+    CatalogueSync.transports.directoryRevision.addListener(_readTransportOptions);
     SyncSignals.instance.orderDetails.addListener(_onOrderChanged);
     SyncSignals.instance.invoice.addListener(_onInvoiceChanged);
     if (CatalogueSync.ordersEnabled) {
@@ -104,6 +105,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   void dispose() {
     SyncSignals.instance.orderDetails.removeListener(_onOrderChanged);
     SyncSignals.instance.transports.removeListener(_refreshTransportOptions);
+    CatalogueSync.transports.directoryRevision.removeListener(_readTransportOptions);
     SyncSignals.instance.invoice.removeListener(_onInvoiceChanged);
     _transportOptions.dispose();
     _invoiceSyncJob.dispose();
@@ -171,6 +173,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   }
 
   void _refreshTransportOptions() => _loadTransports(forceRefresh: true);
+  void _readTransportOptions() => _loadTransports();
 
   Future<void> _loadTransports({bool forceRefresh = false}) async {
     try {

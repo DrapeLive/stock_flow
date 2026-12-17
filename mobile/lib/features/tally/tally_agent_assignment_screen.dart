@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
+import '../items/catalogue_sync.dart';
 import 'tally_ui.dart';
 
 class TallyAgentAssignmentScreen extends StatefulWidget {
@@ -23,47 +26,75 @@ class _TallyAgentAssignmentScreenState
   bool _unassignedOnly = false;
   bool _loading = true;
   String? _error;
+  int _read = 0;
+  Timer? _expiry;
 
   @override
   void initState() {
     super.initState();
+    ApiClient.commercialReadRevision.addListener(_clearGroups);
+    CatalogueSync.ledgerGroups.directoryRevision.addListener(_refreshGroups);
     _load();
   }
 
   @override
   void dispose() {
+    ApiClient.commercialReadRevision.removeListener(_clearGroups);
+    CatalogueSync.ledgerGroups.directoryRevision.removeListener(_refreshGroups);
+    _expiry?.cancel();
     _search.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
+    final read = ++_read;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final connections = await repos.tally.connections();
+      final connections = await repos.tally.connections(allowRetained: true);
       final selected = _connectionId ??
           (connections.isNotEmpty ? connections.first['id'] as int : null);
-      final groups = selected == null
-          ? <dynamic>[]
-          : (await repos.tally.groups(
-                  connectionId: selected,
-                  pageSize: 500))['results'] as List<dynamic>? ??
-              [];
-      if (!mounted) return;
+      final page = selected == null ? null : await repos.tally.groups(
+          connectionId: selected, pageSize: 500, preferRetained: true);
+      if (!mounted || read != _read) return;
       setState(() {
         _connections = connections;
         _connectionId = selected;
-        _groups = groups;
+        _groups = page?['results'] as List<dynamic>? ?? [];
         _loading = false;
       });
+      _expiry?.cancel();
+      if (page?['_retained_until'] case final int expiresAt) {
+        final delay = expiresAt - DateTime.now().millisecondsSinceEpoch;
+        _expiry = Timer(Duration(milliseconds: delay < 0 ? 0 : delay), _clearGroups);
+      }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || read != _read) return;
       setState(() {
         _error = ApiClient.mapError(e).message;
         _loading = false;
       });
+    }
+  }
+
+  void _refreshGroups() {
+    if (!_loading) unawaited(_load());
+  }
+
+  void _clearGroups() {
+    _read++;
+    _expiry?.cancel();
+    setState(() {
+      _connectionId = null;
+      _connections = [];
+      _groups = [];
+      _loading = false;
+      _error = 'Reconnect to verify access to the active company’s ledger groups.';
+    });
+    if (ApiClient.workspace != null && !ApiClient.commercialRefreshPending) {
+      unawaited(_load());
     }
   }
 
@@ -108,13 +139,14 @@ class _TallyAgentAssignmentScreenState
       ],
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : Column(
+          : _error != null
+              ? Padding(padding: const EdgeInsets.all(16), child: TallyErrorBox(_error!))
+              : Column(
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                   child: Column(
                     children: [
-                      if (_error != null) TallyErrorBox(_error!),
                       TallyConnectionDropdown(
                         connections: _connections,
                         value: _connectionId,

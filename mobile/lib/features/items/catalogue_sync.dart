@@ -21,19 +21,35 @@ class CatalogueSync {
   static final directory = CatalogueSync._(entity: 'customers');
   static final orders = CatalogueSync._(entity: 'orders');
   static final agents = CatalogueSync._(entity: 'agents');
+  static final itemCategories = CatalogueSync._(entity: 'item-categories');
+  static final transports = CatalogueSync._(entity: 'transports');
   static final finance = CatalogueSync._(entity: 'customer-finance');
   static final ledgerMasters = CatalogueSync._(entity: 'ledger-masters');
   static final ledgerGroups = CatalogueSync._(entity: 'ledger-groups');
   static final supplierFinance = CatalogueSync._(entity: 'supplier-finance');
   static final voucherSummaries = CatalogueSync._(entity: 'voucher-summaries');
+  static final units = CatalogueSync._(entity: 'tally-units');
+  static final stockItems = CatalogueSync._(entity: 'tally-stock-items');
+  static final stockGroups = CatalogueSync._(entity: 'tally-stock-groups');
+  static final voucherTypes = CatalogueSync._(entity: 'tally-voucher-types');
+  static final gstRegistrations = CatalogueSync._(entity: 'tally-gst-registrations');
+  static final masterReferences = {
+    'tally_unit': units,
+    'tally_stock_item': stockItems,
+    'tally_stock_group': stockGroups,
+    'tally_voucher_type': voucherTypes,
+    'tally_gst_registration': gstRegistrations,
+  };
   static final tallyProjections = [
     finance,
     ledgerMasters,
     ledgerGroups,
     supplierFinance,
-    voucherSummaries
+    voucherSummaries,
+    ...masterReferences.values,
   ];
-  static final protectedProjections = [directory, orders, agents, ...tallyProjections];
+  static final sharedReferences = [agents, itemCategories, transports];
+  static final protectedProjections = [directory, orders, ...sharedReferences, ...tallyProjections];
   static bool get directoryEnabled =>
       AppConfig.localDirectory &&
       !kIsWeb &&
@@ -48,9 +64,12 @@ class CatalogueSync {
       entity == 'ledger-masters' || entity == 'ledger-groups';
   bool get _supplier => entity == 'supplier-finance';
   bool get _vouchers => entity == 'voucher-summaries';
+  bool get _sharedReference => sharedReferences.contains(this);
+  bool get _masterReference => masterReferences.containsValue(this);
+  bool get _resumableSnapshot => _customerFinance || _sharedReference || _masterReference;
   bool get _billProjection => _customerFinance || _supplier;
-  bool get _tallyProjection => _billProjection || _ledgerMaster || _vouchers;
-  bool get _accountingList => _ledgerMaster || _vouchers;
+  bool get _tallyProjection => _billProjection || _accountingList;
+  bool get _accountingList => _ledgerMaster || _vouchers || _masterReference;
   CatalogueDatabase get _store =>
       isDirectory ? CatalogueDatabase.directory : CatalogueDatabase.instance;
   final directoryRevision = ValueNotifier(0);
@@ -109,6 +128,10 @@ class CatalogueSync {
   String? _owner() {
     final base = owner();
     if (!isDirectory || base == null) return base;
+    final identity = jsonDecode(base) as List;
+    if ((entity == 'agents' || _supplier || _vouchers || _masterReference) &&
+        identity[3] != 'ADMIN') return null;
+    if (_sharedReference) return jsonEncode([...identity, entity, 'references:${identity[1]}']);
     final stored = SyncStore.instance.workspace;
     if (stored == null ||
         ApiClient.commercialRefreshPending ||
@@ -116,9 +139,6 @@ class CatalogueSync {
         (ApiClient.workspace != null && ApiClient.workspace != stored)) {
       return null;
     }
-    final identity = jsonDecode(base) as List;
-    if ((entity == 'agents' || _supplier || _vouchers) &&
-        identity[3] != 'ADMIN') return null;
     final prefix = '${identity[1]}:';
     if (!stored.startsWith(prefix)) return null;
     return jsonEncode([
@@ -143,6 +163,18 @@ class CatalogueSync {
         .toList(growable: false);
     return (rows: permitted, count: result.count - (result.rows.length - permitted.length),
         expiresAt: result.expiresAt);
+  }
+
+  Future<CatalogueRow?> retainedOptions() async {
+    final identity = _owner();
+    if (identity == null) return null;
+    return _store.readOptions(identity, () => _owner() == identity);
+  }
+
+  Future<List<CatalogueRow>?> allDirectoryRows() async {
+    final identity = _owner();
+    if (identity == null) return null;
+    return _store.readDirectoryRows(identity, () => _owner() == identity);
   }
 
   Future<({CatalogueRow row, int savedAt, int expiresAt})?> retainedCustomer(int id) async {
@@ -355,8 +387,7 @@ class CatalogueSync {
 
   Future<void> refreshDirectory() async {
     if (!directoryEnabled ||
-        ApiClient.workspace == null ||
-        ApiClient.commercialRefreshPending ||
+        (!_sharedReference && (ApiClient.workspace == null || ApiClient.commercialRefreshPending)) ||
         (entity == 'orders' && !ordersEnabled) ||
         (_tallyProjection && !AppConfig.localFinancial)) return;
     final pending = _directoryRefresh;
@@ -510,7 +541,7 @@ class CatalogueSync {
     final generation = _generation;
     final revision = ApiClient.commercialReadRevision.value;
     bool current() => generation == _generation && _owner() == identity &&
-        (!isDirectory || revision == ApiClient.commercialReadRevision.value);
+        (!isDirectory || _sharedReference || revision == ApiClient.commercialReadRevision.value);
     try {
       final saved = _accountingReadBlocked ? null : await _store.state(identity);
       if (saved != null && (!_customerFinance || saved['scope'] != '')) {
@@ -533,7 +564,7 @@ class CatalogueSync {
         _invalidateView();
       }
       if (!current()) return;
-      final pending = _customerFinance ? await _store.pendingSnapshot(identity) : null;
+      final pending = _resumableSnapshot ? await _store.pendingSnapshot(identity) : null;
       var slot = pending?['slot'] as int? ?? await _store.beginSnapshot(identity);
       var next = pending?['next'] as String?;
       var scope = pending?['scope'] as String?;
@@ -559,7 +590,13 @@ class CatalogueSync {
         scope = page['scope'] as String;
         cursor = page['cursor'] as String;
         if (_accountingList) {
-          options = jsonEncode({'connection_id': page['connection_id']});
+          if (count == 0) {
+            options = jsonEncode({
+              'connection_id': page['connection_id'],
+              'connection_name': page['connection_name'],
+              ...?page['reference_options'] as CatalogueRow?,
+            });
+          }
         } else if (page['size_options'] != null) {
           options = jsonEncode(page['size_options']);
         }
@@ -577,7 +614,7 @@ class CatalogueSync {
         if (_customerFinance) await _prepareBills(identity, rows, current);
         await _store.write(identity, slot, rows, const [],
             current: current, customerFinance: _billProjection,
-            snapshotProgress: _customerFinance ? {
+            snapshotProgress: _resumableSnapshot ? {
               'next': next, 'scope': scope, 'cursor': cursor,
               'count': count, 'last': last, 'options': options,
             } : null);
@@ -587,7 +624,7 @@ class CatalogueSync {
           identity, slot, scope, cursor!, options, current,
           staging: true);
       if (!published) {
-        if (_customerFinance && current()) await _store.beginSnapshot(identity);
+        if (_resumableSnapshot && current()) await _store.beginSnapshot(identity);
         throw StateError('Catalogue snapshot expired during synchronization.');
       }
       if (_accountingList && current()) _invalidateView();
@@ -648,7 +685,7 @@ class CatalogueSync {
           customerFinance: _billProjection,
           detailOwner: entity == 'customers' ? 'customer:$identity'
               : entity == 'orders' ? identity : null,
-          snapshotProgress: _customerFinance && staging && more
+          snapshotProgress: _resumableSnapshot && staging && more
               ? {'scope': scope, 'cursor': next, 'options': options}
               : null,
           checkpoint: staging && more ? null : _checkpoint(page, options));
@@ -762,11 +799,11 @@ class CatalogueSync {
       String identity, bool Function() current, CatalogueRow params) async {
     if (!current()) throw StateError('Catalogue session changed.');
     final workspace = ApiClient.workspace;
-    final started = isDirectory && workspace != null
+    final started = isDirectory && (workspace != null || _sharedReference)
         ? await OfflineEntitlement.sample()
         : null;
     final device = started == null ? null : await OfflineEntitlement.device();
-    if (!current() || (isDirectory && workspace != ApiClient.workspace)) {
+    if (!current() || (isDirectory && !_sharedReference && workspace != ApiClient.workspace)) {
       throw StateError('Catalogue session changed.');
     }
     final response = await ApiClient.dio.get<CatalogueRow>(
@@ -775,10 +812,11 @@ class CatalogueSync {
           'protocol': 2,
           if (isDirectory) 'entity': entity,
           if (entity == 'customers') 'profile': 'native-v1',
+          if (entity == 'agents') 'reference_scope': 'shared',
           if (_customerFinance) 'bill_pages': '1',
           ...params
         },
-        options: ApiClient.pinWorkspace(isDirectory ? workspace : null)
+        options: ApiClient.pinWorkspace(isDirectory && !_sharedReference ? workspace : null)
             .copyWith(headers: {
           if (device != null) 'X-StockFlow-Offline-Device': device,
         }));

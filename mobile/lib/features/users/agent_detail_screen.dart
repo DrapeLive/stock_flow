@@ -88,7 +88,7 @@ class _AgentDetailScreenState extends ConsumerState<AgentDetailScreen> {
 
   Future<void> _loadSecondary() async {
     try {
-      final agents = await repos.agent.list();
+      final agents = await repos.agent.list(options: true);
       if (mounted) setState(() => _agents = agents);
     } catch (e) {
       debugPrint('[AgentDetail] _loadSecondary agents.list failed: $e');

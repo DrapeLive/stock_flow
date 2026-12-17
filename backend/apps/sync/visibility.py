@@ -4,7 +4,7 @@ from django.db.models.functions import Cast
 from apps.accounts.permissions import admin_business
 from apps.business.datasets import actor_context
 
-from .events import COMMERCIAL_ENTITIES
+from .events import COMMERCIAL_ENTITIES, MASTER_REFERENCE_TOPICS
 
 
 def visible_changes(queryset, user, agent_id, context=None):
@@ -52,7 +52,8 @@ def visible_changes(queryset, user, agent_id, context=None):
         orders = orders.filter(Q(status="DRAFT", created_by=user) | (~Q(status="DRAFT") & Q(items__item_type=business)))
         eligible = (Q(entity="customer") | Q(entity="order", commercial_order_visible=True)
                     | Q(entity="invoice", scope="administrators", commercial_invoice_visible=True)
-                    | Q(entity__in=("tally_status", "tally_configuration", "supplier", "voucher_summary", *master_topics),
+                    | Q(entity__in=("tally_status", "tally_configuration", "supplier", "voucher_summary",
+                                    *master_topics, *MASTER_REFERENCE_TOPICS.values()),
                         scope="administrators"))
         financial_invalidation = financial
     else:

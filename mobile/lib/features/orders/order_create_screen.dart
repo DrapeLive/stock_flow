@@ -66,6 +66,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
   Customer? _customer;
   Order? _order;
   List<Transport> _transports = const [];
+  bool? _transportsAvailable;
   _LoadError? _loadError;
   bool _loading = true;
   bool _placing = false;
@@ -100,6 +101,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
     _load();
     _loadTransports();
     SyncSignals.instance.transports.addListener(_refreshTransportOptions);
+    CatalogueSync.transports.directoryRevision.addListener(_readTransportOptions);
   }
 
   @override
@@ -118,6 +120,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
     CatalogueSync.directory.directoryRevision.removeListener(_refreshLocal);
     SyncSignals.instance.customers.removeListener(_refreshLocal);
     SyncSignals.instance.transports.removeListener(_refreshTransportOptions);
+    CatalogueSync.transports.directoryRevision.removeListener(_readTransportOptions);
     _notesController.dispose();
     super.dispose();
   }
@@ -132,13 +135,24 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
   }
 
   void _refreshTransportOptions() => _loadTransports(forceRefresh: true);
+  void _readTransportOptions() => unawaited(_loadTransports());
 
   Future<void> _loadTransports({bool forceRefresh = false}) async {
     try {
       final transports =
           await repos.transport.active(forceRefresh: forceRefresh);
-      if (mounted) setState(() => _transports = transports);
-    } catch (_) {}
+      if (!mounted) return;
+      setState(() {
+        _transports = transports;
+        _transportsAvailable = true;
+        if (_preferredTransport != null &&
+            !transports.any((transport) => transport.id == _preferredTransport)) {
+          _preferredTransport = null;
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _transportsAvailable = false);
+    }
   }
 
   Future<void> _refreshLocal() => _loadLocal();
@@ -936,13 +950,17 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
               ? _preferredTransport
               : null,
           isExpanded: true,
-          decoration: _fieldDecoration('None'),
+          decoration: _fieldDecoration('None').copyWith(helperText: switch (_transportsAvailable) {
+            null => 'Loading transport options…',
+            false => 'Transport options are unavailable.',
+            true => null,
+          }),
           items: [
             const DropdownMenuItem<int?>(value: null, child: Text('None')),
             for (final t in _transports)
               DropdownMenuItem<int?>(value: t.id, child: Text(t.name)),
           ],
-          onChanged: (v) {
+          onChanged: _transportsAvailable != true ? null : (v) {
             setState(() => _preferredTransport = v);
             _scheduleSave();
           },

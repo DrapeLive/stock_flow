@@ -6,6 +6,7 @@ import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../shared/widgets.dart';
+import '../items/catalogue_sync.dart';
 
 class ItemCategoriesScreen extends StatefulWidget {
   const ItemCategoriesScreen({super.key});
@@ -30,11 +31,13 @@ class _ItemCategoriesScreenState extends State<ItemCategoriesScreen> {
     super.initState();
     _load(showSpinner: false);
     SyncSignals.instance.categories.addListener(_onReferenceChange);
+    CatalogueSync.itemCategories.directoryRevision.addListener(_onReferenceChange);
   }
 
   @override
   void dispose() {
     SyncSignals.instance.categories.removeListener(_onReferenceChange);
+    CatalogueSync.itemCategories.directoryRevision.removeListener(_onReferenceChange);
     _newController.dispose();
     _editController.dispose();
     super.dispose();

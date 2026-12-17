@@ -218,7 +218,13 @@ class SessionController extends Notifier<Session?> {
         () => ItemSyncService.instance.revision.value++;
     ItemSyncService.instance.attach();
     unawaited(ItemSyncService.instance.trigger(force: true));
-    unawaited(repos.item.categories().then<void>((_) {}, onError: (Object _) {}));
+    if (CatalogueSync.directoryEnabled) {
+      for (final projection in CatalogueSync.sharedReferences) {
+        unawaited(projection.refreshDirectory());
+      }
+    } else {
+      unawaited(repos.item.categories().then<void>((_) {}, onError: (Object _) {}));
+    }
   }
 
   Future<void> _clearCatalogue() async {
