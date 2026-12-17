@@ -17,9 +17,9 @@ import '../config/app_config.dart';
 /// viewed-order-ids, transport/brand/customer lists).
 ///
 /// Boxes:
-///  - `session` — auth tokens + user (equivalent of the JS cookies)
+///  - `session` — migration markers (credentials use platform secure storage)
 ///  - `prefs`   — persisted UI state (dashboard tab/filters, viewed order ids)
-///  - `cache`   — TTL JSON cache keyed by `namespace::key`
+///  - `cache`   — process-local TTL cache keyed by `namespace::key`
 class AppCache {
   AppCache._();
 
@@ -28,19 +28,25 @@ class AppCache {
   static const String cacheBoxName = 'cache';
   static const String itemSyncBoxName = 'itemSync';
   static const String syncBoxName = 'sync';
+  static const String syncRowsBoxName = 'syncRows';
 
   static late Box<dynamic> sessionBox;
   static late Box<dynamic> prefsBox;
   static late Box<dynamic> cacheBox;
   static late Box<dynamic> itemSyncBox;
   static late Box<dynamic> syncBox;
+  static late Box<dynamic> syncRowsBox;
   static int _commercialGeneration = 0;
   static const _secureSessionKey = 'stockflow.active-session';
   static const _signedOutKey = 'secure-session-signed-out';
+  static const _legacySessionCleanedKey = 'secure-session-legacy-cleaned';
+  static const _legacyCacheCleanedKey = 'protected-cache-legacy-cleaned';
+  static const _sessionFields = ['access', 'refresh', 'user'];
   static const _secureStorage = FlutterSecureStorage(
       aOptions: AndroidOptions(encryptedSharedPreferences: true));
   static Map<String, dynamic> _secureSession = {};
   static Future<void> _sessionWrite = Future.value();
+  static int _sessionEpoch = 0;
   static bool commercialWorkspaceConfirmed = true;
   static const commercialNamespaces = {
     'customers',
@@ -108,94 +114,123 @@ class AppCache {
     Hive.init(dir.path);
     sessionBox = await Hive.openBox(sessionBoxName);
     prefsBox = await Hive.openBox(prefsBoxName);
-    cacheBox = await Hive.openBox(cacheBoxName);
     itemSyncBox = await Hive.openBox(itemSyncBoxName);
     syncBox = await Hive.openBox(syncBoxName);
-    if (AppConfig.localCatalogue) {
-      Perf.start('startup:secure-session');
-      await _restoreSecureSession();
-      Perf.end('startup:secure-session', 'secure session read');
-    }
-    if (AppConfig.localDirectory &&
-        !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.android) {
-      await invalidate('customers');
-      await invalidate('customer');
-      await syncBox.deleteAll(syncBox.keys
-          .where((key) => key.toString().startsWith('customer:'))
-          .toList());
-    }
-    if (AppConfig.localOrders &&
-        !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.android) {
-      await invalidate('order');
-      await invalidate('orders');
-      await syncBox.deleteAll(syncBox.keys
-          .where((key) => key.toString().startsWith('order:'))
-          .toList());
+    await _discardLegacyResponseCache();
+    cacheBox = await Hive.openBox(cacheBoxName, bytes: Uint8List(0));
+    syncRowsBox = await Hive.openBox(syncRowsBoxName, bytes: Uint8List(0));
+
+    Perf.start('startup:secure-session');
+    await _restoreSecureSession();
+    Perf.end('startup:secure-session', 'secure session read');
+  }
+
+  static Future<void> _discardLegacyResponseCache() async {
+    // Old responses have no durable authorization proof. Reuse only the signed
+    // SQLite projections and the existing realtime metadata after an upgrade.
+    try {
+      await Hive.deleteBoxFromDisk(cacheBoxName);
+      final rows = syncBox.keys.where((key) => key != 'meta').toList();
+      if (rows.isNotEmpty || sessionBox.get(_legacyCacheCleanedKey) != true) {
+        await syncBox.deleteAll(rows);
+        await syncBox.compact();
+        await sessionBox.put(_legacyCacheCleanedKey, true);
+      }
+    } catch (_) {
+      // Retry cleanup at the next startup. Neither legacy response source is read.
     }
   }
 
   // -- session ------------------------------------------------------------
 
-  static void sessionPut(String key, dynamic value) =>
-      sessionBox.put(key, value);
+  @visibleForTesting
+  static void seedSessionForTest(Map<String, dynamic> data) =>
+      _secureSession = Map.of(data);
 
-  static dynamic sessionGet(String key) =>
-      AppConfig.localCatalogue ? _secureSession[key] : sessionBox.get(key);
+  static dynamic sessionGet(String key) => _secureSession[key];
+
+  static Future<void> _discardLegacySession() async {
+    if (_sessionFields.any(sessionBox.containsKey) ||
+        sessionBox.get(_legacySessionCleanedKey) != true) {
+      await sessionBox.deleteAll(_sessionFields);
+      await sessionBox.compact();
+      await sessionBox.put(_legacySessionCleanedKey, true);
+    }
+  }
 
   static Future<void> _restoreSecureSession() async {
     _secureSession = {};
-    if (sessionBox.get(_signedOutKey) == true) return;
+    if (sessionBox.get(_signedOutKey) == true) {
+      await _deleteSecureSession();
+    } else {
+      try {
+        final saved = await _secureStorage.read(key: _secureSessionKey);
+        if (saved != null) {
+          final stored = jsonDecode(saved) as Map<String, dynamic>;
+          if (stored['origin'] == null ||
+              stored['origin'] == AppConfig.baseUrl) {
+            _secureSession = {
+              for (final key in _sessionFields) key: stored[key],
+            };
+          }
+        } else if (sessionBox.get(_legacySessionCleanedKey) != true &&
+            sessionBox.get('access') is String &&
+            sessionBox.get('user') is Map) {
+          await saveSession({
+            for (final key in _sessionFields) key: sessionBox.get(key),
+          });
+        }
+      } catch (_) {
+        // Authorization remains closed if platform secure storage cannot open.
+      }
+    }
     try {
-      final saved = await _secureStorage.read(key: _secureSessionKey);
-      if (saved != null) {
-        _secureSession = jsonDecode(saved) as Map<String, dynamic>;
-      } else if (sessionBox.get('access') is String &&
-          sessionBox.get('user') is Map) {
-        await saveSession({
-          for (final key in ['access', 'refresh', 'user'])
-            key: sessionBox.get(key)
-        });
-      }
-      if (_secureSession.isNotEmpty) {
-        await sessionBox.deleteAll(['access', 'refresh', 'user']);
-      }
+      await _discardLegacySession();
     } catch (_) {
-      // A keychain failure leaves the previous migration source intact.
+      _secureSession = {};
     }
   }
 
   static Future<void> saveSession(Map<String, dynamic> data) {
-    if (!AppConfig.localCatalogue) return sessionBox.putAll(data);
+    final epoch = _sessionEpoch;
     final write = _sessionWrite.then((_) async {
+      if (epoch != _sessionEpoch) return;
       await _secureStorage.write(
-          key: _secureSessionKey, value: jsonEncode(data));
+        key: _secureSessionKey,
+        value: jsonEncode({...data, 'origin': AppConfig.baseUrl}),
+      );
+      if (epoch != _sessionEpoch) return;
       await sessionBox.put(_signedOutKey, false);
-      _secureSession = data;
+      if (epoch == _sessionEpoch) _secureSession = Map.of(data);
     });
     _sessionWrite = write.catchError((Object _) {});
     return write;
   }
 
   static Future<void> clearSession() async {
-    if (!AppConfig.localCatalogue) {
-      await sessionBox.clear();
-      return;
-    }
+    _sessionEpoch++;
+    _commercialGeneration++;
+    commercialWorkspaceConfirmed = false;
     _secureSession = {};
     final clear = _sessionWrite.then((_) async {
-      _secureSession = {};
-      await sessionBox.put(_signedOutKey, true);
-      await sessionBox.deleteAll(['access', 'refresh', 'user']);
       try {
-        await _secureStorage.delete(key: _secureSessionKey);
-      } catch (_) {
-        // The signed-out marker prevents restoring a key awaiting removal.
+        await sessionBox.put(_signedOutKey, true);
+        await sessionBox.flush();
+        await _discardLegacySession();
+      } finally {
+        await _deleteSecureSession();
       }
     });
     _sessionWrite = clear.catchError((Object _) {});
     await clear;
+  }
+
+  static Future<void> _deleteSecureSession() async {
+    try {
+      await _secureStorage.delete(key: _secureSessionKey);
+    } catch (_) {
+      // The on-disk marker prevents restoring a key awaiting removal.
+    }
   }
 
   // -- item sync store ------------------------------------------------------
@@ -217,7 +252,10 @@ class AppCache {
     );
   }
 
-  static Future<void> clearSync() => syncBox.clear();
+  static Future<void> clearSync() async {
+    await syncRowsBox.clear();
+    await syncBox.clear();
+  }
 
   // -- prefs --------------------------------------------------------------
 
@@ -301,11 +339,15 @@ class AppCache {
     if (commercialNamespaces.contains(namespace)) {
       return networkFirst(namespace, key, fetch);
     }
+    final generation = _commercialGeneration;
     final ts = savedAt(namespace, key);
     final fresh = ts != null &&
         DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ts)) <
             ttl;
     final cached = await read(namespace, key);
+    if (generation != _commercialGeneration) {
+      throw StateError('Cache scope changed.');
+    }
     if (fresh && cached != null) {
       _cacheLog('HIT', namespace, key);
       return cached;
@@ -317,10 +359,16 @@ class AppCache {
     }
     try {
       final data = await fetch();
+      if (generation != _commercialGeneration) {
+        throw StateError('Cache scope changed.');
+      }
       await write(namespace, key, data);
+      if (generation != _commercialGeneration) {
+        throw StateError('Cache scope changed.');
+      }
       return data;
     } catch (_) {
-      if (cached != null) {
+      if (generation == _commercialGeneration && cached != null) {
         _cacheLog('FALLBACK-ON-ERROR', namespace, key);
         return cached;
       }
@@ -339,21 +387,24 @@ class AppCache {
     final commercial = commercialNamespaces.contains(namespace);
     try {
       final data = await fetch();
-      if (commercial && generation != _commercialGeneration) {
-        throw StateError('Commercial workspace changed.');
+      if (generation != _commercialGeneration) {
+        throw StateError('Cache scope changed.');
       }
       await write(namespace, key, data);
+      if (generation != _commercialGeneration) {
+        throw StateError('Cache scope changed.');
+      }
       return data;
     } catch (error) {
-      if (commercial &&
-          (generation != _commercialGeneration ||
-              !isNetworkFailure(error) ||
-              !commercialWorkspaceConfirmed ||
-              (syncBox.get('meta') as Map?)?['refreshing'] == true)) {
+      if (generation != _commercialGeneration ||
+          commercial &&
+              (!isNetworkFailure(error) ||
+                  !commercialWorkspaceConfirmed ||
+                  (syncBox.get('meta') as Map?)?['refreshing'] == true)) {
         rethrow;
       }
       final cached = await read(namespace, key);
-      if (cached != null) {
+      if (generation == _commercialGeneration && cached != null) {
         _cacheLog('FALLBACK-ON-ERROR', namespace, key);
         return cached;
       }
@@ -375,10 +426,14 @@ class AppCache {
     }
   }
 
-  static Future<void> clearAll() async {
+  static Future<void> clearCompatibilityData() async {
     _commercialGeneration++;
     commercialWorkspaceConfirmed = false;
     await cacheBox.clear();
+  }
+
+  static Future<void> clearAll() async {
+    await clearCompatibilityData();
     await prefsBox.clear();
   }
 }

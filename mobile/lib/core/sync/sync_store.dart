@@ -2,8 +2,8 @@ import 'package:hive_ce/hive.dart';
 
 import '../cache/app_cache.dart';
 
-/// Persistent cursor, event de-duplication ring and local mirrors for realtime
-/// sync. The existing item store remains the inventory source of truth.
+/// Persistent cursor and de-duplication ring for realtime sync. Compatibility
+/// response mirrors stay in memory. Retained reads use the signed projections.
 class SyncStore {
   SyncStore._();
 
@@ -13,6 +13,7 @@ class SyncStore {
   static const int _seenLimit = 200;
 
   Box<dynamic> get _box => AppCache.syncBox;
+  Box<dynamic> get _rows => AppCache.syncRowsBox;
 
   Map<String, dynamic> get _meta {
     final raw = _box.get(_metaKey);
@@ -73,24 +74,24 @@ class SyncStore {
   }
 
   Future<void> save(String entity, int id, Map<String, dynamic> json) =>
-      _box.put('$entity:$id', json);
+      _rows.put('$entity:$id', json);
 
   Map<String, dynamic>? read(String entity, int id) {
     if (refreshing || !AppCache.commercialWorkspaceConfirmed) return null;
-    final raw = _box.get('$entity:$id');
+    final raw = _rows.get('$entity:$id');
     if (raw is Map) return raw.cast<String, dynamic>();
     return null;
   }
 
-  Future<void> remove(String entity, int id) => _box.delete('$entity:$id');
+  Future<void> remove(String entity, int id) => _rows.delete('$entity:$id');
 
   List<Map<String, dynamic>> readList(String entity) {
     if (refreshing || !AppCache.commercialWorkspaceConfirmed) return [];
     final prefix = '$entity:';
     final rows = <Map<String, dynamic>>[];
-    for (final key in _box.keys) {
+    for (final key in _rows.keys) {
       if (!key.toString().startsWith(prefix)) continue;
-      final raw = _box.get(key);
+      final raw = _rows.get(key);
       if (raw is Map) rows.add(raw.cast<String, dynamic>());
     }
     rows.sort((a, b) {
@@ -113,12 +114,7 @@ class SyncStore {
   }
 
   Future<void> clearBusinessData() async {
-    final keys = _box.keys
-        .where((k) => k.toString() != _metaKey)
-        .toList(growable: false);
-    for (final key in keys) {
-      await _box.delete(key);
-    }
+    await _rows.clear();
     final meta = _meta;
     meta
       ..remove('seen')

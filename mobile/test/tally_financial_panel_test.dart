@@ -33,7 +33,7 @@ Future<void> _seedFinanceSession(WidgetTester tester) async {
   await tester.runAsync(() => AppCache.saveSession({
     'access': 'fixture.$claims.signature',
     'refresh': 'fixture',
-    'user': {...(AppCache.sessionBox.get('user') as Map), 'brand_id': 8},
+    'user': {...(AppCache.sessionGet('user') as Map), 'brand_id': 8},
   }));
   addTearDown(() {
     messenger.setMockMethodCallHandler(sqlCipher, null);

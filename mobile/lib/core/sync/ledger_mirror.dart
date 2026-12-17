@@ -686,15 +686,23 @@ class LedgerMirror {
     });
   }
 
-  Future<void> clear() async {
-    _generation++;
+  static Future<void> discardLegacyDatabase() async {
     final directory = await getDatabasesPath();
     final plainCache = '$directory/tally-ledgers.db';
     if (await databaseExists(plainCache)) await deleteDatabase(plainCache);
-    if (!enabled) return;
-    final db = await _open();
+  }
+
+  Future<void> clear() async {
+    _generation++;
+    await discardLegacyDatabase();
+    if (!await CatalogueDatabase.protectedStoreExists()) return;
+    final db = await CatalogueDatabase.openProtectedStore();
     await db.transaction((txn) async {
-      for (final table in _tables) {
+      final existing = (await txn.query('sqlite_master',
+              columns: ['name'], where: "type = 'table'"))
+          .map((row) => row['name'])
+          .toSet();
+      for (final table in _tables.where(existing.contains)) {
         await txn.delete(table);
       }
     });

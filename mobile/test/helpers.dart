@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_ce/hive.dart';
@@ -46,6 +47,8 @@ Future<void> initTestInfra() async {
       await Hive.openBox(AppCache.itemSyncBoxName, bytes: Uint8List(0));
   AppCache.syncBox =
       await Hive.openBox(AppCache.syncBoxName, bytes: Uint8List(0));
+  AppCache.syncRowsBox =
+      await Hive.openBox(AppCache.syncRowsBoxName, bytes: Uint8List(0));
   GoogleFonts.config.allowRuntimeFetching = false;
   _hiveInit = true;
 }
@@ -57,7 +60,8 @@ late DioAdapter dioAdapter;
 /// [DioAdapter] (unmocked routes throw -> catches test mistakes early).
 Future<void> resetTestInfra() async {
   await initTestInfra();
-  await AppCache.sessionBox.clear();
+  FlutterSecureStorage.setMockInitialValues({});
+  AppCache.seedSessionForTest({});
   await AppCache.prefsBox.clear();
   await AppCache.cacheBox.clear();
   await AppCache.clearSync();
@@ -157,23 +161,22 @@ ProviderContainer makeTestContainer() => ProviderContainer(
       ],
     );
 
-/// Persists an admin session into the Hive session box. The
+/// Seeds the process's already-restored admin session. The
 /// [sessionProvider] restores from this on first read, so seed BEFORE pumping.
 /// [business] defaults to the historical 'xlapparals' fixture value (treated
 /// as no business); pass 'gents'/'kids' to simulate a business-scoped admin.
 void seedAdminSession({String? business = 'xlapparals'}) {
-  AppCache.sessionPut('access', 'test-access');
-  AppCache.sessionPut('refresh', 'test-refresh');
-  AppCache.sessionPut(
-    'user',
-    AuthUser(
+  AppCache.seedSessionForTest({
+    'access': 'test-access',
+    'refresh': 'test-refresh',
+    'user': AuthUser(
       id: 1,
       role: 'ADMIN',
       username: 'admin',
       email: 'admin@xlapparals.in',
       business: business,
     ).toJson(),
-  );
+  });
 }
 
 /// Tall surface for data-heavy tests. Compact mode uses a phone width and

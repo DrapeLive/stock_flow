@@ -1,11 +1,15 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/core/cache/app_cache.dart';
 import 'package:stock_flow_admin/core/sync/offline_entitlement.dart';
+import 'package:stock_flow_admin/core/sync/sync_client.dart';
+import 'package:stock_flow_admin/core/sync/sync_store.dart';
 import 'package:stock_flow_admin/providers.dart';
 
 import 'helpers.dart';
@@ -93,9 +97,9 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({});
     seedAdminSession();
     await tester.runAsync(() => AppCache.saveSession({
-      for (final key in ['access', 'refresh', 'user'])
-        key: AppCache.sessionBox.get(key),
-    }));
+          for (final key in ['access', 'refresh', 'user'])
+            key: AppCache.sessionGet(key),
+        }));
     mockPost('/api/auth/logout/');
     mockPost('/api/sync/ws-ticket/');
     final container = makeTestContainer();
@@ -111,5 +115,63 @@ void main() {
       await first;
     });
     await tester.pump();
+  });
+
+  test('a retired profile cannot return after account replacement', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    final cache = Directory.systemTemp.createTempSync('stockflow-s06-account-');
+    messenger.setMockMethodCallHandler(paths, (_) async => cache.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+    await resetTestInfra();
+    seedAdminSession();
+    final started = Completer<void>();
+    final oldProfile = Completer<void>();
+    final retiredRequest =
+        InterceptorsWrapper(onRequest: (request, handler) async {
+      if (request.path == '/api/auth/profile/' &&
+          request.headers['Authorization'] == 'Bearer test-access') {
+        started.complete();
+        await oldProfile.future;
+        handler.resolve(Response(
+          requestOptions: request,
+          data: {'id': 1, 'role': 'ADMIN', 'brand_id': 1},
+          statusCode: 200,
+        ));
+        return;
+      }
+      handler.next(request);
+    });
+    ApiClient.dio.interceptors.add(retiredRequest);
+    mockPost('/api/auth/logout/');
+    mockGet('/api/auth/profile/',
+        body: {'id': 2, 'role': 'ADMIN', 'brand_id': 2});
+    mockPost('/api/auth/login/', body: {
+      ...loginResponseJson(),
+      'user_id': 2,
+      'brand_id': 2,
+    });
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    try {
+      expect(container.read(sessionProvider)?.user.id, 1);
+      final controller = container.read(sessionProvider.notifier);
+      await started.future.timeout(const Duration(seconds: 5));
+      await SyncStore.instance.setWorkspace('1:dataset:2@1');
+      await SyncStore.instance.save('customer', 77, {'id': 77});
+      await controller
+          .login('admin2@fixture.invalid', 'fixture-password')
+          .timeout(const Duration(seconds: 5));
+      oldProfile.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(sessionProvider)?.user.id, 2);
+      expect(AppCache.sessionGet('user')['id'], 2);
+      expect(AppCache.sessionBox.containsKey('access'), isFalse);
+      expect(SyncStore.instance.readList('customer'), isEmpty);
+    } finally {
+      if (!oldProfile.isCompleted) oldProfile.complete();
+      await SyncClient.instance.stop();
+    }
   });
 }

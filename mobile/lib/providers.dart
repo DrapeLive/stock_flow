@@ -17,8 +17,7 @@ import 'features/items/catalogue_image_cache.dart';
 import 'features/items/catalogue_sync.dart';
 import 'models/models.dart';
 
-/// Auth session. Persisted in the `session` Hive box (the JS-cookie
-/// equivalent); cleared on logout or 401.
+/// Auth session held in platform secure storage and cleared on logout or 401.
 class SessionController extends Notifier<Session?> {
   @override
   Session? build() {
@@ -34,6 +33,7 @@ class SessionController extends Notifier<Session?> {
   Session? _current;
   Future<void>? _renewal;
   Future<void>? _signOut;
+  int _authIntent = 0;
 
   Future<void> _renewIfExpiring() async {
     final pending = _renewal;
@@ -55,9 +55,10 @@ class SessionController extends Notifier<Session?> {
   }
 
   Future<void> _rotate(Session current) async {
+    final intent = _authIntent;
     try {
       final pair = await repos.auth.renew(current.refresh);
-      if (!identical(_current, current)) return;
+      if (intent != _authIntent || !identical(_current, current)) return;
       final updated = Session(
           access: pair.access, refresh: pair.refresh, user: current.user);
       _current = updated;
@@ -67,12 +68,14 @@ class SessionController extends Notifier<Session?> {
         if (identical(_current, updated)) _current = current;
         return;
       }
-      if (identical(_current, updated) &&
+      if (intent == _authIntent &&
+          identical(_current, updated) &&
           ApiClient.replaceAccess(current.access, updated.access)) {
         state = updated;
       }
     } on ApiException catch (error) {
-      if (error.statusCode == 401 && identical(_current, current)) {
+      if (error.statusCode == 401 &&
+          intent == _authIntent && identical(_current, current)) {
         ApiClient.onUnauthorized?.call();
       }
     }
@@ -106,29 +109,41 @@ class SessionController extends Notifier<Session?> {
 
   Future<void> login(String login, String password) async {
     await _signOut;
+    final intent = ++_authIntent;
     final session = await repos.auth.login(login, password);
-    final previousUser = (_current ?? state)?.user;
+    if (intent != _authIntent) return;
+    final previousSession = _current ?? state;
+    final previousUser = previousSession?.user;
     final identityChanged = previousUser != null &&
         (previousUser.id != session.user.id ||
             previousUser.brandId != session.user.brandId ||
             previousUser.business != session.user.business ||
             previousUser.role != session.user.role);
     if (identityChanged) {
-      await SyncClient.instance.stop();
+      _current = null;
+      state = null;
       ApiClient.setToken(null);
+      final stop = SyncClient.instance.stop();
+      await AppCache.clearSession();
+      await stop;
       await _clearCatalogue();
       await _clearLedgerMirror();
+      await AppCache.clearSync();
+      await AppCache.clearCompatibilityData();
+      await AppCache.clearItemSync();
+      await AppCache.clearImageFiles();
     }
-    final previous = (_current ?? state)?.access;
-    if (previous != null && previous != session.access) {
-      unawaited(ApiClient.revokeSession(previous));
-    }
-    if (identityChanged) await AppCache.clearImageFiles();
+    if (intent != _authIntent) return;
     await _persist(session);
+    if (intent != _authIntent) return;
     _current = session;
     ApiClient.setToken(session.access);
     if (identityChanged) AppCache.clearDecodedImages();
     state = session;
+    final previous = previousSession?.access;
+    if (previous != null && previous != session.access) {
+      unawaited(ApiClient.revokeSession(previous));
+    }
     unawaited(PushService.instance.registerForUser());
     unawaited(refreshProfile());
     unawaited(SyncClient.instance.start());
@@ -141,9 +156,12 @@ class SessionController extends Notifier<Session?> {
   Future<AuthUser?> refreshProfile() async {
     final current = _current ?? state;
     if (current == null) return null;
+    final intent = _authIntent;
+    bool currentIntent() =>
+        intent == _authIntent && identical(_current ?? state, current);
     try {
       final profile = await repos.auth.profile();
-      if (!identical(_current ?? state, current)) return null;
+      if (!currentIntent()) return null;
       if (profile.id != current.user.id) return null;
       final updated = Session(
         access: current.access,
@@ -158,10 +176,13 @@ class SessionController extends Notifier<Session?> {
         await SyncClient.instance.stop();
         await _clearCatalogue();
         await _clearLedgerMirror();
+        await AppCache.clearSync();
+        await AppCache.clearCompatibilityData();
+        await AppCache.clearItemSync();
       }
-      if (!identical(_current ?? state, current)) return null;
+      if (!currentIntent()) return null;
       await _persist(updated);
-      if (!identical(_current ?? state, current)) return null;
+      if (!currentIntent()) return null;
       _current = updated;
       state = updated;
       if (authorityChanged) {
@@ -184,6 +205,7 @@ class SessionController extends Notifier<Session?> {
   Future<void> logout() => _signOut ??= _logout().whenComplete(() => _signOut = null);
 
   Future<void> _logout() async {
+    _authIntent++;
     final access = (_current ?? state)?.access;
     _current = null;
     ApiClient.setToken(null);
@@ -192,7 +214,7 @@ class SessionController extends Notifier<Session?> {
     final stop = SyncClient.instance.stop();
     final push = PushService.instance.unregisterForUser(access: access);
     await AppCache.clearSession();
-    if (AppConfig.localCatalogue) await _clearCatalogue();
+    await _clearCatalogue();
     await _clearLedgerMirror();
     await AppCache.clearAll();
     await AppCache.clearSync();
@@ -233,10 +255,12 @@ class SessionController extends Notifier<Session?> {
     CatalogueSync.instance.onInvalidated = null;
     try {
       await Future.wait([
-        if (CatalogueImageCache.enabled) CatalogueImageCache.instance.purge()
-        else ItemSyncService.instance.stopImagePrefetch(),
-        CatalogueSync.instance.clear(),
-        if (CatalogueSync.directoryEnabled) CatalogueSync.clearProtectedSession(),
+        if (CatalogueImageCache.enabled)
+          CatalogueImageCache.instance.purge()
+        else if (AppConfig.localCatalogue)
+          ItemSyncService.instance.stopImagePrefetch(),
+        if (AppConfig.localCatalogue) CatalogueSync.instance.clear(),
+        CatalogueSync.clearProtectedSession(),
       ]);
     } catch (_) {
       // An unavailable database cannot keep a signed-out session visible.

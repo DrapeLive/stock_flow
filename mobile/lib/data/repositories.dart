@@ -598,12 +598,9 @@ class OrderRepo {
   }
 
   Future<List<OrderLog>> getLogs(int id) async {
-    final data = await AppCache.networkFirst('logs', '$id', () async {
-      final res =
-          await ApiClient.dio.get<List<dynamic>>('/api/orders/$id/logs/');
-      return res.data;
-    });
-    return _fromList(data, OrderLog.fromJson);
+    final response =
+        await ApiClient.getCommercial<List<dynamic>>('/api/orders/$id/logs/');
+    return _fromList(response.data, OrderLog.fromJson);
   }
 
   Future<List<int>> getViewedIds() async {

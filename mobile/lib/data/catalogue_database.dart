@@ -20,6 +20,10 @@ class CatalogueDatabase {
   Future<Database>? _opening;
 
   static Future<Database> openProtectedStore() => directory._db();
+  static Future<String> _protectedPath() async =>
+      '${await cipher.getDatabasesPath()}/stockflow-directory.db';
+  static Future<bool> protectedStoreExists() async =>
+      cipher.databaseExists(await _protectedPath());
 
   Future<Database> _db() async {
     try {
@@ -45,7 +49,7 @@ class CatalogueDatabase {
         aOptions: AndroidOptions(encryptedSharedPreferences: true));
     const keyName = 'stockflow.customer-directory-key';
     var key = await secure.read(key: keyName);
-    final path = '${await cipher.getDatabasesPath()}/stockflow-directory.db';
+    final path = await _protectedPath();
     if (key == null) {
       if (await cipher.databaseExists(path)) {
         throw StateError('The local directory key is unavailable.');
@@ -963,7 +967,10 @@ class CatalogueDatabase {
 
   Future<void> clear([String? owner]) => _clear(owner, purgeDrafts: false);
 
-  Future<void> clearSession() => _clear(null, purgeDrafts: encrypted);
+  Future<void> clearSession() async {
+    if (encrypted && !await protectedStoreExists()) return;
+    await _clear(null, purgeDrafts: encrypted);
+  }
 
   Future<void> _clear(String? owner, {required bool purgeDrafts}) async {
     final db = await _db();
