@@ -10,7 +10,6 @@ import {
   User,
   ShoppingBag,
   AlertTriangle,
-  X,
   MapPin,
   Package,
 } from "lucide-react";
@@ -27,6 +26,7 @@ import { Modal, ModalButton } from "@/components/ui/custom/Modals";
 import { useOrderFlow } from "@/context/OrderFlowContext";
 import { extractErrorMessage } from "@/lib/orderFlow";
 
+import type { DraftDelivery } from "@/lib/sync/catalogueStore";
 import { draftOrderItems, type LocalOrder } from "@/lib/sync/localOrderDraft";
 
 type LoadError = { kind: "notfound" | "error"; message?: string };
@@ -39,7 +39,7 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
 
   const [serverCustomer, setData] = useState<CustomerResponse>();
   const data = local ? { name: local.customer.name, agent_name: local.customer.agent_name, address: "" } : serverCustomer;
-  const [loading, setLoading] = useState(true);
+  const [loadedOrderKey, setLoadedOrderKey] = useState<string>();
   const [placingOrder, setPlacingOrder] = useState(false);
   const [serverOrder, setOrders] = useState<OrderResponse>();
   const orders = local ? { id: 0, items: draftOrderItems(local.draft) } : serverOrder;
@@ -52,6 +52,7 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
   };
   const [loadError, setLoadError] = useState<LoadError | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const orderKeyToLoad = `${id}:${isAdmin}:${reloadKey}`;
   const [showOutOfStockModal, setShowOutOfStockModal] = useState(false);
   const [outOfStockItems, setOutOfStockItems] = useState<OutOfStockItem[]>([]);
   const [showMergeWarning, setShowMergeWarning] = useState(false);
@@ -62,14 +63,22 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
   const { numericOptions: transports, loading: loadingTransports } = useActiveTransports(!fromLocal || local?.online === true);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [notes, setNotes] = useState(local?.draft.fields?.notes ?? "");
-  const delivery = {
-    expected_delivery_date: expectedDeliveryDate || null,
-    preferred_transport: preferredTransportID || null,
-    notes: notes || null,
-  };
-  const saveDelivery = (change: Partial<typeof delivery>) => {
-    if (local && !locked) void local.saveFields({ ...delivery, ...change })
-      .catch((error: Error) => toastError(error.message));
+  const pendingDeliveryWrites = useRef(0);
+  const [deliveryRefresh, setDeliveryRefresh] = useState(0);
+  const retainedDelivery = local?.draft.fields;
+  const defaultTransport = local?.customer.preferred_transport_id;
+  useEffect(() => {
+    if (!fromLocal || pendingDeliveryWrites.current) return;
+    setExpectedDeliveryDate(retainedDelivery?.expected_delivery_date ?? "");
+    setPreferredTransportID(retainedDelivery ? retainedDelivery.preferred_transport : defaultTransport ?? null);
+    setNotes(retainedDelivery?.notes ?? "");
+  }, [defaultTransport, deliveryRefresh, fromLocal, retainedDelivery]);
+  const saveDelivery = (change: Partial<DraftDelivery>) => {
+    if (!local || locked) return;
+    pendingDeliveryWrites.current++;
+    void local.saveFields(change).catch((error: Error) => toastError(error.message)).finally(() => {
+      if (--pendingDeliveryWrites.current === 0) setDeliveryRefresh((n) => n + 1);
+    });
   };
 
   useBackButton({
@@ -165,7 +174,6 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
     if (local) {
       setPlacingOrder(true);
       try {
-        if (!local.draft.pending) await local.saveFields(delivery);
         const orderId = await local.submit();
         toastSuccess("Order placed successfully!");
         router.push(afterPlacePath(orderId));
@@ -236,16 +244,20 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
   };
 
   useEffect(() => {
-    setLoading(true);
+    if (fromLocal) return;
+    let current = true;
     const fetchData = async () => {
       try {
         const numericId = parseInt(id, 10);
         const response = await customerApi.getOne(numericId);
+        if (!current) return;
         setData(response);
         const key = localStorage.getItem("orderKey");
         if (key) {
           const res2 = await orderApi.getOne(Number(key));
+          if (!current) return;
           setOrders(res2);
+          setLoadError(null);
           setPreferredTransportID(
             res2.preferred_transport || response.preferred_transport,
           );
@@ -256,6 +268,7 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
           setLoadError({ kind: "notfound" });
         }
       } catch (e) {
+        if (!current) return;
         console.error("Error fetching order details:", e);
         const axiosError = e as AxiosError<{ error?: string; detail?: string }>;
         const status = axiosError.response?.status;
@@ -272,13 +285,12 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
           });
         }
       } finally {
-        setLoading(false);
+        if (current) setLoadedOrderKey(orderKeyToLoad);
       }
     };
-
-
-    if (!fromLocal) void fetchData();
-  }, [id, isAdmin, reloadKey, fromLocal, local?.online]);
+    void fetchData();
+    return () => { current = false; };
+  }, [id, isAdmin, orderKeyToLoad, fromLocal]);
 
   const handleDeleteItem = (itemId: number) => {
     setOrders((prev) => {
@@ -291,15 +303,15 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
   };
 
   useEffect(() => {
-    if (loadError && !isAdmin) {
+    if (!fromLocal && loadedOrderKey === orderKeyToLoad && loadError && !isAdmin) {
       toastError("Server Error");
       router.push(`${basePath}/`);
     }
-  }, [loadError, isAdmin, router, basePath]);
+  }, [loadError, isAdmin, router, basePath, fromLocal, loadedOrderKey, orderKeyToLoad]);
 
-  if (!fromLocal && loading) return <PageLoading />;
+  if (!fromLocal && loadedOrderKey !== orderKeyToLoad) return <PageLoading />;
 
-  if (loadError && isAdmin) {
+  if (!fromLocal && loadError && isAdmin) {
     const isNotFound = loadError.kind === "notfound";
     return (
       <div className="min-h-screen flex items-center justify-center px-6">

@@ -7,10 +7,11 @@ import type { ItemQRResponse } from "@/types/item";
 import type { OrderItem } from "@/types/order";
 import { getPiecesForGroup } from "@/components/pages/admin/order-item/orderItemUtils";
 import { api } from "@/lib/api/axios";
+import { sessionExpiry, sessionIdentity } from "@/lib/api/browserSession";
 import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commercialWorkspace";
 import { extractErrorMessage } from "@/lib/orderFlow";
 import {
-  localDraftWorkspace, readCatalogue, readCompanyLocalDraft, saveLocalDraft,
+  localDraftWorkspace, readCatalogue, readCompanyLocalDraft, saveLocalDraft, subscribeLocalDraftChanges,
   type DirectoryCustomer, type DraftDelivery, type LocalDraft, type LocalDraftLine,
 } from "./catalogueStore";
 import { catalogueOwner, localOrdersEnabled, useCustomerDirectory } from "./useCatalogue";
@@ -28,7 +29,7 @@ export type LocalOrder = {
   findProduct: (qr: string) => Promise<ItemQRResponse | null>;
   saveLine: (line: LocalDraftLine) => Promise<void>;
   removeLine: (id: number) => Promise<void>;
-  saveFields: (fields: DraftDelivery) => Promise<void>;
+  saveFields: (fields: Partial<DraftDelivery>) => Promise<void>;
   submit: () => Promise<number>;
 };
 
@@ -49,16 +50,23 @@ export function draftOrderItems(draft: LocalDraft): OrderItem[] {
   }));
 }
 
+function retainedSessionIsCurrent(session: ReturnType<typeof sessionIdentity>, expiresAt: number) {
+  return session === sessionIdentity() && Math.min(expiresAt, sessionExpiry(session)) > Date.now();
+}
+
 export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr: string | undefined,
   show: LocalOrder["show"]) {
   const { owner, workspace, revision, retained } = useCustomerDirectory(localOrdersEnabled && customerId ? user : null);
   const [record, setRecord] = useState<{
     draft: LocalDraft; customer: DirectoryCustomer; workspace: string; catalogueOwner: string;
+    session: ReturnType<typeof sessionIdentity>; expiresAt: number;
   }>();
   const [online, setOnline] = useState(true);
   const [loading, setLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
-  const selected = record && record.catalogueOwner === owner &&
+  const session = sessionIdentity();
+  const selected = record && retainedSessionIsCurrent(record.session, record.expiresAt) &&
+    record.catalogueOwner === owner &&
     (!workspace || workspace === record.workspace) && record.draft.customer === customerId ? record : undefined;
   const latest = useRef(selected?.draft);
   const queue = useRef(Promise.resolve());
@@ -75,52 +83,73 @@ export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr
   }, []);
 
   useEffect(() => {
+    if (!owner || !customerId) return;
+    const changed = () => setRefresh((n) => n + 1);
+    const unsubscribe = subscribeLocalDraftChanges(changed);
+    window.addEventListener("focus", changed);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("focus", changed);
+    };
+  }, [owner, customerId]);
+
+  useEffect(() => {
     let active = true;
     let expiry: ReturnType<typeof setTimeout>;
     async function read() {
-      if (!owner || !customerId) return;
+      if (!active || !owner || !customerId) return;
       const authorized = await retained(customerId);
       if (!authorized) return;
       const draftOwner = JSON.stringify([owner, authorized.workspace]);
       const saved = await readCompanyLocalDraft(owner, authorized.workspace, customerId);
       const live = captureCommercialWorkspace();
-      if (!active || (live && live !== authorized.workspace) || authorized.expiresAt <= Date.now()) return;
-      const draft = saved ?? (latest.current?.owner === draftOwner && latest.current.customer === customerId
+      if (!active || !retainedSessionIsCurrent(session, authorized.expiresAt) || (live && live !== authorized.workspace)) return;
+      const draft = saved ?? (latest.current?.revision === 0 && latest.current.owner === draftOwner && latest.current.customer === customerId
         ? latest.current : { owner: draftOwner, customer: customerId,
           operation: crypto.randomUUID(), revision: 0, pending: false, items: [] });
       latest.current = draft;
-      setRecord({ customer: authorized.customer, workspace: authorized.workspace, catalogueOwner: owner, draft });
+      setRecord({ customer: authorized.customer, workspace: authorized.workspace, catalogueOwner: owner,
+        draft, session, expiresAt: authorized.expiresAt });
       expiry = setTimeout(() => { setRecord(undefined); setRefresh((n) => n + 1); }, authorized.expiresAt - Date.now());
       return true;
     }
-    void read().catch(() => false).then((ok) => {
+    const loadingDraft = queue.current.then(read).catch(() => false).then((ok) => {
       if (!active) return;
       if (!ok) setRecord(undefined);
       setLoading(false);
     });
+    queue.current = loadingDraft;
     return () => { active = false; clearTimeout(expiry); };
-  }, [customerId, owner, refresh, retained, revision]);
+  }, [customerId, owner, refresh, retained, revision, session, workspace]);
 
   async function requireAccess() {
     const authorized = await retained(customerId);
-    if (!selected || authorized?.workspace !== selected.workspace) {
+    if (!selected || authorized?.workspace !== selected.workspace || !retainedSessionIsCurrent(session, authorized.expiresAt)) {
       throw new Error("Reconnect to refresh access to this customer.");
     }
   }
 
-  function update(build: (draft: LocalDraft) => Partial<LocalDraft>, allowPending = false): Promise<LocalDraft> {
+  const defaultDelivery: DraftDelivery = {
+    expected_delivery_date: null, preferred_transport: selected?.customer.preferred_transport_id ?? null, notes: null,
+  };
+
+  function update(build: (draft: LocalDraft) => Partial<LocalDraft> | null, allowPending = false): Promise<LocalDraft> {
     const write = queue.current.then(async () => {
       await requireAccess();
       const draft = latest.current;
-      if (!draft || draft.owner !== selected?.draft.owner || draft.customer !== customerId) throw new Error("Draft unavailable.");
+      if (!draft || draft.owner !== selected?.draft.owner || draft.customer !== customerId ||
+          draft.operation !== selected.draft.operation) throw new Error("The draft changed. Review the saved version.");
       if (draft.pending && !allowPending) throw new Error("Confirm the previous submission before editing.");
-      const next = { ...draft, ...build(draft), revision: draft.revision + 1 };
+      const fields = build(draft);
+      if (!fields) return draft;
+      const next = { ...draft, ...fields, revision: draft.revision + 1 };
       if (!await saveLocalDraft(next, draft.revision)) {
         setRefresh((n) => n + 1);
         throw new Error("The draft changed in another tab. Review the saved version.");
       }
       latest.current = next;
-      setRecord((current) => current?.draft.owner === next.owner && current.customer.id === next.customer
+      setRecord((current) => current?.draft.owner === next.owner && current.customer.id === next.customer &&
+        current.draft.operation === next.operation && current.session === sessionIdentity()
         ? { ...current, draft: next } : current);
       return next;
     });
@@ -156,10 +185,13 @@ export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr
       });
     },
     async removeLine(id) {
-      await update((draft) => ({ items: draft.items.filter((_, index) => index + 1 !== id) }));
+      const line = selected.draft.items[id - 1];
+      if (!line) return;
+      await update((draft) => ({ items: draft.items.filter((item) =>
+        item.qr_code !== line.qr_code || item.size_group !== line.size_group) }));
     },
     async saveFields(fields) {
-      await update(() => ({ fields }));
+      await update((draft) => ({ fields: { ...(draft.fields ?? defaultDelivery), ...fields } }));
     },
     async submit() {
       if (!navigator.onLine || captureCommercialWorkspace() !== selected.workspace) {
@@ -170,8 +202,15 @@ export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr
             (draft.submissionWorkspace ?? localDraftWorkspace(draft.owner)) !== selected.workspace) {
           throw new Error("This draft has an unconfirmed submission from an earlier workspace revision.");
         }
-        return { pending: true, submissionWorkspace: selected.workspace };
+        // Every retry keeps the exact version that an outstanding response can confirm.
+        return draft.pending ? null : { pending: true, submissionWorkspace: selected.workspace,
+          fields: draft.fields ?? defaultDelivery };
       }, true);
+      await requireAccess();
+      if (!navigator.onLine || captureCommercialWorkspace() !== selected.workspace) {
+        throw new Error("Reconnect to confirm the same order submission.");
+      }
+      let orderId: number;
       try {
         const { data } = await api.post<{ order_id: number }>("/api/orders/submit-local-draft/", {
           operation: pending.operation, customer: pending.customer, ...pending.fields,
@@ -179,15 +218,14 @@ export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr
             ({ qr_code, size_group, quantity, expected_price })),
         }, commercialRequest(selected.workspace));
         if (!Number.isInteger(data.order_id)) throw new Error("Unconfirmed order.");
-        await saveLocalDraft(pending, pending.revision, true);
-        latest.current = undefined;
-        return data.order_id;
+        orderId = data.order_id;
       } catch (error) {
         const response = axios.isAxiosError(error) ? error.response : undefined;
         const details = response?.data;
-        if (response && [400, 403, 409].includes(response.status) &&
+        if (response && [400, 409].includes(response.status) && !details?.workspace &&
             details?.error !== "This submission reference has already been used.") {
-          await update(() => ({ pending: false }), true);
+          await update((draft) => draft.pending && draft.revision === pending.revision
+            ? { pending: false, submissionWorkspace: undefined } : null, true);
           throw new Error([
             extractErrorMessage(details, "Review the draft and retry."),
             details?.line && `Line ${details.line}.`,
@@ -196,6 +234,17 @@ export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr
         }
         throw new Error("Submission is unconfirmed. Use Place Order to check the same submission.");
       }
+      try {
+        await saveLocalDraft(pending, pending.revision, true);
+      } finally {
+        // Re-read even when a peer already cleared the confirmed version.
+        setRefresh((n) => n + 1);
+      }
+      await requireAccess();
+      if (captureCommercialWorkspace() !== selected.workspace) {
+        throw new Error("The order was confirmed in the previous workspace.");
+      }
+      return orderId;
     },
   };
   return { local, loading };

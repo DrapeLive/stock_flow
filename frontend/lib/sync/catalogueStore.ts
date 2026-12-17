@@ -167,6 +167,15 @@ export function readCompanyLocalDraft(owner: string, workspace: string, customer
   });
 }
 
+const draftChannelName = "stockflow-local-order-drafts";
+
+export function subscribeLocalDraftChanges(listener: () => void) {
+  if (typeof BroadcastChannel === "undefined") return () => {};
+  const channel = new BroadcastChannel(draftChannelName);
+  channel.onmessage = ({ data }) => { if (data === "changed") listener(); };
+  return () => channel.close();
+}
+
 export function saveLocalDraft(draft: LocalDraft, previous: number, confirmed = false) {
   return withTransaction(["localOrderDrafts"], "readwrite", async tx => {
     const drafts = tx.objectStore("localOrderDrafts");
@@ -177,6 +186,16 @@ export function saveLocalDraft(draft: LocalDraft, previous: number, confirmed = 
     if ((current?.revision ?? 0) !== previous || (current && current.operation !== draft.operation)) return false;
     await (confirmed ? result(drafts.delete(key)) : result(drafts.put(draft)));
     return true;
+  }).then((saved) => {
+    if (saved && typeof BroadcastChannel !== "undefined") {
+      try {
+        const channel = new BroadcastChannel(draftChannelName);
+        try { channel.postMessage("changed"); } finally { channel.close(); }
+      } catch {
+        // The committed draft remains available even if the notification fails.
+      }
+    }
+    return saved;
   });
 }
 
