@@ -22,6 +22,9 @@
     <Product>XL Apparals Tally Connector</Product>
     <Title>XL Apparals Tally Connector</Title>
     <ApplicationIcon>Assets\XLApparals.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- WPF reads DPI awareness from the process manifest. The WinForms tray icon does not run ApplicationConfiguration. -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(StockFlowTestBuild)' == 'true'">

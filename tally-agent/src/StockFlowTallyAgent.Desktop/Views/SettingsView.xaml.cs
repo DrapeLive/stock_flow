@@ -27,6 +27,13 @@ public partial class SettingsView : UserControl
     private Guid? _pairedCompany;
     private ConnectionSettings? _preparation;
     private LocalTallyCompany? _additionalCompany;
+    private bool _editingBackend;
+    private bool _verifyingBackend;
+    private string _savedBackend = "";
+    internal bool IsSetupBusy => _setupBusy;
+    internal event Action<ConnectionSettings>? EnrollmentChanged;
+    internal event Func<string, Task<bool>>? BackendChangeRequested;
+    internal event Action? HistoryRequested;
 
     public SettingsView(ISettingsRepository settings, ITallyDataSource tally, IFileLogger logger, HttpClient http,
         TallySyncService sync, ConnectorSetup setup)
@@ -45,7 +52,8 @@ public partial class SettingsView : UserControl
         _logger = logger;
         _sync = sync;
         _setup = setup;
-        BackendUrlBox.IsReadOnly = App.BackendOrigin is not null;
+        EditBackendButton.Visibility = App.CanChangeBackend ? Visibility.Visible : Visibility.Collapsed;
+        DiagnosticsVersion.Text = $"Connector version {typeof(App).Assembly.GetName().Version?.ToString(3)}";
         _backend = new TallyBackendClient(http, Microsoft.Extensions.Logging.Abstractions.NullLogger<TallyBackendClient>.Instance);
         Loaded += async (_, _) =>
         {
@@ -65,12 +73,14 @@ public partial class SettingsView : UserControl
             UpdateAutoSyncAvailability(settings);
             AutoSyncBox.IsChecked = AutoSyncBox.IsEnabled && settings.AutoSyncEnabled;
             DsnBox.Text = settings.Dsn ?? string.Empty;
-            ConnectionStringBox.Text = settings.ConnectionString ?? string.Empty;
+            ConnectionStringBox.Clear();
             TallyXmlUrlBox.Text = settings.TallyXmlUrl ?? string.Empty;
             CompanyNameBox.Text = settings.CompanyName ?? string.Empty;
             LedgerClaimsPausedBox.IsChecked = settings.LedgerClaimsPaused;
             InvoiceClaimsPausedBox.IsChecked = settings.InvoiceClaimsPaused;
-            BackendUrlBox.Text = App.BackendOrigin ?? settings.BackendUrl ?? string.Empty;
+            _savedBackend = App.BackendOrigin ?? settings.BackendUrl;
+            if (!_editingBackend) ResetBackendEditor();
+            UpdateDiagnosticsAvailability(settings);
             ApiKeyBox.Password = string.Empty;
 #if STOCKFLOW_TEST_BUILD
             TestConnectorTokenBox.Clear();
@@ -165,12 +175,13 @@ public partial class SettingsView : UserControl
         }
         AdminPasswordBox.Clear();
         ShowPairingFeedback("Signing in to XL Apparals…");
+        var wasSignedOut = (await _settings.GetAsync()).SignedOut;
         var paired = _additionalCompany is { } selected
             ? await _setup.AddCompanyAsync(origin, email, password, selected, CancellationToken.None)
             : await _setup.SignInAsync(origin, email, password, CancellationToken.None,
                 CompaniesBox.SelectedItem as LocalTallyCompany);
         AdminEmailBox.Clear();
-        await CompletePairingAsync(paired);
+        await CompletePairingAsync(paired, resume: wasSignedOut && paired.TallyCompanyIdentifier is not null);
     }, pairing: true);
 
     private async void Pair_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
@@ -200,13 +211,25 @@ public partial class SettingsView : UserControl
         }
     }, pairing: true);
 
-    private async Task CompletePairingAsync(ConnectionSettings paired)
+    private async Task CompletePairingAsync(ConnectionSettings paired, bool resume = false)
     {
         PairCodeBox.Clear();
         PairingForm.Visibility = Visibility.Collapsed;
         AccountStatus.Text = $"Device connected to {paired.BusinessName ?? "XL Apparals"}.";
         AccountStatus.Tag = paired.PreparationOnly ? null : "Connected";
-        await DiscoverAsync(scanUnpaired: !paired.PreparationOnly);
+        if (resume)
+        {
+            CompanySelectionCard.Visibility = StartupSyncCard.Visibility = Visibility.Visible;
+            AccountStep.Visibility = Visibility.Visible;
+            AccountHeading.Text = "Connect to XL Apparals";
+            CompanyStatus.Text = "The saved company is connected. Choose Refresh company to check Tally.";
+            RefreshCompanyButton.Visibility = Visibility.Visible;
+            UpdateAutoSyncAvailability(paired);
+            AutoSyncBox.IsChecked = AutoSyncBox.IsEnabled && paired.AutoSyncEnabled;
+        }
+        else await DiscoverAsync(scanUnpaired: !paired.PreparationOnly);
+        UpdateDiagnosticsAvailability(paired);
+        EnrollmentChanged?.Invoke(paired);
     }
 
     private async void FindTally_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(() => DiscoverAsync());
@@ -220,6 +243,186 @@ public partial class SettingsView : UserControl
         SyncIntervalBox.Focus();
     }, System.Windows.Threading.DispatcherPriority.Loaded);
 
+    internal void FocusAdvancedSettings() => Dispatcher.BeginInvoke(() =>
+    {
+        AdvancedSettings.IsExpanded = true;
+        AdvancedSettings.BringIntoView();
+        AdvancedSettings.Focus();
+    }, System.Windows.Threading.DispatcherPriority.Loaded);
+
+    private void UpdateDiagnosticsAvailability(ConnectionSettings settings)
+    {
+        ConnectorLogsButton.IsEnabled = !settings.SignedOut;
+        TallyConnectionButton.IsEnabled = !settings.SignedOut;
+        SupportSettings.IsEnabled = !settings.SignedOut;
+    }
+
+    private void EditBackend_Click(object sender, RoutedEventArgs e)
+    {
+        _editingBackend = true;
+        SetBackendButtons();
+        BackendStatus.Text = "Saving a different backend ends this session. You’ll need to sign in to the new backend.";
+        BackendUrlBox.Focus();
+        BackendUrlBox.SelectAll();
+    }
+
+    private void CancelBackend_Click(object sender, RoutedEventArgs e) => ResetBackendEditor();
+
+    private void ResetBackendEditor()
+    {
+        _editingBackend = false;
+        BackendUrlBox.Text = _savedBackend;
+        BackendStatus.Text = !App.CanChangeBackend ? "This isolated build uses its configured local backend."
+            : _savedBackend.Length == 0 ? "Enter your StockFlow HTTPS backend to connect this device."
+            : "Use Test connection to check the configured backend.";
+        SetBackendButtons();
+    }
+
+    private void BackendUrl_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (_editingBackend) BackendStatus.Text = "Test the edited URL before connecting.";
+    }
+
+    private void SetBackendButtons()
+    {
+        BackendUrlBox.IsReadOnly = !_editingBackend || _verifyingBackend;
+        EditBackendButton.IsEnabled = !_editingBackend && !_verifyingBackend;
+        TestBackendButton.IsEnabled = !_verifyingBackend;
+        SaveBackendButton.Visibility = CancelBackendButton.Visibility = _editingBackend ? Visibility.Visible : Visibility.Collapsed;
+        SaveBackendButton.IsEnabled = CancelBackendButton.IsEnabled = !_verifyingBackend;
+    }
+
+    private async void TestBackend_Click(object sender, RoutedEventArgs e) => await VerifyEditedBackendAsync(save: false);
+
+    private async void SaveBackend_Click(object sender, RoutedEventArgs e) => await VerifyEditedBackendAsync(save: true);
+
+    private async Task VerifyEditedBackendAsync(bool save)
+    {
+        if (_verifyingBackend || save && (!_editingBackend || !App.CanChangeBackend)) return;
+        var origin = App.CanChangeBackend ? ConnectorBackendOrigin.HttpsOrigin(BackendUrlBox.Text) : App.BackendOrigin;
+        if (origin is null)
+        {
+            BackendStatus.Text = "Enter an HTTPS backend URL with no path, query or credentials.";
+            return;
+        }
+
+        _verifyingBackend = true;
+        SetBackendButtons();
+        BackendStatus.Text = "Checking the backend certificate and connector endpoints…";
+        try
+        {
+            await App.VerifyBackendAsync(origin);
+            BackendStatus.Text = "Backend connection verified.";
+            if (!save) return;
+            if (origin == App.BackendOrigin)
+            {
+                ResetBackendEditor();
+                BackendStatus.Text = "Current backend connection verified.";
+                return;
+            }
+            if (BackendChangeRequested is { } change)
+            {
+                BackendStatus.Text = "Waiting for current connector work to finish before switching backends…";
+                if (!await change(origin)) BackendStatus.Text = "The backend change is waiting for the connector to finish its current operation.";
+            }
+        }
+        catch (Exception error)
+        {
+            BackendStatus.Text = error switch
+            {
+                HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError }
+                    => "The server’s HTTPS certificate could not be verified. The current backend is unchanged.",
+                HttpRequestException or OperationCanceledException
+                    => "The backend could not be reached or returned an invalid response. Check the URL and try again.",
+                InvalidOperationException => "The backend could not be verified or opened. Check its connector setup.",
+                _ => "The backend change could not be saved. Check the connector profile and retry."
+            };
+            _logger.Info($"Backend verification or change stopped ({error.GetType().Name}).");
+        }
+        finally
+        {
+            _verifyingBackend = false;
+            SetBackendButtons();
+        }
+    }
+
+    private void DiagnosticsLogs_Click(object sender, RoutedEventArgs e) => HistoryRequested?.Invoke();
+
+    private async void ConnectionDiagnostics_Click(object sender, RoutedEventArgs e)
+    {
+        await WithSetupAsync(async () =>
+        {
+            var saved = await _settings.GetAsync();
+            var endpoint = App.BackendOrigin ?? "Not configured";
+            var lastCheck = saved.LastTestedAt is { } tested ? tested.ToLocalTime().ToString("g") : "No recorded check";
+            ConnectionDiagnosticsStatus.Text = $"Backend {endpoint}\nLast Tally connection check · {lastCheck}";
+            if (App.BackendOrigin is not { } origin || saved.SignedOut || string.IsNullOrWhiteSpace(saved.AuthToken))
+                return;
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await _setup.ReadWorkspaceAsync(origin, timeout.Token);
+                ConnectionDiagnosticsStatus.Text += "\nDevice enrollment verified.";
+            }
+            catch
+            {
+                ConnectionDiagnosticsStatus.Text += "\nDevice enrollment could not be verified. Check sign-in and network access.";
+            }
+        });
+    }
+
+    internal void ClearSessionAndShowSignIn()
+    {
+        _verifiedWorkspace = _preparation = null;
+        _pairedCompany = null;
+        _additionalCompany = null;
+        _heldDiscoveryEndpoint = null;
+        CompaniesBox.ItemsSource = null;
+        CompatibleDsnBox.ItemsSource = null;
+        AdminEmailBox.Clear();
+        AdminPasswordBox.Clear();
+        PairCodeBox.Clear();
+        ApiKeyBox.Clear();
+        TestConnectorTokenBox.Clear();
+        FleetInvitationBox.Clear();
+        ConnectionStringBox.Clear();
+        DsnBox.Clear();
+        TallyXmlUrlBox.Clear();
+        CompanyNameBox.Clear();
+        DiscoveryDiagnostics.Text = StatusText.Text = ConnectionDiagnosticsStatus.Text = "";
+        BusinessText.Text = "Signed out.";
+        PairingFeedback.Visibility = Visibility.Collapsed;
+        AdvancedSettings.IsExpanded = false;
+        UpdateDiagnosticsAvailability(new ConnectionSettings { SignedOut = true });
+        ShowSignedOut();
+        Dispatcher.BeginInvoke(() =>
+        {
+            SetupScroll.ScrollToTop();
+            if (PairingForm.IsVisible)
+            {
+                AdminEmailBox.Focus();
+                AccountSetupCard.BringIntoView();
+            }
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void ShowSignedOut()
+    {
+        AccountStatus.Tag = null;
+        CompanySelectionCard.Visibility = StartupSyncCard.Visibility = Visibility.Collapsed;
+        AccountStep.Visibility = Visibility.Collapsed;
+        AccountHeading.Text = "Administrator sign-in";
+        AdminSignInButton.Content = "Sign in";
+        AccountStatus.Text = "Signed out. Sign in as an administrator to resume synchronization.";
+        CompanyStatus.Text = "Sign in to access the saved company.";
+        PairingForm.Visibility = App.BackendOrigin is null ? Visibility.Collapsed : Visibility.Visible;
+        ManualPairing.Visibility = ManagedInvoicePauseBox.Visibility = ResumeDiscoveryButton.Visibility
+            = RefreshCompanyButton.Visibility = Visibility.Collapsed;
+        AutoSyncBox.IsChecked = false;
+        AutoSyncBox.IsEnabled = false;
+        UpdateCompanySelection();
+    }
+
     private async Task DiscoverAsync(bool scanUnpaired = true)
     {
         var previouslySelected = CompaniesBox.SelectedItem as LocalTallyCompany;
@@ -231,6 +434,15 @@ public partial class SettingsView : UserControl
         ResumeDiscoveryButton.Visibility = Visibility.Collapsed;
         CompaniesBox.ItemsSource = null;
         var current = await _settings.GetAsync();
+        if (current.SignedOut)
+        {
+            ShowSignedOut();
+            return;
+        }
+        CompanySelectionCard.Visibility = StartupSyncCard.Visibility = Visibility.Visible;
+        AccountStep.Visibility = Visibility.Visible;
+        AccountHeading.Text = "Connect to XL Apparals";
+        AdminSignInButton.Content = "Sign in and connect device";
         RefreshCompanyButton.Visibility = FirstNonEmpty(current.TallyCompanyIdentifier, current.PairedCompanyIdentifier) is not null
             ? Visibility.Visible : Visibility.Collapsed;
         AccountStatus.Tag = null;
@@ -250,7 +462,7 @@ public partial class SettingsView : UserControl
             AccountStatus.Text = $"Device enrolled for {current.CompanyName}. Open Tally Integration to review the read-only import approval.";
         else if (string.IsNullOrEmpty(current.AuthToken))
             AccountStatus.Text = fresh
-                ? "Ask your administrator for the Windows connector configured for your XL Apparals server."
+                ? "Set your XL Apparals backend in Advanced settings before signing in."
                 : "This device has an existing configuration. Manage it in Advanced settings.";
         else if (App.BackendOrigin is { } origin)
         {
@@ -597,7 +809,7 @@ public partial class SettingsView : UserControl
 #endif
     }
 
-    private async void SaveSyncPreferences_Click(object sender, RoutedEventArgs e)
+    private async void SaveSyncPreferences_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
     {
         if (!int.TryParse(SyncIntervalBox.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var minutes)
             || minutes is < ConnectionSettings.MinimumAutoSyncIntervalMinutes or > ConnectionSettings.MaximumAutoSyncIntervalMinutes)
@@ -621,9 +833,14 @@ public partial class SettingsView : UserControl
             SyncPreferencesStatus.Text = "The sync settings could not be saved.";
         }
         finally { SaveSyncPreferencesButton.IsEnabled = true; }
-    }
+    });
 
     private async void Test_Click(object sender, RoutedEventArgs e)
+    {
+        await WithSetupAsync(TestTallyAsync);
+    }
+
+    private async Task TestTallyAsync()
     {
 #if STOCKFLOW_ACTUAL_MASTER_BUILD
         try
@@ -636,6 +853,7 @@ public partial class SettingsView : UserControl
         }
 #else
         var saved = await _settings.GetAsync();
+        if (saved.SignedOut) return;
         if (TallySyncService.IsProviderHeld(saved))
         {
             try
@@ -649,7 +867,13 @@ public partial class SettingsView : UserControl
             }
             return;
         }
-        var target = CurrentTarget();
+        if (saved.PairedCompanyIdentifier is not null)
+        {
+            await DiscoverAsync(scanUnpaired: false);
+            StatusText.Text = CompanyStatus.Text;
+            return;
+        }
+        var target = CurrentTarget(saved);
         if (string.IsNullOrWhiteSpace(target))
         {
             StatusText.Text = "Enter a DSN or connection string first.";
@@ -685,7 +909,7 @@ public partial class SettingsView : UserControl
 #endif
     }
 
-    private async void ValidateKey_Click(object sender, RoutedEventArgs e)
+    private async void ValidateKey_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
     {
         try
         {
@@ -699,7 +923,7 @@ public partial class SettingsView : UserControl
             var result = await _backend.GetContextAsync(settings);
             if (!result.Success)
             {
-                StatusText.Text = $"Key validation failed: {result.Message}";
+                StatusText.Text = "The backend could not validate the key.";
                 return;
             }
             settings.BusinessName = result.BusinessName;
@@ -709,19 +933,20 @@ public partial class SettingsView : UserControl
                 : $"Connected to {result.BusinessName}";
             KeyHintText.Visibility = Visibility.Visible;
             StatusText.Text = "API key validated.";
+            EnrollmentChanged?.Invoke(settings);
         }
         catch (Exception ex)
         {
             _logger.Error("API key validation failed", ex);
             StatusText.Text = $"Key validation failed: {ex.GetType().Name}";
         }
-    }
+    });
 
-    private async void MapCompany_Click(object sender, RoutedEventArgs e)
+    private async void MapCompany_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
     {
         try
         {
-            var target = CurrentTarget();
+            var target = CurrentTarget(await _settings.GetAsync());
             if (string.IsNullOrWhiteSpace(target))
             {
                 StatusText.Text = "Configure and test a Tally connection first.";
@@ -745,7 +970,7 @@ public partial class SettingsView : UserControl
             var result = await _backend.MapCompanyAsync(settings, company.Name, company.Name);
             if (!result.Success)
             {
-                StatusText.Text = $"Mapping failed: {result.Message}";
+                StatusText.Text = "The backend could not verify the company mapping.";
                 return;
             }
             settings.TallyCompanyIdentifier = !string.IsNullOrWhiteSpace(result.Identifier) ? result.Identifier : company.Name;
@@ -756,15 +981,16 @@ public partial class SettingsView : UserControl
                 ? "Tally company mapped."
                 : $"Connected to {settings.BusinessName}";
             StatusText.Text = $"Mapped Tally company '{settings.CompanyName}' to '{settings.BusinessName}'.";
+            EnrollmentChanged?.Invoke(settings);
         }
         catch (Exception ex)
         {
             _logger.Error("Tally company mapping failed", ex);
             StatusText.Text = $"Mapping failed: {ex.GetType().Name}";
         }
-    }
+    });
 
-    private async void ManagedInvoicePause_Click(object sender, RoutedEventArgs e)
+    private async void ManagedInvoicePause_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
     {
         var origin = App.BackendOrigin;
         var selected = _verifiedWorkspace;
@@ -794,30 +1020,33 @@ public partial class SettingsView : UserControl
             ManagedInvoicePauseStatus.Text = "Refresh the connected company and try again.";
         }
         finally { ManagedInvoicePauseBox.IsEnabled = true; }
-    }
+    });
 
-    private async void Save_Click(object sender, RoutedEventArgs e)
+    private async void Save_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
     {
         try
         {
             var s = await ReadFormAsync();
             await _settings.SaveAsync(s);
             StatusText.Text = "Settings saved.";
+            EnrollmentChanged?.Invoke(s);
         }
         catch (Exception ex)
         {
             _logger.Error("Saving Tally settings failed", ex);
             StatusText.Text = $"Could not save settings: {ex.GetType().Name}";
         }
-    }
+    });
 
     private async Task<ConnectionSettings> ReadFormAsync()
     {
         var existing = await _settings.GetAsync();
+        if (existing.SignedOut)
+            throw new InvalidOperationException("Sign in as an administrator before changing connector settings.");
         var apiKey = ApiKeyBox.Password;
         if (existing.PairedCompanyIdentifier is not null)
             throw new InvalidOperationException("Use the managed setup and approved recovery for this installation.");
-        var backendUrl = App.BackendOrigin ?? NullIfEmpty(BackendUrlBox.Text) ?? string.Empty;
+        var backendUrl = App.BackendOrigin ?? throw new InvalidOperationException("Set a verified backend first.");
 #if STOCKFLOW_TEST_BUILD
         if (backendUrl.Length > 0 && backendUrl.TrimEnd('/') != App.BackendOrigin)
             throw new InvalidOperationException($"Use the local backend at {App.BackendOrigin}.");
@@ -825,7 +1054,7 @@ public partial class SettingsView : UserControl
         var settings = new ConnectionSettings
         {
             Dsn = NullIfEmpty(DsnBox.Text),
-            ConnectionString = NullIfEmpty(ConnectionStringBox.Text),
+            ConnectionString = NullIfEmpty(ConnectionStringBox.Password) ?? existing.ConnectionString,
             TallyXmlUrl = NullIfEmpty(TallyXmlUrlBox.Text),
             CompanyName = NullIfEmpty(CompanyNameBox.Text),
             LastTestedAt = existing.LastTestedAt,
@@ -860,13 +1089,14 @@ public partial class SettingsView : UserControl
         return settings;
     }
 
-    private async void EnrollFleet_Click(object sender, RoutedEventArgs e)
+    private async void EnrollFleet_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
     {
         try
         {
             var settings = await ReadFormAsync();
             await new FleetWorker(_backend, _settings).EnrollAsync(settings, FleetInvitationBox.Password);
             StatusText.Text = "This installation is enrolled.";
+            EnrollmentChanged?.Invoke(await _settings.GetAsync());
         }
         catch (Exception ex)
         {
@@ -874,7 +1104,7 @@ public partial class SettingsView : UserControl
             StatusText.Text = "Enrollment failed. Check the workspace and request a current invitation.";
         }
         finally { FleetInvitationBox.Clear(); }
-    }
+    });
 
     private async Task RequireLegacySettingsProbeAsync(ConnectionSettings settings)
     {
@@ -884,12 +1114,12 @@ public partial class SettingsView : UserControl
             (await _backend.PinWorkspaceAsync(settings)).ManagedFleet))
             throw new InvalidOperationException("Use the managed identity observation for this fleet.");
     }
-    private string CurrentTarget()
+    private string CurrentTarget(ConnectionSettings saved)
     {
 #if STOCKFLOW_TEST_BUILD
         return string.Empty;
 #else
-        return FirstNonEmpty(DsnBox.Text, ConnectionStringBox.Text) ?? string.Empty;
+        return FirstNonEmpty(DsnBox.Text, ConnectionStringBox.Password, saved.ConnectionString) ?? string.Empty;
 #endif
     }
 

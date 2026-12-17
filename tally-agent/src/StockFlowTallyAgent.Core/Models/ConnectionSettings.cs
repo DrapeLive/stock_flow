@@ -32,6 +32,8 @@ public class ConnectionSettings
     public string? FleetSecret { get; set; }
     public string? ApiKey { get; set; }
     public string? BusinessName { get; set; }
+    public string? AdministratorEmail { get; set; }
+    public bool SignedOut { get; set; }
     public string? MachineName { get; set; }
     public string? AppVersion { get; set; }
     public bool AutoSyncEnabled { get; set; }

@@ -22,6 +22,7 @@ public partial class SqliteSettingsRepository : ISettingsRepository
     private readonly string _databasePath;
     private readonly IFileLogger _logger;
     private const string AutoSyncPreferencesKey = "auto_sync_preferences";
+    private const string ParkedEnrollment = "signed-out:";
     private sealed record AutoSyncPreferences(bool Enabled, int IntervalMinutes);
 
     public SqliteSettingsRepository(string databasePath, IFileLogger logger)
@@ -76,6 +77,7 @@ public partial class SqliteSettingsRepository : ISettingsRepository
         ("odbc_dsn", nameof(ConnectionSettings.Dsn)),
         ("tally_xml_url", nameof(ConnectionSettings.TallyXmlUrl)),
         ("backend_url", nameof(ConnectionSettings.BackendUrl)),
+        ("administrator_email", nameof(ConnectionSettings.AdministratorEmail)),
     ];
 
     public async Task<ConnectionSettings> GetAsync(CancellationToken ct = default)
@@ -118,7 +120,8 @@ public partial class SqliteSettingsRepository : ISettingsRepository
         cmd.Transaction = transaction;
         cmd.CommandText = """
             SELECT key, value FROM settings WHERE substr(key, 1, $size) = $prefix
-                AND ($size > 0 OR (substr(key, 1, 8) <> 'company:' AND key NOT GLOB 'initial-finance:*'));
+                AND ($size > 0 OR (key NOT GLOB 'company:*' AND key NOT GLOB 'initial-finance:*'
+                    AND key NOT GLOB 'signed-out:*'));
             """;
         cmd.Parameters.AddWithValue("$size", prefix.Length);
         cmd.Parameters.AddWithValue("$prefix", prefix);
@@ -152,24 +155,66 @@ public partial class SqliteSettingsRepository : ISettingsRepository
             node[property] = value;
         }
         var settings = node.Deserialize<ConnectionSettings>() ?? new ConnectionSettings();
+        settings.BackendUrl ??= "";
         if (entries.TryGetValue(AutoSyncPreferencesKey, out var saved)
             && JsonSerializer.Deserialize<AutoSyncPreferences>(saved) is { } preferences)
         {
-            settings.AutoSyncEnabled = preferences.Enabled;
+            settings.AutoSyncEnabled = !settings.SignedOut && preferences.Enabled;
             settings.AutoSyncIntervalMinutes = preferences.IntervalMinutes;
         }
         return (settings, migrate);
     }
 
-    public async Task SaveAsync(ConnectionSettings settings, CancellationToken ct = default)
+    public Task SaveAsync(ConnectionSettings settings, CancellationToken ct = default) =>
+        WriteActiveAsync(settings, ct, authorizedSignIn: false);
+
+    internal Task ActivateEnrollmentAsync(ConnectionSettings settings, CancellationToken ct) =>
+        WriteActiveAsync(settings, ct, authorizedSignIn: true);
+
+    private async Task WriteActiveAsync(ConnectionSettings settings, CancellationToken ct, bool authorizedSignIn)
     {
         using var conn = Open();
         using var transaction = conn.BeginTransaction(deferred: false);
+        if (!authorizedSignIn && (await ReadAsync(conn, transaction, ct)).Settings.SignedOut)
+            throw new InvalidOperationException("Sign in as an administrator before changing the connector configuration.");
         await SaveAsync(conn, transaction, settings, ct);
         if (Guid.TryParse(settings.PairedCompanyIdentifier, out var company))
             await SaveAsync(conn, transaction, settings, ct, ProfilePrefix(company, settings.SuccessorRuntime));
         transaction.Commit();
         _logger.Info("Tally connection settings saved");
+    }
+
+    public async Task SignOutAsync(CancellationToken ct = default)
+    {
+        using var worker = TryEnterFleetWorker()
+            ?? throw new InvalidOperationException("The connector is still finishing its current operation.");
+        using var conn = Open();
+        using var transaction = conn.BeginTransaction(deferred: false);
+        var (active, _) = await ReadAsync(conn, transaction, ct);
+        if (active.SignedOut) return;
+
+        // Keep device enrollment available only to a future verified administrator.
+        // The active row and normal worker reads have no credentials after this transaction.
+        if (Guid.TryParse(active.PairedCompanyIdentifier, out _) && !string.IsNullOrWhiteSpace(active.AuthToken))
+        {
+            active.ApiKey = null;
+            await SaveAsync(conn, transaction, active, ct, ParkedEnrollment);
+        }
+        await SaveAsync(conn, transaction, new ConnectionSettings
+        {
+            BackendUrl = active.BackendUrl,
+            SignedOut = true,
+            LedgerClaimsPaused = true,
+            InvoiceClaimsPaused = true
+        }, ct);
+        transaction.Commit();
+    }
+
+    internal async Task<ConnectionSettings> ReadParkedEnrollmentAsync(CancellationToken ct)
+    {
+        using var conn = Open();
+        var (saved, _) = await ReadAsync(conn, null, ct, ParkedEnrollment);
+        return saved;
     }
 
     internal async Task<ConnectionSettings> ReadCompanyAsync(Guid company, CancellationToken ct)
@@ -215,6 +260,11 @@ public partial class SqliteSettingsRepository : ISettingsRepository
         using var transaction = conn.BeginTransaction(deferred: true);
         using var cmd = conn.CreateCommand();
         cmd.Transaction = transaction;
+        // A signed-out profile can be resumed only through the administrator sign-in flow.
+        cmd.CommandText = "SELECT value FROM settings WHERE key = 'connection';";
+        if (await cmd.ExecuteScalarAsync(ct) is string json
+            && JsonNode.Parse(json)?[nameof(ConnectionSettings.SignedOut)]?.GetValue<bool>() == true)
+            return [];
         cmd.CommandText = "SELECT key FROM settings WHERE key GLOB 'company:*:connection' ORDER BY key;";
         var prefixes = new List<string>();
         using (var reader = await cmd.ExecuteReaderAsync(ct))
@@ -364,5 +414,31 @@ public partial class SqliteSettingsRepository : ISettingsRepository
             });
         }
         return entries;
+    }
+
+    public async Task<long> NotificationCursorAsync(long? seenThrough = null)
+    {
+        using var conn = Open();
+        using var command = conn.CreateCommand();
+        command.CommandText = seenThrough is null
+            ? "SELECT value FROM settings WHERE key = 'notifications_seen_through';"
+            : """
+                INSERT INTO settings(key, value) VALUES ('notifications_seen_through', $seen)
+                ON CONFLICT(key) DO UPDATE SET value = max(CAST(settings.value AS INTEGER), $seen)
+                RETURNING value;
+                """;
+        if (seenThrough is { } id) command.Parameters.AddWithValue("$seen", id);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    public async Task<int> UnreadNotificationCountAsync()
+    {
+        using var conn = Open();
+        using var command = conn.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*) FROM sync_logs
+            WHERE id > COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = 'notifications_seen_through'), 0);
+            """;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
     }
 }

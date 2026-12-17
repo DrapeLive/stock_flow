@@ -4,6 +4,7 @@ using StockFlowTallyAgent.Desktop.Views;
 using StockFlowTallyAgent.Core.Interfaces;
 using StockFlowTallyAgent.Infrastructure;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Net.Security;
@@ -12,6 +13,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Windows;
+using StockFlowTallyAgent.Infrastructure.Http;
 using Forms = System.Windows.Forms;
 
 namespace StockFlowTallyAgent.Desktop;
@@ -25,6 +27,9 @@ public partial class App : Application
     private Mutex? _instance;
     private bool _exiting;
     internal bool RunInBackground { get; private set; }
+    private static string ProfileRoot => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StockFlowTallyAgent");
+    private static string OriginPreference => Path.Combine(ProfileRoot, "backend-origin");
 
 #if STOCKFLOW_ISOLATED_BACKEND_PROFILE
     internal static string? BackendOrigin { get; } = ReadApprovedOrigin()
@@ -34,8 +39,63 @@ public partial class App : Application
 #elif STOCKFLOW_TEST_BUILD
     internal static string? BackendOrigin => "http://127.0.0.1:8013";
 #else
-    internal static string? BackendOrigin { get; } = ReadApprovedOrigin();
+    private static string? InstalledOrigin { get; } = ReadApprovedOrigin();
+    internal static string? BackendOrigin { get; } = File.Exists(OriginPreference)
+        ? ConnectorBackendOrigin.HttpsOrigin(File.ReadAllText(OriginPreference))
+            ?? throw new InvalidOperationException("The saved connector backend is invalid.")
+        : InstalledOrigin;
 #endif
+
+    internal static bool CanChangeBackend
+    {
+        get
+        {
+#if STOCKFLOW_TEST_BUILD || STOCKFLOW_ISOLATED_BACKEND_PROFILE
+            return false;
+#else
+            return true;
+#endif
+        }
+    }
+
+    internal static async Task VerifyBackendAsync(string origin)
+    {
+        if (!CanChangeBackend && origin != BackendOrigin)
+            throw new InvalidOperationException("This isolated build uses its configured localhost backend.");
+        using var client = new HttpClient(new PinnedBackendHandler(origin)) { Timeout = TimeSpan.FromSeconds(8) };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        await ConnectorBackendOrigin.VerifyAsync(client, origin, timeout.Token);
+    }
+
+    internal void RestartAtBackend(string origin)
+    {
+        if (!CanChangeBackend || ConnectorBackendOrigin.HttpsOrigin(origin) != origin)
+            throw new InvalidOperationException("Select a valid HTTPS backend.");
+        var executable = Environment.ProcessPath ?? throw new InvalidOperationException("The connector executable is unavailable.");
+        var previous = BackendOrigin;
+        WriteOriginPreference(origin);
+        try
+        {
+            using var next = Process.Start(new ProcessStartInfo(executable, $"--after-connector-process {Environment.ProcessId}")
+                { UseShellExecute = false }) ?? throw new InvalidOperationException("Windows could not restart the connector.");
+        }
+        catch
+        {
+            if (previous is null) File.Delete(OriginPreference);
+            else WriteOriginPreference(previous);
+            throw;
+        }
+        _exiting = true;
+        Shutdown();
+    }
+
+    private static void WriteOriginPreference(string origin)
+    {
+        Directory.CreateDirectory(ProfileRoot);
+        var temporary = OriginPreference + ".new";
+        File.WriteAllText(temporary, origin);
+        File.Move(temporary, OriginPreference, overwrite: true);
+    }
 
 #if !STOCKFLOW_TEST_BUILD || STOCKFLOW_ACTUAL_MASTER_BUILD || STOCKFLOW_ISOLATED_BACKEND_PROFILE
     private static string? ReadApprovedOrigin()
@@ -61,13 +121,17 @@ public partial class App : Application
 #elif STOCKFLOW_TEST_BUILD
         var dataDir = Path.Combine(AppContext.BaseDirectory, "test-profile");
 #else
-        var dataDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "StockFlowTallyAgent");
+        var dataDir = ProfileRoot;
 #if STOCKFLOW_ISOLATED_BACKEND_PROFILE
         // The protected credentials and recovery journal belong to one backend origin.
         var originHash = SHA256.HashData(Encoding.UTF8.GetBytes(BackendOrigin!));
         dataDir = Path.Combine(dataDir, "profiles", Convert.ToHexString(originHash));
+#else
+        if (BackendOrigin is { } selected && selected != InstalledOrigin)
+        {
+            var originHash = SHA256.HashData(Encoding.UTF8.GetBytes(selected));
+            dataDir = Path.Combine(dataDir, "backends", Convert.ToHexString(originHash));
+        }
 #endif
 #endif
 
@@ -78,14 +142,9 @@ public partial class App : Application
 #else
         services.AddTallyAgentInfrastructure(dataDir);
 #endif
-        if (BackendOrigin is { } origin)
-        {
-            services.AddHttpClient<Infrastructure.Http.TallyBackendClient>()
-                .ConfigurePrimaryHttpMessageHandler(() => new PinnedBackendHandler(origin));
-            services.AddSingleton<HttpClient>(_ => new HttpClient(new PinnedBackendHandler(origin)));
-        }
-        else
-            services.AddSingleton<HttpClient>();
+        services.AddHttpClient<TallyBackendClient>()
+            .ConfigurePrimaryHttpMessageHandler(() => new PinnedBackendHandler(BackendOrigin));
+        services.AddSingleton<HttpClient>(_ => new HttpClient(new PinnedBackendHandler(BackendOrigin)));
         services.AddSingleton<Infrastructure.Sync.ConnectorSetup>();
         services.AddSingleton<NavigationService>();
         services.AddSingleton<DashboardView>();
@@ -102,14 +161,26 @@ public partial class App : Application
         RunInBackground = File.Exists(BackgroundPreferencePath);
         try
         {
-            var profileHash = SHA256.HashData(Encoding.UTF8.GetBytes(_profileDirectory.ToUpperInvariant()));
+            if (e.Args is ["--after-connector-process", var id] && int.TryParse(id, out var parentId))
+            {
+                try
+                {
+                    using var parent = Process.GetProcessById(parentId);
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    await parent.WaitForExitAsync(timeout.Token);
+                }
+                catch (ArgumentException) { } // The former connector has already exited.
+            }
+            var instanceDirectory = CanChangeBackend ? ProfileRoot : _profileDirectory;
+            var profileHash = SHA256.HashData(Encoding.UTF8.GetBytes(instanceDirectory.ToUpperInvariant()));
             _instance = new Mutex(false, $@"Local\StockFlowTallyAgent.{Convert.ToHexString(profileHash)}", out var firstInstance);
             if (!firstInstance)
             {
                 Shutdown();
                 return;
             }
-            await ValidateSavedTestProfileAsync();
+            var saved = await _services.GetRequiredService<ISettingsRepository>().GetAsync();
+            ValidateSavedProfile(saved.BackendUrl);
             try { WindowsStartup.ApplyInstalledDefaults(File.Exists(Path.Combine(_profileDirectory, "agent.db"))); }
             catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
             {
@@ -117,6 +188,7 @@ public partial class App : Application
             }
             var main = _services.GetRequiredService<MainWindow>();
             MainWindow = main;
+            main.InitializeSession(saved);
 #if STOCKFLOW_ACTUAL_MASTER_BUILD
             main.Title += " [Tally Qualification]";
 #elif STOCKFLOW_TEST_BUILD
@@ -124,7 +196,7 @@ public partial class App : Application
 #endif
             main.Closing += HideOnClose;
             if (RunInBackground) ShowTrayIcon();
-            else main.Show();
+            if (saved.SignedOut || !RunInBackground) main.Show();
             main.StartPolling();
         }
         catch (Exception ex)
@@ -137,23 +209,18 @@ public partial class App : Application
         }
     }
 
-    private Task ValidateSavedTestProfileAsync()
+    private static void ValidateSavedProfile(string savedUrl)
     {
+        if (string.IsNullOrWhiteSpace(savedUrl)) return;
 #if STOCKFLOW_TEST_BUILD || STOCKFLOW_ISOLATED_BACKEND_PROFILE
-        return CheckAsync();
-
-        async Task CheckAsync()
-        {
-            var settings = await _services.GetRequiredService<ISettingsRepository>().GetAsync();
-            if (!string.IsNullOrWhiteSpace(settings.BackendUrl)
-                && (!Uri.TryCreate(settings.BackendUrl, UriKind.Absolute, out var saved)
-                    || !saved.IsLoopback || saved.UserInfo != "" || saved.AbsolutePath != "/"
-                    || saved.Query != "" || saved.Fragment != "" || saved.GetLeftPart(UriPartial.Authority) != BackendOrigin))
-                throw new InvalidOperationException("The saved profile uses a different backend. Open the matching localhost connector build.");
-        }
+        var valid = Uri.TryCreate(savedUrl, UriKind.Absolute, out var saved) && saved.IsLoopback
+            && saved.UserInfo == "" && saved.AbsolutePath == "/" && saved.Query == "" && saved.Fragment == ""
+            && saved.GetLeftPart(UriPartial.Authority) == BackendOrigin;
 #else
-        return Task.CompletedTask;
+        var valid = ConnectorBackendOrigin.HttpsOrigin(savedUrl) is { } origin
+            && (BackendOrigin is null || origin == BackendOrigin);
 #endif
+        if (!valid) throw new InvalidOperationException("The saved profile uses a different or unsupported backend.");
     }
 
     internal void SetRunInBackground(bool enabled)
@@ -182,9 +249,10 @@ public partial class App : Application
 
     private void HideOnClose(object? sender, CancelEventArgs e)
     {
-        if (!RunInBackground || _exiting) return;
+        if (_exiting) return;
+        if (!RunInBackground && !((MainWindow)MainWindow).IsBusy) return;
         e.Cancel = true;
-        MainWindow.Hide();
+        if (RunInBackground) MainWindow.Hide();
     }
 
     private void OpenWindow()
@@ -214,7 +282,7 @@ public partial class App : Application
 
     private void ExitFromTray()
     {
-        if (((MainWindow)MainWindow).IsSyncInProgress)
+        if (((MainWindow)MainWindow).IsBusy)
         {
             _trayIcon?.ShowBalloonTip(4000, "XL Apparals Tally Connector",
                 "Synchronization is in progress. Try exiting again after it finishes.", Forms.ToolTipIcon.Info);
@@ -242,16 +310,16 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    private sealed class PinnedBackendHandler(string origin)
+    private sealed class PinnedBackendHandler(string? origin)
         : DelegatingHandler(CreateTransport(origin))
     {
-        private static HttpClientHandler CreateTransport(string origin)
+        private static HttpClientHandler CreateTransport(string? origin)
         {
-            var transport = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
+        var transport = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false };
 #if STOCKFLOW_ISOLATED_BACKEND_PROFILE
             var pin = typeof(App).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .SingleOrDefault(entry => entry.Key == "StockFlowIsolatedTlsSha256")?.Value;
-            if (new Uri(origin) is not { IsLoopback: true, Scheme: "https" } || pin is not { Length: 64 })
+            if (origin is null || new Uri(origin) is not { IsLoopback: true, Scheme: "https" } || pin is not { Length: 64 })
                 throw new InvalidOperationException("The isolated TLS certificate requires an HTTPS loopback origin and a certificate pin.");
             var digest = Convert.FromHexString(pin);
             transport.ServerCertificateCustomValidationCallback = (_, certificate, chain, errors) =>
@@ -267,6 +335,7 @@ public partial class App : Application
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (origin is null) throw new InvalidOperationException("Choose a verified StockFlow backend in Setup.");
             if (request.RequestUri is not { UserInfo: "" } uri || uri.GetLeftPart(UriPartial.Authority) != origin)
                 throw new InvalidOperationException($"This build is configured for {origin}.");
             return base.SendAsync(request, ct);

@@ -21,6 +21,7 @@ public partial class DashboardView : UserControl
     private (string Backend, string? Company, Guid? Generation)? _displayedScope;
     internal event Action<bool>? HistoryRequested;
     internal event Action? ScheduleRequested;
+    internal Func<bool>? CanStartWork { get; set; }
 
     public DashboardView(ISettingsRepository settings, IFileLogger logger, TallySyncService sync, ConnectorSetup setup,
         TallyInvoiceSyncService invoices)
@@ -35,7 +36,7 @@ public partial class DashboardView : UserControl
     }
 
     private bool _syncRunning = false;
-    internal bool IsSyncInProgress => _syncRunning;
+    internal bool IsBusy => _syncRunning || _refreshing;
     private CancellationTokenSource? _syncCancellation;
     private bool _publicationConfirmed;
     private bool _verifyExistingInvoice;
@@ -98,7 +99,7 @@ public partial class DashboardView : UserControl
 
     private async void OptionalSales_Click(object sender, RoutedEventArgs e)
     {
-        if (_syncRunning) return;
+        if (_syncRunning || CanStartWork?.Invoke() == false) return;
         _syncRunning = true;
         OptionalSalesButton.IsEnabled = false;
         SyncNowButton.IsEnabled = false;
@@ -128,7 +129,7 @@ public partial class DashboardView : UserControl
 
     internal async Task<bool> RunSyncAsync(Func<CancellationToken, IProgress<SyncProgress>, Task<string?>> check, bool manual = false)
     {
-        if (_syncRunning) return false;
+        if (_syncRunning || CanStartWork?.Invoke() == false) return false;
         _syncRunning = true;
         var syncEnabled = SyncNowButton.IsEnabled;
         var optionalSalesEnabled = OptionalSalesButton.IsEnabled;

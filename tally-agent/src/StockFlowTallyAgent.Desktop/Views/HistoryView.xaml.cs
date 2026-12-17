@@ -9,6 +9,7 @@ public partial class HistoryView : UserControl
     private readonly ISettingsRepository _settings;
     private readonly IFileLogger _logger;
     internal bool ShowLastSync { get; set; }
+    internal void ClearSession() => LogsGrid.ItemsSource = null;
 
     public HistoryView(ISettingsRepository settings, IFileLogger logger)
     {

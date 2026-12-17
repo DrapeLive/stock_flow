@@ -40,19 +40,42 @@ public sealed class ConnectorSetup(ISettingsRepository settings, TallyBackendCli
 
     public Task<ConnectionSettings> SignInAsync(string origin, string email, string password, CancellationToken ct,
         LocalTallyCompany? selected = null) => PairCoreAsync(origin,
-            _ => backend.IssueDeviceCodeWithAdminAsync(origin, email.Trim(), password, DeviceId, ct), ct, selected, adminSignIn: true);
+            _ => backend.IssueDeviceCodeWithAdminAsync(origin, email.Trim(), password, DeviceId, ct), ct, selected, adminEmail: email.Trim(), password: password);
 
     public Task<ConnectionSettings> AddCompanyAsync(string origin, string email, string password, LocalTallyCompany selected,
         CancellationToken ct) => PairCoreAsync(origin,
             existing => backend.IssueDeviceCodeWithAdminAsync(origin, email.Trim(), password, DeviceId, ct, selected, existing),
-            ct, selected, addingCompany: true, adminSignIn: true);
+            ct, selected, addingCompany: true, adminEmail: email.Trim());
 
     private async Task<ConnectionSettings> PairCoreAsync(string origin, Func<ConnectionSettings?, Task<string>> authorizeDevice,
-        CancellationToken ct, LocalTallyCompany? selected, bool addingCompany = false, bool adminSignIn = false)
+        CancellationToken ct, LocalTallyCompany? selected, bool addingCompany = false, string? adminEmail = null,
+        string? password = null)
     {
         using var held = Journal.TryEnterFleetWorker()
             ?? throw new InvalidOperationException("Wait for the current connector operation to finish.");
         var current = await settings.GetAsync(ct);
+        if (current.SignedOut)
+        {
+            if (adminEmail is null || password is null || addingCompany)
+                throw new InvalidOperationException("Sign in as an administrator to resume this connector.");
+            var parked = await Journal.ReadParkedEnrollmentAsync(ct);
+            if (parked.AuthToken is not null)
+            {
+                if (parked.BackendUrl.TrimEnd('/') != origin)
+                    throw new InvalidOperationException("Use the backend that authorized this saved enrollment.");
+                var verified = await backend.WithAdminWorkspaceAsync(origin, adminEmail, password, ct, async admin =>
+                {
+                    var enrolled = await backend.PinWorkspaceAsync(parked, ct);
+                    if (!enrolled.ManagedFleet || enrolled.CommercialWorkspace != admin.CommercialWorkspace)
+                        throw new InvalidOperationException("This administrator does not have access to the saved company workspace.");
+                    return enrolled;
+                });
+                verified.AdministratorEmail = adminEmail;
+                await Journal.ActivateEnrollmentAsync(verified, CancellationToken.None);
+                return verified;
+            }
+            current = new ConnectionSettings();
+        }
         ConnectionSettings? existingCompany = null;
         var reconnecting = false;
         if (addingCompany)
@@ -121,7 +144,7 @@ public sealed class ConnectorSetup(ISettingsRepository settings, TallyBackendCli
 
         System.Text.Json.JsonElement result;
         try { result = await backend.RedeemDeviceAsync(origin, code, DeviceId, observation, ct, successor); }
-        catch (Exception ex) when (adminSignIn && !ct.IsCancellationRequested && ex is HttpRequestException
+        catch (Exception ex) when (adminEmail is not null && !ct.IsCancellationRequested && ex is HttpRequestException
             or OperationCanceledException or System.Text.Json.JsonException)
         {
             throw ConnectorEnrollmentException.Backend("Device enrollment after administrator sign-in", ex);
@@ -154,12 +177,13 @@ public sealed class ConnectorSetup(ISettingsRepository settings, TallyBackendCli
         current.BackendUrl = origin;
         current.CompanyName = result.GetProperty("company").GetString();
         current.BusinessName = result.GetProperty("business").GetString();
+        current.AdministratorEmail = adminEmail;
         current.PairedCompanyIdentifier = company.ToString("D");
         current.AuthToken = token;
         current.AutoSyncEnabled = false;
         current.LedgerClaimsPaused = current.InvoiceClaimsPaused = true;
         // The code has been consumed. Persist the credential before querying the backend again.
-        await settings.SaveAsync(current, CancellationToken.None);
+        await Journal.ActivateEnrollmentAsync(current, CancellationToken.None);
         return current;
     }
 
@@ -188,6 +212,8 @@ public sealed class ConnectorSetup(ISettingsRepository settings, TallyBackendCli
             ?? throw new InvalidOperationException("Wait for the current connector operation to finish.");
         var saved = await ReadSavedSelectionAsync(origin, selected, ct)
             ?? throw new InvalidOperationException("This company has no saved setup for this backend.");
+        var active = await settings.GetAsync(ct);
+        saved.AdministratorEmail = active.AdministratorEmail;
         if (!saved.PreparationOnly || saved.FleetInstallation is not null)
         {
             saved = await backend.PinWorkspaceAsync(saved, ct);

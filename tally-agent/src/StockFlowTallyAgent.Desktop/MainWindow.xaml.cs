@@ -31,7 +31,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _requestTimer;
     private readonly Dictionary<(string Origin, string? Company, Guid? Epoch), ConnectorPollSchedule> _pollSchedules = new();
     private bool _requestRunning;
-    internal bool IsSyncInProgress => _requestRunning || _dash.IsSyncInProgress;
+    internal bool IsSyncInProgress => _requestRunning || _dash.IsBusy || _settingsView.IsSetupBusy;
 #if STOCKFLOW_ACTUAL_MASTER_BUILD
     private static bool PollManualCustomerRequests => App.BackendOrigin == "https://backendtest.xlapparals.in";
 #else
@@ -66,6 +66,7 @@ public partial class MainWindow : Window
         _observations = observations;
         _logger = logger;
         _nav.Initialize(MainContent);
+        _dash.CanStartWork = () => !_transitioning && !_signedOut && App.BackendOrigin is not null;
         Navigate(_dash, BtnDashboard);
         _dash.HistoryRequested += showLast =>
         {
@@ -77,19 +78,7 @@ public partial class MainWindow : Window
             Navigate(_settingsView, BtnSettings);
             _settingsView.FocusSyncPreferences();
         };
-        Loaded += async (_, _) =>
-        {
-            if (App.BackendOrigin is null) return;
-            try
-            {
-                var current = await _settings.GetAsync();
-                if (string.IsNullOrEmpty(current.TallyCompanyIdentifier)) Navigate(_settingsView, BtnSettings);
-            }
-            catch (Exception error)
-            {
-                _logger.Info($"Setup status unavailable ({error.GetType().Name}).");
-            }
-        };
+        InitializeToolbar();
         _requestTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
         _requestTimer.Tick += PollSyncRequestsAsync;
         Closed += (_, _) => _requestTimer.Stop();
@@ -114,17 +103,20 @@ public partial class MainWindow : Window
     private void BtnDashboard_Click(object sender, RoutedEventArgs e) => Navigate(_dash, BtnDashboard);
     private void BtnSettings_Click(object sender, RoutedEventArgs e) => Navigate(_settingsView, BtnSettings);
     private void BtnHistory_Click(object sender, RoutedEventArgs e) => Navigate(_history, BtnHistory);
-    private void BtnAbout_Click(object sender, RoutedEventArgs e) => Navigate(_about, BtnAbout);
+    private void BtnAbout_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_transitioning) Navigate(_about, BtnAbout);
+    }
 
     private async void PollSyncRequestsAsync(object? sender, EventArgs e)
     {
-        if (_requestRunning) return;
+        if (_requestRunning || _transitioning || _signedOut || App.BackendOrigin is null) return;
         _requestRunning = true;
         try
         {
             var settings = await _settings.GetAsync();
             await PollCompanyAsync(settings);
-            if (_settings is SqliteSettingsRepository journal && _client is TallyBackendClient backend)
+            if (!_transitioning && _settings is SqliteSettingsRepository journal && _client is TallyBackendClient backend)
             {
                 var others = await journal.ReadOtherFleetCompaniesAsync(settings);
                 if (others.Count == 0) return;
@@ -147,6 +139,7 @@ public partial class MainWindow : Window
 
     private async Task PollCompanyAsync(ConnectionSettings settings, string? requiredBrand = null)
     {
+        if (_transitioning || settings.SignedOut) return;
         try
         {
             var key = (settings.BackendUrl.TrimEnd('/'), settings.PairedCompanyIdentifier, settings.SuccessorRuntime?.Epoch);
@@ -190,6 +183,7 @@ public partial class MainWindow : Window
                     return;
                 }
             }
+            if (_transitioning) return;
             if (requiredBrand is not null && (settings.CommercialWorkspace?.StartsWith($"{requiredBrand}:", StringComparison.Ordinal) != true
                 || !settings.ManagedFleet || (!settings.ApprovedXmlMaster && !settings.InstalledOptionalSales)))
                 return;
@@ -208,6 +202,7 @@ public partial class MainWindow : Window
                         _dash.DisplayFleetStatus(XmlTallyDataSource.ProviderHeldMessage);
                     return;
                 }
+                if (_transitioning) return;
                 var routineTurn = schedule.RoutineSyncHasTurn && settings.ScheduledMasterRefreshDue
                     && settings.FleetPause is null && !_invoiceSync.HasPendingInstalledInvoiceReport(settings)
                     && TallySyncService.CanReadScheduledMasters(settings);
@@ -248,7 +243,7 @@ public partial class MainWindow : Window
                     new FleetWorker(pairedBackend, _settings).RunAsync(settings,
                         scoped => _sync.ProcessRefreshAsync(scoped, ct, progress), ct: ct, recoverActualMaster: true),
                     manual: userRequested);
-                if (checkedWork)
+                if (checkedWork && !_transitioning)
                 {
                     schedule.CompleteMasterCheck();
                     if (settings.InstalledOptionalSales && settings.FleetPause is null && !TallySyncService.IsProviderHeld(settings))
@@ -279,13 +274,14 @@ public partial class MainWindow : Window
 
     private async Task<bool> ProcessInvoiceWorkAsync(ConnectionSettings settings)
     {
+        if (_transitioning) return false;
         if (settings.InvoiceSetupCheckRequested && settings.FleetPause is null)
         {
             await _dash.RunSyncAsync(async (ct, _) =>
             {
                 var result = await _sync.ProcessInvoiceSetupCheckAsync(settings, ct);
                 ct.ThrowIfCancellationRequested();
-                if (!settings.InvoiceClaimsPaused && !TallySyncService.IsProviderHeld(settings)
+                if (!_transitioning && !settings.InvoiceClaimsPaused && !TallySyncService.IsProviderHeld(settings)
                     && _client is TallyBackendClient backend)
                 {
                     var refreshed = await backend.PinWorkspaceAsync(settings, ct, refresh: true);
@@ -311,6 +307,7 @@ public partial class MainWindow : Window
 
     private async Task PollPreparedCompanyAsync(ConnectionSettings settings, bool selected)
     {
+        if (_transitioning) return;
         if (!selected)
         {
             await _sync.ProcessPreparedMastersAsync(settings, manual: false);
@@ -322,6 +319,7 @@ public partial class MainWindow : Window
 
     private async Task ProcessWorkersAsync(ConnectionSettings settings, ConnectorPollSchedule schedule)
     {
+        if (_transitioning) return;
         if (TallySyncService.IsProviderHeld(settings))
         {
             _dash.DisplayFleetStatus(XmlTallyDataSource.ProviderHeldMessage);
@@ -330,10 +328,10 @@ public partial class MainWindow : Window
         schedule.SelectWorkspace(settings.CommercialWorkspace);
         await schedule.RunCycleAsync(settings.PollIntervals,
             () => _ledgerSync.ProcessNextAsync(allowNewClaim: false, pinnedSettings: settings),
-            () => settings.ManagedFleet ? _observations.ProcessNextAsync(settings) : Task.CompletedTask,
+            () => !_transitioning && settings.ManagedFleet ? _observations.ProcessNextAsync(settings) : Task.CompletedTask,
             async operation =>
             {
-                if (TallySyncService.IsProviderHeld(settings)) return;
+                if (_transitioning || TallySyncService.IsProviderHeld(settings)) return;
                 try
                 {
                     if (operation == "invoice_poll")
@@ -343,6 +341,6 @@ public partial class MainWindow : Window
                 }
                 catch (Exception ex) when (!settings.ManagedFleet) { _logger.Error($"Connector {operation} failed", ex); }
             },
-            async () => { await _sync.ProcessRefreshAsync(settings); });
+            async () => { if (!_transitioning) await _sync.ProcessRefreshAsync(settings); });
     }
 }

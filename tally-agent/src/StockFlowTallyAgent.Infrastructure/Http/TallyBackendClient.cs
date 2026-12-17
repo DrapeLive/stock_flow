@@ -241,42 +241,66 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         return await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
     }
 
-    internal async Task<string> IssueDeviceCodeWithAdminAsync(string origin, string email, string password, Guid device,
-        CancellationToken ct, LocalTallyCompany? prepareCompany = null, ConnectionSettings? existing = null)
+    internal Task<string> IssueDeviceCodeWithAdminAsync(string origin, string email, string password, Guid device,
+        CancellationToken ct, LocalTallyCompany? prepareCompany = null, ConnectionSettings? existing = null) =>
+        WithAdminWorkspaceAsync(origin, email, password, ct, async admin =>
+        {
+            if (existing is not null && (await PinWorkspaceAsync(existing, ct)).CommercialWorkspace != admin.CommercialWorkspace)
+                throw new InvalidOperationException("Use an administrator account from this device's existing business.");
+            object request = prepareCompany is { } selected
+                ? new { device, action = "prepare_company", company_guid = selected.Id, company_name = selected.Name }
+                : new { device };
+            using var issued = await EnrollmentRequestAsync("Device enrollment invitation",
+                () => PostJsonAsync(admin, Url(admin, "/api/tally/device-pairing/"), request, ct, preferAgent: true), ct);
+            var result = await issued.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+            return result.GetProperty("code").GetString()
+                ?? throw new InvalidDataException("The backend did not authorize this device.");
+        });
+
+    internal async Task<T> WithAdminWorkspaceAsync<T>(string origin, string email, string password,
+        CancellationToken ct, Func<ConnectionSettings, Task<T>> action)
     {
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
             throw new InvalidOperationException("Use the HTTPS XL Apparals connector to sign in.");
         var admin = new ConnectionSettings { BackendUrl = origin };
         using var signIn = await EnrollmentRequestAsync("Administrator sign-in",
-            () => PostJsonAsync(null, Url(admin, "/api/auth/login/"), new { email, password }, ct), ct, signIn: true);
+            () => PostJsonAsync(null, Url(admin, "/api/auth/login/"), new { email, password, session_mode = "rotating" }, ct), ct, signIn: true);
         if (signIn.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized)
             throw new InvalidOperationException("The admin email or password was not accepted.");
         var session = await signIn.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
-        if (!session.TryGetProperty("role", out var role) || role.GetString() != "ADMIN"
-            || !session.TryGetProperty("access", out var token) || string.IsNullOrWhiteSpace(token.GetString())
-            || !session.TryGetProperty("brand_id", out var brand) || brand.ValueKind != JsonValueKind.Number
-            || !brand.TryGetInt64(out var company) || company <= 0)
+        if (!session.TryGetProperty("access", out var token) || string.IsNullOrWhiteSpace(token.GetString()))
             throw new InvalidOperationException("Sign in as an administrator linked to this XL Apparals workspace.");
-        // Use the admin session for enrollment only. Settings storage receives the resulting device credential.
+        // The administrator session is transient. Persist only the resulting device credential.
         admin.AuthToken = token.GetString();
-        using var state = await EnrollmentRequestAsync("Enrollment workspace lookup",
-            () => GetAsync(admin, Url(admin, "/api/sync/state/"), ct, preferAgent: true), ct);
-        var context = await state.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
-        if (context.GetProperty("company_id").GetInt64() != company
-            || context.GetProperty("workspace").GetString() is not { Length: > 0 } workspace)
-            throw new InvalidOperationException("The backend did not identify the administrator's workspace.");
-        var workspaceKey = $"{company}:{workspace}";
-        if (existing is not null && (await PinWorkspaceAsync(existing, ct)).CommercialWorkspace != workspaceKey)
-            throw new InvalidOperationException("Use an administrator account from this device's existing business.");
-        admin = admin.WithCommercialWorkspace(workspaceKey);
-        object request = prepareCompany is { } selected
-            ? new { device, action = "prepare_company", company_guid = selected.Id, company_name = selected.Name }
-            : new { device };
-        using var issued = await EnrollmentRequestAsync("Device enrollment invitation",
-            () => PostJsonAsync(admin, Url(admin, "/api/tally/device-pairing/"), request, ct, preferAgent: true), ct);
-        var result = await issued.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
-        return result.GetProperty("code").GetString()
-            ?? throw new InvalidDataException("The backend did not authorize this device.");
+        try
+        {
+            if (!session.TryGetProperty("role", out var role) || role.GetString() != "ADMIN"
+                || !session.TryGetProperty("brand_id", out var brand) || brand.ValueKind != JsonValueKind.Number
+                || !brand.TryGetInt64(out var company) || company <= 0)
+                throw new InvalidOperationException("Sign in as an administrator linked to this XL Apparals workspace.");
+            using var state = await EnrollmentRequestAsync("Enrollment workspace lookup",
+                () => GetAsync(admin, Url(admin, "/api/sync/state/"), ct, preferAgent: true), ct);
+            var context = await state.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+            if (context.GetProperty("company_id").GetInt64() != company
+                || context.GetProperty("workspace").GetString() is not { Length: > 0 } workspace)
+                throw new InvalidOperationException("The backend did not identify the administrator's workspace.");
+            return await action(admin.WithCommercialWorkspace($"{company}:{workspace}"));
+        }
+        finally
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                using var revoked = await PostJsonAsync(admin, Url(admin, "/api/auth/logout/"), new { }, timeout.Token, preferAgent: true);
+                if (!revoked.IsSuccessStatusCode)
+                    _logger.LogWarning("The backend did not acknowledge connector sign-in session revocation.");
+            }
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
+            {
+                _logger.LogWarning("The connector sign-in session could not be revoked immediately.");
+            }
+            admin.AuthToken = null;
+        }
     }
 
     private static async Task<HttpResponseMessage> EnrollmentRequestAsync(string stage,

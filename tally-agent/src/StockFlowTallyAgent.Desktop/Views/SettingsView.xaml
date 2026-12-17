@@ -30,7 +30,7 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
     </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer x:Name="SetupScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="22,16,22,18" MaxWidth="1150">
             <DockPanel Margin="4,0,0,16">
                 <Border DockPanel.Dock="Left" Style="{StaticResource PageMarker}"/>
@@ -40,7 +40,7 @@
                                Style="{StaticResource PageSubtitle}"/>
                 </StackPanel>
             </DockPanel>
-            <Border Style="{StaticResource SetupCard}">
+            <Border x:Name="CompanySelectionCard" Style="{StaticResource SetupCard}">
               <DockPanel>
                 <Border DockPanel.Dock="Left" Style="{StaticResource SetupStep}">
                     <TextBlock Text="1" Style="{StaticResource StepNumber}"/>
@@ -83,13 +83,13 @@
                 </StackPanel>
               </DockPanel>
             </Border>
-            <Border Style="{StaticResource SetupCard}">
+            <Border x:Name="AccountSetupCard" Style="{StaticResource SetupCard}">
               <DockPanel>
-                <Border DockPanel.Dock="Left" Style="{StaticResource SetupStep}">
+                <Border x:Name="AccountStep" DockPanel.Dock="Left" Style="{StaticResource SetupStep}">
                     <TextBlock Text="2" Style="{StaticResource StepNumber}"/>
                 </Border>
                 <StackPanel>
-                    <TextBlock Text="Connect to XL Apparals" Style="{StaticResource SectionTitle}"/>
+                    <TextBlock x:Name="AccountHeading" Text="Connect to XL Apparals" Style="{StaticResource SectionTitle}"/>
                     <Border CornerRadius="7" Padding="10,7" Margin="0,7,0,0">
                         <Border.Style>
                             <Style TargetType="Border">
@@ -121,7 +121,7 @@
                         <TextBox x:Name="AdminEmailBox" Padding="8,5" MaxLength="254" AutomationProperties.Name="Admin email"/>
                         <Label Content="Admin _password" Target="{Binding ElementName=AdminPasswordBox}" Padding="0" Margin="0,8,0,4"/>
                         <PasswordBox x:Name="AdminPasswordBox" Padding="8,5" AutomationProperties.Name="Admin password"/>
-                        <Button Content="Sign in and connect device" HorizontalAlignment="Left"
+                        <Button x:Name="AdminSignInButton" Content="Sign in and connect device" HorizontalAlignment="Left"
                                 Margin="0,12,0,6" Style="{StaticResource PrimaryButton}" Click="AdminSignIn_Click"/>
                         <Expander x:Name="ManualPairing" Header="Use a pairing code instead" Margin="0,8,0,0">
                             <StackPanel Margin="0,8,0,0">
@@ -155,7 +155,7 @@
                 </StackPanel>
               </DockPanel>
             </Border>
-            <Border Style="{StaticResource SetupCard}">
+            <Border x:Name="StartupSyncCard" Style="{StaticResource SetupCard}">
               <DockPanel>
                 <Border DockPanel.Dock="Left" Style="{StaticResource SetupStep}">
                     <TextBlock Text="3" Style="{StaticResource StepNumber}"/>
@@ -197,9 +197,34 @@
             <Expander x:Name="AdvancedSettings" Header="Advanced settings" FontWeight="SemiBold">
               <Border Style="{StaticResource Card}" Margin="0,10,0,0">
                 <StackPanel TextElement.FontWeight="Normal">
-                <TextBlock x:Name="DiscoveryDiagnostics" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,14"/>
-                  <TextBlock Text="Backend URL" FontWeight="SemiBold"/>
-                  <TextBox x:Name="BackendUrlBox" Margin="0,6,0,14" Padding="6"/>
+                  <TextBlock Style="{StaticResource SectionTitle}" Text="Backend connection"/>
+                  <Label Content="Backend _URL" Target="{Binding ElementName=BackendUrlBox}" Padding="0" Margin="0,8,0,0"/>
+                  <TextBox x:Name="BackendUrlBox" Margin="0,6,0,8" Padding="8,6" IsReadOnly="True"
+                           AutomationProperties.Name="Backend URL" TextChanged="BackendUrl_Changed"/>
+                  <WrapPanel>
+                      <Button x:Name="EditBackendButton" Content="Edit" Margin="0,0,8,6" Click="EditBackend_Click"/>
+                      <Button x:Name="TestBackendButton" Content="Test connection" Margin="0,0,8,6" Click="TestBackend_Click"/>
+                      <Button x:Name="SaveBackendButton" Content="Save changes" Margin="0,0,8,6" Click="SaveBackend_Click"
+                              Style="{StaticResource PrimaryButton}" Visibility="Collapsed"/>
+                      <Button x:Name="CancelBackendButton" Content="Cancel" Margin="0,0,8,6" Click="CancelBackend_Click" Visibility="Collapsed"/>
+                  </WrapPanel>
+                  <TextBlock x:Name="BackendStatus" Style="{StaticResource OptionalHelp}" AutomationProperties.LiveSetting="Polite"/>
+
+                  <Separator Margin="0,16,0,14" Background="{StaticResource Stroke}"/>
+                  <TextBlock Style="{StaticResource SectionTitle}" Text="Diagnostics"/>
+                  <TextBlock x:Name="DiagnosticsVersion" Margin="0,5,0,8" Style="{StaticResource OptionalHelp}"/>
+                  <WrapPanel Margin="0,0,0,4">
+                      <Button x:Name="ConnectorLogsButton" Content="View connector logs" Margin="0,0,8,6" Click="DiagnosticsLogs_Click"/>
+                      <Button Content="Connection diagnostics" Margin="0,0,8,6" Click="ConnectionDiagnostics_Click"/>
+                  </WrapPanel>
+                  <TextBlock x:Name="ConnectionDiagnosticsStatus" Style="{StaticResource OptionalHelp}" AutomationProperties.LiveSetting="Polite"/>
+                  <TextBlock Text="If Tally is busy, check that its reports open normally. Then use the Tally connection check to resume a held connection."
+                             Style="{StaticResource OptionalHelp}" Margin="0,6,0,10"/>
+                  <Button x:Name="TallyConnectionButton" Content="Check Tally connection" Click="Test_Click" HorizontalAlignment="Left"/>
+                  <TextBlock x:Name="StatusText" Margin="0,6,0,0" Style="{StaticResource OptionalHelp}" AutomationProperties.LiveSetting="Polite"/>
+                  <Expander x:Name="SupportSettings" Header="Support settings" Margin="0,12,0,0" IsExpanded="False">
+                    <StackPanel Margin="0,10,0,0">
+                  <TextBlock x:Name="DiscoveryDiagnostics" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,0,0,14"/>
 
                   <TextBlock Text="Tally API Key" FontWeight="SemiBold"/>
                   <PasswordBox x:Name="ApiKeyBox" Margin="0,6,0,6" Padding="6"/>
@@ -219,7 +244,8 @@
                   <TextBox x:Name="DsnBox" Margin="0,6,0,14" Padding="6"/>
 
                   <TextBlock Text="Connection string (used when DSN is empty)" FontWeight="SemiBold"/>
-                  <TextBox x:Name="ConnectionStringBox" Margin="0,6,0,14" Padding="6" TextWrapping="Wrap" AcceptsReturn="True" Height="70"/>
+                  <PasswordBox x:Name="ConnectionStringBox" Margin="0,6,0,14" Padding="6"
+                               AutomationProperties.Name="ODBC connection string"/>
 
                   <TextBlock Text="Tally XML URL (for vouchers, e.g. http://localhost:9000)" FontWeight="SemiBold"/>
                   <TextBox x:Name="TallyXmlUrlBox" Margin="0,6,0,14" Padding="6"/>
@@ -239,10 +265,9 @@
                       <Button Content="Save" Margin="0,0,8,8" Padding="8,4" Style="{StaticResource PrimaryButton}" Click="Save_Click"/>
                       <Button Content="Validate key" Width="110" Padding="8,4" Margin="0,0,8,8" Click="ValidateKey_Click"/>
                       <Button Content="Map Tally company" Width="150" Padding="8,4" Margin="0,0,8,8" Click="MapCompany_Click"/>
-                      <Button Content="Test Connection" Width="130" Padding="8,4" Margin="0,0,8,8" Click="Test_Click"/>
                   </WrapPanel>
-
-                  <TextBlock x:Name="StatusText" Margin="0,16,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                  </Expander>
                 </StackPanel>
               </Border>
             </Expander>

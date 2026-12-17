@@ -173,18 +173,77 @@ public class FleetWorkerTests
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 setup.SignInAsync(origin, "admin@example.invalid", "fixture-password", default));
-            Assert.Equal(new[] { "/api/auth/login/" }, handler.AdminRequests);
+            Assert.Equal(new[] { "/api/auth/login/", "/api/auth/logout/" }, handler.AdminRequests);
             Assert.Null((await fixture.Reopen().GetAsync()).AuthToken);
             return;
         }
 
         await setup.SignInAsync(origin, "admin@example.invalid", "fixture-password", default);
-        Assert.Equal(new[] { "/api/auth/login/", "/api/sync/state/", "/api/tally/device-pairing/" }, handler.AdminRequests);
+        Assert.Equal(new[] { "/api/auth/login/", "/api/sync/state/", "/api/tally/device-pairing/", "/api/auth/logout/" }, handler.AdminRequests);
         Assert.Equal(setup.DeviceId, handler.Device);
         var saved = await fixture.Reopen().GetAsync();
         Assert.Equal("fixture-device-token", saved.AuthToken);
+        Assert.Equal("admin@example.invalid", saved.AdministratorEmail);
         Assert.Null(saved.TallyCompanyIdentifier);
         Assert.Null(saved.TallyXmlUrl);
+    }
+
+    [Fact]
+    public async Task SignOutParksDeviceAndPreservesUncertainInvoiceAndInitialImportAcrossRestart()
+    {
+        const string origin = "https://fixture.invalid:8014";
+        var handler = new PairingTransport();
+        using var fixture = new JournalFixture(handler);
+        var setup = new ConnectorSetup(fixture.Journal, fixture.Backend);
+        var active = await setup.SignInAsync(origin, "admin@example.invalid", "fixture-password", default);
+        active.TallyCompanyIdentifier = active.PairedCompanyIdentifier;
+        await fixture.Journal.SaveAsync(active);
+        await fixture.Journal.SaveAutoSyncPreferencesAsync(true, 45);
+        var workspace = await setup.ReadWorkspaceAsync(origin, default);
+        var scope = SqliteSettingsRepository.InvoiceScope(workspace);
+        fixture.Journal.WriteInitialFinancePage("test:checkpoint", "saved financial progress");
+        var claimed = fixture.Journal.StartAccountingAttempt(new LedgerAttempt(scope, Guid.Empty, "dataset:2@3",
+            1, 2, 3, 4, 1, "fixture"))!;
+        var preflight = fixture.Journal.MoveLedgerAttempt(claimed, claimed with { Stage = LedgerStage.Preflight });
+        var attempt = fixture.Journal.MoveLedgerAttempt(preflight, preflight with { Stage = LedgerStage.PossibleSend, MayHaveSent = true });
+        using (var busy = fixture.Journal.TryEnterFleetWorker())
+        {
+            Assert.NotNull(busy);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Journal.SignOutAsync());
+            Assert.False((await fixture.Journal.GetAsync()).SignedOut);
+        }
+        await fixture.Journal.SignOutAsync();
+        var restarted = fixture.Reopen();
+        var signedOut = await restarted.GetAsync();
+        Assert.True(signedOut.SignedOut);
+        Assert.False(signedOut.AutoSyncEnabled);
+        Assert.Null(signedOut.AuthToken);
+        Assert.Null(signedOut.FleetSecret);
+        Assert.Null(signedOut.AdministratorEmail);
+        Assert.Null(signedOut.PairedCompanyIdentifier);
+        Assert.Empty(await restarted.ReadCompanyProfilesAsync(default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => restarted.SaveAsync(active));
+        var restartedSetup = new ConnectorSetup(restarted, fixture.Backend);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => restartedSetup.PairAsync(origin, "sfp1.fixture", default));
+        var callsBefore = handler.AdminRequests.Count;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            restartedSetup.SignInAsync("https://other.invalid:8014", "admin@example.invalid", "fixture-password", default));
+        Assert.Equal(callsBefore, handler.AdminRequests.Count);
+        handler.AdminWorkspace = "dataset:19@7";
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            restartedSetup.SignInAsync(origin, "other@example.invalid", "fixture-password", default));
+        Assert.True((await restarted.GetAsync()).SignedOut);
+        handler.AdminWorkspace = "dataset:2@3";
+        var restored = await restartedSetup.SignInAsync(origin, "admin@example.invalid", "fixture-password", default);
+        Assert.False(restored.SignedOut);
+        Assert.Equal(active.AuthToken, restored.AuthToken);
+        Assert.Equal(active.FleetInstallation, restored.FleetInstallation);
+        Assert.Equal(scope, SqliteSettingsRepository.InvoiceScope(restored));
+        Assert.Equal(attempt, restarted.OpenLedgerAttempt(scope));
+        Assert.Equal("saved financial progress", restarted.ReadInitialFinancePage<string>("test:checkpoint"));
+        Assert.Equal(45, (await restarted.GetAsync()).AutoSyncIntervalMinutes);
+        Assert.True((await restarted.GetAsync()).AutoSyncEnabled);
+        Assert.Single(handler.AdminRequests.Where(path => path == "/api/tally/device-pairing/"));
     }
 
     [Fact]
@@ -421,6 +480,7 @@ public class FleetWorkerTests
         public bool RevokeFirstToken { get; set; }
         public bool DeclineCode { get; set; }
         public string SignInRole { get; set; } = "ADMIN";
+        public string AdminWorkspace { get; set; } = "dataset:2@3";
         public List<string> AdminRequests { get; } = [];
         private readonly Guid _installation = Guid.NewGuid();
         private string _token = "fixture-device-token";
@@ -441,7 +501,15 @@ public class FleetWorkerTests
             {
                 AdminRequests.Add(path);
                 Assert.Equal("fixture-admin-session", request.Headers.Authorization?.Parameter);
-                return JsonResponse(new { company_id = 1, workspace = "dataset:2@3" });
+                return JsonResponse(new { company_id = 1, workspace = AdminWorkspace });
+            }
+            if (path == "/api/auth/logout/")
+            {
+                AdminRequests.Add(path);
+                Assert.Equal(HttpMethod.Post, request.Method);
+                Assert.Equal("fixture-admin-session", request.Headers.Authorization?.Parameter);
+                Assert.False(request.Headers.Contains("X-Tally-Installation-Key"));
+                return new(HttpStatusCode.NoContent);
             }
             if (path == "/api/tally/device-pairing/")
             {
