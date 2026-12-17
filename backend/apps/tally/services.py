@@ -1588,7 +1588,10 @@ def _outbound_invoice_snapshot(invoice, connection, ledger, *, mapped_items=None
     installed_evidence = installed_no_gst_accounting_evidence(connection, config)
     if installed_evidence:
         config["accounting_voucher_verified"] = True
-    pilot = installed_gst_item_pilot(connection, config, party_ledger=ledger)
+    independent_rule = config_override is not None and (
+        not invoice.customer.gst or invoice.gst_treatment in {"EXEMPT", "NIL"}
+    )
+    pilot = None if independent_rule else installed_gst_item_pilot(connection, config, party_ledger=ledger)
     if (not pilot or voucher_class != pilot["voucher_class"]
             or not pilot.get("recurring_opt_in") and invoice.dispatch_order_id != pilot["order_id"]):
         pilot = None
@@ -1603,6 +1606,8 @@ def _outbound_invoice_snapshot(invoice, connection, ledger, *, mapped_items=None
         ).isoformat()
     elif date_evidence:
         invoice_date = date_evidence["voucher_date"]
+    elif config_override is not None:
+        invoice_date = timezone.localdate(invoice.created_at or timezone.now()).isoformat()
     else:
         invoice_date = timezone.localdate(invoice.dispatched_at).isoformat()
     supplier_registration = resolve_supplier_registration(connection, config)
@@ -3002,7 +3007,7 @@ def resolve_gst_rate_for_invoice(
     return rates[0].rate, []
 
 
-def _resolved_gst_rate_for_invoice_item(invoice, connection, master, config, *, invoice_date=None):
+def _resolved_gst_rate_for_invoice_item(invoice, connection, master, config, *, invoice_date=None, accounting_config=None):
     """Resolve CGST and SGST rates independently for an invoice line item.
 
     Prefers structured Tally GSTDETAILS.LIST data (TallyGstRate), resolved by
@@ -3017,9 +3022,8 @@ def _resolved_gst_rate_for_invoice_item(invoice, connection, master, config, *, 
     if invoice_date is None and (dispatched_at := getattr(invoice, "dispatched_at", None)) is not None:
         invoice_date = timezone.localdate(dispatched_at) if timezone.is_aware(dispatched_at) else dispatched_at.date()
 
-    invoice_tax_mode = str(
-        (connection.accounting_config or {}).get("invoice_tax_mode", "NORMAL_GST")
-    ).strip().upper()
+    accounting_config = connection.accounting_config if accounting_config is None else accounting_config
+    invoice_tax_mode = str((accounting_config or {}).get("invoice_tax_mode", "NORMAL_GST")).strip().upper()
     if invoice_tax_mode == "NO_GST_TEST":
         return {
             "cgst_rate": None,
@@ -3028,7 +3032,7 @@ def _resolved_gst_rate_for_invoice_item(invoice, connection, master, config, *, 
             "total_gst_rate": None,
         }
 
-    supplier = resolve_supplier_registration(connection, connection.accounting_config)["state_code"]
+    supplier = resolve_supplier_registration(connection, accounting_config)["state_code"]
     place = invoice.place_of_supply_code or invoice.customer.place_of_supply_code or invoice.customer.state_code
     context = invoice.supply_classification or invoice.customer.supply_classification or "DOMESTIC"
     cgst_rate, _cgst_conflicts = resolve_gst_rate_for_invoice(
@@ -3062,14 +3066,15 @@ def _resolved_gst_rate_for_invoice_item(invoice, connection, master, config, *, 
     return result
 
 
-def resolve_invoice_stock_mappings(invoice, connection, *, require_explicit=False, setup_stock_master=None, invoice_date=None):
+def resolve_invoice_stock_mappings(invoice, connection, *, require_explicit=False, setup_stock_master=None,
+                                    invoice_date=None, accounting_config=None):
     """Resolve and freeze explicit item/category/default stock mappings."""
     from apps.orders.models import OrderItem
     from .stock_mapping import explicit_mapping_issue, invoice_setup_stock_master, piece_unit, stock_master_identity_issue, valid_hsn
 
     snapshot = []
     shared = setup_stock_master or invoice_setup_stock_master(connection)
-    accounting_config = connection.accounting_config or {}
+    accounting_config = (connection.accounting_config or {}) if accounting_config is None else accounting_config
     shared_id = shared.pk if shared else accounting_config.get("invoice_stock_master_id")
     no_gst = accounting_config.get("invoice_tax_mode") == "NO_GST_TEST" and no_gst_invoice_test_allowed(connection)
     configs = TallyStockMasterConfiguration.objects.filter(connection=connection, is_active=True)
@@ -3119,7 +3124,9 @@ def resolve_invoice_stock_mappings(invoice, connection, *, require_explicit=Fals
             and master.unit
         )
         frozen = dict(item)
-        gst_result = _resolved_gst_rate_for_invoice_item(invoice, connection, master, config, invoice_date=invoice_date)
+        gst_result = _resolved_gst_rate_for_invoice_item(
+            invoice, connection, master, config, invoice_date=invoice_date, accounting_config=accounting_config,
+        )
         if require_explicit:
             if use_setup_item:
                 issue = stock_master_identity_issue(master)

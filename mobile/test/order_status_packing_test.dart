@@ -594,6 +594,63 @@ void main() {
     expect(tester.widget<FilledButton>(prepareButton).onPressed, isNull);
   });
 
+  testWidgets('Shipment preparation keeps the selected Sales rule when it is blocked',
+      (tester) async {
+    useTallSurface(tester);
+    final shipped = _packedOrderJson()
+      ..['status'] = 'DISPATCHED'
+      ..['can_prepare_dispatched_invoice'] = true;
+    await _pumpOrderStatus(tester, container, shipped);
+
+    const path = '/api/orders/1/prepare-dispatch-invoice/';
+    const options = {
+      'company_sales_rules': true,
+      'preferred_sales_rule_id': 'remembered',
+      'sales_rules': [
+        {'id': 'remembered', 'name': 'Preferred Accounting Sales'},
+        {'id': 'alternate', 'name': 'Other Accounting Sales'},
+      ],
+    };
+    const preview = {
+      'order_id': 1, 'shipment': '#1', 'customer': 'Sample Buyer',
+      'company': 'Sample Tally', 'subtotal': '100.00',
+      'invoice_format': 'ACCOUNTING',
+    };
+    mockGet(path, body: {
+      ...preview,
+      'ready': true,
+      'options': {
+        ...options,
+        'sales_rule': {'id': 'remembered', 'name': 'Preferred Accounting Sales'},
+        'default_ledger_id': 8, 'default_voucher_type_id': 14,
+        'ledgers': [{'id': 8, 'name': 'Sales at 5%'}],
+        'voucher_types': [{'id': 14, 'name': 'Accounting Sales'}],
+      },
+    });
+    dioAdapter.onGet(path, (server) => server.reply(200, {
+      ...preview,
+      'ready': false,
+      'options': options,
+      'class_check': {'status': 'REQUIRED', 'can_refresh': true},
+      'blockers': [{'message': 'The selected rule has no verified GST rate.'}],
+    }), queryParameters: {'sales_rule_id': 'alternate'});
+
+    final selector = find.byType(DropdownButton<String>);
+    final prepareButton = find.widgetWithText(FilledButton, 'Prepare Invoice');
+    await tester.tap(find.text('Prepare Tally Invoice').hitTestable());
+    await tester.pumpAndSettle();
+    expect(tester.widget<DropdownButton<String>>(selector).value, 'remembered');
+    expect(tester.widget<FilledButton>(prepareButton).onPressed, isNotNull);
+
+    await tester.tap(selector);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Other Accounting Sales').hitTestable().last);
+    await tester.pumpAndSettle();
+    expect(tester.widget<DropdownButton<String>>(selector).value, 'alternate');
+    expect(find.text('The selected rule has no verified GST rate.'), findsOneWidget);
+    expect(tester.widget<FilledButton>(prepareButton).onPressed, isNull);
+  });
+
   testWidgets(
       'Bug 1: packed item stays in place during the session; only the saved '
       'server state re-sorts the list', (tester) async {

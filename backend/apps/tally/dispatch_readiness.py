@@ -33,7 +33,8 @@ from .scheduling import credential_scope
 from .services import (
     customer_ledger_classification, dispatch_invoice_items, dispatch_voucher_config, installed_gst_item_pilot,
     installed_no_gst_accounting_evidence, installed_optional_profile, installed_optional_runtime,
-    invoice_readiness, no_gst_invoice_test_allowed, resolve_invoice_stock_mappings, resolve_supplier_registration, sales_ledger_classification,
+    invoice_readiness, no_gst_invoice_test_allowed, resolve_gst_rate_for_invoice, resolve_invoice_stock_mappings,
+    resolve_supplier_registration, sales_ledger_classification,
     tax_ledger_classification, verified_company_guid,
 )
 from .stock_mapping import (
@@ -263,7 +264,7 @@ def dispatch_sales_ledger_options(context, customer_id, *, rule_id=None):
         result["sales_rules"] = list(choices.values())
         try:
             day = timezone.localdate()
-            candidates = eligible_rules(connection, party, day)
+            candidates = eligible_rules(connection, party, day, pending_item_rates=True)
             options = {}
             for candidate in candidates:
                 try:
@@ -287,7 +288,9 @@ def dispatch_sales_ledger_options(context, customer_id, *, rule_id=None):
             result.update(sales_rule={"id": rule["id"], "name": rule["name"], "supply": rule["supply"], "rate": rule["rate"],
                                      "treatment": rule["treatment"], "invoice_representation": selected.get("invoice_representation")},
                           saved_ledger=None, saved_voucher_type=None, default_ledger_id=rule["sales_ledger_id"],
-                          default_voucher_type_id=rule["voucher_type_id"], default_voucher_class=rule["voucher_class"] or None)
+                          default_voucher_type_id=rule["voucher_type_id"], default_voucher_class=rule["voucher_class"] or None,
+                          voucher_classes_ready=selected.get("invoice_representation") == "INVENTORY"
+                                                and selected.get("invoice_tax_mode", "NORMAL_GST") == "NORMAL_GST")
             result["ledgers"] = [{"id": rule["sales_ledger_id"], "name": selected["sales_ledger"]}]
             cls = [{"name": rule["voucher_class"], "sales_ledger": selected["sales_ledger"],
                     "tax_ledgers": [row["ledger"] for row in selected["tax_ledgers"]]}] if rule["voucher_class"] else []
@@ -716,7 +719,8 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         from .sales_rules import resolve, scoped_config, selection
 
         try:
-            sales_rule = resolve(connection, customer, timezone.localdate(invoice_created_at or now), context=context, rule_id=sales_rule_id)
+            sales_rule = resolve(connection, customer, timezone.localdate(invoice_created_at or now), context=context,
+                                 rule_id=sales_rule_id, pending_item_rates=True)
             if any(selected is not None and selected != expected for selected, expected in
                    zip((sales_ledger_id, voucher_type_id, voucher_class), selection(sales_rule))):
                 raise ValidationError("Use the Sales rule selected for this shipment.")
@@ -725,8 +729,10 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         except ValidationError as error:
             block("sales_rule_required", str(error.detail[0]))
             return result
-    pilot = installed_gst_item_pilot(connection, base_config)
-    if not pilot or pilot.get("recurring_opt_in"):
+    zero_tax_rule = sales_rule is not None and sales_rule["treatment"] in {TREATMENT_EXEMPT, TREATMENT_NIL}
+    needs_independent_proof = sales_rule is not None and (zero_tax_rule or not customer.gst)
+    pilot = None if needs_independent_proof else installed_gst_item_pilot(connection, base_config)
+    if not needs_independent_proof and (not pilot or pilot.get("recurring_opt_in")):
         selection = {
             **base_config, "voucher_type_id": voucher_type_id or base_config.get("voucher_type_id"),
             "sales_ledger_id": sales_ledger_id or base_config.get("sales_ledger_id"),
@@ -742,14 +748,13 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         block("gst_pilot_scope_mismatch", "The approved GST test applies to one order, party and voucher class.")
         return result
     place, place_code, supply, treatment, gst_errors = validate_customer_gst(customer)
-    if sales_rule and (not customer.gst or sales_rule["treatment"] in {"EXEMPT", "NIL"}):
-        # The historical installed profiles are registered-taxable proofs. These parties
-        # must use the current reusable preparation and exact party/provider verification.
-        block("sales_rule_live_verification", "Verify the selected Sales rule and customer with Tally.")
-        return result
-    installed_gst = ((base_config.get("invoice_representation"), base_config.get("invoice_tax_mode")) == ("INVENTORY", "NORMAL_GST")
-                     and installed_optional_runtime(connection)
-                     and (installed_optional_profile(connection) or {}).get("verified_gst_item_profiles"))
+    # Registered taxable pilots do not supply party or stock evidence for other invoice types.
+    installed_gst = (
+        not needs_independent_proof
+        and (base_config.get("invoice_representation"), base_config.get("invoice_tax_mode")) == ("INVENTORY", "NORMAL_GST")
+        and installed_optional_runtime(connection)
+        and (installed_optional_profile(connection) or {}).get("verified_gst_item_profiles")
+    )
     if installed_gst and (not pilot or recurring):
         if gst_errors or not customer.gst or supply != SUPPLY_DOMESTIC or treatment != "TAXABLE":
             block("customer_accounting_conflict", _gst_customer_hold(customer, gst_errors), gst=gst_errors)
@@ -900,7 +905,7 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
     setup_stock_master = invoice_setup_stock_master(connection)
     ledger_only_test = bool(no_gst_test and config.get("invoice_representation") == "ACCOUNTING"
                             and not setup_stock_master and not config.get("invoice_stock_catalog_id"))
-    rate_day = None
+    rate_day = timezone.localdate(invoice_created_at or now) if sales_rule else None
     if pilot:
         rate_day = (timezone.localdate(invoice.created_at or invoice.dispatched_at, timezone.get_default_timezone())
                     if recurring else date.fromisoformat(pilot["voucher_date"]))
@@ -912,7 +917,8 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         mapped = [{**row, "stock_master_id": None, "stock_master_configuration_id": None} for row in lines]
     else:
         mapped = resolve_invoice_stock_mappings(invoice, connection, require_explicit=True,
-                                                setup_stock_master=setup_stock_master, invoice_date=rate_day)
+                                                setup_stock_master=setup_stock_master, invoice_date=rate_day,
+                                                accounting_config=config if sales_rule else None)
     result["lines"] = mapped
     shared_id = setup_stock_master.pk if setup_stock_master else config.get("invoice_stock_master_id")
     masters = TallyStockMaster.objects.filter(
@@ -962,6 +968,13 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         rates = {Decimal(str(line["gst_rate"])) for line in snapshot["grouped_lines"] if line.get("gst_rate") is not None}
         if rates != {Decimal(sales_rule["rate"])} or any(line.get("gst_rate") is None for line in snapshot["grouped_lines"]):
             block("sales_rule_rate_unverified", "Verify the effective GST rate for every shipped item against the selected Sales rule.")
+        if zero_tax_rule:
+            components = ("CGST", "SGST") if sales_rule["supply"] == "INTRASTATE" else ("IGST",)
+            # A configured fallback rate or an omitted source component cannot certify a zero-tax sale.
+            native_rates = [resolve_gst_rate_for_invoice(connection, master, rate_day, component, supply, place_code)
+                            for master in masters.values() for component in (*components, "CESS")]
+            if not native_rates or any(rate != 0 or conflict for rate, conflict in native_rates):
+                block("zero_tax_rule_unverified", "Verify explicit zero GST and cess from Tally for every shipped item before using this Sales rule.")
     accounting_config = ({**config, "tax_ledgers": readiness["snapshot"]["accounting_config"]["tax_ledgers"]}
                          if recurring else config)
     _check_accounting(connection, accounting_config, run, result, block, evidence, audited_config=connection.accounting_config or {},
@@ -979,7 +992,8 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         block("voucher_class_allocations_mismatch", "The verified Sales or tax allocations do not match this voucher class.")
     if settings.TALLY_RULE_ENGINE_ENABLED:
         _check_resolved_ledger_rules(connection, readiness, run, block, sales_checkpoints)
-    if (not settings.TALLY_RULE_ENGINE_ENABLED and config.get("invoice_tax_mode", "NORMAL_GST") == "NORMAL_GST"
+    if ((sales_rule is not None or not settings.TALLY_RULE_ENGINE_ENABLED)
+        and config.get("invoice_tax_mode", "NORMAL_GST") == "NORMAL_GST"
         and not readiness["blocking"]):
         supplier = resolve_supplier_registration(connection, config)
         tax_ledgers = applicable_tax_ledgers(accounting_config, supplier["state_code"], place_code, invoice.gst_treatment)
@@ -998,7 +1012,7 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
             )
             for line in mapped
         ):
-            block("gst_allocation_mismatch", "The configured legacy tax allocations do not represent the selected lines' verified GST and Cess.")
+            block("gst_allocation_mismatch", "The configured tax allocations do not represent the selected lines' verified GST and Cess.")
     latest = operating_context(context.brand_id)
     if latest.event_scope != current.event_scope or latest.paused or latest.mode != current.mode:
         block("workspace_changed", "The workspace changed while checking accounting readiness.")

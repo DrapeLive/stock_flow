@@ -23,6 +23,7 @@ from .permissions import IsTallyAdmin, admin_company
 
 TAX_KINDS = {"INTRASTATE": {"CGST", "SGST"}, "INTERSTATE": {"IGST"}}
 TREATMENTS = ("TAXABLE", "UNREGISTERED", "COMPOSITION", "EXEMPT", "NIL")
+ZERO_TAX_TREATMENTS = {"EXEMPT", "NIL"}
 
 
 class TaxInput(serializers.Serializer):
@@ -123,7 +124,7 @@ def scoped_config(connection, rule, *, catalog=None):
               "optional_voucher_type_id": voucher.pk, "optional_voucher_name": voucher.name, "tax_ledgers": taxes}
     if mode:
         config["invoice_representation"] = mode
-    if mode == "ACCOUNTING" and rule.get("invoice_representation"):
+    if mode == "ACCOUNTING":
         # The verified layout applies to its original voucher type and representation.
         config["accounting_voucher_verified"] = bool(
             connection.accounting_config.get("invoice_representation") == "ACCOUNTING"
@@ -169,7 +170,7 @@ def requested_rule_id(data):
     return value
 
 
-def eligible_rules(connection, customer, day, *, rates=None):
+def eligible_rules(connection, customer, day, *, rates=None, pending_item_rates=False):
     """Return compatible rules, keeping the supply and effective item-rate checks."""
     from .services import is_valid_gstin
 
@@ -188,7 +189,7 @@ def eligible_rules(connection, customer, day, *, rates=None):
     treatments = {treatment}
     if treatment == "UNREGISTERED":
         treatments.add("TAXABLE")
-    treatments.update(("EXEMPT", "NIL"))
+    treatments.update(ZERO_TAX_TREATMENTS)
     effective = [rule for rule in connection.sales_rules if rule["enabled"] and rule["treatment"] in treatments
         and (not rule["starts_on"] or date.fromisoformat(rule["starts_on"]) <= day)
         and (not rule["ends_on"] or day <= date.fromisoformat(rule["ends_on"]))]
@@ -219,18 +220,20 @@ def eligible_rules(connection, customer, day, *, rates=None):
                 if all(rate is not None for rate, _ in evidence):
                     rates_by_supply[jurisdiction] = {sum(rate for rate, _ in evidence)}
     candidates = [rule for rule in candidates if rates_by_supply[rule["supply"]] == {Decimal(rule["rate"])}
-                  or rates_by_supply[rule["supply"]] is None and rule["treatment"] not in {"EXEMPT", "NIL"}]
+                  or rates_by_supply[rule["supply"]] is None and (pending_item_rates or rule["treatment"] not in ZERO_TAX_TREATMENTS)]
     if not candidates:
         raise ValidationError("Add or enable a Sales rule that matches the supplier registration, place of supply and item GST rate.")
     return candidates
 
 
-def resolve(connection, customer, day, *, rates=None, context=None, rule_id=None, eligible=None):
+def resolve(connection, customer, day, *, rates=None, context=None, rule_id=None, eligible=None, pending_item_rates=False):
     if connection.sales_rules is None:
         if rule_id is not None:
             raise ValidationError("This company has no saved Sales rules.")
         return None
-    candidates = eligible if eligible is not None else eligible_rules(connection, customer, day, rates=rates)
+    candidates = eligible if eligible is not None else eligible_rules(
+        connection, customer, day, rates=rates, pending_item_rates=pending_item_rates,
+    )
     # Explicit selections and persisted preferences always use the saved rule as configured,
     # without the older independent customer ledger/voucher override.
     if rule_id is None and context is not None and getattr(connection, "pk", None):
@@ -252,7 +255,9 @@ def order_selection(context, order, supplied, *, connection=None, rule_id=None):
         if rule_id is not None:
             raise ValidationError("The chosen Sales rule is outside this workspace.")
         return supplied
-    rule = resolve(connection, order.customer, timezone.localdate(), context=context, rule_id=rule_id)
+    # Selection is provisional. Dispatch readiness verifies the chosen shipment lines.
+    rule = resolve(connection, order.customer, timezone.localdate(), context=context, rule_id=rule_id,
+                   pending_item_rates=True)
     selected = selection(rule)
     if any(value is not None and value != expected for value, expected in zip(supplied, selected)):
         raise ValidationError("The selection conflicts with the Sales rule for this shipment. Use its saved Sales settings.")

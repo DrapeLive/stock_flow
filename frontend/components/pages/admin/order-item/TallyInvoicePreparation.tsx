@@ -99,9 +99,10 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
           });
           return;
         }
-        const ruleId = selection?.sales_rule_id ?? result.options.sales_rule?.id;
+        const ruleId = result.options.sales_rule?.id;
         if (!result.ready && !result.connection_hold && result.class_check?.can_refresh &&
-            (!result.options.company_sales_rules || !result.options.sales_rules || ruleId)) {
+            (!result.options.company_sales_rules || !result.options.sales_rules ||
+              (ruleId && (!selection?.sales_rule_id || ruleId === selection.sales_rule_id)))) {
           setMessage("Verifying the selected accounting masters in Tally.");
           let { data: check } = await api.post<Check>(verify, ruleId ? { sales_rule_id: ruleId } : selection, options);
           for (let attempt = 0; active() && ["QUEUED", "READING"].includes(check.status) && attempt < 30; attempt++) {
@@ -117,7 +118,12 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
           setMessage(check.status === "VERIFIED" ? "" : check.message ?? "Verification is still pending. Refresh to check again.");
         }
       } catch (error) {
-        if (active()) toastError(error);
+        if (active()) {
+          // Keep the choices usable, but never save a previous selection's preview.
+          setPreview(current => current && { ...current, ready: false, invoice: undefined, preview_digest: undefined });
+          setMessage("Invoice preview could not be refreshed. Retry or select another Sales Rule.");
+          toastError(error);
+        }
       } finally { if (active()) setLoading(false); }
     }
     void load();
@@ -131,11 +137,12 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
 
   async function prepare() {
     if (sending.current || loading || !preview?.ready || workspace !== captureCommercialWorkspace()) return;
+    if (managed && !previewMatchesRule) return;
     sending.current = true;
     setSubmitting(true);
     try {
       const { data } = await api.post<{ invoice_id: number }>(url, {
-        ...selection, ...(!selection && selectedRule && { sales_rule_id: selectedRule.id }),
+        ...(managed ? { sales_rule_id: confirmedRuleId } : selection),
         ...(quantities && { quantities }), preview_digest: preview.preview_digest,
       }, commercialRequest(workspace));
       if (workspace === captureCommercialWorkspace()) onPrepared(data.invoice_id);
@@ -149,8 +156,11 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
   }
 
   const managed = preview?.options.company_sales_rules && !!preview.options.sales_rules;
+  const confirmedRuleId = preview?.options.sales_rule?.id;
+  const previewMatchesRule = !!confirmedRuleId &&
+    (!selection?.sales_rule_id || confirmedRuleId === selection.sales_rule_id);
   const selectedRule = preview?.options.sales_rules?.find(
-    rule => rule.id === (selection?.sales_rule_id ?? preview.options.sales_rule?.id));
+    rule => rule.id === (selection?.sales_rule_id ?? confirmedRuleId));
   const types = preview?.options.voucher_types?.filter((voucher) => voucher.selectable !== false) ?? [];
   const classes = preview?.options.voucher_classes_ready
     ? types.find((voucher) => voucher.id === selection?.voucher_type_id)?.classes ?? [] : [];
@@ -235,6 +245,6 @@ export default function TallyInvoicePreparation({ orderId, onPrepared }: {
     <button type="button" disabled={loading || submitting} onClick={() => refresh((previous) => previous + 1)}
       className="mr-3 rounded border px-3 py-2">Refresh invoice evidence</button>
     <button type="button" className="rounded bg-black px-3 py-2 text-white disabled:opacity-50"
-      disabled={loading || submitting || !preview?.ready || (!!managed && !selection?.sales_rule_id)} onClick={() => void prepare()}>Prepare Tally Invoice</button>
+      disabled={loading || submitting || !preview?.ready || (!!managed && !previewMatchesRule)} onClick={() => void prepare()}>Prepare Tally Invoice</button>
   </section>;
 }

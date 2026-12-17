@@ -1077,7 +1077,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         rule = {"id": "local-unregistered", "name": "Local taxable sales to unregistered customers",
                 "supply": "INTRASTATE", "treatment": "UNREGISTERED", "rate": "5",
                 "sales_ledger_id": self.config["sales_ledger_id"], "voucher_type_id": self.config["voucher_type_id"],
-                "voucher_class": "5%"}
+                "voucher_class": "5%", "enabled": True}
         self.first.sales_rules = [rule]
         self.first.save(update_fields=["sales_rules"])
         preset = {**rule, "invoice_stock_catalog_id": None, "intra_state": True}
@@ -1094,6 +1094,85 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         self.assertEqual(result["default_ledger_id"], rule["sales_ledger_id"])
         self.assertEqual(result["default_voucher_class"], "5%")
         self.assertNotIn("invoice_hold_reason", result)
+
+    def _invoice_rule(self, supplier, *, rule_id, supply, treatment, rate, tax_kinds):
+        from .models import TallyGstRegistration
+
+        registration = TallyGstRegistration.objects.create(
+            company=self.brand, connection=self.first, external_id=str(uuid4()), name="Verified GST registration",
+            gstin=supplier, state="Maharashtra" if supplier.startswith("27") else "Karnataka",
+            registration_type="Regular", effective_from=self.now.date() - timedelta(days=10), verified_at=self.observed,
+        )
+        rule = {
+            "id": rule_id, "name": rule_id, "treatment": treatment, "supply": supply, "rate": rate,
+            "registration_id": registration.pk, "sales_ledger_id": self.config["sales_ledger_id"],
+            "voucher_type_id": self.config["voucher_type_id"], "voucher_class": "", "invoice_representation": "ACCOUNTING",
+            "taxes": [row for row in self.config["tax_ledgers"] if row["kind"] in tax_kinds],
+            "enabled": True, "starts_on": None, "ends_on": None,
+        }
+        self.first.sales_rules = [rule]
+        self.first.save(update_fields=["sales_rules"])
+        return registration
+
+    def _rule_readiness(self, rule_id):
+        return dispatch_accounting_readiness(
+            operating_context(self.brand.pk), self.order.pk, self.selected, freshness=self.freshness,
+            apply_sales_rules=True, sales_rule_id=rule_id,
+        )
+
+    def _import_rates(self, rates):
+        for component, rate in rates.items():
+            TallyGstRate.objects.create(
+                company=self.brand, connection=self.first, stock_master=self.stock_master, source="STOCK_ITEM",
+                component=component, rate=Decimal(rate), effective_from=self.now.date() - timedelta(days=1),
+            )
+
+    def test_sales_rule_uses_selected_supplier_registration_for_unregistered_b2c(self):
+        self._invoice_rule("29ABCDE1234F1ZW", rule_id="verified-b2c", supply="INTERSTATE",
+                           treatment="TAXABLE", rate="5", tax_kinds={"IGST"})
+        self._import_rates({"CGST": "9", "SGST": "9", "IGST": "5"})
+        igst = next(row for row in self.config["tax_ledgers"] if row["kind"] == "IGST")
+        TallyMappingRule.objects.create(
+            company=self.brand, connection=self.first, rule_name="Shirt mapping", stock_master=self.stock_master,
+        )
+        TallyTaxLedgerRule.objects.create(
+            company=self.brand, connection=self.first, rule_name="Interstate GST", tax_kind="IGST",
+            ledger_id=igst["ledger_id"], rate_thresholds=[{"min_rate": 5, "max_rate": 5}],
+        )
+        for rule_engine in (False, True):
+            with self.subTest(rule_engine=rule_engine), self.settings(TALLY_RULE_ENGINE_ENABLED=rule_engine):
+                found = self._rule_readiness("verified-b2c")
+                self.assertTrue(found["ready"], found["blocking"])
+                snapshot = found["invoice_snapshot"]
+                self.assertEqual(snapshot["supplier_state_code"], "29")
+                self.assertFalse(snapshot["customer_gstin"])
+                self.assertEqual(snapshot["customer_gst_registration_type"], "UNREGISTERED")
+                self.assertEqual(snapshot["invoice_representation"], "ACCOUNTING")
+                self.assertEqual([row["ledger"] for row in snapshot["tax_allocations"]], ["Synthetic IGST"])
+                self.assertEqual(Decimal(snapshot["tax"]), Decimal(snapshot["subtotal"]) * Decimal("0.05"))
+
+    def test_zero_tax_sales_rule_requires_explicit_tally_rate_for_each_shipped_item(self):
+        self._invoice_rule("27ABCDE1234F1Z0", rule_id="verified-zero", supply="INTRASTATE",
+                           treatment="EXEMPT", rate="0", tax_kinds=set())
+        self.mapping.gst_rate = 0
+        self.mapping.save(update_fields=["gst_rate"])
+        self._import_rates({"CGST": "0", "SGST": "0"})
+        blocked = self._rule_readiness("verified-zero")
+        self.assertIn("zero_tax_rule_unverified", {row["code"] for row in blocked["blocking"]})
+        self._import_rates({"CESS": "0"})
+        for gstin, registration in (("", "UNREGISTERED"), ("27AAAAA0000A1Z2", "REGULAR")):
+            with self.subTest(registration=registration):
+                Customer.objects.filter(pk=self.customer.pk).update(gst=gstin, gst_registration_type=registration)
+                TallyLedger.objects.filter(pk=self.ledger.pk).update(gstin=gstin, gst_registration_type=registration)
+                found = self._rule_readiness("verified-zero")
+                self.assertTrue(found["ready"], found["blocking"])
+                snapshot = found["invoice_snapshot"]
+                self.assertEqual(snapshot["customer_gstin"], gstin)
+                self.assertEqual(snapshot["tax_allocations"], [])
+                self.assertEqual(Decimal(snapshot["total"]), Decimal(snapshot["subtotal"]))
+        TallyGstRate.objects.filter(stock_master=self.stock_master, component="CGST").update(rate=Decimal("2.50"))
+        blocked = self._rule_readiness("verified-zero")
+        self.assertFalse(blocked["ready"], blocked)
 
     def test_recurring_gst_profile_binds_bill_wise_evidence_to_the_party_and_source(self):
         from .services import installed_gst_item_pilot

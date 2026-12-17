@@ -119,9 +119,11 @@ class SalesRulesTests(SimpleTestCase):
               patch("apps.tally.services.sales_ledger_classification", return_value="eligible")):
             ledger.return_value.select_related.return_value.in_bulk.return_value = {11: SimpleNamespace(pk=11, name="Sales")}
             voucher.return_value.first.return_value = SimpleNamespace(pk=7, name="Accounting Sales", is_inventory_voucher=False)
-            configured = scoped_config(self.connection, choice)
-            self.assertEqual(configured["invoice_representation"], "ACCOUNTING")
-            self.assertFalse(configured["accounting_voucher_verified"])
+            for mode in ("ACCOUNTING", None):
+                with self.subTest(mode=mode):
+                    configured = scoped_config(self.connection, {**choice, "invoice_representation": mode})
+                    self.assertEqual(configured["invoice_representation"], "ACCOUNTING")
+                    self.assertFalse(configured["accounting_voucher_verified"])
             with self.assertRaisesMessage(ValidationError, "without an Item Invoice class"):
                 scoped_config(self.connection, {**choice, "voucher_class": "GST items"})
 

@@ -55,6 +55,9 @@ class _TallyInvoicePreparationScreenState
   List<Map> get _ledgers => _rows(_options['ledgers']);
   List<Map> get _salesRules => _rows(_options['sales_rules']);
   bool get _explicitRules => _options['company_sales_rules'] == true && _options['sales_rules'] is List;
+  Map? get _confirmedRule => _options['sales_rule'] as Map?;
+  bool get _confirmedSelection =>
+      !_explicitRules || (_salesRuleId != null && _confirmedRule?['id'] == _salesRuleId);
   List<Map> get _classes => _options['voucher_classes_ready'] == true
       ? _rows(_vouchers
           .where((row) => row['id'] == _voucher)
@@ -159,7 +162,8 @@ class _TallyInvoicePreparationScreenState
           }
         }
         if (_explicitRules) {
-          _salesRuleId = (_options['sales_rule'] as Map?)?['id'] as String?;
+          _salesRuleId = _manuallySelectedRuleId ??
+              _confirmedRule?['id'] as String?;
         }
         if (initial || _explicitRules) {
           _ledger = (_options['saved_ledger'] as Map?)?['id'] as int? ??
@@ -168,6 +172,7 @@ class _TallyInvoicePreparationScreenState
               _options['default_voucher_type_id'] as int?;
           final preferred = _options['default_voucher_class'] ??
               _options['configured_voucher_class'];
+          if (_explicitRules) _voucherClass = null;
           if (_classes.any((row) => row['name'] == preferred)) {
             _applyClass(preferred as String);
           }
@@ -187,7 +192,7 @@ class _TallyInvoicePreparationScreenState
         await _refreshMasters(refresh, connection);
       } else if (verify &&
           result['ready'] != true &&
-          (!_explicitRules || _salesRuleId != null) &&
+          _confirmedSelection &&
           result['connection_hold'] == null &&
           (result['class_check'] as Map?)?['can_refresh'] == true) {
         await _verify(refresh);
@@ -483,6 +488,7 @@ class _TallyInvoicePreparationScreenState
             100
         : null;
     final available = data?['ready'] == true &&
+        _confirmedSelection &&
         !_loading &&
         !_checking &&
         !_updatingQuantities &&
@@ -503,7 +509,7 @@ class _TallyInvoicePreparationScreenState
         blockers.firstOrNull ??
         _options['invoice_hold_reason'] as String?;
     final theme = Theme.of(context);
-    final rule = _options['sales_rule'] as Map?;
+    final rule = _confirmedRule;
     final ruleRate = num.tryParse('${rule?['rate']}');
     final ledger = _ledgers.where((row) => row['id'] == _ledger).firstOrNull;
     final voucher = _vouchers.where((row) => row['id'] == _voucher).firstOrNull;

@@ -226,10 +226,48 @@ test("selects the customer preference and posts an overridden Sales Rule rather 
   const dropdown = await screen.findByRole("combobox", { name: "Sales Rule" }) as HTMLSelectElement;
   await waitFor(() => expect(dropdown.value).toBe("gst-local"));
   expect(screen.getByText("Customer preference")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Prepare Tally Invoice" }) as HTMLButtonElement).disabled).toBe(false);
   fireEvent.change(dropdown, { target: { value: "gst-alternate" } });
   await waitFor(() => expect((screen.getByRole("button", { name: "Prepare Tally Invoice" }) as HTMLButtonElement).disabled).toBe(false));
   expect(screen.getByText("Sales ledger: Alternate Sales")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Prepare Tally Invoice" }));
   await waitFor(() => expect(open).toHaveBeenCalledWith(98));
   expect(post.mock.calls[0][1]).toEqual({ sales_rule_id: "gst-alternate", preview_digest: "gst-alternate" });
+});
+
+test("a blocked remembered rule can be replaced and a failed refresh cannot reuse the old preview", async () => {
+  const choices = [
+    { id: "retired", name: "Previously used", rate: "5", treatment: "TAXABLE", voucher_class: "", selectable: false },
+    { id: "taxable", name: "Taxable", rate: "5", treatment: "TAXABLE", voucher_class: "" },
+    { id: "exempt", name: "Exempt", rate: "0", treatment: "EXEMPT", voucher_class: "" },
+  ];
+  const base = {
+    customer: "Buyer", company: "Company", invoice_format: "ACCOUNTING", subtotal: "100.00", shipment_items: [],
+  };
+  function response(rule?: typeof choices[number]) {
+    return { data: { ...base, ready: !!rule, preview_digest: rule?.id, options: {
+      company_sales_rules: true, sales_rules: choices, preferred_sales_rule_id: "retired", sales_rule: rule,
+    }, blockers: rule ? [] : [{ message: "Select another Sales rule." }],
+    ...(rule && { invoice: { total: rule.id === "exempt" ? "100.00" : "105.00", lines: [], taxes: [] } }) } };
+  }
+  get.mockResolvedValueOnce(response()).mockResolvedValueOnce(response(choices[1]))
+    .mockRejectedValueOnce(new Error("No preview")).mockResolvedValueOnce(response(choices[2]));
+  const open = vi.fn();
+  post.mockResolvedValue({ data: { invoice_id: 99 } });
+  render(<TallyInvoicePreparation orderId={7} onPrepared={open} />);
+  const select = await screen.findByRole("combobox", { name: "Sales Rule" });
+  expect(await screen.findByText("Select another Sales rule.")).toBeTruthy();
+  fireEvent.change(select, { target: { value: "taxable" } });
+  expect(await screen.findByText("Grand total ₹105.00")).toBeTruthy();
+  fireEvent.change(select, { target: { value: "exempt" } });
+  expect(await screen.findByText(/preview could not be refreshed/)).toBeTruthy();
+  const prepare = screen.getByRole("button", { name: "Prepare Tally Invoice" }) as HTMLButtonElement;
+  expect(prepare.disabled).toBe(true);
+  fireEvent.click(prepare);
+  expect(post).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh invoice evidence" }));
+  expect(await screen.findByText("Grand total ₹100.00")).toBeTruthy();
+  fireEvent.click(prepare);
+  await waitFor(() => expect(open).toHaveBeenCalledWith(99));
+  expect(post.mock.calls[0][1]).toEqual({ sales_rule_id: "exempt", preview_digest: "exempt" });
 });
