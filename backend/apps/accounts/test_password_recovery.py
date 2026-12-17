@@ -1,18 +1,21 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from hashlib import sha256
+from re import search
 from secrets import token_hex
 from threading import Barrier
 from time import perf_counter
 from unittest import skipUnless
+from unittest.mock import patch
 
 from asgiref.sync import async_to_sync
 from channels.db import database_sync_to_async
 from channels.testing import WebsocketCommunicator
+from django.core import mail
 from django.db import close_old_connections, connection
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import RequestFactory, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
-from rest_framework.test import APIClient
+from rest_framework.test import APIClient, APIRequestFactory
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.business.models import Brand
@@ -178,3 +181,105 @@ class ConcurrentPasswordResetTests(TransactionTestCase):
             await socket.disconnect()
 
         async_to_sync(check)()
+
+
+
+@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", PASSWORD_RECOVERY_PROXY_COUNT=0)
+class PasswordRecoveryRequestTests(TestCase):
+    def setUp(self):
+        self.user = make_admin("recovery-delivery-fixture")
+        self.path = "/api/auth/forgot-password/"
+
+    def request(self, email, *, addr="192.0.2.10", **headers):
+        return APIClient().post(self.path, {"email": email}, format="json", REMOTE_ADDR=addr, **headers)
+
+    @patch("apps.accounts.views.send_password_recovery.apply_async")
+    def test_request_equivalence_and_async_delivery_of_digest(self, enqueue):
+        from .tasks import send_password_recovery
+
+        with self.assertNumQueries(0):
+            known = self.request(self.user.email.upper())
+            unknown = self.request("missing@fixture.invalid")
+        self.assertEqual((known.status_code, known.data), (unknown.status_code, unknown.data))
+        self.assertEqual(known.status_code, 200)
+        self.assertIn("no-store", known["Cache-Control"])
+        self.assertEqual(enqueue.call_count, 2)
+        self.assertEqual(mail.outbox, [])
+        self.assertFalse(PasswordResetToken.objects.filter(user=self.user).exists())
+        known_task, unknown_task = [call.kwargs["args"] for call in enqueue.call_args_list]
+        self.assertEqual(known_task, (self.user.email, None))
+        self.assertEqual(unknown_task, ("missing@fixture.invalid", None))
+
+        send_password_recovery.run(*unknown_task)
+        self.assertEqual(mail.outbox, [])
+        send_password_recovery.run(*known_task)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.user.email])
+        raw = search(r"token=([0-9a-f]{64})", mail.outbox[0].body).group(1)
+        self.assertEqual(PasswordResetToken.objects.get(user=self.user).token_digest, sha256(raw.encode()).hexdigest())
+        self.assertEqual(reset(raw).status_code, 200)
+
+    @patch("apps.accounts.views.send_password_recovery.apply_async")
+    def test_throttled_requests_leave_prior_links_and_authenticated_sessions_usable(self, enqueue):
+        from .tasks import send_password_recovery
+
+        self.user = make_admin("recovery-throttle-fixture")
+        session = login(self.user, mode="rotating").data
+        raw = link(self.user)
+        for peer in ("192.0.2.31", "192.0.2.32", "192.0.2.33", "192.0.2.34"):
+            response = self.request(self.user.email, addr=peer)
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(enqueue.call_count, 3)
+        send_password_recovery.run(self.user.email)
+        self.assertEqual(PasswordResetToken.objects.filter(user=self.user, used=False).count(), 2)
+        self.assertEqual(APIClient().get(PROFILE, **bearer(session["access"])).status_code, 200)
+        self.assertEqual(reset(raw).status_code, 200)
+
+    @patch("apps.accounts.views.send_password_recovery.apply_async")
+    def test_origin_limits_requests_with_changing_addresses_and_reset_attempts(self, enqueue):
+        for index in range(61):
+            response = self.request(f"other-{index}@fixture.invalid", addr="192.0.2.60",
+                                    HTTP_X_FORWARDED_FOR=f"198.51.100.{index + 1}")
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(enqueue.call_count, 60)
+        for index in range(30):
+            self.assertEqual(APIClient().post(RESET, {}, format="json", REMOTE_ADDR="192.0.2.61").status_code, 400)
+        self.assertEqual(APIClient().post(RESET, {}, format="json", REMOTE_ADDR="192.0.2.61").status_code, 429)
+        self.assertEqual(APIClient().post(RESET, {}, format="json", REMOTE_ADDR="192.0.2.62").status_code, 400)
+
+    def test_worker_restricts_test_scope_and_inactive_or_ambiguous_accounts(self):
+        from .tasks import send_password_recovery
+
+        scoped = Brand.objects.create(name="Recovery worker fixture scope")
+        send_password_recovery.run(self.user.email, scoped.pk)
+        self.assertEqual(mail.outbox, [])
+
+        self.user.is_active = False
+        self.user.save(update_fields=["is_active"])
+        send_password_recovery.run(self.user.email)
+        self.assertEqual(mail.outbox, [])
+        self.user.is_active = True
+        self.user.save(update_fields=["is_active"])
+        type(self.user).objects.create_user(username="alternate-case-fixture", email=self.user.email.upper())
+        send_password_recovery.run(self.user.email)
+        self.assertEqual(mail.outbox, [])
+        self.assertFalse(PasswordResetToken.objects.filter(user=self.user).exists())
+
+    def test_reset_token_cannot_cross_the_hosted_fixture_scope(self):
+        from .views import ResetPasswordView
+
+        raw = link(self.user)
+        brand = Brand.objects.create(name="Unrelated recovery workspace fixture")
+        request = APIRequestFactory().post(RESET, {"token": raw, "password": PASSWORD}, format="json")
+        request.tally_commercial_testing_brand = brand.pk
+        self.assertEqual(ResetPasswordView.as_view()(request).status_code, 400)
+        self.assertTrue(PasswordResetToken.objects.filter(user=self.user, used=False).exists())
+
+    @override_settings(PASSWORD_RECOVERY_PROXY_COUNT=2)
+    def test_only_configured_proxy_hops_contribute_to_origin_limit(self):
+        from .recovery_limits import recovery_origin
+
+        request = RequestFactory().get(
+            "/", REMOTE_ADDR="192.0.2.80", HTTP_X_FORWARDED_FOR="198.51.100.23, 198.51.100.42, 192.0.2.81",
+        )
+        self.assertEqual(recovery_origin(request), "198.51.100.42")

@@ -147,6 +147,8 @@ EMAIL_USE_TLS = config("EMAIL_USE_TLS", default=True)
 EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
 EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
 DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="noreply@example.com")
+# Zero uses the immediate peer. Set a trusted hop count only behind controlled ingress.
+PASSWORD_RECOVERY_PROXY_COUNT = config("PASSWORD_RECOVERY_PROXY_COUNT", default=0, cast=int)
 
 # VAPID
 PUBLIC_VAPID_KEY = config("PUBLIC_VAPID_KEY", "")

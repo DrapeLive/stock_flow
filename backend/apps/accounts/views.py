@@ -1,16 +1,16 @@
-from datetime import timedelta
 from hashlib import sha256
-from secrets import token_hex
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from django.middleware.csrf import get_token, rotate_token
-from django.core.mail import send_mail
 from django.utils import timezone
 from django.utils.cache import add_never_cache_headers
 from drf_spectacular.utils import extend_schema
+from kombu.exceptions import OperationalError
+from redis.exceptions import RedisError
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.permissions import IsAuthenticated
@@ -23,6 +23,8 @@ from .authentication import (
     revoke_access, revoke_browser_cookie, rotate_refresh, rotating_session, set_browser_session,
 )
 from .permissions import check_admin_pin
+from .recovery_limits import admit_recovery, recovery_origin
+from .tasks import send_password_recovery
 from .serializers import (
     LoginRequestSerializer,
     LoginResponseSerializer,
@@ -171,70 +173,33 @@ class ProfileView(APIView):
 
 
 class ForgotPasswordView(APIView):
+    authentication_classes = []
     permission_classes = []
 
     def post(self, request):
-        email = request.data.get("email", "").strip().lower()
-
-        if not email:
-            return Response(
-                {"error": "Email is required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        email = request.data.get("email")
+        if not isinstance(email, str) or len(email) > 254:
+            return Response({"error": "Enter a valid email address."}, status=status.HTTP_400_BAD_REQUEST)
+        email = email.strip().casefold()
+        try:
+            validate_email(email)
+        except ValidationError:
+            return Response({"error": "Enter a valid email address."}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            user = User.objects.get(email__iexact=email)
-        except User.DoesNotExist:
-            return Response(
-                {"error": "No account found with that email address."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        raw_token = token_hex(32)
-        with transaction.atomic():
-            User.objects.select_for_update().only("pk").get(pk=user.pk)
-            PasswordResetToken.objects.filter(user=user, used=False).update(used=True)
-            PasswordResetToken.objects.create(
-                user=user,
-                token_digest=sha256(raw_token.encode("utf-8")).hexdigest(),
-                expires_at=timezone.now() + timedelta(minutes=30),
-            )
-
-        reset_link = f"https://xlapparals.in/reset-password?token={raw_token}"
-
-        send_mail(
-            subject="XL Apparals - Reset your password",
-            message=(
-                f"Hello,\n\n"
-                f"Click the link below to reset your password. "
-                f"This link expires in 30 minutes.\n\n"
-                f"{reset_link}\n\n"
-                f"If you didn't request this, you can safely ignore this email.\n\n"
-                f"— The XL Apparals Team"
-            ),
-            html_message=(
-                f"""
-                <div style="font-family:sans-serif;max-width:480px;margin:auto;padding:32px;background:#fff;border-radius:12px;">
-                  <h2 style="color:#111;margin-bottom:8px;">Reset your password</h2>
-                  <p style="color:#555;">Hi {user.first_name or user.email},</p>
-                  <p style="color:#555;">Click the button below to reset your XL Apparals password. This link expires in <strong>30 minutes</strong>.</p>
-                  <a href="{reset_link}"
-                     style="display:inline-block;margin:24px 0;padding:14px 28px;background:#111;color:#fff;border-radius:8px;text-decoration:none;font-weight:600;">
-                    Reset Password
-                  </a>
-                  <p style="color:#999;font-size:13px;">If you didn't request this, you can safely ignore this email.</p>
-                </div>
-                """
-            ),
-            from_email=None,
-            recipient_list=[user.email],
-            fail_silently=False,
-        )
-
-        return Response(
-            {"message": "If that email exists, a reset link has been sent."},
-            status=status.HTTP_200_OK,
-        )
+            if (admit_recovery("request-origin", recovery_origin(request), limit=60)
+                    and admit_recovery("request-address", email, limit=3)):
+                send_password_recovery.apply_async(
+                    args=(email, getattr(request, "tally_commercial_testing_brand", None)),
+                    argsrepr="(<recovery address>, <workspace scope>)", expires=300, retry=False,
+                )
+        except (RedisError, OperationalError):
+            response = Response({"error": "Password recovery is temporarily unavailable."},
+                                status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        else:
+            response = Response({"message": "If an active account matches this email, a reset link will be sent."})
+        add_never_cache_headers(response)
+        return response
 
 
 class ResetPasswordView(APIView):
@@ -242,6 +207,15 @@ class ResetPasswordView(APIView):
     permission_classes = []
 
     def post(self, request):
+        try:
+            allowed = admit_recovery("reset-origin", recovery_origin(request), limit=30)
+        except RedisError:
+            return Response({"error": "Password recovery is temporarily unavailable."},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        if not allowed:
+            return Response({"error": "Please try password recovery again later."},
+                            status=status.HTTP_429_TOO_MANY_REQUESTS)
+
         raw_token = request.data.get("token")
         new_password = request.data.get("password")
         if not isinstance(raw_token, str) or not isinstance(new_password, str) or not raw_token or not new_password:
@@ -258,7 +232,11 @@ class ResetPasswordView(APIView):
         with transaction.atomic():
             owner_id = tokens.values_list("user_id", flat=True).first()
             # Lock the account first so different valid links cannot reset it concurrently.
-            user = User.objects.select_for_update().filter(pk=owner_id, is_active=True).first()
+            eligible = User.objects.select_for_update().filter(pk=owner_id, is_active=True)
+            testing_brand = getattr(request, "tally_commercial_testing_brand", None)
+            if testing_brand is not None:
+                eligible = eligible.filter(brand_id=testing_brand, is_superuser=False, role__in=("ADMIN", "AGENT"))
+            user = eligible.first()
             if user is None or not tokens.filter(user=user, expires_at__gt=timezone.now()).exists():
                 return Response(invalid, status=status.HTTP_400_BAD_REQUEST)
             try:
