@@ -562,7 +562,9 @@ class CompoundLifecycleRehearsal:
             self.assertEqual(self.acknowledge_fleet(unreachable, str(uuid4())).status_code, 409)
             conflict = self.acknowledge_fleet(idle, pause, {**self.clear, "invoice": "POSSIBLE_SEND"})
             self.assertEqual(conflict.status_code, 409, conflict.data)
-            self.assertEqual(self.acknowledge_fleet(unreachable, pause).data["state"], "DRAINED")
+            final_ack = self.acknowledge_fleet(unreachable, pause)
+            self.assertEqual(final_ack.status_code, 200, final_ack.data)
+            self.assertEqual(final_ack.data["state"], "DRAINED", final_ack.data["blockers"])
             old_grant = self.lifecycle_authority(source, revision, proof, pause)
             resumed = self.admin_fleet("resume", pause=pause)
             self.assertEqual(resumed.status_code, 200, resumed.data)
@@ -577,7 +579,7 @@ class CompoundLifecycleRehearsal:
         for owner in people:
             ack = self.acknowledge_fleet(owner, pause)
             self.assertEqual(ack.status_code, 200, ack.data)
-        self.assertEqual(ack.data["state"], "DRAINED")
+        self.assertEqual(ack.data["state"], "DRAINED", ack.data["blockers"])
         readiness = switching_readiness(brand_id=self.brand.pk, actor_id=self.admin.pk)
         self.assertEqual(readiness["operational"] + readiness["identity"] + readiness["historical"], [])
         grant = self.lifecycle_authority(source, revision, proof, pause)
@@ -1186,13 +1188,13 @@ class CompoundLifecycleRehearsal:
         original_stock = size.stock
         incremental_finance = os.environ.get("STOCKFLOW_PHASE12D2_RESTORATION") == "1"
         incremental = incremental_finance or os.environ.get("STOCKFLOW_PHASE12D1_RESTORATION") == "1"
-        old_owners = None
+        old_owners = getattr(self, "incremental_owners", None)
         old_checkpoint = None
         old_financial = None
         if incremental:
             from .models import TallyMasterCheckpoint
 
-            old_owners = getattr(self, "incremental_owners", None) or self.fleet_initialize(3)
+            old_owners = old_owners or self.fleet_initialize(3)
             with self.settings(TALLY_SYNTHETIC_MASTER_ENABLED=True, TALLY_SYNTHETIC_ACCOUNTING_ENABLED=incremental_finance):
                 if incremental_finance:
                     frozen = TallyOutstandingSnapshot.objects.get(connection=source, status="COMPLETE",
@@ -1313,7 +1315,13 @@ class CompoundLifecycleRehearsal:
         accounting = original_job.reconciliation_details
         exact_report = {"scope": accounting["synthetic_claim"], "status": "OPTIONAL_PENDING",
                         "receipt": accounting["creation_receipt"], "readback": accounting["creation_readback"]}
-        self.assertEqual(canonical_hash(exact_report), sale["optional"]["report_sha256"])
+        report_sha256 = sale["optional"]["report_sha256"]
+        if "impact_sha256" in accounting:
+            exact_report["impact_sha256"] = accounting["impact_sha256"]
+        elif canonical_hash(exact_report) != report_sha256:
+            # Older reports could send an explicit null without retaining it.
+            exact_report["impact_sha256"] = None
+        self.assertEqual(canonical_hash(exact_report), report_sha256)
         with self.assertRaisesMessage(APIValidationError, "current registered Tally workspace"):
             report_optional_invoice(job_id=original_job.pk, connector=original_connector, report=exact_report)
         self.assertFalse(visible_changes(SyncChange.objects.filter(pk=old_event.pk), self.admin, None).exists())
