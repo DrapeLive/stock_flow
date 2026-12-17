@@ -35,6 +35,49 @@ class OrderStatusScreen extends ConsumerStatefulWidget {
   ConsumerState<OrderStatusScreen> createState() => _OrderStatusScreenState();
 }
 
+class RetainedOrderInvoiceLink extends StatelessWidget {
+  const RetainedOrderInvoiceLink({
+    super.key,
+    required this.invoice,
+    required this.customerId,
+  });
+
+  final Map invoice;
+  final int customerId;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = [
+      "Invoice ${invoice['invoice_number']}",
+      if (invoice['sync_status'] != null)
+        tallyInvoiceStatus(invoice['sync_status']?.toString()),
+      if (invoice['voucher_number'] case final String number
+          when number.isNotEmpty)
+        number,
+    ].join(' · ');
+    final document = invoice['retained_document'];
+    if (document is! Map ||
+        document['version'] is! int ||
+        document['voucher'] is! int ||
+        document['ledger'] is! int) {
+      return Text(title);
+    }
+    final location = Uri(
+      path: '/admin/tally/voucher/${document['voucher']}',
+      queryParameters: {
+        'ledger': '${document['ledger']}',
+        'version': '${document['version']}',
+        'kind': 'capture',
+        'customer': '$customerId',
+      },
+    );
+    return TextButton(
+      onPressed: () => context.push(location.toString()),
+      child: Text(title),
+    );
+  }
+}
+
 class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   CatalogueSync get _projection => widget.archiveDataset == null ? CatalogueSync.orders : CatalogueSync.orderArchives;
   final _firstContent = FirstContentTiming();
@@ -1325,7 +1368,10 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                 _OrderSummaryCard(order: order, transports: transports, archiveDataset: widget.archiveDataset),
                 if (saved != null)
                   for (final invoice in (saved.payload['dispatch_invoices'] as List? ?? const []).whereType<Map>())
-                    _savedInvoice(invoice, order.customer.id),
+                    RetainedOrderInvoiceLink(
+                      invoice: invoice,
+                      customerId: order.customer.id,
+                    ),
                 Builder(builder: (context) {
                   final ordered = order.items.fold<int>(
                       0, (n, i) => n + i.quantity * (i.pieceCount ?? 1));
@@ -1392,20 +1438,6 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
               builder: (context, invoice, child) => _footer(order, invoice))
           : null,
     );
-  }
-
-  Widget _savedInvoice(Map invoice, int customer) {
-    final title = [
-      "Invoice ${invoice['invoice_number']}",
-      if (invoice['sync_status'] != null) tallyInvoiceStatus(invoice['sync_status']?.toString()),
-      if (invoice['voucher_number'] case final String number when number.isNotEmpty) number,
-    ].join(' · ');
-    final document = invoice['retained_document'];
-    if (document is! Map || document['version'] is! int || document['voucher'] is! int || document['ledger'] is! int) {
-      return Text(title);
-    }
-    return TextButton(onPressed: () => context.push('/admin/tally/voucher/${document['voucher']}'
-        '?ledger=${document['ledger']}&version=${document['version']}&customer=$customer'), child: Text(title));
   }
 
   Widget _footer(Order order, Map<String, dynamic>? invoice) {

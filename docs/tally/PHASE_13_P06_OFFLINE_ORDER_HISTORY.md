@@ -42,3 +42,11 @@ The first page remained staged while the fixture process was stopped. The first 
 The final cold restart ran with the fixture backend port still disconnected. The encrypted session and workspace reopened the new order from the incremental update and retained access to the historical order. The new order’s first populated detail frame took 1,279 ms. All three Samsung test phases passed. The Graphify code graph was updated. Raw device logs, response oracles, tool timings and the signed APK are in `D:\dev-cache\stockflow-development-builds\p06-offline-orders-20261218`.
 
 **P06 result · PASS on the isolated PostgreSQL and signed Samsung fixtures.**
+
+## Controlled parallel review
+
+The independent review reconciled the report with all three Samsung logs, the signed APK checksum and the focused PostgreSQL and Flutter logs. The acceptance measurements above remain from commit `ea6ff92602a41f0673b76a8081caebf82a98b4b8`.
+
+The retained order invoice link omitted the voucher document type. The router supplied an empty value, which the voucher endpoint rejects and which cannot address the matching encrypted document. The link now supplies `kind=capture` with the original voucher, ledger, version and customer. Two focused Flutter widget tests passed with realtime enabled. They verify the navigation parameters and that invoices without a verified document remain text references.
+
+The Samsung fixture did not include a verified order-linked voucher, so opening that particular link was verified by the widget tests. Physical opening of a linked voucher remains unverified. Retained voucher detail viewing and online PDF generation still use the existing P02 behavior.
