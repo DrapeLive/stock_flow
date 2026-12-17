@@ -1148,6 +1148,9 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
     def get_queryset(self):
 
         user = self.request.user
+        native_history = self.action == "list" and self.request.query_params.get("history") == "1"
+        if native_history:
+            check_workspace(self.request, actor_context(user).require())
 
         if self.action == "list" and user.brand_id and not getattr(self.request, "tally_hosted_customer_history", False):
             _maintain_order_list(user)
@@ -1159,7 +1162,12 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         qs = tenant_orders(user, qs)
 
         if self.action == "list":
-            qs = recent_orders(qs)
+            if native_history:
+                qs = qs.exclude(status="DRAFT").order_by("-created_at", "-pk")
+                if not self.request.query_params.get("search", "").strip().isdecimal():
+                    qs = _exclude_partial_dispatch_bundles(qs)
+            else:
+                qs = recent_orders(qs)
 
         customer_id = self.request.query_params.get("customer")
         if customer_id:

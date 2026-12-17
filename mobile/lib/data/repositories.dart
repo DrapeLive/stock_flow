@@ -214,7 +214,7 @@ class OrderRepo {
     Future<dynamic> fetch() async {
       final res = await ApiClient.dio.get<Map<String, dynamic>>(
         '/api/orders/',
-        queryParameters: filters.toQuery(),
+        queryParameters: {...filters.toQuery(), if (CatalogueSync.ordersEnabled) 'history': '1'},
       );
       return res.data;
     }
@@ -552,6 +552,18 @@ class OrderRepo {
   /// Order history for a customer detail page (mirrors `orderApi.getByCustomer`).
   Future<Paginated<Order>> byCustomer(int customerId,
       {int page = 1, int pageSize = 50}) async {
+    if (CatalogueSync.ordersEnabled) {
+      try {
+        return await getAll(OrderFilters(customer: customerId, page: page, pageSize: pageSize));
+      } on DioException catch (error) {
+        if (!AppCache.isNetworkFailure(error)) rethrow;
+        final saved = await CatalogueSync.orders.readOrders(customer: customerId, page: page, pageSize: pageSize);
+        if (saved == null) rethrow;
+        return Paginated.fromJson({'results': saved.rows, 'count': saved.count,
+          'next': page * pageSize < saved.count ? 'local' : null,
+          'previous': page > 1 ? 'local' : null}, Order.fromJson);
+      }
+    }
     final query = {'customer': customerId, 'page': page, 'page_size': pageSize};
     final data =
         await AppCache.networkFirst('orders', jsonEncode(query), () async {
@@ -565,6 +577,17 @@ class OrderRepo {
   /// Archived orders (mirrors `orderApi.getArchived`).
   Future<Paginated<Order>> archived({int page = 1, int pageSize = 50}) async {
     final query = {'page': page, 'page_size': pageSize};
+    if (CatalogueSync.ordersEnabled) {
+      final saved = await CatalogueSync.orders.readOrders(page: page, pageSize: pageSize,
+          statuses: const ['DISPATCHED'], dispatchedArchive: true);
+      if (saved != null) {
+        return Paginated.fromJson({'results': saved.rows, 'count': saved.count,
+          'next': page * pageSize < saved.count ? 'local' : null,
+          'previous': page > 1 ? 'local' : null}, Order.fromJson);
+      }
+      final result = await ApiClient.getCommercial<Map<String, dynamic>>('/api/orders/archived/', queryParameters: query);
+      return Paginated.fromJson(_asMap(result.data), Order.fromJson);
+    }
     final data = await AppCache.networkFirst('orders', 'archived', () async {
       final res = await ApiClient.dio.get<Map<String, dynamic>>(
           '/api/orders/archived/',
@@ -2514,20 +2537,46 @@ class TallyRepo {
     required String workspace,
     required Map<String, Object> filters,
   }) async {
-    final response = await ApiClient.getCommercial<Map<String, dynamic>>(
-      '/api/tally/outstanding/summary/',
-      workspace: workspace,
-      queryParameters: {
-        'report': 'archive',
-        'company': workspace.split(':').first,
-        'page_size': 15,
-        ...filters,
-      },
-    );
-    final data = response.data;
-    return data?['workspace'] == workspace && data?['historical'] == true
-        ? data!
-        : {};
+    Future<Map<String, dynamic>?> retained() async {
+      if (!CatalogueSync.ordersEnabled || workspace != (ApiClient.workspace ?? SyncStore.instance.workspace)) return null;
+      final part = filters['part'];
+      final page = filters['page'] as int? ?? 1;
+      final dataset = filters['dataset'] as int?;
+      const size = 15;
+      if (part == 'generations') {
+        final options = await CatalogueSync.orderArchives.retainedOptions();
+        final expiry = await CatalogueSync.orderArchives.retainedDeadline();
+        if (options == null || expiry == null) return null;
+        final sources = (options['generations'] as List).where((row) => dataset == null || row['dataset_id'] == dataset).toList();
+        return {'results': sources.skip((page - 1) * size).take(size).toList(), '_retained_until': expiry,
+          'previous': page > 1 ? 'local' : null, 'next': page * size < sources.length ? 'local' : null};
+      }
+      if (part != 'orders' || dataset == null) return null;
+      final records = await CatalogueSync.orderArchives.readOrders(page: page, pageSize: size, dataset: dataset);
+      if (records == null) return null;
+      return {'results': [for (final order in records.rows) {...order, 'customer': order['name'],
+          'invoices': order['dispatch_invoices']}], '_retained_until': records.expiresAt,
+        'previous': page > 1 ? 'local' : null, 'next': page * size < records.count ? 'local' : null};
+    }
+
+    if (ApiClient.workspace == null) {
+      final saved = await retained();
+      if (saved != null) return saved;
+    }
+    try {
+      final response = await ApiClient.getCommercial<Map<String, dynamic>>(
+        '/api/tally/outstanding/summary/', workspace: workspace,
+        queryParameters: {'report': 'archive', 'company': workspace.split(':').first, 'page_size': 15, ...filters},
+      );
+      final data = response.data;
+      return data?['workspace'] == workspace && data?['historical'] == true ? data! : {};
+    } on DioException catch (error) {
+      if (AppCache.isNetworkFailure(error)) {
+        final saved = await retained();
+        if (saved != null) return saved;
+      }
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> outstandingCustomers({

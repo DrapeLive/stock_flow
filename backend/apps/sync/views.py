@@ -16,7 +16,7 @@ from apps.orders.serializers import OrderSerializer
 from apps.orders.views import readable_orders, recent_orders, tenant_orders
 from apps.tally.customer_workflow import authorized_customers
 
-from .directory import agent_directory, customer_directory, order_directory, shared_reference, supplier_directory
+from .directory import agent_directory, archived_order_directory, customer_directory, order_directory, shared_reference, supplier_directory
 from .events import (
     COMMERCIAL_ENTITIES, cursor_bounds, event_payload, flush_publication_changes, pruned_through, tail_cursor,
 )
@@ -133,6 +133,8 @@ class SyncSnapshotView(APIView):
     def get(self, request):
         entity = request.query_params.get("entity", "")
         if request.query_params.get("protocol") == "2":
+            if entity == "order-archives":
+                return archived_order_directory(request, _limit(request, default=25, maximum=25))
             if entity in ("item-categories", "transports"):
                 return shared_reference(request, _limit(request, default=100, maximum=100),
                                         "item_category" if entity == "item-categories" else "transport")

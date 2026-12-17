@@ -13,6 +13,7 @@ import '../../core/sync/sync_store.dart';
 import '../../data/catalogue_database.dart';
 
 typedef RetainedLedgerTarget = ({int ledger, String revision, int expiresAt});
+typedef RetainedOrderPage = ({List<CatalogueRow> rows, int count, Map<String, int> counts, int savedAt, int expiresAt});
 
 class CatalogueSync {
   CatalogueSync._({this.entity});
@@ -20,6 +21,7 @@ class CatalogueSync {
   static final instance = CatalogueSync._();
   static final directory = CatalogueSync._(entity: 'customers');
   static final orders = CatalogueSync._(entity: 'orders');
+  static final orderArchives = CatalogueSync._(entity: 'order-archives');
   static final agents = CatalogueSync._(entity: 'agents');
   static final itemCategories = CatalogueSync._(entity: 'item-categories');
   static final transports = CatalogueSync._(entity: 'transports');
@@ -49,7 +51,7 @@ class CatalogueSync {
     ...masterReferences.values,
   ];
   static final sharedReferences = [agents, itemCategories, transports];
-  static final protectedProjections = [directory, orders, ...sharedReferences, ...tallyProjections];
+  static final protectedProjections = [directory, orders, orderArchives, ...sharedReferences, ...tallyProjections];
   static bool get directoryEnabled =>
       AppConfig.localDirectory &&
       !kIsWeb &&
@@ -66,7 +68,8 @@ class CatalogueSync {
   bool get _vouchers => entity == 'voucher-summaries';
   bool get _sharedReference => sharedReferences.contains(this);
   bool get _masterReference => masterReferences.containsValue(this);
-  bool get _resumableSnapshot => _customerFinance || _sharedReference || _masterReference;
+  bool get _ordersProjection => entity == 'orders' || entity == 'order-archives';
+  bool get _resumableSnapshot => _customerFinance || _sharedReference || _masterReference || _ordersProjection;
   bool get _billProjection => _customerFinance || _supplier;
   bool get _tallyProjection => _billProjection || _accountingList;
   bool get _accountingList => _ledgerMaster || _vouchers || _masterReference;
@@ -129,7 +132,7 @@ class CatalogueSync {
     final base = owner();
     if (!isDirectory || base == null) return base;
     final identity = jsonDecode(base) as List;
-    if ((entity == 'agents' || _supplier || _vouchers || _masterReference) &&
+    if ((entity == 'agents' || entity == 'order-archives' || _supplier || _vouchers || _masterReference) &&
         identity[3] != 'ADMIN') return null;
     if (_sharedReference) return jsonEncode([...identity, entity, 'references:${identity[1]}']);
     final stored = SyncStore.instance.workspace;
@@ -388,7 +391,7 @@ class CatalogueSync {
   Future<void> refreshDirectory() async {
     if (!directoryEnabled ||
         (!_sharedReference && (ApiClient.workspace == null || ApiClient.commercialRefreshPending)) ||
-        (entity == 'orders' && !ordersEnabled) ||
+        (_ordersProjection && !ordersEnabled) ||
         (_tallyProjection && !AppConfig.localFinancial)) return;
     final pending = _directoryRefresh;
     if (pending != null) {
@@ -433,37 +436,37 @@ class CatalogueSync {
     return valid == null && await _store.offlineDeadline(identity) != null;
   }
 
-  Future<({List<CatalogueRow> rows, int savedAt, int expiresAt})?>
-      readOrders() async {
+  Future<RetainedOrderPage?> readOrders({int page = 1, int pageSize = 50,
+      String search = '', List<String> statuses = const [], String? from, String? to,
+      int? agent, int? customer, int? dataset, bool dispatchedArchive = false}) async {
     final identity = _owner();
-    if (!ordersEnabled || entity != 'orders' || identity == null) return null;
-    final result = await _store.read(identity, limit: 150);
-    if (result == null || _owner() != identity) return null;
-    final cutoff = DateTime.now().subtract(const Duration(days: 30));
-    return (
-      rows: result.rows.where((row) {
-        final dispatched = DateTime.tryParse('${row['dispatched_at']}');
-        return row['status'] != 'DISPATCHED' ||
-            dispatched == null ||
-            dispatched.isAfter(cutoff);
-      }).toList(),
-      savedAt: result.state['saved_at'] as int,
-      expiresAt: result.state['expires_at'] as int,
-    );
+    if (!ordersEnabled || !_ordersProjection || identity == null ||
+        (entity == 'order-archives') != (dataset != null)) return null;
+    final revision = ApiClient.commercialReadRevision.value;
+    final limit = pageSize.clamp(1, 100);
+    final result = await _store.orderPage(identity, limit: limit, offset: (max(1, page) - 1) * limit,
+        search: search, statuses: statuses, from: from, to: to, agent: isAgent ? null : agent,
+        customer: customer, dataset: dataset, dispatchedArchive: dispatchedArchive);
+    return identity == _owner() && revision == ApiClient.commercialReadRevision.value ? result : null;
   }
 
   Future<({CatalogueRow payload, int savedAt, int expiresAt})?> readOrderDetail(
-      int id) async {
+      int id, {int? archiveDataset}) async {
     final owner = _owner();
-    if (!ordersEnabled || owner == null || ApiClient.commercialRefreshPending)
-      return null;
+    if (!ordersEnabled || !_ordersProjection || owner == null || ApiClient.commercialRefreshPending ||
+        (entity == 'order-archives') != (archiveDataset != null)) return null;
     final revision = _detailRevision;
+    final scopeRevision = ApiClient.commercialReadRevision.value;
     final authorized = await _store.directoryRecord(owner, id);
-    final saved = authorized == null
+    if (authorized == null || archiveDataset != null && authorized.row['order_dataset'] != archiveDataset) return null;
+    final saved = authorized.row['items'] is List && authorized.row['order_at'] is int
+        ? (payload: authorized.row, savedAt: authorized.savedAt, expiresAt: authorized.expiresAt)
+        : archiveDataset != null
         ? null
         : await _store.readRetainedDetail(owner, id, authorized.expiresAt);
     return owner == _owner() &&
             revision == _detailRevision &&
+            scopeRevision == ApiClient.commercialReadRevision.value &&
             !ApiClient.commercialRefreshPending
         ? saved
         : null;
@@ -502,11 +505,16 @@ class CatalogueSync {
 
   int get orderDetailRevision => _detailRevision;
 
-  Future<void> invalidateOrderDetail([int? id]) async {
+  Future<void> invalidateOrderDetail([int? id, bool removed = false]) async {
     _detailRevision++;
     final owner = _owner();
-    if (ordersEnabled && owner != null)
+    if (ordersEnabled && owner != null) {
       await _store.removeRetainedDetail(owner, id);
+      if (removed && id != null) {
+        await _store.forgetDirectoryRecord(owner, id);
+        _invalidateView();
+      }
+    }
   }
 
   static bool _scopeMatches(String owner, String scope) {
@@ -589,11 +597,12 @@ class CatalogueSync {
         }
         scope = page['scope'] as String;
         cursor = page['cursor'] as String;
-        if (_accountingList) {
+        if (_accountingList || _ordersProjection) {
           if (count == 0) {
             options = jsonEncode({
               'connection_id': page['connection_id'],
               'connection_name': page['connection_name'],
+              if (_ordersProjection) 'profile': page['profile'],
               ...?page['reference_options'] as CatalogueRow?,
             });
           }
@@ -812,6 +821,7 @@ class CatalogueSync {
           'protocol': 2,
           if (isDirectory) 'entity': entity,
           if (entity == 'customers') 'profile': 'native-v1',
+          if (entity == 'orders') 'profile': 'native-history-v1',
           if (entity == 'agents') 'reference_scope': 'shared',
           if (_customerFinance) 'bill_pages': '1',
           ...params
@@ -826,6 +836,7 @@ class CatalogueSync {
         data['schema'] != 2 ||
         data['scope'] is! String ||
         !_scopeMatches(identity, data['scope'] as String) ||
+        (_ordersProjection && data['profile'] != 'native-history-v1') ||
         (isDirectory &&
             data['workspace'] != (jsonDecode(identity) as List).last)) {
       if (current()) {

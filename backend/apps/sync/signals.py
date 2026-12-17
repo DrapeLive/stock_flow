@@ -199,12 +199,36 @@ def order_item_post_save(sender, instance, created, raw=False, **kwargs):
         _order_scope(order),
         dataset_id=order.dataset_id,
     )
+    previous = getattr(instance, "_sync_previous_type", None)
+    if previous and previous != instance.item_type:
+        _order_history_business_changed(order, previous)
 
 
 @receiver(post_delete, sender="orders.OrderItem")
 def order_item_post_delete(sender, instance, **kwargs):
     order = instance.order
     _emit(_order_company(order), "order", order.pk, "updated", _order_scope(order), dataset_id=order.dataset_id)
+    _order_history_business_changed(order, instance.item_type)
+
+
+def _order_history_business_changed(order, previous_type):
+    if (order.status != "DRAFT" and previous_type in ("gents", "kids")
+            and not order.items.filter(item_type=previous_type).exists()):
+        _emit(_order_company(order), "order_history_revoked", order.pk, "invalidated",
+              f"business:{previous_type}", dataset_id=order.dataset_id)
+
+
+@receiver(pre_save, sender="orders.OrderItem")
+def order_item_pre_save(sender, instance, raw=False, update_fields=None, **kwargs):
+    if not raw and instance.pk and (update_fields is None or "item_type" in update_fields):
+        instance._sync_previous_type = sender.objects.filter(pk=instance.pk).values_list("item_type", flat=True).first()
+
+
+@receiver(post_save, sender="orders.OrderLog")
+def order_history_log_saved(sender, instance, raw=False, **kwargs):
+    if not raw and instance.order.status != "DRAFT":
+        order = instance.order
+        _emit(_order_company(order), "order", order.pk, "updated", _order_scope(order), dataset_id=order.dataset_id)
 
 
 @receiver(post_save, sender="orders.DispatchInvoice")
@@ -220,12 +244,20 @@ def dispatch_post_save(sender, instance, created, raw=False, **kwargs):
         _order_scope(order),
         dataset_id=instance.dataset_id,
     )
+    if instance.dispatch_order_id != order.pk:
+        dispatched = instance.dispatch_order
+        _emit(_order_company(dispatched), "order", dispatched.pk, "updated", _order_scope(dispatched),
+              dataset_id=instance.dataset_id)
 
 
 @receiver(post_delete, sender="orders.DispatchInvoice")
 def dispatch_post_delete(sender, instance, **kwargs):
     order = instance.original_order
     _emit(_order_company(order), "order", order.pk, "updated", _order_scope(order), dataset_id=instance.dataset_id)
+    if instance.dispatch_order_id != order.pk:
+        dispatched = instance.dispatch_order
+        _emit(_order_company(dispatched), "order", dispatched.pk, "updated", _order_scope(dispatched),
+              dataset_id=instance.dataset_id)
 
 
 @receiver(post_save, sender="tally.TallySyncRequest")
@@ -244,6 +276,9 @@ def invoice_execution_changed(sender, instance, created, raw=False, update_field
     ):
         with transaction.atomic(), defer_publication_changes(instance.company_id):
             _emit(instance.company_id, "invoice", instance.invoice_id, "updated", "administrators",
+                  dataset_id=instance.invoice.dataset_id)
+            dispatched = instance.invoice.dispatch_order
+            _emit(instance.company_id, "order", dispatched.pk, "updated", _order_scope(dispatched),
                   dataset_id=instance.invoice.dataset_id)
 
 

@@ -27,14 +27,16 @@ import 'tally_invoice_preparation_screen.dart';
 enum _OrderTab { packing, dispatching }
 
 class OrderStatusScreen extends ConsumerStatefulWidget {
-  const OrderStatusScreen({super.key, required this.orderId});
+  const OrderStatusScreen({super.key, required this.orderId, this.archiveDataset});
   final int orderId;
+  final int? archiveDataset;
 
   @override
   ConsumerState<OrderStatusScreen> createState() => _OrderStatusScreenState();
 }
 
 class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
+  CatalogueSync get _projection => widget.archiveDataset == null ? CatalogueSync.orders : CatalogueSync.orderArchives;
   final _firstContent = FirstContentTiming();
   final _firstPacking = FirstContentTiming();
   _OrderTab _tab = _OrderTab.packing;
@@ -88,6 +90,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     SyncSignals.instance.orderDetails.addListener(_onOrderChanged);
     SyncSignals.instance.invoice.addListener(_onInvoiceChanged);
     if (CatalogueSync.ordersEnabled) {
+      _projection.directoryRevision.addListener(_onRetainedChanged);
       ApiClient.commercialReadRevision.addListener(_onScopeChanged);
       ref.listenManual(connectivityProvider, (previous, next) {
         if (previous?.valueOrNull == false && next.valueOrNull == true) {
@@ -110,6 +113,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     _transportOptions.dispose();
     _invoiceSyncJob.dispose();
     ApiClient.commercialReadRevision.removeListener(_onScopeChanged);
+    _projection.directoryRevision.removeListener(_onRetainedChanged);
     _retainedExpiry?.cancel();
     super.dispose();
   }
@@ -129,6 +133,12 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
       _loading = true;
     });
     if (!ApiClient.commercialRefreshPending && ApiClient.hasToken) _load();
+  }
+
+  void _onRetainedChanged() {
+    if (_order == null && !ApiClient.commercialRefreshPending) {
+      _load(keepTab: true, coalesce: true);
+    }
   }
 
   void _onOrderChanged() {
@@ -156,7 +166,12 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   @override
   void didUpdateWidget(covariant OrderStatusScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.orderId != widget.orderId) {
+    if (oldWidget.archiveDataset != widget.archiveDataset && CatalogueSync.ordersEnabled) {
+      final previous = oldWidget.archiveDataset == null ? CatalogueSync.orders : CatalogueSync.orderArchives;
+      previous.directoryRevision.removeListener(_onRetainedChanged);
+      _projection.directoryRevision.addListener(_onRetainedChanged);
+    }
+    if (oldWidget.orderId != widget.orderId || oldWidget.archiveDataset != widget.archiveDataset) {
       setState(() {
         _order = null;
         _retained = null;
@@ -215,34 +230,57 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     bool current() =>
         mounted &&
         read == _read &&
+        revision == ApiClient.commercialReadRevision.value &&
         (scope == null || scope == ApiClient.workspace);
-    if (showRetained && _order == null && CatalogueSync.ordersEnabled) {
-      unawaited(() async {
+    final localOnly = widget.archiveDataset != null ||
+        (CatalogueSync.ordersEnabled && ref.read(connectivityProvider).valueOrNull == false);
+    Future<void> loadSaved() async {
         try {
           final saved =
-              await CatalogueSync.orders.readOrderDetail(widget.orderId);
+              await _projection.readOrderDetail(widget.orderId, archiveDataset: widget.archiveDataset);
           if (!current() ||
               _order != null ||
-              saved == null ||
               revision != ApiClient.commercialReadRevision.value) {
             return;
           }
           _retainedExpiry?.cancel();
-          setState(() => _retained = saved);
+          setState(() {
+            _retained = saved;
+            if (localOnly) {
+              _loading = false;
+              _error = saved == null ? 'This order has not been saved for offline viewing or access has expired.' : null;
+            }
+          });
+          if (saved == null) return;
           _retainedExpiry = Timer(
             Duration(
                 milliseconds:
                     saved.expiresAt - DateTime.now().millisecondsSinceEpoch),
             () {
-              if (mounted && identical(_retained, saved))
-                setState(() => _retained = null);
+              if (mounted && identical(_retained, saved)) {
+                setState(() {
+                  _retained = null;
+                  _error = 'Reconnect to verify access to this order.';
+                  _loading = false;
+                });
+              }
             },
           );
         } catch (_) {
-          // The live order can still load when local storage is unavailable.
+          if (current() && localOnly) setState(() {
+            _retained = null;
+            _loading = false;
+            _error = 'Saved order details are unavailable.';
+          });
         }
-      }());
     }
+    if (localOnly) {
+      if (_order != null) setState(() => _order = null);
+      await loadSaved();
+      if (_activeLoad?.read == read) _activeLoad = null;
+      return;
+    }
+    if (showRetained && _order == null && CatalogueSync.ordersEnabled) unawaited(loadSaved());
     try {
       final order =
           await repos.order.getOne(widget.orderId, retainDetail: true);
@@ -1284,9 +1322,10 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                       ),
                     ),
                   ),
-                _OrderSummaryCard(order: order, transports: transports),
-                if (saved != null && order.dispatchInvoiceNumber != null)
-                  Text('Invoice ${order.dispatchInvoiceNumber}'),
+                _OrderSummaryCard(order: order, transports: transports, archiveDataset: widget.archiveDataset),
+                if (saved != null)
+                  for (final invoice in (saved.payload['dispatch_invoices'] as List? ?? const []).whereType<Map>())
+                    _savedInvoice(invoice, order.customer.id),
                 Builder(builder: (context) {
                   final ordered = order.items.fold<int>(
                       0, (n, i) => n + i.quantity * (i.pieceCount ?? 1));
@@ -1353,6 +1392,20 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
               builder: (context, invoice, child) => _footer(order, invoice))
           : null,
     );
+  }
+
+  Widget _savedInvoice(Map invoice, int customer) {
+    final title = [
+      "Invoice ${invoice['invoice_number']}",
+      if (invoice['sync_status'] != null) tallyInvoiceStatus(invoice['sync_status']?.toString()),
+      if (invoice['voucher_number'] case final String number when number.isNotEmpty) number,
+    ].join(' · ');
+    final document = invoice['retained_document'];
+    if (document is! Map || document['version'] is! int || document['voucher'] is! int || document['ledger'] is! int) {
+      return Text(title);
+    }
+    return TextButton(onPressed: () => context.push('/admin/tally/voucher/${document['voucher']}'
+        '?ledger=${document['ledger']}&version=${document['version']}&customer=$customer'), child: Text(title));
   }
 
   Widget _footer(Order order, Map<String, dynamic>? invoice) {
@@ -1705,9 +1758,19 @@ class _OrderTabs extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _OrderSummaryCard extends StatelessWidget {
-  const _OrderSummaryCard({required this.order, required this.transports});
+  const _OrderSummaryCard({required this.order, required this.transports, this.archiveDataset});
   final Order order;
   final List<Transport> transports;
+  final int? archiveDataset;
+
+  void _openBundle(BuildContext context, int id) {
+    if (archiveDataset == null) {
+      context.push('/admin/order/status/$id');
+    } else {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) =>
+          OrderStatusScreen(orderId: id, archiveDataset: archiveDataset)));
+    }
+  }
 
   String _label(int? id) => transports
       .firstWhere((t) => t.id == id, orElse: () => Transport(id: -1, name: ''))
@@ -1802,9 +1865,7 @@ class _OrderSummaryCard extends StatelessWidget {
                   if (order.dispatchHistory.isNotEmpty)
                     for (var i = 0; i < order.dispatchHistory.length; i++)
                       TextButton(
-                        onPressed: () => context.push(
-                          '/admin/order/status/${order.dispatchHistory[i].id}',
-                        ),
+                        onPressed: () => _openBundle(context, order.dispatchHistory[i].id),
                         child: Text(
                           'Bundle ${i + 1} · order #${order.dispatchHistory[i].id} · '
                           '${formatInrInt(num.tryParse(order.dispatchHistory[i].totalPrice ?? '') ?? 0)}',
@@ -1812,9 +1873,7 @@ class _OrderSummaryCard extends StatelessWidget {
                       )
                   else
                     TextButton(
-                      onPressed: () => context.push(
-                        '/admin/order/status/${order.splitFrom}',
-                      ),
+                      onPressed: () => _openBundle(context, order.splitFrom!),
                       child: Text('View dispatched order #${order.splitFrom}'),
                     ),
                 ],

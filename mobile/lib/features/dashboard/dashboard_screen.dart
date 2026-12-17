@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,7 +15,6 @@ import '../../core/utils/order_packing.dart';
 import '../../core/utils/perf.dart';
 import '../../core/utils/status_maps.dart';
 import '../../data/repositories.dart';
-import '../../data/catalogue_database.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
 import '../../shared/admin_shell.dart';
@@ -87,7 +87,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   final Map<AdminTab, int> _pageByTab = {};
   List<Agent> _agents = const [];
   Set<int> _viewedIds = const {};
-  bool _hasOrderCounts = false;
   List<({int id, String status})> _allIds = const [];
   bool _showUnreadOnly = false;
   bool _showFilters = false;
@@ -135,7 +134,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   List<Order> _orders = const [];
   int _totalPages = 1;
   final int _pageSize = 50;
-  ({List<Order> rows, int savedAt, int expiresAt})? _retainedOrders;
+  RetainedOrderPage? _retainedOrders;
+  String? _retainedOrderQuery;
   int _retainedRead = 0;
   String? _loadedOrderQuery;
   Timer? _retainedExpiry;
@@ -200,11 +200,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         return;
       setState(() {
         _retainedOrders = null;
+        _retainedOrderQuery = null;
         _orders = [];
         _loadedOrderQuery = null;
         _allIds = const [];
         _viewedIds = const {};
-        _hasOrderCounts = false;
         _drafts = const [];
         _ownDrafts = const [];
         _draftCount = 0;
@@ -227,37 +227,38 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   Future<void> _readRetainedOrders() async {
+    if (_tab == AdminTab.drafts) return;
     final read = ++_retainedRead;
     final revision = ApiClient.commercialReadRevision.value;
+    final query = _orderQuery;
+    final key = query.cacheKey();
     try {
-      final retained = await CatalogueSync.orders.readOrders();
+      final retained = await CatalogueSync.orders.readOrders(
+        page: query.page, pageSize: query.pageSize, search: query.search ?? '', statuses: query.statuses,
+        from: query.fromDate, to: query.toDate, agent: query.agent, customer: query.customer,
+      );
       if (!mounted ||
           read != _retainedRead ||
+          key != _orderQuery.cacheKey() ||
           revision != ApiClient.commercialReadRevision.value) return;
       _retainedExpiry?.cancel();
-      setState(() => _retainedOrders = retained == null
-          ? null
-          : (
-              rows: retained.rows.map(_retainedCard).toList(growable: false),
-              savedAt: retained.savedAt,
-              expiresAt: retained.expiresAt,
-            ));
+      setState(() {
+        _retainedOrders = retained;
+        _retainedOrderQuery = key;
+      });
       if (retained != null) {
         final remaining =
             retained.expiresAt - DateTime.now().millisecondsSinceEpoch;
         _retainedExpiry =
             Timer(Duration(milliseconds: remaining > 0 ? remaining : 0), () {
-          if (mounted) setState(() => _retainedOrders = null);
+          if (mounted) setState(() {
+            _retainedOrders = null;
+            if (!_hasLiveOrderPage) _error = 'Reconnect to verify access to order history.';
+          });
         });
       }
     } catch (_) {} // Keep the last authorized projection until its lease expires.
   }
-
-  static Order _retainedCard(CatalogueRow row) => Order.fromJson({
-        ...row,
-        'customer_details': {'id': row['customer_id'], 'name': row['name']},
-        'agent_details': {'id': row['agent_id'], 'username': row['agent_name']},
-      });
 
   Future<void> _readLocalDrafts() async {
     final generation = ++_localDraftRead;
@@ -370,7 +371,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         setState(() {
           _viewedIds = viewed.toSet();
           _allIds = allIds;
-          _hasOrderCounts = true;
         });
         Perf.end('dash:counts', 'TTC');
         _syncPulse();
@@ -410,15 +410,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     // 30-minute window + non-empty filter), not the order-ids snapshot.
     if (tab == AdminTab.drafts)
       return _draftCount + _ownDraftCount + _localDrafts.length;
-    if (!_hasOrderCounts && !_hasLiveOrderPage && !_showUnreadOnly) {
+    if (!_showUnreadOnly) {
       final retained = _retainedOrders;
       if (retained != null) {
         final status = orderStatusForTab(tab);
-        return retained.rows
-            .where((row) =>
-                row.status != 'DRAFT' &&
-                (status == null || row.status == status))
-            .length;
+        return status == null ? retained.counts.values.fold(0, (total, count) => total + count)
+            : retained.counts[status] ?? 0;
       }
     }
     return orderCountForTab(
@@ -438,7 +435,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         statuses: [_statusParam].whereType<String>().toList(),
         fromDate: _from.isEmpty ? null : _from,
         toDate: _to.isEmpty ? null : _to,
-        agent: _agentFilter,
+        agent: CatalogueSync.isAgent ? null : _agentFilter,
         customer: _customerFilter,
       );
 
@@ -453,11 +450,24 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final revision = ApiClient.commercialReadRevision.value;
     final query = _orderQuery;
     final key = query.cacheKey();
+    final reading = CatalogueSync.ordersEnabled ? _readRetainedOrders() : Future<void>.value();
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
+      if (CatalogueSync.ordersEnabled && ref.read(connectivityProvider).valueOrNull == false) {
+        await reading;
+        if (mounted && gen == _loadOrdersGen) {
+          setState(() {
+            _orders = const [];
+            _loadedOrderQuery = null;
+            _loading = false;
+            _error = _hasRetainedOrderPage ? null : 'Offline order history has not finished syncing.';
+          });
+        }
+        return _hasRetainedOrderPage;
+      }
       final res = await repos.order.getAll(query, forceRefresh: force);
       if (mounted &&
           gen == _loadOrdersGen &&
@@ -475,6 +485,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         return true;
       }
     } catch (e) {
+      await reading;
       if (mounted &&
           gen == _loadOrdersGen &&
           revision == ApiClient.commercialReadRevision.value) {
@@ -489,10 +500,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         });
       }
     }
-    return false;
+    return _hasRetainedOrderPage;
   }
 
   bool get _hasLiveOrderPage => _loadedOrderQuery == _orderQuery.cacheKey();
+  bool get _hasRetainedOrderPage => !_hasLiveOrderPage && _tab != AdminTab.drafts &&
+      !_showUnreadOnly && _retainedOrders != null && _retainedOrderQuery == _orderQuery.cacheKey();
 
   void _expireLivePage() {
     _liveExpiry?.cancel();
@@ -516,23 +529,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   List<Order> get _savedOrderRows {
-    final retained = _retainedOrders;
-    if (retained == null ||
-        _hasLiveOrderPage ||
-        _tab == AdminTab.drafts ||
-        (_pageByTab[_tab] ?? 1) != 1 ||
-        _showUnreadOnly ||
-        _debouncedSearch.isNotEmpty ||
-        _from.isNotEmpty ||
-        _to.isNotEmpty ||
-        _agentFilter != null ||
-        _customerFilter != null) return const [];
-    return retained.rows
-        .where((row) =>
-            row.status != 'DRAFT' &&
-            (_statusParam == null || _statusParam == row.status))
-        .take(_pageSize)
-        .toList();
+    return _hasRetainedOrderPage
+        ? _retainedOrders!.rows.map(Order.fromJson).toList(growable: false)
+        : const [];
   }
 
   /// Loads recent agent drafts and the admin's own drafts. Runs on startup and
@@ -948,12 +947,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           const SizedBox(height: 4),
           if (_loading && isDrafts && _drafts.isNotEmpty)
             const LinearProgressIndicator(minHeight: 2),
-          if (savedRows.isNotEmpty && _error != null)
+          if (_hasRetainedOrderPage)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               child: Text(
                   'Last synced orders · ${DateFormat.yMMMd().add_jm().format(DateTime.fromMillisecondsSinceEpoch(_retainedOrders!.savedAt))}'),
             ),
+          if (CatalogueSync.ordersEnabled && !isDrafts && _retainedOrders == null && _hasLiveOrderPage)
+            const Padding(padding: EdgeInsets.symmetric(horizontal: 12),
+              child: Text('Order history is still being saved for offline use.')),
           Expanded(
             child: isDrafts
                 ? _draftsBody(bottomPad)
@@ -961,7 +963,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                     ? PageLoading(
                         label:
                             'Loading ${activeTabName.toLowerCase()} orders...')
-                    : _error != null && filteredOrders.isEmpty
+                    : _error != null && filteredOrders.isEmpty && !_hasRetainedOrderPage
                         ? SingleChildScrollView(
                             child: EmptyState(
                               icon: Icons.cloud_off,
@@ -1026,8 +1028,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     if (i == filteredOrders.length) {
                                       return _PaginationBar(
                                         currentPage: _pageByTab[_tab] ?? 1,
-                                        totalPages:
-                                            _hasLiveOrderPage ? _totalPages : 1,
+                                        totalPages: _hasLiveOrderPage ? _totalPages :
+                                            max(1, ((_retainedOrders?.count ?? 0) / _pageSize).ceil()),
                                         onPage: (p) {
                                           setState(() => _pageByTab[_tab] = p);
                                           _loadOrders();
@@ -1314,8 +1316,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          _filterField('Agent', _agentDropdown()),
+          if (!CatalogueSync.ordersEnabled || !CatalogueSync.isAgent) ...[
+            const SizedBox(height: 10),
+            _filterField('Agent', _agentDropdown()),
+          ],
           const SizedBox(height: 10),
           _filterField('Customer', _customerChip()),
           const SizedBox(height: 12),

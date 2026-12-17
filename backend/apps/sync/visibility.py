@@ -27,7 +27,7 @@ def visible_changes(queryset, user, agent_id, context=None):
     master_invalidation = Q(entity__in=master_topics, scope="company", entity_id="0") & commercial
     business = admin_business(user)
     if admin and not business:
-        return queryset.filter(permanent | commercial)
+        return queryset.filter(permanent | commercial).exclude(entity="order_history_revoked")
 
     from apps.orders.views import readable_orders, tenant_orders
     from apps.tally.customer_workflow import authorized_customers
@@ -51,6 +51,7 @@ def visible_changes(queryset, user, agent_id, context=None):
         queryset = queryset.alias(commercial_invoice_visible=Exists(visible_invoices))
         orders = orders.filter(Q(status="DRAFT", created_by=user) | (~Q(status="DRAFT") & Q(items__item_type=business)))
         eligible = (Q(entity="customer") | Q(entity="order", commercial_order_visible=True)
+                    | Q(entity="order_history_revoked", scope=f"business:{business}")
                     | Q(entity="invoice", scope="administrators", commercial_invoice_visible=True)
                     | Q(entity__in=("tally_status", "tally_configuration", "supplier", "voucher_summary",
                                     *master_topics, *MASTER_REFERENCE_TOPICS.values()),

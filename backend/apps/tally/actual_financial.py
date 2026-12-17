@@ -492,7 +492,7 @@ def retained_financial_versions(connection_id, workspace_revision, epoch):
     ).order_by("external_id", "-run__source_snapshot_at", "-pk").distinct("external_id")
 
 
-def current_invoice_voucher(job):
+def _current_invoice_voucher_version(job):
     receipt = job.reconciliation_details.get("creation_receipt") or {}
     epoch = job.invoice_snapshot.get("source_epoch")
     master = receipt.get("master_id")
@@ -509,6 +509,21 @@ def current_invoice_voucher(job):
     ).first()
     if (not version or version.disposition != "VERIFIED" or version.evidence.get("master_id") != master
             or version.evidence.get("company_guid") != receipt.get("company_guid")):
+        return None
+    return version
+
+
+def retained_invoice_document_reference(job):
+    version = _current_invoice_voucher_version(job)
+    if (version and version.voucher_id and job.ledger_id and version.party_ledger_id == job.ledger_id
+            and voucher_detail_state(version.evidence) == "AVAILABLE"):
+        return {"voucher": version.voucher_id, "version": version.pk, "ledger": job.ledger_id}
+    return None
+
+
+def current_invoice_voucher(job):
+    version = _current_invoice_voucher_version(job)
+    if version is None:
         return None
     evidence = version.evidence
     current = {"state": evidence["state"], "number": evidence["voucher_number"],

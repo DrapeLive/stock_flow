@@ -1,13 +1,18 @@
+import 'dart:async';
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
 import '../../shared/widgets.dart';
+import '../items/catalogue_sync.dart';
 import 'archived_item_card.dart';
 
 /// Mirrors `components/pages/profile/ProfilePage.tsx` (admin context).
@@ -27,16 +32,31 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   List<Item> _archivedItems = const [];
   List<Order> _archivedOrders = const [];
   bool _archivesLoading = false;
+  bool _orderArchiveAvailable = false;
+  int _orderArchiveRequest = 0;
+  int _orderArchivePage = 1;
+  bool _nextOrderArchivePage = false;
+  Timer? _orderArchiveExpiry;
   int? _expandedItem;
 
   @override
   void initState() {
     super.initState();
+    ApiClient.commercialReadRevision.addListener(_clearOrderArchives);
+    CatalogueSync.orders.directoryRevision.addListener(_refreshOrderArchives);
     if (['profile', 'settings', 'archives'].contains(widget.initialTab)) {
       _tab = widget.initialTab;
     }
     _loadProfile();
     if (_tab == 'archives') _loadArchives();
+  }
+
+  @override
+  void dispose() {
+    ApiClient.commercialReadRevision.removeListener(_clearOrderArchives);
+    CatalogueSync.orders.directoryRevision.removeListener(_refreshOrderArchives);
+    _orderArchiveExpiry?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadProfile() async {
@@ -57,21 +77,62 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   Future<void> _loadArchives() async {
     setState(() => _archivesLoading = true);
+    await Future.wait([_loadArchivedItems(), _loadArchivedOrders()]);
+    if (mounted) setState(() => _archivesLoading = false);
+  }
+
+  Future<void> _loadArchivedItems() async {
     try {
       final items = await repos.item.archived();
-      final orders = (await repos.order.archived()).results;
-      if (!mounted) return;
+      if (mounted) setState(() => _archivedItems = items);
+    } catch (_) {}
+  }
+
+  void _refreshOrderArchives() {
+    if (_tab == 'archives') unawaited(_loadArchivedOrders());
+  }
+
+  void _clearOrderArchives() {
+    _orderArchiveExpiry?.cancel();
+    _orderArchiveRequest++;
+    setState(() {
+      _archivedOrders = const [];
+      _orderArchiveAvailable = false;
+      _nextOrderArchivePage = false;
+      _orderArchivePage = 1;
+    });
+    _refreshOrderArchives();
+  }
+
+  Future<void> _loadArchivedOrders() async {
+    final request = ++_orderArchiveRequest;
+    try {
+      final saved = await repos.order.archived(page: _orderArchivePage);
+      final expiry = CatalogueSync.ordersEnabled ? await CatalogueSync.orders.retainedDeadline() : null;
+      if (!mounted || request != _orderArchiveRequest) return;
+      _orderArchiveExpiry?.cancel();
       setState(() {
-        _archivedItems = items;
-        _archivedOrders = orders;
-        _archivesLoading = false;
+        _archivedOrders = saved.results;
+        _orderArchiveAvailable = true;
+        _nextOrderArchivePage = saved.next != null;
       });
-    } catch (e) {
-      if (mounted) {
-        setState(() => _archivesLoading = false);
-        AppToast.error(context, 'Failed to load archives');
+      if (expiry != null) {
+        _orderArchiveExpiry = Timer(Duration(milliseconds: max(0, expiry - DateTime.now().millisecondsSinceEpoch)),
+            _clearOrderArchives);
       }
+    } catch (_) {
+      if (!mounted || request != _orderArchiveRequest) return;
+      setState(() {
+        _archivedOrders = const [];
+        _orderArchiveAvailable = false;
+        _nextOrderArchivePage = false;
+      });
     }
+  }
+
+  void _pageOrderArchives(int offset) {
+    setState(() => _orderArchivePage += offset);
+    _loadArchivedOrders();
   }
 
   void _switchTab(String next) {
@@ -441,10 +502,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               )),
         const SizedBox(height: 20),
         _sectionHeader('Archived Orders'),
-        if (_archivedOrders.isEmpty)
+        if (!_orderArchiveAvailable)
+          _emptyCard('Archived order history is unavailable')
+        else if (_archivedOrders.isEmpty)
           _emptyCard('No archived orders')
         else
           ..._archivedOrders.map((order) => _archivedOrderRow(order)),
+        if (_orderArchivePage > 1 || _nextOrderArchivePage)
+          Row(children: [
+            if (_orderArchivePage > 1) TextButton(onPressed: () => _pageOrderArchives(-1), child: const Text('Previous')),
+            if (_nextOrderArchivePage) TextButton(onPressed: () => _pageOrderArchives(1), child: const Text('Next')),
+          ]),
         const SizedBox(height: 20),
       ],
     );

@@ -56,7 +56,7 @@ class CatalogueDatabase {
     }
     return cipher.openDatabase(path,
         password: key,
-        version: 7,
+        version: 8,
         onConfigure: _configure,
         onCreate: _create, onUpgrade: (db, from, to) async {
       if (from < 2) await _createOrderDetails(db);
@@ -65,6 +65,7 @@ class CatalogueDatabase {
       if (from < 5) await _indexVoucherSummaries(db);
       if (from < 6) await _addOfflineGrant(db);
       if (from < 7) await _indexFinancialBills(db);
+      if (from < 8) await _indexOrderHistory(db);
     });
   }
 
@@ -105,6 +106,7 @@ class CatalogueDatabase {
       await _createFinancialBills(db);
       await _indexFinancialBills(db);
       await _indexVoucherSummaries(db);
+      await _indexOrderHistory(db);
     } else {
       await _createCatalogueImages(db);
     }
@@ -354,6 +356,60 @@ class CatalogueDatabase {
     _copyBills(batch, shadow, 0, owner, slot, id);
     batch.delete('catalogue_items', where: 'owner = ? AND slot = 0 AND id = ?',
         whereArgs: [shadow, id]);
+  }
+
+  Future<void> _indexOrderHistory(Database db) async {
+    await db.execute('ALTER TABLE catalogue_items ADD COLUMN order_at INTEGER');
+    await db.execute('ALTER TABLE catalogue_items ADD COLUMN order_day TEXT');
+    await db.execute('ALTER TABLE catalogue_items ADD COLUMN order_agent INTEGER');
+    await db.execute('ALTER TABLE catalogue_items ADD COLUMN order_dataset INTEGER');
+    await db.execute('ALTER TABLE catalogue_items ADD COLUMN order_partial INTEGER');
+    await db.execute('CREATE INDEX order_recent ON catalogue_items (owner, slot, order_at DESC, id DESC) WHERE order_at IS NOT NULL');
+    await db.execute('CREATE INDEX order_status_recent ON catalogue_items (owner, slot, category, order_at DESC, id DESC) WHERE order_at IS NOT NULL');
+    await db.execute('CREATE INDEX order_party_recent ON catalogue_items (owner, slot, related_customer, order_at DESC, id DESC) WHERE order_at IS NOT NULL');
+  }
+
+  Future<({List<CatalogueRow> rows, int count, Map<String, int> counts, int savedAt, int expiresAt})?> orderPage(
+      String owner, {required int limit, required int offset, String search = '',
+      List<String> statuses = const [], String? from, String? to, int? agent, int? customer, int? dataset,
+      bool dispatchedArchive = false}) async {
+    final db = await _db();
+    return db.transaction((tx) async {
+      final saved = await state(owner, tx);
+      final expiresAt = await _readDeadline(saved);
+      if (saved == null || expiresAt == null) return null;
+      final options = jsonDecode(saved['options'] as String) as Map;
+      if (options['profile'] != 'native-history-v1') return null;
+      if (dataset != null && !(options['generations'] as List? ?? const [])
+          .any((row) => row['dataset_id'] == dataset)) return null;
+      final needle = search.trim().toLowerCase();
+      const base = 'owner = ? AND slot = ? AND order_at IS NOT NULL';
+      final baseArgs = <Object?>[owner, saved['slot']];
+      final onlyDataset = dataset == null ? '' : ' AND order_dataset = ?';
+      final visible = dataset == null && !RegExp(r'^\d+$').hasMatch(needle) ? ' AND order_partial = 0' : '';
+      const dispatchDate = "json_extract(payload, '\$.dispatched_at')";
+      final archiveCutoff = dispatchedArchive ? " AND julianday($dispatchDate) <= julianday('now', '-30 days')" : '';
+      final args = <Object?>[
+        ...baseArgs, if (dataset != null) dataset, ...statuses,
+        if (from != null) from, if (to != null) to, if (agent != null) agent,
+        if (customer != null) customer, if (needle.isNotEmpty) ...[needle, needle],
+      ];
+      final where = '$base$onlyDataset$visible$archiveCutoff'
+          '${statuses.isEmpty ? '' : ' AND category IN (${statuses.map((_) => '?').join(',')})'}'
+          '${from == null ? '' : ' AND order_day >= ?'}${to == null ? '' : ' AND order_day <= ?'}'
+          '${agent == null ? '' : ' AND order_agent = ?'}${customer == null ? '' : ' AND related_customer = ?'}'
+          '${needle.isEmpty ? '' : ' AND (instr(name, ?) > 0 OR instr(CAST(id AS TEXT), ?) > 0)'}';
+      final rows = await tx.rawQuery(
+          "SELECT json_remove(payload, '\$.items', '\$.history') AS card FROM catalogue_items "
+          'WHERE $where ORDER BY ${dispatchedArchive ? dispatchDate : 'order_at'} DESC, id DESC LIMIT ? OFFSET ?',
+          [...args, limit, offset]);
+      final count = Sqflite.firstIntValue(await tx.rawQuery('SELECT COUNT(*) FROM catalogue_items WHERE $where', args))!;
+      final groups = dataset == null ? await tx.rawQuery('SELECT category, COUNT(*) AS count FROM catalogue_items '
+          'WHERE $base AND order_partial = 0 GROUP BY category', baseArgs) : const <Map<String, Object?>>[];
+      return (rows: rows.map((row) => jsonDecode(row['card'] as String) as CatalogueRow).toList(), count: count,
+        counts: {for (final row in groups) row['category'] as String: row['count'] as int},
+        savedAt: saved['saved_at'] as int, expiresAt: expiresAt);
+    });
   }
 
   Future<void> _indexVoucherSummaries(Database db) async {
@@ -804,6 +860,16 @@ class CatalogueDatabase {
               'name':
                   ((row['search_key'] ?? row['name']) as String).toLowerCase(),
               'category': row['category'] as String? ?? '',
+              if (encrypted && row['order_at'] != null) ...{
+                'order_at': row['order_at'],
+                'order_day': row['order_day'],
+                'order_agent': row['agent_id'],
+                'order_dataset': row['order_dataset'],
+                'order_partial': row['partial_bundle'] == true ? 1 : 0,
+                'category': row['status'],
+                'related_customer': row['customer_id'],
+                'name': '${row['name']}\n${row['agent_name']}'.toLowerCase(),
+              },
               if (encrypted && row['voucher_date'] != null) ...{
                 'voucher_date': row['voucher_date'],
                 'party_ledger': row['party_ledger_id'],

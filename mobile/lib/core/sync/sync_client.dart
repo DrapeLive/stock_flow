@@ -429,9 +429,11 @@ class SyncClient with WidgetsBindingObserver {
         unawaited(CatalogueSync.ledgerMasters.refreshDirectory());
         unawaited(CatalogueSync.ledgerGroups.refreshDirectory());
       }
-    } else if (event.entity == 'order' && event.entityId != null) {
+    } else if ((event.entity == 'order' || event.entity == 'order_history_revoked') && event.entityId != null) {
       if (CatalogueSync.ordersEnabled) {
-        await CatalogueSync.orders.invalidateOrderDetail(event.entityId);
+        await CatalogueSync.orders.invalidateOrderDetail(event.entityId,
+            event.action == 'deleted' || event.entity == 'order_history_revoked' ||
+                (CatalogueSync.isAgent && event.isRemoval));
         for (final namespace in const [
           'orders',
           'order',
@@ -633,7 +635,7 @@ class SyncClient with WidgetsBindingObserver {
             }
             if (_store.refreshing || _store.hasSeen(event.eventId)) continue;
             await _apply(event, notifications.add);
-            if (event.entity == 'order' && event.entityId != null) {
+            if ((event.entity == 'order' || event.entity == 'order_history_revoked') && event.entityId != null) {
               orderDetails.add(event.entityId!);
             }
             if (event.touchesItems) catalogue.add(event);

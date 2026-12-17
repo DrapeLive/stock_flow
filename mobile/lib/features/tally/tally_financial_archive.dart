@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/api/api_client.dart';
 import '../../data/repositories.dart';
+import '../items/catalogue_sync.dart';
+import '../orders/order_status_screen.dart';
 import 'voucher_document_screen.dart';
 
 const _components = {
@@ -12,9 +16,10 @@ const _components = {
 
 class TallyFinancialArchive extends StatefulWidget {
   const TallyFinancialArchive(
-      {super.key, required this.workspace, this.datasetId});
+      {super.key, required this.workspace, this.datasetId, this.ordersOnly = false});
   final String workspace;
   final int? datasetId;
+  final bool ordersOnly;
 
   @override
   State<TallyFinancialArchive> createState() => _TallyFinancialArchiveState();
@@ -104,7 +109,7 @@ class _TallyFinancialArchiveState extends State<TallyFinancialArchive> {
               _select('generations');
             },
             child: const Text('Choose archived generation')),
-        DropdownButton<String>(
+        if (!widget.ordersOnly) DropdownButton<String>(
           value: _component,
           isExpanded: true,
           items: _components.entries
@@ -189,7 +194,7 @@ class _TallyFinancialArchiveState extends State<TallyFinancialArchive> {
                     Text("Archived ${row['retired_at'] ?? row['archived_at']}"),
                 onTap: () {
                   _generation = row;
-                  _select('captures');
+                  _select(widget.ordersOnly ? 'orders' : 'captures');
                 });
           }
           if (_part == 'captures') {
@@ -213,6 +218,10 @@ class _TallyFinancialArchiveState extends State<TallyFinancialArchive> {
                 for (final invoice in invoices)
                   "${invoice['invoice_number']} · ₹${invoice['total']}",
               ].join('\n')),
+              onTap: !CatalogueSync.ordersEnabled || generation == null ? null : () {
+                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => OrderStatusScreen(
+                    orderId: row['id'] as int, archiveDataset: generation['dataset_id'] as int)));
+              },
             );
           }
           if (_part == 'balances') {
@@ -288,17 +297,44 @@ class _ArchivePage extends StatefulWidget {
 }
 
 class _ArchivePageState extends State<_ArchivePage> {
-  late final _result = repos.tally
-      .archivedFinance(workspace: widget.workspace, filters: widget.filters);
+  late Future<Map<String, dynamic>> _result;
+  Timer? _expiry;
+  int? _expiresAt;
+  bool _invalidated = false;
+
+  @override
+  void initState() {
+    super.initState();
+    ApiClient.commercialReadRevision.addListener(_invalidate);
+    _result = repos.tally.archivedFinance(workspace: widget.workspace, filters: widget.filters);
+  }
+
+  void _invalidate() {
+    if (mounted) setState(() => _invalidated = true);
+  }
+
+  @override
+  void dispose() {
+    ApiClient.commercialReadRevision.removeListener(_invalidate);
+    _expiry?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
         future: _result,
         builder: (context, state) {
+          if (_invalidated) return const Text('Reopen this workspace to verify access to historical orders.');
           if (state.connectionState != ConnectionState.done) {
             return const LinearProgressIndicator();
           }
           final data = state.data ?? {};
+          if (data['_retained_until'] case final int expiresAt when _expiresAt != expiresAt) {
+            _expiresAt = expiresAt;
+            _expiry?.cancel();
+            final delay = expiresAt - DateTime.now().millisecondsSinceEpoch;
+            _expiry = Timer(Duration(milliseconds: delay < 0 ? 0 : delay), _invalidate);
+          }
           final rows = data['results'] as List? ?? [];
           final attempt = data['latest_attempt'];
           return Column(

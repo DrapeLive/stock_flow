@@ -680,6 +680,71 @@ class ChangeLogTests(SyncTestBase):
         self.assertEqual(historical.status_code, 200, historical.data)
         self.assertNotIn("retained_detail", historical.data)
 
+    def test_native_order_history_retains_old_prices_and_removes_only_changed_orders(self):
+        from apps.orders.models import DispatchInvoice, OrderItem, OrderLog
+
+        buyer = Customer.objects.create(company=self.brand, agent=self.agent, name="Buyer", address="Private")
+        item = Item.objects.create(name="Current shirt", price="999.00", brand=self.brand)
+        old = Order.objects.create(customer=buyer, agent=self.agent, status="DISPATCHED", notes="Historical delivery",
+                                   dispatched_at=timezone.now() - timedelta(days=120))
+        OrderItem.objects.create(order=old, item=item, item_name="Former shirt", item_price="17.25",
+                                 quantity=2, packed_quantity=6, size_group="M,L,XL")
+        OrderLog.objects.create(order=old, action="DISPATCHED")
+        proof = DispatchInvoice.objects.create(original_order=old, dispatch_order=old, customer=buyer,
+            invoice_number="Offline order document", sequence=1, total="103.50", dispatched_at=old.dispatched_at)
+        pending = Order.objects.create(customer=buyer, agent=self.agent, status="PENDING")
+        pending_id = pending.pk
+        Order.objects.create(customer=buyer, agent=self.agent, created_by=self.agent_user, status="DRAFT")
+        params = {"entity": "orders", "protocol": 2, "profile": "native-history-v1", "limit": 1}
+        headers = {"HTTP_X_STOCKFLOW_WORKSPACE": f"{self.brand.pk}:legacy"}
+        path = "/api/sync/snapshot/"
+        self.client.force_authenticate(self.agent_user)
+        first = self.client.get(path, params, **headers)
+        self.assertEqual(first.status_code, 200, first.data)
+        row = first.data["rows"][0]
+        self.assertEqual((row["id"], row["notes"], row["line_value"]), (old.pk, old.notes, "103.50"))
+        self.assertEqual(row["customer_details"], {"id": buyer.pk, "name": buyer.name})
+        self.assertEqual(row["history"][0]["action"], "DISPATCHED")
+        self.assertEqual(row["items"][0]["item_name"], "Former shirt")
+        self.assertEqual(row["dispatch_invoices"], [{"id": proof.pk, "invoice_number": proof.invoice_number}])
+        self.assertNotIn("reservation_snapshot", row)
+        last = self.client.get(path, {**params, "snapshot": first.data["next_snapshot"]}, **headers)
+        self.assertEqual([order["id"] for order in last.data["rows"]], [pending.pk])
+        self.assertIsNone(last.data["next_snapshot"])
+        other = User.objects.create_user(username="next-agent", email="next@fixture.invalid", role="AGENT", brand=self.brand)
+        new_agent = Agent.objects.create(user=other)
+        buyer.agent = new_agent
+        buyer.save(update_fields=["agent"])
+        pending.delete()
+        changed = self.client.get(path, {**params, "scope": last.data["scope"], "since": last.data["cursor"]}, **headers)
+        self.assertEqual(changed.data["removed_ids"], [pending_id])
+        current = self.client.get(path, params, **headers)
+        self.assertEqual([order["id"] for order in current.data["rows"]], [old.pk])
+        self.client.force_authenticate(other)
+        self.assertEqual(self.client.get(path, params, **headers).data["rows"], [])
+        self.assertEqual(self.client.get(path, {**params, "entity": "order-archives"}, **headers).status_code, 403)
+
+    def test_native_order_history_revokes_removed_business_ownership_without_exposing_other_orders(self):
+        from apps.orders.models import OrderItem
+
+        self.admin.business = "gents"
+        self.admin.save(update_fields=["business"])
+        buyer = Customer.objects.create(company=self.brand, agent=self.agent, name="Buyer")
+        order = Order.objects.create(customer=buyer, agent=self.agent, status="PACKED")
+        gents = OrderItem.objects.create(order=order, item_type="gents", quantity=1)
+        OrderItem.objects.create(order=order, item_type="kids", quantity=1)
+        other = Order.objects.create(customer=buyer, agent=self.agent, status="PACKED")
+        OrderItem.objects.create(order=other, item_type="kids", quantity=1)
+        self.client.force_authenticate(self.admin)
+        path = "/api/sync/snapshot/"
+        params = {"entity": "orders", "protocol": 2, "profile": "native-history-v1"}
+        initial = self.client.get(path, params)
+        self.assertEqual([row["id"] for row in initial.data["rows"]], [order.pk])
+        gents.delete()
+        result = self.client.get(path, {**params, "scope": initial.data["scope"], "since": initial.data["cursor"]})
+        self.assertEqual(result.data["rows"], [])
+        self.assertEqual(result.data["removed_ids"], [order.pk])
+
     def test_retained_orders_are_recent_minimized_and_delta_scoped(self):
         customer = Customer.objects.create(company=self.brand, name="Buyer", address="private", agent=self.agent)
         pending = Order.objects.create(customer=customer, agent=self.agent, status="PENDING", notes="private")

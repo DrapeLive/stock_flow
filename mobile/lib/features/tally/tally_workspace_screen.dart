@@ -9,9 +9,11 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_client.dart';
 import '../../core/sync/sync_client.dart';
 import '../../core/sync/sync_signals.dart';
+import '../../core/sync/sync_store.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
 import '../../shared/widgets.dart';
+import '../items/catalogue_sync.dart';
 import 'tally_connector_setup_screen.dart';
 import 'tally_financial_archive.dart';
 import 'tally_ui.dart';
@@ -869,6 +871,11 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           if (_error != null) TallyErrorBox(_error!),
+          if (_error != null && datasets.isEmpty && CatalogueSync.ordersEnabled)
+            if (SyncStore.instance.workspace case final String scope)
+              ExpansionTile(title: const Text('Historical records'), children: [
+                TallyFinancialArchive(key: ValueKey(scope), workspace: scope, ordersOnly: true),
+              ]),
           if (_switchNotice != null && _workspaceNeedsRefresh)
             TallyErrorBox(_switchNotice!),
           if (_busy) const LinearProgressIndicator(),
