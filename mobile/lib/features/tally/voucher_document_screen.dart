@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/offline_entitlement.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/repositories.dart';
+import '../items/catalogue_sync.dart';
 import 'accounting_pdf.dart';
 import 'tally_ui.dart';
 
@@ -46,10 +48,15 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
   bool _expired = false;
   bool _followLatest = false;
   Timer? _publicationRefresh;
+  late final AppLifecycleListener _lifecycle;
+  bool _retained = false;
 
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: () {
+      if (_retained) _refresh();
+    });
     _document = _loadVisible();
     ApiClient.commercialReadRevision.addListener(_scopeChanged);
     if (widget.customerId != null) {
@@ -67,6 +74,7 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
     }
     _publicationRefresh?.cancel();
     _expiry?.cancel();
+    _lifecycle.dispose();
     super.dispose();
   }
 
@@ -96,8 +104,14 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
     _expiry?.cancel();
     _expired = false;
     final data = await _load();
+    final target = widget.customerId == null || data['_retained_until'] is int
+        ? null
+        : await CatalogueSync.finance.retainedLedger(widget.customerId!);
+    final expiry = data['_retained_until'] ??
+        (target?.ledger == widget.ledgerId ? target?.expiresAt : null);
     if (mounted && loadId == _loadId) {
-      if (data['_retained_until'] case final int expiry) {
+      _retained = expiry is int;
+      if (expiry is int) {
         final remaining = expiry - DateTime.now().millisecondsSinceEpoch;
         _expired = remaining <= 0;
         if (!_expired) {
@@ -107,7 +121,7 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
         }
       }
     }
-    return data;
+    return expiry is int ? {...data, '_retained_until': expiry} : data;
   }
 
   Future<AccountingData> _load({bool allowOffline = true}) =>
@@ -170,7 +184,7 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
             ],
             body: expired
                 ? const Center(
-                    child: TallyErrorBox('Reconnect to refresh this voucher.'),
+                    child: TallyErrorBox(OfflineEntitlement.expiredMessage),
                   )
                 : snapshot.hasError
                     ? Center(

@@ -110,10 +110,11 @@ class SessionController extends Notifier<Session?> {
             previousUser.brandId != session.user.brandId ||
             previousUser.business != session.user.business ||
             previousUser.role != session.user.role);
-    if (AppConfig.localCatalogue &&
-        _current?.user.id != session.user.id &&
-        _current != null) {
+    if (identityChanged) {
+      await SyncClient.instance.stop();
+      ApiClient.setToken(null);
       await _clearCatalogue();
+      await _clearLedgerMirror();
     }
     final previous = (_current ?? state)?.access;
     if (previous != null && previous != session.access) {
@@ -140,18 +141,29 @@ class SessionController extends Notifier<Session?> {
     try {
       final profile = await repos.auth.profile();
       if (!identical(_current ?? state, current)) return null;
+      if (profile.id != current.user.id) return null;
       final updated = Session(
         access: current.access,
         refresh: current.refresh,
         user: profile,
       );
+      final authorityChanged = current.user.brandId != profile.brandId ||
+          current.user.role != profile.role ||
+          current.user.business != profile.business;
+      if (authorityChanged) {
+        ApiClient.commercialRefreshPending = true;
+        await SyncClient.instance.stop();
+        await _clearCatalogue();
+        await _clearLedgerMirror();
+      }
+      if (!identical(_current ?? state, current)) return null;
       await _persist(updated);
       if (!identical(_current ?? state, current)) return null;
       _current = updated;
       state = updated;
-      if (current.user.brandId != profile.brandId ||
-          current.user.role != profile.role ||
-          current.user.business != profile.business) {
+      if (authorityChanged) {
+        ApiClient.commercialRefreshPending = false;
+        unawaited(SyncClient.instance.start());
         _startCatalogue();
       }
       return profile;
@@ -176,11 +188,7 @@ class SessionController extends Notifier<Session?> {
     state = null;
     if (access != null) unawaited(ApiClient.revokeSession(access));
     if (AppConfig.localCatalogue) await _clearCatalogue();
-    try {
-      await LedgerMirror.instance.clear();
-    } catch (_) {
-      // Keep logout available if the platform's local database is unavailable.
-    }
+    await _clearLedgerMirror();
     await AppCache.clearAll();
     await AppCache.clearSync();
     await AppCache.clearSession();
@@ -206,12 +214,20 @@ class SessionController extends Notifier<Session?> {
     try {
       await Future.wait([
         CatalogueSync.instance.clear(),
-        if (CatalogueSync.directoryEnabled) CatalogueSync.directory.clear(),
+        if (CatalogueSync.directoryEnabled) CatalogueSync.clearProtectedSession(),
       ]);
     } catch (_) {
       // An unavailable database cannot keep a signed-out session visible.
     } finally {
       ItemSyncService.instance.revision.value++;
+    }
+  }
+
+  Future<void> _clearLedgerMirror() async {
+    try {
+      await LedgerMirror.instance.clear();
+    } catch (_) {
+      // An unavailable database cannot keep the prior session visible.
     }
   }
 

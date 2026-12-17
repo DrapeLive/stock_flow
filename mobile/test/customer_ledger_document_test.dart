@@ -574,7 +574,8 @@ void main() {
     expect(find.text('Example Clothing'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
     expect(find.text('Example Clothing'), findsNothing);
-    expect(find.text('Reconnect to refresh this voucher.'), findsOneWidget);
+    expect(find.text('Offline access has expired. Connect to the internet to securely renew access.'),
+        findsOneWidget);
   });
 
   testWidgets('an open customer invoice follows a published voucher change',

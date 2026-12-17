@@ -5,6 +5,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart' as cipher;
 
+import '../core/cache/app_cache.dart';
+import '../core/sync/offline_entitlement.dart';
+
 typedef CatalogueRow = Map<String, dynamic>;
 
 class CatalogueDatabase {
@@ -46,13 +49,14 @@ class CatalogueDatabase {
     }
     return cipher.openDatabase(path,
         password: key,
-        version: 5,
+        version: 6,
         onConfigure: _configure,
         onCreate: _create, onUpgrade: (db, from, to) async {
       if (from < 2) await _createOrderDetails(db);
       if (from < 3) await _createLocalOrderDrafts(db);
       if (from < 4) await _createFinancialBills(db);
       if (from < 5) await _indexVoucherSummaries(db);
+      if (from < 6) await _addOfflineGrant(db);
     });
   }
 
@@ -87,12 +91,16 @@ class CatalogueDatabase {
     await db.execute(
         'CREATE INDEX catalogue_qr_item ON catalogue_qr (owner, slot, item)');
     if (encrypted) {
+      await _addOfflineGrant(db);
       await _createOrderDetails(db);
       await _createLocalOrderDrafts(db);
       await _createFinancialBills(db);
       await _indexVoucherSummaries(db);
     }
   }
+
+  Future<void> _addOfflineGrant(Database db) =>
+      db.execute('ALTER TABLE catalogue_state ADD COLUMN offline_grant TEXT');
 
   Future<void> _createLocalOrderDrafts(Database db) => db.execute(
       'CREATE TABLE local_order_drafts (owner TEXT NOT NULL, customer INTEGER NOT NULL, '
@@ -125,8 +133,8 @@ class CatalogueDatabase {
     final db = await _db();
     return db.transaction((tx) async {
       final active = await state(owner, tx);
-      if (!isReadable(active, DateTime.now().millisecondsSinceEpoch))
-        return null;
+      final expiresAt = await _readDeadline(active);
+      if (expiresAt == null) return null;
       final args = [owner, active!['slot'], id];
       final record = await tx.query('catalogue_items',
           columns: ['payload'],
@@ -163,7 +171,7 @@ class CatalogueDatabase {
         ...report,
         'mode': 'TALLY',
         '_retained_at': active['saved_at'],
-        '_retained_until': active['expires_at'],
+        '_retained_until': expiresAt,
       };
     });
   }
@@ -235,8 +243,8 @@ class CatalogueDatabase {
     final db = await _db();
     return db.transaction((tx) async {
       final active = await state(owner, tx);
-      if (!isReadable(active, DateTime.now().millisecondsSinceEpoch))
-        return null;
+      final expiresAt = await _readDeadline(active);
+      if (expiresAt == null) return null;
       final rows = await tx.query('catalogue_items',
           columns: ['payload'],
           where: 'owner = ? AND slot = ? AND id = ?',
@@ -247,7 +255,7 @@ class CatalogueDatabase {
           : (
               row: jsonDecode(rows.single['payload'] as String) as CatalogueRow,
               savedAt: active['saved_at'] as int,
-              expiresAt: active['expires_at'] as int,
+              expiresAt: expiresAt,
             );
     });
   }
@@ -264,18 +272,18 @@ class CatalogueDatabase {
       'PRIMARY KEY (owner, id))');
 
   Future<({CatalogueRow payload, int savedAt, int expiresAt})?>
-      readRetainedDetail(String owner, int id, int now) async {
+      readRetainedDetail(String owner, int id, int authorizedUntil) async {
     final db = await _db();
     final rows = await db.query('order_details',
-        where: 'owner = ? AND id = ? AND saved_at <= ? AND expires_at > ?',
-        whereArgs: [owner, id, now, now],
+        where: 'owner = ? AND id = ?',
+        whereArgs: [owner, id],
         limit: 1);
     if (rows.isEmpty) return null;
     final row = rows.single;
     return (
       payload: jsonDecode(row['payload'] as String) as CatalogueRow,
       savedAt: row['saved_at'] as int,
-      expiresAt: row['expires_at'] as int,
+      expiresAt: authorizedUntil,
     );
   }
 
@@ -296,8 +304,6 @@ class CatalogueDatabase {
             'payload': encoded,
           },
           conflictAlgorithm: ConflictAlgorithm.replace);
-      await tx.delete('order_details',
-          where: 'expires_at <= ?', whereArgs: [savedAt]);
       await tx.rawDelete('DELETE FROM order_details WHERE rowid IN '
           '(SELECT rowid FROM order_details ORDER BY saved_at DESC, rowid DESC LIMIT -1 OFFSET 50)');
       if (!current()) throw StateError('Retained detail authorization changed.');
@@ -321,7 +327,8 @@ class CatalogueDatabase {
     final db = await _db();
     return db.transaction((tx) async {
       final meta = await state(owner, tx);
-      if (!isReadable(meta, DateTime.now().millisecondsSinceEpoch)) return null;
+      final expiresAt = await _readDeadline(meta);
+      if (expiresAt == null) return null;
       if (connectionId != null &&
           (jsonDecode(meta!['options'] as String) as Map)['connection_id'] !=
               connectionId) return null;
@@ -343,7 +350,7 @@ class CatalogueDatabase {
             .map((row) => jsonDecode(row['payload'] as String) as CatalogueRow)
             .toList(),
         count: count,
-        expiresAt: meta['expires_at'] as int,
+        expiresAt: expiresAt,
       );
     });
   }
@@ -360,6 +367,27 @@ class CatalogueDatabase {
       now >= (state['saved_at'] as int) &&
       now < (state['expires_at'] as int);
 
+  Future<int?> offlineDeadline(String owner) async =>
+      _readDeadline(await state(owner));
+
+  Future<int?> _readDeadline(Map<String, Object?>? state) async {
+    if (state == null) return null;
+    if (!encrypted) {
+      return isReadable(state, DateTime.now().millisecondsSinceEpoch)
+          ? state['expires_at'] as int
+          : null;
+    }
+    if (state['offline_grant'] == null) return null;
+    final time = await OfflineEntitlement.sample();
+    if (time == null) return null;
+    final remaining = OfflineEntitlement.remaining(state['offline_grant'], time,
+        device: await OfflineEntitlement.device(),
+        session: OfflineEntitlement.session(AppCache.sessionGet('access')));
+    return remaining == null
+        ? null
+        : DateTime.now().millisecondsSinceEpoch + remaining;
+  }
+
   Future<({List<CatalogueRow> rows, bool more, Map<String, Object?> state})?>
       read(String owner,
           {int limit = 80,
@@ -372,8 +400,9 @@ class CatalogueDatabase {
     return db.transaction((tx) async {
       final meta = await state(owner, tx);
       final time = DateTime.now().millisecondsSinceEpoch;
-      if (!isReadable(meta, time)) return null;
-      final saved = meta!;
+      final expiresAt = await _readDeadline(meta);
+      if (expiresAt == null) return null;
+      final saved = {...meta!, 'expires_at': expiresAt};
       final cutoff = time +
           (saved['server_offset'] as int) -
           Duration(days: saved['archive_days'] as int).inMilliseconds;
@@ -428,6 +457,7 @@ class CatalogueDatabase {
     Map<String, Object?>? checkpoint,
     String? previous,
     bool customerFinance = false,
+    String? detailOwner,
   }) async {
     final db = await _db();
     await db.transaction((tx) async {
@@ -438,6 +468,12 @@ class CatalogueDatabase {
         throw StateError('Catalogue checkpoint changed.');
       }
       final batch = tx.batch();
+      if (detailOwner != null) {
+        for (final id in {...removed, ...rows.map((row) => row['id'] as int)}) {
+          batch.delete('order_details',
+              where: 'owner = ? AND id = ?', whereArgs: [detailOwner, id]);
+        }
+      }
       for (final id in removed) {
         batch.delete('catalogue_items',
             where: 'owner = ? AND slot = ? AND id = ?',
@@ -494,7 +530,13 @@ class CatalogueDatabase {
       }
       if (checkpoint != null) {
         batch.insert(
-            'catalogue_state', {...checkpoint, 'owner': owner, 'slot': slot},
+            'catalogue_state', {
+              ...checkpoint,
+              if (previous != null && rows.isEmpty && removed.isEmpty)
+                'saved_at': saved!['saved_at'],
+              'owner': owner,
+              'slot': slot,
+            },
             conflictAlgorithm: ConflictAlgorithm.replace);
         if (previous == null) {
           batch.delete('catalogue_items',
@@ -506,13 +548,18 @@ class CatalogueDatabase {
     });
   }
 
-  Future<void> clear([String? owner]) async {
+  Future<void> clear([String? owner]) => _clear(owner, purgeDrafts: false);
+
+  Future<void> clearSession() => _clear(null, purgeDrafts: encrypted);
+
+  Future<void> _clear(String? owner, {required bool purgeDrafts}) async {
     final db = await _db();
     await db.transaction((tx) async {
       for (final table in [
         'catalogue_items',
         'catalogue_state',
-        if (encrypted) 'order_details'
+        if (encrypted) 'order_details',
+        if (purgeDrafts) 'local_order_drafts',
       ]) {
         await tx.delete(table,
             where: owner == null ? null : 'owner = ?',

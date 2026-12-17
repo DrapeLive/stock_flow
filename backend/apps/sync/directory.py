@@ -7,6 +7,7 @@ from rest_framework.response import Response
 
 from apps.accounts.permissions import admin_business
 from apps.agents.models import Agent
+from apps.business.commercial_views import check_workspace
 from apps.business.datasets import actor_context
 from apps.orders.serializers import OrderSerializer
 from apps.orders.utils import get_piece_count
@@ -34,6 +35,8 @@ def _workspace_projection(request, agent, limit, entity, queryset, serialize, *,
     if not company or user.role not in ("ADMIN", "AGENT") or (user.role == "AGENT" and not agent):
         raise PermissionDenied("This synchronization projection is unavailable for your account.")
     context = actor_context(user).require()
+    if request.headers.get("X-StockFlow-Offline-Device"):
+        check_workspace(request, context)
     workspace = context.event_scope
     scope = f"{company}:{user.pk}:{user.role}:{admin_business(user) or ''}:{agent or 0}:{workspace}"
     if entity == "order":

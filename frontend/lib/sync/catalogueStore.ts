@@ -248,7 +248,7 @@ export function writeOrderDetail(record: OrderDetailRecord, current: () => boole
     const recent = existing.filter((old) => old.owner !== record.owner || old.id !== record.id)
       .sort((left, right) => right.savedAt - left.savedAt);
     recent.forEach((old, index) => {
-      if (index >= 49 || old.expiresAt <= record.savedAt) details.delete([old.owner, old.id]);
+      if (index >= 49) details.delete([old.owner, old.id]);
     });
     details.put(record);
   });

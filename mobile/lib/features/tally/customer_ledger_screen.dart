@@ -1,14 +1,17 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/sync/ledger_mirror.dart';
+import '../../core/sync/offline_entitlement.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/perf.dart';
 import '../../data/repositories.dart';
+import '../items/catalogue_sync.dart';
 import 'accounting_pdf.dart';
 import 'customer_ledger_orders.dart';
 import 'tally_ui.dart';
@@ -98,9 +101,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: () {
-      final expiry = _data['_retained_until'];
-      if (expiry is int && expiry <= DateTime.now().millisecondsSinceEpoch) {
+      if (_offline || _data['_retained_until'] is int) {
         _expireDisplayedLedger(_data);
+        _reload();
       }
     });
     _session = LedgerMirror.sessionScope();
@@ -136,7 +139,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     if (!mounted || !identical(_data, data)) return;
     setState(() {
       _data = {};
-      _error = 'Reconnect to refresh this ledger.';
+      _error = OfflineEntitlement.expiredMessage;
     });
   }
 
@@ -177,7 +180,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
         if (remaining <= 0) {
           setState(() {
             _data = {};
-            _error = 'Reconnect to refresh this ledger.';
+            _error = OfflineEntitlement.expiredMessage;
           });
           return;
         }
@@ -193,7 +196,8 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
       });
     }
 
-    Future<AccountingData> fetchOnline() => repos.tally.ledgerStatement(
+    Future<AccountingData> fetchOnline() async {
+      final result = await repos.tally.ledgerStatement(
           widget.ledgerId,
           customerId: widget.customerId,
           version: page == 1 || refresh ? null : _data['version'] as String?,
@@ -203,6 +207,13 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
           from: from,
           to: to,
         );
+      final customer = widget.customerId;
+      final target = customer == null
+          ? null : await CatalogueSync.finance.retainedLedger(customer);
+      return target?.ledger == widget.ledgerId
+          ? {...result, '_retained_until': target!.expiresAt}
+          : result;
+    }
 
     setState(() {
       _error = null;
@@ -215,7 +226,16 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
             saved = await mirror.readHistory(widget.ledgerId, customer, page,
                 category, search.toLowerCase());
           }
-          saved ??= await mirror.read(scope, page, category, search.toLowerCase());
+          final customer = widget.customerId;
+          final target = customer == null ? null : await CatalogueSync.finance.retainedLedger(customer);
+          if (customer == null || target?.ledger == widget.ledgerId) {
+            final retained = saved ?? await mirror.read(scope, page, category, search.toLowerCase());
+            if (retained != null && target != null) {
+              retained['_retained_until'] = min(
+                  retained['_retained_until'] as int, target.expiresAt);
+            }
+            saved = retained;
+          }
         } catch (_) {
           // A local storage error can still fall back to the online ledger.
         }

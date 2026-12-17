@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../../core/api/api_client.dart';
 import '../../core/cache/app_cache.dart';
 import '../../core/config/app_config.dart';
+import '../../core/sync/offline_entitlement.dart';
 import '../../core/sync/sync_store.dart';
 import '../../data/catalogue_database.dart';
 
@@ -32,6 +33,7 @@ class CatalogueSync {
     supplierFinance,
     voucherSummaries
   ];
+  static final protectedProjections = [directory, orders, agents, ...tallyProjections];
   static bool get directoryEnabled =>
       AppConfig.localDirectory &&
       !kIsWeb &&
@@ -62,6 +64,7 @@ class CatalogueSync {
   void Function()? onAuthorizationChanged;
   void Function()? onInvalidated;
   void Function()? onHistoryReady;
+  void Function()? onEntitlementRenewed;
 
   static int sessionExpiry() {
     try {
@@ -108,6 +111,7 @@ class CatalogueSync {
     if (!isDirectory || base == null) return base;
     final stored = SyncStore.instance.workspace;
     if (stored == null ||
+        ApiClient.commercialRefreshPending ||
         SyncStore.instance.refreshing ||
         (ApiClient.workspace != null && ApiClient.workspace != stored)) {
       return null;
@@ -157,6 +161,16 @@ class CatalogueSync {
   Future<int?> customerLease(int id) async =>
       (await retainedCustomer(id))?.expiresAt;
 
+  Future<int?> retainedDeadline() async {
+    if (!directoryEnabled || ApiClient.commercialRefreshPending) return null;
+    final identity = _owner();
+    if (identity == null) return null;
+    final revision = ApiClient.commercialReadRevision.value;
+    final deadline = await _store.offlineDeadline(identity);
+    return _owner() == identity && revision == ApiClient.commercialReadRevision.value
+        ? deadline : null;
+  }
+
   Future<({CatalogueRow row, int savedAt, int expiresAt})?> retainedCustomerDetail(int id) async {
     final owner = _owner();
     final revision = ApiClient.commercialReadRevision.value;
@@ -164,7 +178,7 @@ class CatalogueSync {
     final selection = await retainedCustomer(id);
     if (owner == null || selection == null) return null;
     final saved = await _store.readRetainedDetail(
-        'customer:$owner', id, DateTime.now().millisecondsSinceEpoch);
+        'customer:$owner', id, selection.expiresAt);
     if (owner != _owner() ||
         revision != ApiClient.commercialReadRevision.value ||
         detailRevision != _detailRevision ||
@@ -180,7 +194,7 @@ class CatalogueSync {
     return (
       row: {...selection.row, ...?profile, ...saved.payload},
       savedAt: saved.savedAt,
-      expiresAt: min(selection.expiresAt, saved.expiresAt),
+      expiresAt: selection.expiresAt,
     );
   }
 
@@ -299,7 +313,7 @@ class CatalogueSync {
     final owner = _owner();
     if (owner == null) return null;
     final generation = _generation;
-    final saved = await _store.directoryRecord(owner, customer);
+    final saved = await _store.directoryRecord(owner, customer).catchError((Object _) => null);
     final target = saved?.row['ledger_history'];
     if (generation != _generation ||
         owner != _owner() ||
@@ -330,19 +344,21 @@ class CatalogueSync {
 
   Future<void> refreshIfDue() async {
     final last = _lastRefresh;
-    if (last == null ||
-        DateTime.now().difference(last) >= const Duration(minutes: 4)) {
-      await refreshDirectory();
+    final now = DateTime.now();
+    if (last != null && now.difference(last) < const Duration(minutes: 4)) return;
+    if (!_tallyProjection) {
+      final deadline = await retainedDeadline().catchError((Object _) => null);
+      if (deadline != null && deadline > now.add(const Duration(minutes: 2)).millisecondsSinceEpoch) return;
     }
+    await refreshDirectory();
   }
 
   Future<void> refreshDirectory() async {
     if (!directoryEnabled ||
+        ApiClient.workspace == null ||
+        ApiClient.commercialRefreshPending ||
         (entity == 'orders' && !ordersEnabled) ||
-        (_tallyProjection &&
-            (!AppConfig.localFinancial ||
-                ApiClient.workspace == null ||
-                ApiClient.commercialRefreshPending))) return;
+        (_tallyProjection && !AppConfig.localFinancial)) return;
     final pending = _directoryRefresh;
     if (pending != null) {
       _directoryPending = true;
@@ -353,7 +369,7 @@ class CatalogueSync {
     if (identity == null) return;
     _lastRefresh = DateTime.now();
     final generation = _generation;
-    final work = synchronize(identity, (_) {}).then((_) {
+    final work = _refreshAuthorized(identity).then((renewed) {
       if (generation == _generation && identity == _owner()) {
         if (entity == 'customers') _revokingCustomers.clear();
         if (_customerFinance) {
@@ -365,6 +381,7 @@ class CatalogueSync {
           _invalidateView();
         }
         if (!_accountingList) directoryRevision.value++;
+        if (renewed) onEntitlementRenewed?.call();
       }
     }, onError: (Object _) {
       if (generation == _generation) directoryRevision.value++;
@@ -377,6 +394,12 @@ class CatalogueSync {
     });
     _directoryRefresh = work;
     await work;
+  }
+
+  Future<bool> _refreshAuthorized(String identity) async {
+    final valid = await _store.offlineDeadline(identity);
+    await synchronize(identity, (_) {});
+    return valid == null && await _store.offlineDeadline(identity) != null;
   }
 
   Future<({List<CatalogueRow> rows, int savedAt, int expiresAt})?>
@@ -404,8 +427,10 @@ class CatalogueSync {
     if (!ordersEnabled || owner == null || ApiClient.commercialRefreshPending)
       return null;
     final revision = _detailRevision;
-    final saved = await _store.readRetainedDetail(
-        owner, id, DateTime.now().millisecondsSinceEpoch);
+    final authorized = await _store.directoryRecord(owner, id);
+    final saved = authorized == null
+        ? null
+        : await _store.readRetainedDetail(owner, id, authorized.expiresAt);
     return owner == _owner() &&
             revision == _detailRevision &&
             !ApiClient.commercialRefreshPending
@@ -466,6 +491,16 @@ class CatalogueSync {
     await _store.clear();
   }
 
+  static Future<void> clearProtectedSession() async {
+    for (final projection in protectedProjections) {
+      projection._generation++;
+      projection._detailRevision++;
+      projection._directoryPending = false;
+      projection._invalidateView();
+    }
+    await CatalogueDatabase.directory.clearSession();
+  }
+
   void _invalidateView() {
     onInvalidated?.call();
     if (isDirectory) directoryRevision.value++;
@@ -473,7 +508,9 @@ class CatalogueSync {
 
   Future<void> synchronize(String identity, void Function(int) progress) async {
     final generation = _generation;
-    bool current() => generation == _generation && _owner() == identity;
+    final revision = ApiClient.commercialReadRevision.value;
+    bool current() => generation == _generation && _owner() == identity &&
+        (!isDirectory || revision == ApiClient.commercialReadRevision.value);
     try {
       final saved = _accountingReadBlocked ? null : await _store.state(identity);
       if (saved != null) {
@@ -536,9 +573,7 @@ class CatalogueSync {
       }
       if (_accountingList && current()) _invalidateView();
     } on DioException catch (error) {
-      if (current() &&
-          (const [401, 403].contains(error.response?.statusCode) ||
-              (isDirectory && error.response?.statusCode == 409))) {
+      if (current() && const [401, 403].contains(error.response?.statusCode)) {
         await _store.clear(identity);
         _invalidateView();
         if (error.response?.statusCode == 403) onAuthorizationChanged?.call();
@@ -575,14 +610,14 @@ class CatalogueSync {
           (page[isDirectory ? 'removed_ids' : 'removed_item_ids'] as List)
               .cast<int>();
       changed = changed || rows.isNotEmpty || removed.isNotEmpty;
-      if (entity == 'customers' && (rows.isNotEmpty || removed.isNotEmpty)) {
-        _detailRevision++;
-        await _store.removeRetainedDetail('customer:$identity');
-      }
+      if ((entity == 'customers' || entity == 'orders') &&
+          (rows.isNotEmpty || removed.isNotEmpty)) _detailRevision++;
       await _store.write(identity, slot, rows, removed,
           current: current,
           previous: staging ? null : cursor,
           customerFinance: _billProjection,
+          detailOwner: entity == 'customers' ? 'customer:$identity'
+              : entity == 'orders' ? identity : null,
           checkpoint: staging && more ? null : _checkpoint(page, options));
       if (!more) {
         if (!staging && changed && _accountingList && current())
@@ -599,6 +634,14 @@ class CatalogueSync {
   Future<CatalogueRow> _request(
       String identity, bool Function() current, CatalogueRow params) async {
     if (!current()) throw StateError('Catalogue session changed.');
+    final workspace = ApiClient.workspace;
+    final started = isDirectory && workspace != null
+        ? await OfflineEntitlement.sample()
+        : null;
+    final device = started == null ? null : await OfflineEntitlement.device();
+    if (!current() || (isDirectory && workspace != ApiClient.workspace)) {
+      throw StateError('Catalogue session changed.');
+    }
     final response = await ApiClient.dio.get<CatalogueRow>(
         isDirectory ? '/api/sync/snapshot/' : '/api/items/sync/',
         queryParameters: {
@@ -607,12 +650,15 @@ class CatalogueSync {
           if (entity == 'customers') 'profile': 'native-v1',
           ...params
         },
-        options: ApiClient.pinWorkspace(
-            _tallyProjection ? ApiClient.workspace : null));
+        options: ApiClient.pinWorkspace(isDirectory ? workspace : null)
+            .copyWith(headers: {
+          if (device != null) 'X-StockFlow-Offline-Device': device,
+        }));
     final data = response.data;
     if (!current() ||
         data == null ||
         data['schema'] != 2 ||
+        data['scope'] is! String ||
         !_scopeMatches(identity, data['scope'] as String) ||
         (isDirectory &&
             data['workspace'] != (jsonDecode(identity) as List).last)) {
@@ -623,7 +669,26 @@ class CatalogueSync {
       }
       throw StateError('Catalogue response is incompatible with the session.');
     }
-    return data;
+    final session = OfflineEntitlement.session(AppCache.sessionGet('access'));
+    final sentSession = OfflineEntitlement.session(
+        (response.requestOptions.headers['Authorization'] as String?)
+            ?.replaceFirst('Bearer ', ''));
+    final verified = started == null || device == null || sentSession != session
+        ? null
+        : await OfflineEntitlement.verify(data['offline_entitlement']);
+    if (!current()) throw StateError('Catalogue session changed.');
+    return {
+      ...data,
+      '_offline_grant': started == null || device == null || verified == null
+          ? null
+          : OfflineEntitlement.accept(verified, started,
+              origin: response.requestOptions.uri.origin,
+              scope: data['scope'] as String,
+              workspace: data['workspace'] as String,
+              projection: entity!,
+              device: device,
+              session: session),
+    };
   }
 
   List<CatalogueRow> _rows(CatalogueRow page) =>
@@ -642,6 +707,7 @@ class CatalogueSync {
       'cursor': page['cursor'],
       'saved_at': now,
       'expires_at': (now + granted).clamp(0, sessionExpiry()),
+      if (isDirectory) 'offline_grant': page['_offline_grant'],
       'server_offset': server - now,
       'archive_days': page['archive_after_days'] ?? 0,
       'options': options

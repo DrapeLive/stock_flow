@@ -5,11 +5,18 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart' as cipher;
+import 'package:stock_flow_admin/core/cache/app_cache.dart';
 import 'package:stock_flow_admin/core/config/app_config.dart';
+import 'package:stock_flow_admin/core/sync/offline_entitlement.dart';
 import 'package:stock_flow_admin/data/catalogue_database.dart';
 
-Map<String, Object?> checkpoint({String cursor = '1', int leaseMs = 900000}) {
+const fixtureSession = 'encrypted-capacity-fixture';
+
+Future<Map<String, Object?>> checkpoint(
+    {String cursor = '1', int leaseMs = 900000}) async {
   final now = DateTime.now().millisecondsSinceEpoch;
+  final time = (await OfflineEntitlement.sample())!;
+  final device = (await OfflineEntitlement.device())!;
   return {
     'scope': 'device-capacity-fixture',
     'cursor': cursor,
@@ -18,6 +25,24 @@ Map<String, Object?> checkpoint({String cursor = '1', int leaseMs = 900000}) {
     'archive_days': 365,
     'server_offset': 0,
     'options': '{}',
+    'offline_grant': OfflineEntitlement.accept({
+      'schema': 1,
+      'origin': AppConfig.baseUrl,
+      'scope': 'device-capacity-fixture',
+      'workspace': 'dataset:1@1',
+      'projection': 'customer-finance',
+      'device': device,
+      'session': fixtureSession,
+      'issued_at': now,
+      'expires_at': now + leaseMs,
+      'proof': 'local-fixture',
+    }, time,
+        origin: AppConfig.baseUrl,
+        scope: 'device-capacity-fixture',
+        workspace: 'dataset:1@1',
+        projection: 'customer-finance',
+        device: device,
+        session: fixtureSession),
   };
 }
 
@@ -77,7 +102,7 @@ Future<void> stage(CatalogueDatabase store, String owner, int count,
   }
   expect(await store.directoryPage(owner, limit: 1, offset: 0), isNull);
   await store.write(owner, slot, [], [],
-      current: () => true, checkpoint: checkpoint());
+      current: () => true, checkpoint: await checkpoint());
 }
 
 Future<double> p95(Future<void> Function(int) read) async {
@@ -100,6 +125,10 @@ void main() {
     expect(AppConfig.baseUrl, 'http://127.0.0.1:19991');
     expect(const bool.fromEnvironment('STOCKFLOW_CAPACITY_FIXTURE'), isTrue);
     await tester.runAsync(() async {
+      await AppCache.init();
+      final claims = base64Url
+          .encode(utf8.encode(jsonEncode({'session': fixtureSession})));
+      await AppCache.saveSession({'access': 'fixture.$claims.signature'});
       final store = CatalogueDatabase.directory;
       final opening = Stopwatch()..start();
       final db = await CatalogueDatabase.openProtectedStore();
@@ -175,7 +204,7 @@ void main() {
             ],
             [],
             current: () => true,
-            checkpoint: checkpoint(cursor: '2'),
+            checkpoint: await checkpoint(cursor: '2'),
             previous: '1');
         delta.stop();
         final reopen = Stopwatch()..start();
@@ -210,11 +239,20 @@ void main() {
       }
 
       const expiry = 'synthetic-android-capacity-expiry';
+      const workspace = '1:dataset:1@1';
+      final draftKey = jsonEncode([expiry, workspace]);
+      await store.saveLocalOrderDraft(draftKey, 1, {
+        'operation': 'expiry-fixture-operation',
+        'pending': true,
+        'items': [
+          {'qr_code': 'fixture', 'quantity': 2}
+        ],
+      });
       await store.clear(expiry);
       final slot = await store.beginSnapshot(expiry);
       await store.write(expiry, slot, [finance(1)], [],
           current: () => true,
-          checkpoint: checkpoint(leaseMs: 2000),
+          checkpoint: await checkpoint(leaseMs: 2000),
           customerFinance: true);
       expect(await store.readCustomerFinance(expiry, 1, 'overview', 1, 25),
           isNotNull);
@@ -222,7 +260,37 @@ void main() {
       expect(await store.readCustomerFinance(expiry, 1, 'overview', 1, 25),
           isNull);
       expect(await store.directoryRecord(expiry, 1), isNull);
+      expect((await store.state(expiry))?['cursor'], '1');
+      expect(
+          (await store.readLocalOrderDrafts(expiry, workspace))
+              .single
+              .data['operation'],
+          'expiry-fixture-operation');
+      await store.write(expiry, slot, [finance(2)], [],
+          current: () => true,
+          previous: '1',
+          customerFinance: true,
+          checkpoint: {
+            ...await checkpoint(cursor: '2'),
+            'offline_grant': null
+          });
+      expect((await store.state(expiry))?['cursor'], '2');
+      expect(await store.directoryRecord(expiry, 1), isNull);
+      await store.write(expiry, slot, [], [],
+          current: () => true,
+          previous: '2',
+          checkpoint: await checkpoint(cursor: '2'));
+      expect((await store.directoryRecord(expiry, 1))?.row['id'], 1);
+      expect((await store.directoryRecord(expiry, 2))?.row['id'], 2);
+      expect((await store.state(expiry))?['slot'], slot);
+      expect(
+          (await store.readLocalOrderDrafts(expiry, workspace))
+              .single
+              .data['pending'],
+          true);
+      await store.removeLocalOrderDraft(draftKey, 1);
       await store.clear(expiry);
+      await AppCache.clearSession();
       print(
           'FINANCIAL_CAPACITY disconnected expiry denied both protected read paths');
     });

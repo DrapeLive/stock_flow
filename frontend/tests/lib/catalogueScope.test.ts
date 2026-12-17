@@ -4,6 +4,7 @@ const fixture = vi.hoisted(() => ({
   workspace: null as string | null,
   get: vi.fn(),
   begin: vi.fn(),
+  state: vi.fn(),
   save: vi.fn(),
   wipe: vi.fn(),
 }));
@@ -19,7 +20,7 @@ vi.mock("@/lib/api/commercialWorkspace", () => ({
 }));
 vi.mock("@/lib/sync/catalogueStore", () => ({
   catalogueAccessGeneration: () => 0,
-  catalogueState: () => Promise.resolve(undefined),
+  catalogueState: fixture.state,
   beginCatalogue: fixture.begin,
   writeCatalogue: fixture.save,
   wipeCatalogue: fixture.wipe,
@@ -38,11 +39,37 @@ beforeEach(() => {
   fixture.workspace = null;
   fixture.get.mockReset();
   fixture.begin.mockReset().mockResolvedValue("generation");
+  fixture.state.mockReset().mockResolvedValue(undefined);
   fixture.save.mockReset().mockResolvedValue(undefined);
   fixture.wipe.mockReset().mockResolvedValue(undefined);
 });
 
 describe("directory refresh scope", () => {
+  it("renews an expired directory incrementally and publishes access only after the last delta", async () => {
+    const savedAt = Date.now() - 300000;
+    fixture.workspace = "1:dataset:2@3";
+    fixture.state.mockResolvedValue({
+      scope: page.scope, cursor: "5", generation: "retained", savedAt, expiresAt: savedAt,
+    });
+    fixture.get
+      .mockResolvedValueOnce({ data: { ...page, mode: "delta", cursor: "6", has_more: true,
+        rows: [], removed_ids: [17] } })
+      .mockResolvedValueOnce({ data: { ...page, mode: "delta", cursor: "7", has_more: false, rows: [] } });
+    await synchronizeCatalogue(owner, undefined, "customers");
+
+    expect(fixture.get.mock.calls.map(([, request]) => request.params.since)).toEqual(["5", "6"]);
+    expect(fixture.save.mock.calls[0]?.slice(3, 7)).toEqual([
+      [], [17], expect.objectContaining({ cursor: "6", expiresAt: 0 }), "5",
+    ]);
+    expect(fixture.save.mock.calls[1]?.slice(3, 7)).toEqual([
+      [], [], expect.objectContaining({ cursor: "7", expiresAt: expect.any(Number) }), "6",
+    ]);
+    expect(fixture.save.mock.calls[1]?.[5].expiresAt).toBeGreaterThan(Date.now());
+    expect(fixture.save.mock.calls[1]?.[5].savedAt).toBe(fixture.save.mock.calls[0]?.[5].savedAt);
+    expect(fixture.begin).not.toHaveBeenCalled();
+    expect(fixture.wipe).not.toHaveBeenCalled();
+  });
+
   it("shares identical refresh work and discards the bootstrap reply after workspace confirmation", async () => {
     let reply: (value: unknown) => void = () => {};
     fixture.get.mockImplementationOnce(() => new Promise((resolve) => { reply = resolve; }))

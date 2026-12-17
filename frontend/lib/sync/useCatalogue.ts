@@ -75,21 +75,24 @@ async function run(owner: string, current: () => boolean, progress: ((value: num
     return data;
   };
   async function catchUp(scope: string, cursor: string, generation: string, staging: boolean,
-    sizeOptions: CatalogueCheckpoint["sizeOptions"]) {
+    sizeOptions: CatalogueCheckpoint["sizeOptions"], savedAt = Date.now()) {
     for (let index = 0; index < 100; index++) {
       const data = await request({ scope, since: cursor });
       if (data.mode === "reset") return false;
       if (data.mode !== "delta" || data.scope !== scope || BigInt(data.cursor) < BigInt(cursor) ||
           (data.has_more && data.cursor === cursor)) throw new Error("Invalid catalogue cursor.");
-      const savedAt = Date.now();
+      const verifiedAt = Date.now();
       const duration = Math.min(7200000, Date.parse(data.authorized_until) - Date.parse(data.server_time));
       if (!Number.isFinite(duration) || duration <= 0) throw new Error("Invalid catalogue expiry.");
+      const records = rows(data);
+      const removed = (directory ? data.removed_ids : data.removed_item_ids) ?? [];
+      if (records.length || removed.length) savedAt = verifiedAt;
       const checkpoint: CatalogueCheckpoint | undefined = staging && data.has_more ? undefined : {
         owner, kind: "active", generation, scope, cursor: data.cursor, savedAt,
-        expiresAt: Math.min(savedAt + duration, sessionExpiry()), sizeOptions,
+        expiresAt: data.has_more ? 0 : Math.min(verifiedAt + duration, sessionExpiry()), sizeOptions,
         ...(directory ? { workspace: `${directoryBrand}:${data.workspace}` } : {}),
       };
-      await writeCatalogue(owner, generation, current, rows(data), (directory ? data.removed_ids : data.removed_item_ids) ?? [], checkpoint,
+      await writeCatalogue(owner, generation, current, records, removed, checkpoint,
         staging ? undefined : cursor);
       if (!data.has_more) return true;
       cursor = data.cursor;
@@ -101,7 +104,8 @@ async function run(owner: string, current: () => boolean, progress: ((value: num
   try {
     const saved = await catalogueState(owner);
     if (saved) {
-      if ((saved.sizeOptions || directory) && await catchUp(saved.scope, saved.cursor, saved.generation, false, saved.sizeOptions)) return;
+      if ((saved.sizeOptions || directory) &&
+          await catchUp(saved.scope, saved.cursor, saved.generation, false, saved.sizeOptions, saved.savedAt)) return;
       if (!current()) return;
       await wipeCatalogue(owner);
     }

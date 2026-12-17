@@ -1,3 +1,5 @@
+import base64
+import json
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -5,12 +7,16 @@ from uuid import uuid4
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from channels.testing import WebsocketCommunicator
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, transaction
 from django.db.models import F
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.agents.models import Agent, AgentItem
 from apps.business.models import Brand, CommercialDataset
@@ -25,6 +31,7 @@ from .events import (
     flush_publication_changes, record_change, tail_cursor,
 )
 from .models import PendingPublicationChanges, SyncChange, SyncSequence
+from .offline_entitlement import native_entitlement
 from .tasks import prune_sync_changes_task
 from .tickets import redeem_ticket, resolve_ticket
 
@@ -59,10 +66,72 @@ class SyncTestBase(TestCase):
 
 
 class CustomerDirectoryTests(SyncTestBase):
-    def directory(self, **params):
-        response = self.client.get("/api/sync/snapshot/", {"protocol": 2, "entity": "customers", **params})
+    def directory(self, secure=False, **params):
+        response = self.client.get("/api/sync/snapshot/", {"protocol": 2, "entity": "customers", **params}, secure=secure)
         self.assertEqual(response.status_code, 200, response.data)
         return response.data
+
+    def test_expired_native_entitlement_renews_at_the_saved_cursor(self):
+        from rest_framework_simplejwt.settings import api_settings
+
+        token = AccessToken.for_user(self.agent_user)
+        token.set_exp(lifetime=timedelta(hours=24))
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}",
+                                HTTP_X_STOCKFLOW_OFFLINE_DEVICE="a" * 64)
+        first = Customer.objects.create(company=self.brand, agent=self.agent, name="First")
+        unchanged = Customer.objects.create(company=self.brand, agent=self.agent, name="Unchanged")
+        new = Customer.objects.create(company=self.brand, name="New assignment")
+        start = timezone.now()
+        with patch("apps.sync.projection.timezone.now", return_value=start):
+            snapshot = self.directory(secure=True, profile="native-v1")
+            self.assertNotIn("offline_entitlement", snapshot)
+            saved = self.directory(secure=True, profile="native-v1", scope=snapshot["scope"], since=snapshot["cursor"])
+        receipt = saved["offline_entitlement"]
+        public_key = serialization.load_der_public_key(base64.b64decode(receipt["key"]))
+        payload = base64.b64decode(receipt["payload"])
+        signature = base64.b64decode(receipt["signature"])
+        public_key.verify(signature, payload, ec.ECDSA(hashes.SHA256()))
+        claims = json.loads(payload)
+        self.assertEqual(claims["session"], token[api_settings.JTI_CLAIM])
+        self.assertEqual(claims["origin"], "https://testserver")
+        self.assertEqual(claims["expires_at"] - claims["issued_at"], 8 * 3600 * 1000)
+        with self.assertRaises(InvalidSignature):
+            public_key.verify(signature, payload + b"x", ec.ECDSA(hashes.SHA256()))
+
+        with patch("apps.sync.projection.timezone.now", return_value=start + timedelta(hours=8)):
+            quiet = self.directory(secure=True, profile="native-v1", scope=saved["scope"], since=saved["cursor"])
+            self.assertEqual((quiet["mode"], quiet["cursor"], quiet["rows"], quiet["removed_ids"]),
+                             ("delta", saved["cursor"], [], []))
+            renewed = json.loads(base64.b64decode(quiet["offline_entitlement"]["payload"]))
+            self.assertEqual(renewed["issued_at"], claims["expires_at"])
+            first.agent = None
+            first.save(update_fields=["agent"])
+            new.agent = self.agent
+            new.save(update_fields=["agent"])
+            changed = self.directory(secure=True, profile="native-v1", scope=quiet["scope"], since=quiet["cursor"])
+        self.assertEqual([row["id"] for row in changed["rows"]], [new.pk])
+        self.assertEqual(changed["removed_ids"], [first.pk])
+        self.assertNotIn(unchanged.pk, [row["id"] for row in changed["rows"]])
+
+    def test_native_entitlement_respects_earlier_session_and_permission_deadlines(self):
+        from types import SimpleNamespace
+
+        now = timezone.now()
+        expires = int((now + timedelta(hours=1)).timestamp())
+        request = SimpleNamespace(
+            auth={"session": "session", "exp": expires},
+            headers={"Authorization": "Bearer fixture", "X-StockFlow-Offline-Device": "a" * 64},
+            scheme="https", get_host=lambda: "fixture.invalid",
+        )
+        args = dict(scope="1:2:ADMIN::0:dataset:3@4", workspace="dataset:3@4", projection="orders", now=now)
+        grant = json.loads(base64.b64decode(native_entitlement(request, **args)["payload"]))
+        self.assertEqual(grant["expires_at"], expires * 1000)
+        earlier = now + timedelta(minutes=20)
+        grant = json.loads(base64.b64decode(native_entitlement(request, permission_until=earlier, **args)["payload"]))
+        self.assertEqual(grant["expires_at"], int(earlier.timestamp() * 1000))
+        self.assertIsNone(native_entitlement(request, permission_until=now, **args))
+        request.auth["browser"] = True
+        self.assertIsNone(native_entitlement(request, **args))
 
     def test_initial_pages_catch_up_changes_and_minimize_personal_fields(self):
         self.client.force_authenticate(self.admin)

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/sync/ledger_mirror.dart';
+import '../../core/sync/offline_entitlement.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../core/sync/sync_store.dart';
 import '../../core/utils/perf.dart';
@@ -285,6 +286,21 @@ class _FinancialResult extends StatefulWidget {
 class _FinancialResultState extends State<_FinancialResult> {
   final _firstContent = FirstContentTiming();
   late Stream<Map<String, dynamic>> _result = _load();
+  late final AppLifecycleListener _lifecycle;
+  bool _retained = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: () {
+      if (_retained) {
+        setState(() {
+          _expired = true;
+          _result = _load();
+        });
+      }
+    });
+  }
 
   @override
   void didUpdateWidget(covariant _FinancialResult oldWidget) {
@@ -293,6 +309,7 @@ class _FinancialResultState extends State<_FinancialResult> {
   }
 
   Stream<Map<String, dynamic>> _load() => widget.load().map((data) {
+    _retained = data['_retained_until'] is int;
     if (data['_retained_until'] case final int expiry) {
       _expiry?.cancel();
       _expired = false;
@@ -311,6 +328,7 @@ class _FinancialResultState extends State<_FinancialResult> {
   @override
   void dispose() {
     _expiry?.cancel();
+    _lifecycle.dispose();
     super.dispose();
   }
 
@@ -341,7 +359,10 @@ class _FinancialResultState extends State<_FinancialResult> {
             return const LinearProgressIndicator();
           }
           final data = snapshot.data;
-          if (_expired || data == null || data['mode'] != 'TALLY') {
+          if (_expired) {
+            return const TallyErrorBox(OfflineEntitlement.expiredMessage);
+          }
+          if (data == null || data['mode'] != 'TALLY') {
             return const ListTile(
                 title: Text('Financial data unavailable'),
                 subtitle:

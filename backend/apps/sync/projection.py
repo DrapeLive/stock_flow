@@ -9,6 +9,7 @@ from rest_framework.response import Response
 
 from .events import pruned_through, tail_cursor
 from .models import SyncChange
+from .offline_entitlement import native_entitlement
 
 
 DELTA_LIMIT = 100
@@ -24,10 +25,17 @@ def projection_page(request, queryset, *, company, scope, limit, serialize, visi
     pruned = pruned_through(company)
 
     def respond(**values):
+        entitlement = None
+        if values.get("mode") == "delta" and not values.get("has_more"):
+            entitlement = native_entitlement(
+                request, scope=scope, workspace=(metadata or {}).get("workspace"),
+                projection=query.get("entity"), now=now,
+            )
         response = Response({
             "schema": 2, "scope": scope, "server_time": now.isoformat(),
             "authorized_until": (now + timedelta(minutes=minutes)).isoformat(),
             **(metadata or {}), **values,
+            **({"offline_entitlement": entitlement} if entitlement else {}),
         })
         add_never_cache_headers(response)
         return response

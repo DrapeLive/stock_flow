@@ -9,6 +9,7 @@ import '../api/api_client.dart';
 import '../cache/app_cache.dart';
 import '../config/app_config.dart';
 import 'ledger_document_store.dart';
+import 'offline_entitlement.dart';
 import 'sync_store.dart';
 
 typedef LedgerData = Map<String, dynamic>;
@@ -91,21 +92,36 @@ class LedgerMirror {
     return store;
   }
 
-  bool _withinLease(LedgerData data) {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final saved = data['_retained_at'];
-    final expires = data['_retained_until'];
-    return CatalogueSync.owner() != null &&
-        saved is int && expires is int && saved <= now && now < expires;
+  Future<int?> _shortLeaseDeadline(LedgerData data) async {
+    if (CatalogueSync.owner() == null) return null;
+    final time = await OfflineEntitlement.sample();
+    final anchor = data['_retained_elapsed'];
+    final duration = data['_retained_duration'];
+    final session = OfflineEntitlement.session(AppCache.sessionGet('access'));
+    if (time == null || data['_retained_boot'] != time.boot ||
+        anchor is! int || anchor < 0 || time.elapsed < anchor ||
+        duration is! int || duration > const Duration(minutes: 15).inMilliseconds ||
+        session == null || data['_retained_session'] != session) {
+      return null;
+    }
+    final remaining = duration - (time.elapsed - anchor);
+    return remaining > 0 ? DateTime.now().millisecondsSinceEpoch + remaining : null;
   }
 
-  LedgerData _withLease(LedgerData payload) {
+  Future<LedgerData> _withLease(LedgerData payload, OfflineTime? started) async {
     final now = DateTime.now();
+    final time = started ?? await OfflineEntitlement.sample();
+    final session = OfflineEntitlement.session(AppCache.sessionGet('access'));
     return {
       ...payload,
       '_retained_at': now.millisecondsSinceEpoch,
-      '_retained_until': min(now.add(const Duration(minutes: 15)).millisecondsSinceEpoch,
-          CatalogueSync.sessionExpiry()),
+      if (time != null && session != null) ...{
+        '_retained_boot': time.boot,
+        '_retained_elapsed': time.elapsed,
+        '_retained_session': session,
+        '_retained_duration': min(const Duration(minutes: 15).inMilliseconds,
+            CatalogueSync.sessionExpiry() - now.millisecondsSinceEpoch),
+      },
     };
   }
 
@@ -118,12 +134,12 @@ class LedgerMirror {
       if (meta.isEmpty) return null;
       final summary = _json(meta.single['payload']);
       final session = sessionScope();
+      final expiresAt = history?.expiresAt ?? await _shortLeaseDeadline(summary);
       if (session == null ||
           !scope.startsWith('$session|') ||
-          (history == null
-              ? !_withinLease(summary)
-              : summary['_history_revision'] != history.revision ||
-                  history.expiresAt <= DateTime.now().millisecondsSinceEpoch)) {
+          expiresAt == null ||
+          expiresAt <= DateTime.now().millisecondsSinceEpoch ||
+          (history != null && summary['_history_revision'] != history.revision)) {
         return null;
       }
       final categories = switch (category) {
@@ -155,8 +171,7 @@ class LedgerMirror {
           offset: (page - 1) * pageSize);
       return {
         ...summary,
-        if (history != null)
-          '_retained_until': min(history.expiresAt, CatalogueSync.sessionExpiry()),
+        '_retained_until': expiresAt,
         'count': count,
         'next': count > page * pageSize ? page + 1 : null,
         'previous': page > 1 ? page - 1 : null,
@@ -175,10 +190,9 @@ class LedgerMirror {
     }
     final data = await read(_historyScope(session, ledger, customer), page,
         category, search, history: target);
-    return sessionScope() == session &&
-            await CatalogueSync.finance.retainedLedger(customer) == target
-        ? data
-        : null;
+    final current = await CatalogueSync.finance.retainedLedger(customer);
+    return sessionScope() == session && current?.ledger == ledger &&
+        current?.revision == target.revision ? data : null;
   }
 
   Future<bool> refresh(String scope, String session, LedgerMirrorFetch fetch,
@@ -308,7 +322,7 @@ class LedgerMirror {
             .delete('ledger_pending', where: 'scope = ?', whereArgs: [scope]);
       }
       await txn.insert('ledger_meta',
-          {'scope': scope, 'marker': marker, 'payload': jsonEncode(_withLease(metadata))},
+          {'scope': scope, 'marker': marker, 'payload': jsonEncode(await _withLease(metadata, null))},
           conflictAlgorithm: ConflictAlgorithm.replace);
       if (historyRevision == null) {
         const manual = 'FROM ledger_meta WHERE instr(scope, ?) = 0 '
@@ -459,14 +473,15 @@ class LedgerMirror {
         '_retained_at': history['_retained_at'],
       };
     });
+    final current = await CatalogueSync.finance.retainedLedger(customer);
     if (result == null || sessionScope() != session ||
-        await CatalogueSync.finance.retainedLedger(customer) != target) {
+        current?.ledger != ledger || current?.revision != target.revision) {
       return null;
     }
     return {
       ...result,
       'available_offline': true,
-      '_retained_until': min(target.expiresAt, CatalogueSync.sessionExpiry()),
+      '_retained_until': target.expiresAt,
     };
   }
 
@@ -488,11 +503,11 @@ class LedgerMirror {
     if (!scope.startsWith('$session|') || sessionScope() != session) return null;
     final saved = await (await _open())
         .transaction((txn) => LedgerDocumentStore.read(txn, scope));
-    return saved != null &&
+    final deadline = saved == null ? null : await _shortLeaseDeadline(saved);
+    return saved != null && deadline != null &&
         generation == _generation &&
-        sessionScope() == session &&
-        _withinLease(saved)
-        ? saved
+        sessionScope() == session
+        ? {...saved, '_retained_until': deadline}
         : null;
   }
 
@@ -508,7 +523,7 @@ class LedgerMirror {
       String scope, String session, LedgerData data) async {
     final generation = _generation;
     if (!scope.startsWith('$session|') || sessionScope() != session) return;
-    final encoded = LedgerDocumentStore.encode(_withLease(data));
+    final encoded = LedgerDocumentStore.encode(await _withLease(data, null));
     await (await _open()).transaction((txn) async {
       if (_generation != generation || sessionScope() != session) return;
       if (encoded == null) {

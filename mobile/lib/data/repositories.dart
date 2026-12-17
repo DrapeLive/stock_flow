@@ -2267,6 +2267,7 @@ class TallyRepo {
           from: from,
           to: to);
       if (!current()) return;
+      yield result;
       if (scope != null && session != null) {
         try {
           if (result['mode'] == 'TALLY') {
@@ -2276,7 +2277,6 @@ class TallyRepo {
           }
         } catch (_) {}
       }
-      if (current()) yield result;
     } catch (error) {
       if (!current()) return;
       if (!ApiClient.mapError(error).isNetwork) {
@@ -2821,10 +2821,7 @@ class TallyRepo {
               ledgerId, customerId, voucherId, version, kind,
               latest: followLatest);
         }
-        final target = customerId == null
-            ? null
-            : await CatalogueSync.finance.retainedLedger(customerId);
-        if (target == null && !followLatest) {
+        if (customerId == null && !followLatest) {
           saved ??= await LedgerMirror.instance.readDocument(scope, session);
         }
         if (saved != null &&
