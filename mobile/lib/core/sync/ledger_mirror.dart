@@ -8,6 +8,7 @@ import '../../features/items/catalogue_sync.dart';
 import '../api/api_client.dart';
 import '../cache/app_cache.dart';
 import '../config/app_config.dart';
+import 'ledger_document_store.dart';
 import 'sync_store.dart';
 
 typedef LedgerData = Map<String, dynamic>;
@@ -25,7 +26,7 @@ class LedgerMirror {
     'ledger_meta',
     'ledger_rows',
     'ledger_pending',
-    'ledger_documents'
+    ...LedgerDocumentStore.tables,
   ];
   Future<Database>? _database;
   final _refreshes = <String, Future<bool>>{};
@@ -76,8 +77,7 @@ class LedgerMirror {
     await store.transaction((db) async {
       await db.execute(
           'CREATE TABLE IF NOT EXISTS ledger_meta (scope TEXT PRIMARY KEY, marker TEXT NOT NULL, payload TEXT NOT NULL)');
-      await db.execute(
-          'CREATE TABLE IF NOT EXISTS ledger_documents (scope TEXT PRIMARY KEY, payload TEXT NOT NULL)');
+      await LedgerDocumentStore.create(db);
       for (final table in ['ledger_rows', 'ledger_pending']) {
         await db.execute('CREATE TABLE IF NOT EXISTS $table ('
             'scope TEXT NOT NULL, row_key TEXT NOT NULL, revision TEXT NOT NULL, '
@@ -293,9 +293,11 @@ class LedgerMirror {
         if (historyRevision != null) {
           for (final rowKey in {...removed, ...newDocuments.keys}) {
             final prefix = '$scope$rowKey:';
-            batch.delete('ledger_documents',
-                where: 'substr(scope, 1, length(?)) = ? AND scope <> ?',
-                whereArgs: [prefix, prefix, newDocuments[rowKey] ?? '']);
+            for (final table in LedgerDocumentStore.tables) {
+              batch.delete(table,
+                  where: 'scope >= ? AND scope < ? AND scope <> ?',
+                  whereArgs: [prefix, '$scope$rowKey;', newDocuments[rowKey] ?? '']);
+            }
           }
         }
         await batch.commit(noResult: true);
@@ -343,46 +345,61 @@ class LedgerMirror {
     if (!await authorized()) return;
     if (saved?['_history_revision'] != target.revision) {
       if (!await refresh(scope, session, statement,
-          historyRevision: target.revision)) return;
-    } else if (saved?['_voucher_history_ready'] == true) {
+          historyRevision: target.revision)) {
+        return;
+      }
+    } else if (saved?['_voucher_history_checked_limit'] ==
+        LedgerDocumentStore.maxBytes) {
       return;
     }
-    var missing = false;
-    for (var offset = 0; await authorized(); offset += pageSize) {
+    var total = 0;
+    var retained = 0;
+    var oversized = 0;
+    var after = '';
+    while (true) {
+      if (!await authorized()) return;
       final rows = await db.query('ledger_rows',
-          columns: ['payload'],
-          where: 'scope = ?',
-          whereArgs: [scope],
-          orderBy: 'day DESC, voucher_id DESC, row_key',
-          offset: offset,
+          columns: ['row_key', 'payload'],
+          where: 'scope = ? AND row_key > ?',
+          whereArgs: [scope, after],
+          orderBy: 'row_key',
           limit: pageSize);
       if (rows.isEmpty) break;
       final vouchers = rows.map((row) => _json(row['payload'])).toList();
       final keys = vouchers.map((row) => _documentKey(scope, row)).toList();
-      final stored = await db.query('ledger_documents', columns: ['scope'],
-          where: 'scope IN (${List.filled(keys.length, '?').join(',')})',
-          whereArgs: keys);
-      final retained = stored.map((row) => row['scope']).toSet();
+      final stored = await LedgerDocumentStore.availability(db, keys);
+      total += vouchers.length;
       for (var i = 0; i < vouchers.length; i++) {
         if (!current()) return;
-        if (retained.contains(keys[i])) continue;
-        final document = await voucher(vouchers[i]);
-        if (!await authorized()) return;
-        final encoded = jsonEncode(document);
-        if (document.isEmpty || utf8.encode(encoded).length > 200 * 1024) {
-          missing = true;
+        final key = keys[i];
+        if (stored[key] == true) {
+          retained++;
           continue;
         }
-        await db.transaction((tx) async {
-          if (current()) {
-            await tx.insert('ledger_documents', {'scope': keys[i], 'payload': encoded},
-                conflictAlgorithm: ConflictAlgorithm.replace);
-          }
+        if (stored[key] == false) {
+          oversized++;
+          continue;
+        }
+        final document = await voucher(vouchers[i]);
+        if (!await authorized()) return;
+        if (document.isEmpty) continue;
+        final payload = LedgerDocumentStore.encode(document);
+        final storedCurrent = await db.transaction((tx) async {
+          if (!current()) return false;
+          await LedgerDocumentStore.replace(tx, key, payload);
+          return current();
         });
+        if (!storedCurrent) return;
+        if (payload == null) {
+          oversized++;
+        } else {
+          retained++;
+        }
       }
       if (rows.length < pageSize) break;
+      after = rows.last['row_key'] as String;
     }
-    if (missing || !await authorized()) return;
+    if (!await authorized()) return;
     await db.transaction((tx) async {
       if (!current()) return;
       final rows = await tx.query('ledger_meta', columns: ['payload'],
@@ -390,8 +407,23 @@ class LedgerMirror {
       if (rows.isEmpty) return;
       final record = _json(rows.single['payload']);
       if (record['_history_revision'] != target.revision) return;
+      final rowCount = Sqflite.firstIntValue(await tx.rawQuery(
+          'SELECT COUNT(*) FROM ledger_rows WHERE scope = ?', [scope]));
+      if (rowCount != total) return;
+      final pending = total - retained - oversized;
       await tx.update('ledger_meta',
-          {'payload': jsonEncode({...record, '_voucher_history_ready': true})},
+          {'payload': jsonEncode({
+            ...record,
+            '_voucher_history_ready': retained == total,
+            if (pending == 0)
+              '_voucher_history_checked_limit': LedgerDocumentStore.maxBytes,
+            '_voucher_history_coverage': {
+              'total': total,
+              'retained': retained,
+              'oversized': oversized,
+              'pending': pending,
+            },
+          })},
           where: 'scope = ?', whereArgs: [scope]);
     });
   }
@@ -420,15 +452,17 @@ class LedgerMirror {
       if (row.isEmpty) return null;
       final currentVersion = _json(row.single['payload'])['version'];
       if (!latest && currentVersion != version) return null;
-      final doc = await tx.query('ledger_documents', columns: ['payload'],
-          where: 'scope = ?', whereArgs: ['$scope$kind:$voucher:$currentVersion']);
-      return doc.isEmpty ? null : {
-        ..._json(doc.single['payload']),
+      final doc = await LedgerDocumentStore.read(
+          tx, '$scope$kind:$voucher:$currentVersion');
+      return doc == null ? null : {
+        ...doc,
         '_retained_at': history['_retained_at'],
       };
     });
     if (result == null || sessionScope() != session ||
-        await CatalogueSync.finance.retainedLedger(customer) != target) return null;
+        await CatalogueSync.finance.retainedLedger(customer) != target) {
+      return null;
+    }
     return {
       ...result,
       'available_offline': true,
@@ -438,41 +472,55 @@ class LedgerMirror {
 
   Future<void> forgetLedger(String session, int ledger, int? customer) async {
     final scope = ledgerScope(session, ledger, customer);
+    final scopeEnd = '${scope.substring(0, scope.length - 1)}}';
     final db = await _open();
     await db.transaction((txn) async {
       for (final table in _tables) {
         await txn.delete(table,
-            where: 'substr(scope, 1, length(?)) = ?',
-            whereArgs: [scope, scope]);
+            where: 'scope >= ? AND scope < ?',
+            whereArgs: [scope, scopeEnd]);
       }
     });
   }
 
   Future<LedgerData?> readDocument(String scope, String session) async {
-    final rows = await (await _open())
-        .query('ledger_documents', where: 'scope = ?', whereArgs: [scope]);
-    if (rows.isEmpty || sessionScope() != session) return null;
-    final saved = _json(rows.single['payload']);
-    return _withinLease(saved) ? saved : null;
+    final generation = _generation;
+    if (!scope.startsWith('$session|') || sessionScope() != session) return null;
+    final saved = await (await _open())
+        .transaction((txn) => LedgerDocumentStore.read(txn, scope));
+    return saved != null &&
+        generation == _generation &&
+        sessionScope() == session &&
+        _withinLease(saved)
+        ? saved
+        : null;
   }
 
   Future<void> forgetDocument(String scope) async {
-    await (await _open()).delete('ledger_documents', where: 'scope = ?', whereArgs: [scope]);
+    await (await _open()).transaction((txn) async {
+      for (final table in LedgerDocumentStore.tables) {
+        await txn.delete(table, where: 'scope = ?', whereArgs: [scope]);
+      }
+    });
   }
 
   Future<void> saveDocument(
       String scope, String session, LedgerData data) async {
     final generation = _generation;
-    final encoded = jsonEncode(_withLease(data));
-    if (utf8.encode(encoded).length > 200 * 1024) return;
+    if (!scope.startsWith('$session|') || sessionScope() != session) return;
+    final encoded = LedgerDocumentStore.encode(_withLease(data));
     await (await _open()).transaction((txn) async {
       if (_generation != generation || sessionScope() != session) return;
-      await txn.insert(
-          'ledger_documents', {'scope': scope, 'payload': encoded},
-          conflictAlgorithm: ConflictAlgorithm.replace);
-      await txn.rawDelete('DELETE FROM ledger_documents WHERE rowid IN '
-          '(SELECT rowid FROM ledger_documents WHERE instr(scope, ?) = 0 '
-          'ORDER BY rowid DESC LIMIT -1 OFFSET 100)', [_background]);
+      if (encoded == null) {
+        // An older cached response for this query must not outlive a current
+        // response that could not be stored within the local size limit.
+        for (final table in LedgerDocumentStore.tables) {
+          await txn.delete(table, where: 'scope = ?', whereArgs: [scope]);
+        }
+        return;
+      }
+      await LedgerDocumentStore.replace(txn, scope, encoded, manual: true);
+      await LedgerDocumentStore.pruneManual(txn, _background);
     });
   }
 

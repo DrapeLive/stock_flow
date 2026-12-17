@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
@@ -46,6 +47,147 @@ void main() {
           data: const {'detail': 'Realtime is disabled.'},
         ),
       );
+
+  testWidgets('verified ticket recovers changes before handshake and on disconnect',
+      (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.runAsync(() async {
+      final opening = Completer<void>();
+      final handshake = Completer<WebSocket>();
+      var socketAttempts = 0;
+      final transport = SyncClient.withSocket((_) {
+        socketAttempts++;
+        opening.complete();
+        return handshake.future;
+      });
+      final socket = _TestSocket();
+      final cursors = <int>[];
+      final signal = SyncSignals.instance.viewedOrders;
+      final initialRevision = signal.value;
+      final applied = [Completer<void>(), Completer<void>()];
+      void observe() {
+        final index = signal.value - initialRevision - 1;
+        if (index >= 0 && index < applied.length) applied[index].complete();
+      }
+      signal.addListener(observe);
+      ApiClient.dio.interceptors.add(InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path == '/api/sync/ws-ticket/') {
+            handler.resolve(Response(
+              requestOptions: options,
+              statusCode: 200,
+              data: const {
+                'company_id': 7,
+                'workspace': 'dataset:11@2',
+                'cursor': 41,
+                'ticket': 'fixture-ticket',
+              },
+            ));
+          } else if (options.path == '/api/sync/changes/') {
+            final cursor = options.queryParameters['cursor'] as int;
+            cursors.add(cursor);
+            final next = cursor + 1;
+            expect(options.headers['X-StockFlow-Workspace'], '7:dataset:11@2');
+            handler.resolve(Response(
+              requestOptions: options,
+              statusCode: 200,
+              data: {
+                'next_cursor': next,
+                'has_more': false,
+                'changes': [
+                  {
+                    'event_id': 'read-$next',
+                    'sequence': next,
+                    'entity': 'order_read',
+                    'entity_id': 9,
+                    'action': 'updated',
+                  }
+                ],
+              },
+            ));
+          } else {
+            handler.next(options);
+          }
+        },
+      ));
+
+      final starting = transport.start();
+      try {
+        await opening.future.timeout(const Duration(seconds: 1));
+        await applied.first.future.timeout(const Duration(seconds: 1));
+        expect(handshake.isCompleted, isFalse);
+        expect(store.cursor, 41);
+        expect(cursors, [40]);
+
+        handshake.complete(socket);
+        await starting;
+        socket.emit('{"type":"sync.ready","company_id":7,'
+            '"workspace":"dataset:11@2","cursor":41}');
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(cursors, [40]);
+
+        await socket.close();
+        await applied.last.future.timeout(const Duration(seconds: 1));
+        expect(store.cursor, 42);
+        expect(cursors, [40, 41]);
+        expect(socketAttempts, 1);
+      } finally {
+        signal.removeListener(observe);
+        await transport.stop();
+        if (!handshake.isCompleted) handshake.complete(socket);
+        await starting;
+        await socket.close();
+      }
+    });
+  }, skip: !SyncClient.enabled);
+
+  testWidgets('a replacement session starts while the previous ticket is held',
+      (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.runAsync(() async {
+      final firstRequested = Completer<void>();
+      final nextRequested = Completer<void>();
+      RequestOptions? oldOptions;
+      RequestInterceptorHandler? oldResponse;
+      RequestOptions? nextOptions;
+      RequestInterceptorHandler? nextResponse;
+      ApiClient.dio.interceptors.add(InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path != '/api/sync/ws-ticket/') {
+            handler.next(options);
+            return;
+          }
+          if (options.headers['Authorization'] == 'Bearer fixture-access') {
+            oldOptions = options;
+            oldResponse = handler;
+            firstRequested.complete();
+          } else if (options.headers['Authorization'] ==
+              'Bearer replacement-access') {
+            nextOptions = options;
+            nextResponse = handler;
+            nextRequested.complete();
+          }
+        },
+      ));
+      final first = client.start();
+      await firstRequested.future.timeout(const Duration(seconds: 1));
+      await client.stop();
+      ApiClient.setToken('replacement-access');
+      final next = client.start();
+      try {
+        await nextRequested.future.timeout(const Duration(seconds: 1));
+        oldResponse!.reject(unavailable(oldOptions!));
+        await first;
+        expect(client.isRunning, isTrue);
+        expect(store.cursor, 40);
+        await client.stop();
+        nextResponse!.reject(unavailable(nextOptions!));
+        await next;
+      } finally {
+        await client.stop();
+      }
+    });
+  }, skip: !SyncClient.enabled);
 
   testWidgets(
       'ticket 503 keeps HTTP catch-up alive with bounded socket retries',
@@ -198,4 +340,22 @@ void main() {
       expect(store.cursor, 40);
     });
   }, skip: !SyncClient.enabled);
+}
+
+class _TestSocket extends Stream<dynamic> implements WebSocket {
+  final _messages = StreamController<dynamic>.broadcast();
+
+  void emit(String value) => _messages.add(value);
+
+  @override
+  StreamSubscription<dynamic> listen(void Function(dynamic)? onData,
+          {Function? onError, void Function()? onDone, bool? cancelOnError}) =>
+      _messages.stream.listen(onData,
+          onError: onError, onDone: onDone, cancelOnError: cancelOnError);
+
+  @override
+  Future<void> close([int? code, String? reason]) => _messages.close();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

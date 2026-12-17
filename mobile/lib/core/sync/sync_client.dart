@@ -21,18 +21,23 @@ import 'sync_store.dart';
 /// Realtime delta transport. Disabled unless built with
 /// `--dart-define=REALTIME_SYNC=true`.
 class SyncClient with WidgetsBindingObserver {
-  SyncClient._() {
+  SyncClient._(this._openSocket) {
     CatalogueSync.finance.onHistoryReady =
         () => unawaited(repos.tally.syncLedgerHistory());
   }
 
-  static final SyncClient instance = SyncClient._();
+  static final SyncClient instance = SyncClient._(WebSocket.connect);
+
+  @visibleForTesting
+  SyncClient.withSocket(Future<WebSocket> Function(String) openSocket)
+      : this._(openSocket);
 
   static const bool enabled =
       bool.fromEnvironment('REALTIME_SYNC', defaultValue: false);
 
   final SyncStore _store = SyncStore.instance;
   final Random _random = Random();
+  final Future<WebSocket> Function(String) _openSocket;
 
   WebSocket? _socket;
   Timer? _reconnect;
@@ -43,7 +48,7 @@ class SyncClient with WidgetsBindingObserver {
   Future<void>? _catchUpWork;
   int _pendingTail = 0;
   bool _running = false;
-  bool _connecting = false;
+  CancelToken? _ticketRequest;
   int _attempt = 0;
   String? _workspace;
   int? _company;
@@ -86,6 +91,9 @@ class SyncClient with WidgetsBindingObserver {
     _running = false;
     WidgetsBinding.instance.removeObserver(this);
     _generation++;
+    _ticketRequest?.cancel();
+    _ticketRequest = null;
+    _attempt = 0;
     _workspaceConfirmation = null;
     _workspace = null;
     _company = null;
@@ -119,20 +127,26 @@ class SyncClient with WidgetsBindingObserver {
   }
 
   Future<void> _connect() async {
-    if (!_running || _connecting || _socket != null) return;
-    _connecting = true;
+    if (!_running || _ticketRequest != null || _socket != null) return;
+    final attempt = CancelToken();
+    _ticketRequest = attempt;
     final generation = _generation;
     try {
       final res = await ApiClient.dio.post<Map<String, dynamic>>(
         '/api/sync/ws-ticket/',
         options: Options(sendTimeout: const Duration(seconds: 15)),
+        cancelToken: attempt,
       );
       if (generation != _generation || !_running) return;
       final ticket = (res.data?['ticket'] ?? '').toString();
       if (ticket.isEmpty) throw StateError('missing ticket');
       await _adoptWorkspace(res.data);
+      if (!_running || generation != _generation) return;
 
-      final socket = await WebSocket.connect(_socketUrl(ticket).toString())
+      // The ticket already confirmed the workspace. Catch up while the
+      // WebSocket handshakes so a slow or blocked upgrade cannot stall HTTP.
+      if (_workspace != null) _catchUpTo(res.data?['cursor']);
+      final socket = await _openSocket(_socketUrl(ticket).toString())
           .timeout(const Duration(seconds: 20));
       if (!_running || generation != _generation) {
         await socket.close();
@@ -158,9 +172,12 @@ class SyncClient with WidgetsBindingObserver {
         _scheduleReconnect();
       }
     } catch (_) {
-      if (generation == _generation) _scheduleReconnect();
+      if (_running && generation == _generation) {
+        if (_workspace != null) unawaited(_catchUp());
+        _scheduleReconnect();
+      }
     } finally {
-      _connecting = false;
+      if (identical(_ticketRequest, attempt)) _ticketRequest = null;
     }
   }
 
@@ -201,6 +218,7 @@ class SyncClient with WidgetsBindingObserver {
   void _onDisconnect(WebSocket socket) {
     if (!identical(_socket, socket)) return;
     _socket = null;
+    if (_workspace != null) unawaited(_catchUp());
     _scheduleReconnect();
   }
 
@@ -245,12 +263,18 @@ class SyncClient with WidgetsBindingObserver {
   }
 
   Future<void> _ready(Map<String, dynamic> data) async {
+    final generation = _generation;
+    final socket = _socket;
     try {
       await _adoptWorkspace(data);
-      await _catchUp();
+      if (generation == _generation && _workspace != null) {
+        _catchUpTo(data['cursor']);
+      }
     } catch (_) {
       // Retry via the next reconnect if refreshing the snapshot fails.
-      await _socket?.close();
+      if (generation == _generation && identical(socket, _socket)) {
+        await socket?.close();
+      }
     }
   }
 
@@ -262,11 +286,16 @@ class SyncClient with WidgetsBindingObserver {
     await _workspaceConfirmation;
     if (generation != _generation) return;
     final key = '$company:$workspace';
+    final alreadyConfirmed = _workspace == workspace &&
+        _company == company &&
+        ApiClient.workspace == key &&
+        AppCache.commercialWorkspaceConfirmed;
     _workspace = workspace;
     _company = company.toInt();
     if (_store.workspace == key && !_store.refreshing) {
       ApiClient.setWorkspace(key);
       AppCache.commercialWorkspaceConfirmed = true;
+      if (alreadyConfirmed) return;
       CatalogueSync.directory.refreshDirectory();
       CatalogueSync.orders.refreshDirectory();
       _refreshTallyProjections();
@@ -510,6 +539,8 @@ class SyncClient with WidgetsBindingObserver {
     if (!_running || _store.refreshing) return;
     final current = _catchUpWork;
     if (current != null) return current;
+    _catchUpTimer?.cancel();
+    _catchUpTimer = null;
     final requestedTail = _pendingTail;
     _pendingTail = 0;
     final work = _fetchChanges();
@@ -602,6 +633,15 @@ class SyncClient with WidgetsBindingObserver {
       // Reconnect or the next lifecycle event retries the catch-up.
     } finally {
       notifyPage();
+    }
+  }
+
+  void _catchUpTo(Object? tail) {
+    if (tail is! int || tail < _store.cursor) {
+      // Let the authorized HTTP feed detect a reset or a legacy ticket.
+      unawaited(_catchUp());
+    } else {
+      _requestCatchUp(tail);
     }
   }
 
