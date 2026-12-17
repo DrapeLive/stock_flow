@@ -11,8 +11,8 @@ import {
 import Cookies from "js-cookie";
 import { usePathname, useRouter } from "next/navigation";
 import { api } from "@/lib/api/axios";
-import { browserSessions, browserSessionEvent, browserSessionChangeKey, disconnectBrowserSession,
-  finishPendingBrowserLogout, sessionIdentity } from "@/lib/api/browserSession";
+import { browserSessions, browserSessionChangeKey, disconnectBrowserSession,
+  finishPendingBrowserLogout, sessionIdentity, watchBrowserSession } from "@/lib/api/browserSession";
 import { syncClient } from "@/lib/sync/syncClient";
 import { wipeCatalogue } from "@/lib/sync/catalogueStore";
 import { localCatalogueEnabled, warmCatalogue } from "@/lib/sync/useCatalogue";
@@ -193,30 +193,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!browserSessions) return;
-    const verify = () => {
-      if (accessToken && sessionIdentity() !== accessToken) {
-        syncClient.stop();
-        setUser(null);
-        setAccessToken(null);
-        setRole(null);
-        setBusiness(null);
-        setIsSuperuser(false);
-        router.replace("/");
-      }
-    };
+    const stopWatching = accessToken ? watchBrowserSession(accessToken, () => {
+      syncClient.stop();
+      setUser(null);
+      setAccessToken(null);
+      setRole(null);
+      setBusiness(null);
+      setIsSuperuser(false);
+    }) : undefined;
     const finish = () => void finishPendingBrowserLogout().catch(() => {});
     finish();
-    window.addEventListener("storage", verify);
-    window.addEventListener("focus", verify);
-    window.addEventListener(browserSessionEvent, verify);
     window.addEventListener("online", finish);
     return () => {
-      window.removeEventListener("storage", verify);
-      window.removeEventListener("focus", verify);
-      window.removeEventListener(browserSessionEvent, verify);
+      stopWatching?.();
       window.removeEventListener("online", finish);
     };
-  }, [accessToken, router]);
+  }, [accessToken]);
 
   useEffect(() => {
     if (browserSessions) return;

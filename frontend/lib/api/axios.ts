@@ -77,7 +77,10 @@ if (browserSessions) {
     return response;
   }, async (error) => {
     const session = error.config?.stockflowBrowserSession;
-    if (error.response?.status === 401 && session && session === sessionIdentity()) {
+    if (session && session !== sessionIdentity()) {
+      throw new axios.CanceledError("The browser session changed.");
+    }
+    if (error.response?.status === 401 && session) {
       void disconnectBrowserSession().catch(() => {});
     }
     if (error.response?.status === 403) clearBrowserCsrf();

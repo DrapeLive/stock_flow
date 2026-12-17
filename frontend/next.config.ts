@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
 const nextConfig: NextConfig = {
   // Cached pages must be able to hydrate without the dev server's debug socket.
@@ -25,4 +26,14 @@ const nextConfig: NextConfig = {
     ],
   },
 };
-export default nextConfig;
+export default function configureNext(phase: string): NextConfig {
+  if (phase === PHASE_PRODUCTION_BUILD) {
+    if (process.env.NEXT_PUBLIC_BROWSER_SESSION !== "true") {
+      throw new Error("StockFlow web builds require NEXT_PUBLIC_BROWSER_SESSION=true. Use the isolated development server for legacy compatibility tests.");
+    }
+    if (process.env.NEXT_PUBLIC_WS_BASE_URL) {
+      throw new Error("StockFlow browser sessions require a same-origin /ws/ route. Remove NEXT_PUBLIC_WS_BASE_URL from the web build.");
+    }
+  }
+  return nextConfig;
+}

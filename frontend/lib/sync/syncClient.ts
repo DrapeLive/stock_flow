@@ -26,8 +26,8 @@ const SEEN_LIMIT = 500;
 
 function websocketUrl(ticket: string): string {
   const base = (
-    process.env.NEXT_PUBLIC_WS_BASE_URL ??
-    (browserSessions ? window.location.origin : (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000"))
+    browserSessions ? window.location.origin :
+    (process.env.NEXT_PUBLIC_WS_BASE_URL ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000")
   )
     .replace(/\/$/, "")
     .replace(/^http/i, "ws");

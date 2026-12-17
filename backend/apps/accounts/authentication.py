@@ -126,16 +126,16 @@ def rotate_refresh(raw_token, *, testing_brand=None, browser=False):
     if not isinstance(session, str) or not isinstance(expires, int) or expires != token["exp"] or expires <= time():
         return None
     with transaction.atomic():
-        family = SessionMarker.objects.select_for_update().filter(key=f"rotate:{session}").first()
-        if family is None or family.expires_at != expires + 1 or not active_access(session):
-            return None
-        user = get_user_model().objects.filter(pk=token["user_id"], is_active=True).first()
+        # Share the account lock with password reset. Session markers stay append-only.
+        user = get_user_model().objects.select_for_update().filter(pk=token["user_id"], is_active=True).first()
         if user is None or not credentials_current(user, token):
             return None
-        if testing_brand is not None and (user is None or user.is_superuser or user.brand_id != testing_brand):
+        if testing_brand is not None and (user.is_superuser or user.brand_id != testing_brand):
             return None
-        authority = [user.brand_id, user.role, user.business] if user else None
-        if authority is None or authority != token.get("session_authority"):
+        family = SessionMarker.objects.filter(key=f"rotate:{session}", expires_at=expires + 1)
+        if not family.exists() or not active_access(session):
+            return None
+        if [user.brand_id, user.role, user.business] != token.get("session_authority"):
             revoke_access(token)
             return None
         _, unused = SessionMarker.objects.get_or_create(key=f"refresh-used:{token['jti']}", defaults={"expires_at": expires + 1})

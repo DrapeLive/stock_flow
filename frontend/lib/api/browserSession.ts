@@ -11,8 +11,11 @@ function marker() {
   const value = Cookies.get(sessionCookie);
   if (!value || !/^[a-f0-9]{32}\.\d+\.\d+$/.test(value)) return undefined;
   const [id, access, family] = value.split(".");
-  if (Number(family) * 1000 <= Date.now()) return undefined;
-  return { id, accessUntil: Number(access) * 1000 };
+  const accessUntil = Number(access) * 1000;
+  const familyUntil = Number(family) * 1000;
+  if (!Number.isSafeInteger(accessUntil) || !Number.isSafeInteger(familyUntil) ||
+      familyUntil <= Date.now() || accessUntil > familyUntil) return undefined;
+  return { id, accessUntil, familyUntil };
 }
 
 export function sessionIdentity() {
@@ -45,17 +48,45 @@ export function notifyBrowserSession() {
   window.dispatchEvent(new Event(browserSessionEvent));
 }
 
+export function watchBrowserSession(id: string, onEnded: () => void) {
+  let timer: ReturnType<typeof setTimeout>;
+  let stopped = false;
+  const events = ["storage", "focus", "online", "pageshow", browserSessionEvent] as const;
+  function stop() {
+    stopped = true;
+    clearTimeout(timer);
+    for (const event of events) window.removeEventListener(event, verify);
+  }
+  function verify() {
+    if (stopped) return;
+    clearTimeout(timer);
+    const current = marker();
+    if (!current || sessionIdentity() !== id) {
+      stop();
+      onEnded();
+      return;
+    }
+    // A live session can outlast the maximum delay supported by browser timers.
+    timer = setTimeout(verify, Math.min(2 ** 31 - 1, Math.max(1, current.familyUntil - Date.now())));
+  }
+  for (const event of events) window.addEventListener(event, verify);
+  verify();
+  return stop;
+}
+
 let csrfRequest: Promise<string> | undefined;
 export function browserCsrf() {
-  csrfRequest ??= fetch("/api/auth/browser-csrf/", { cache: "no-store", credentials: "same-origin" })
+  if (csrfRequest) return csrfRequest;
+  const pending = fetch("/api/auth/browser-csrf/", { cache: "no-store", credentials: "same-origin" })
     .then(async (response) => {
       if (!response.ok) throw new Error("Secure browser sign-in is unavailable.");
       return (await response.json()).csrf as string;
     }).catch((error) => {
-      csrfRequest = undefined;
+      if (csrfRequest === pending) csrfRequest = undefined;
       throw error;
     });
-  return csrfRequest;
+  csrfRequest = pending;
+  return pending;
 }
 
 export function clearBrowserCsrf() {

@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Event
 from unittest import skipUnless
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import caches
@@ -212,6 +213,44 @@ class ConcurrentRefreshTests(TransactionTestCase):
         current = next(row.data for row in responses if row.status_code == 200)
         profile = self.client.get("/api/auth/profile/", HTTP_AUTHORIZATION=f"Bearer {current['access']}")
         self.assertEqual(profile.status_code, 401)
+
+    def test_logout_rejects_access_even_when_rotation_finishes_after_revocation(self):
+        from . import authentication
+
+        original = authentication.rotating_session(make_admin("logout-during-rotation"))
+        build_pair = authentication._session_pair
+        rotating = Event()
+        logged_out = Event()
+
+        def finish_after_logout(refresh):
+            rotating.set()
+            if not logged_out.wait(10):
+                raise TimeoutError("Logout did not finish")
+            return build_pair(refresh)
+
+        def refresh():
+            close_old_connections()
+            try:
+                return APIClient().post("/api/auth/refresh/", {"refresh": original["refresh"]}, format="json")
+            finally:
+                connection.close()
+
+        with patch.object(authentication, "_session_pair", side_effect=finish_after_logout):
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                pending = worker.submit(refresh)
+                try:
+                    self.assertTrue(rotating.wait(10))
+                    retired = self.client.post("/api/auth/logout/", HTTP_AUTHORIZATION=f"Bearer {original['access']}")
+                    self.assertEqual(retired.status_code, 204)
+                finally:
+                    logged_out.set()
+                rotated = pending.result(timeout=10)
+
+        self.assertEqual(rotated.status_code, 200)
+        profile = self.client.get("/api/auth/profile/", HTTP_AUTHORIZATION=f"Bearer {rotated.data['access']}")
+        self.assertEqual(profile.status_code, 401)
+        next_refresh = self.client.post("/api/auth/refresh/", {"refresh": rotated.data["refresh"]}, format="json")
+        self.assertEqual(next_refresh.status_code, 401)
 
 
 class AdminBusinessTests(TestCase):
