@@ -112,6 +112,8 @@ The 1.0.28 test MSI passed upgrade identity and Authenticode verification. Its S
 
 When verified preparation is ready for confirmation, the backend publishes an administrator-only status update in the current workspace. An open Company Review screen can refresh its readiness through the existing change feed after the original polling window ends. The PostgreSQL rehearsal verified that the event uses the outgoing legacy workspace and that neither a missing nor a stale confirmation can activate the company.
 
+The test API and worker were upgraded in place through backend build `d5b416d5`. The final public HTTPS health check returned HTTP 200 and anonymous preparation still returned HTTP 401. The Windows process still matched 1.0.27 at the last check, with zero preparation installations and no synchronization request for this company. Installed verification of the automatic continuation starts when the operator opens the signed 1.0.28 upgrade.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
