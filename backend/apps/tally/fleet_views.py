@@ -5,7 +5,7 @@ from rest_framework.views import APIView
 
 from apps.business.datasets import commercial_operation
 
-from . import company_onboarding, fleet, ledger_outstandings
+from . import company_onboarding, fleet, ledger_outstandings, provider_compatibility
 from .authentication import TallyAgentAuthentication
 from .models import TallyAgent, TallyCompanyConnection, TallyFleetState
 from .operating_scope import AccountingAdminWriteMixin, AccountingConnectorWriteMixin, operational_connections
@@ -91,9 +91,9 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
         from . import routine_financial
 
         action = request.data.get("action")
-        if action in (ledger_outstandings.PLAN, ledger_outstandings.SUBMIT):
+        if isinstance(action, str) and action in provider_compatibility.ACTIONS | {ledger_outstandings.PLAN, ledger_outstandings.SUBMIT}:
             state = TallyFleetState.objects.select_for_update().get(pk=state.pk)
-        if governed and (not isinstance(action, str) or action not in ACTIONS | OPTIONAL_ACTIONS | routine_financial.LIVE_ACTIONS | {
+        if governed and (not isinstance(action, str) or action not in ACTIONS | OPTIONAL_ACTIONS | routine_financial.LIVE_ACTIONS | provider_compatibility.ACTIONS | {
             "status", "open", "close", "ack", "recover_published", "actual_master_scope",
             "start_master", "recover_actual_master", "queue_actual_master",
         }):
@@ -104,6 +104,10 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
             return Response({**fleet.enroll(state, request.auth, request.data), "company_guid": state.scope["company_guid"]},
                             status=201, headers={"Cache-Control": "private, no-store"})
         owner = fleet.authenticate(state, request.auth, request)
+        if isinstance(action, str) and action in provider_compatibility.ACTIONS:
+            scope = company_onboarding.active_scope(connection)
+            return Response(provider_compatibility.connector_action(state, owner, request, scope),
+                            headers={"Cache-Control": "private, no-store"})
         if governed and action in ("open", "actual_master_scope", "start_master", "queue_actual_master"):
             approved = company_onboarding.active_scope(connection)
             if not approved or approved["manual_customer_refresh"]["installation"] != owner:

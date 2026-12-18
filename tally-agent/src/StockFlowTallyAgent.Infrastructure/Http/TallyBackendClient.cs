@@ -180,12 +180,12 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         if (body.TryGetProperty("queued_customer_refresh", out var queued)
             && queued.GetProperty("data_directory").GetString() is { Length: > 0 } directory
             && queued.GetProperty("provider_version").GetString() is { Length: > 0 } version)
-            pinned.QueuedCustomerRefresh = new(directory, version);
+            pinned.QueuedCustomerRefresh = ReadProviderRuntime(queued, directory, version);
         pinned.ManualDesktopRefresh = null;
         if (body.TryGetProperty("manual_desktop_refresh", out var manual)
             && manual.GetProperty("data_directory").GetString() is { Length: > 0 } manualDirectory
             && manual.GetProperty("provider_version").GetString() is { Length: > 0 } manualVersion)
-            pinned.ManualDesktopRefresh = new(manualDirectory, manualVersion);
+            pinned.ManualDesktopRefresh = ReadProviderRuntime(manual, manualDirectory, manualVersion);
         pinned.ScheduledMasterRefreshDue = pinned.ApprovedXmlMaster && pinned.ManualDesktopRefresh is not null
             && body.TryGetProperty("scheduled_master_refresh_due", out var due) && due.ValueKind == JsonValueKind.True;
         pinned.InstalledOptionalSales = pinned.ManagedFleet && body.TryGetProperty("installed_optional_sales", out var optional)
@@ -205,6 +205,11 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         pinned.FleetPause = body.TryGetProperty("fleet_pause", out var pause) ? pause.GetString() : null;
         return pinned;
     }
+
+    private static CustomerRefreshRuntime ReadProviderRuntime(JsonElement body, string directory, string version) =>
+        new(directory, version,
+            body.TryGetProperty("executable_sha256", out var executable) ? executable.GetString() : null,
+            body.TryGetProperty("compatibility_evidence", out var evidence) ? evidence.GetString() : null);
 
     internal static TallySuccessorRuntime? ReadSuccessorRuntime(JsonElement body) =>
         body.TryGetProperty("successor", out var source) && source.ValueKind == JsonValueKind.Object

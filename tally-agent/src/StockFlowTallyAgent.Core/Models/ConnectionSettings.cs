@@ -1,7 +1,8 @@
 using System.Text.Json.Serialization;
 
 namespace StockFlowTallyAgent.Core.Models;
-public sealed record CustomerRefreshRuntime(string DataDirectory, string ProviderVersion);
+public sealed record CustomerRefreshRuntime(string DataDirectory, string ProviderVersion,
+    string? ExecutableSha256 = null, string? CompatibilityEvidence = null);
 public sealed record TallySuccessorRuntime(
     [property: JsonPropertyName("epoch")] Guid Epoch,
     [property: JsonPropertyName("endpoint")] string Endpoint,

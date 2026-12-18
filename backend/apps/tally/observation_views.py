@@ -188,7 +188,9 @@ class ConnectorWorkspaceView(APIView):
 
                         _, owner = fleet.connector_access(request)
                         if owner == runtime["installation"]:
-                            evidence = {key: runtime[key] for key in ("data_directory", "provider_version")}
+                            from .provider_compatibility import read_runtime
+
+                            evidence = read_runtime(state, owner, approval)
                             if durable or type(runtime.get("desktop_requested_by")) is int:
                                 body["manual_desktop_refresh"] = evidence
                             now = timezone.now()

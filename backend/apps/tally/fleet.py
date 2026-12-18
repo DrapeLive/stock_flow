@@ -303,6 +303,7 @@ def start_master(state, owner, request):
     if request.data.get("synthetic_master") is True and request.data.get(accounting_incremental.ADMISSION) is True:
         raise ValidationError("Admit exactly one provider profile per request.")
     actual = None
+    compatibility = None
     finance = None
     if ((getattr(settings, "TALLY_ACTUAL_DOCKER_QUALIFICATION", False) or governed(state.connection_id))
             and request.data.get(master_sync.ADMISSION) is not True):
@@ -311,10 +312,17 @@ def start_master(state, owner, request):
         if (request.data.get("synthetic_master") is True or request.data.get(accounting_incremental.ADMISSION) is True):
             raise ValidationError("Choose one admitted capture profile.")
         actual = master_sync.require_actual(state.connection, request.auth)
+        if request.data.get("provider_compatibility") is not None:
+            from .provider_compatibility import read_grant
+
+            compatibility = read_grant(state, owner, actual)
+            if not compatibility or request.data["provider_compatibility"] != compatibility["evidence_sha256"]:
+                raise PermissionDenied("The enrolled provider compatibility evidence is no longer current.")
+            row.scheduling["provider_compatibility"] = compatibility["evidence_sha256"]
         row.scheduling[master_sync.ADMISSION] = True
-        if request.data.get(PROFILE) is True and permitted(actual, owner, row):
+        if not compatibility and request.data.get(PROFILE) is True and permitted(actual, owner, row):
             row.scheduling[PROFILE] = True
-        if (request.data.get(routine_financial.CONNECTED) is True
+        if (not compatibility and request.data.get(routine_financial.CONNECTED) is True
                 and routine_financial.company_authority(state.connection, actual, state, owner)):
             if routine_financial._checkpoint(state.connection, actual):
                 window[routine_financial.CONNECTED] = True
@@ -323,11 +331,12 @@ def start_master(state, owner, request):
                 window[routine_financial.INITIAL] = True
                 if request.data.get(routine_financial.INITIAL_PAGED) is True:
                     window[routine_financial.INITIAL_PAGED] = True
-        if request.data.get(routine_financial.SLOT) is True and not window.get(routine_financial.CONNECTED):
+        if not compatibility and request.data.get(routine_financial.SLOT) is True and not window.get(routine_financial.CONNECTED):
             finance = routine_financial.load(state.connection, actual)
             if finance:
                 window[routine_financial.SLOT] = routine_financial.assignment(finance)
-        if request.data.get(routine_financial.LIVE) is True and not finance and not window.get(routine_financial.CONNECTED):
+        if (not compatibility and request.data.get(routine_financial.LIVE) is True and not finance
+                and not window.get(routine_financial.CONNECTED)):
             from .financial_baseline_review import routine_authority
 
             decision = routine_authority(state.connection, actual)
@@ -349,6 +358,8 @@ def start_master(state, owner, request):
     result = {"admitted": True}
     if actual:
         result["actual_master"] = master_sync.actual_scope(actual)
+        if compatibility:
+            result["actual_master"]["provider_runtime"].update(compatibility["runtime"])
         if finance:
             result["actual_master"][routine_financial.SLOT] = {key: finance[key] for key in ("start", "batches", "voucher_types")}
         if window.get(routine_financial.LIVE):

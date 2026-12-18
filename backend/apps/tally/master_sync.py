@@ -466,6 +466,11 @@ def capture_contract(connection, actor, data):
         **profile, "company_guid": str(connection.dataset_observed_guid), "epoch": _identity(raw["epoch"]),
     }, "components": windows}
     if actual:
+        from .provider_compatibility import require_current_publication
+
+        request_id = data["sync_request_id"]
+        if evidence := require_current_publication(connection, approved, request_id):
+            contract["provider_compatibility"] = {"request": request_id, "evidence_sha256": evidence}
         contract["reference_digest"] = _hash(approved["components"])
         if catalog_proof:
             contract["provider_census"] = catalog_proof
@@ -860,6 +865,11 @@ def finalize_master(run, snapshot, actor):
         raise SyncConflict("This master run cannot publish.")
     contract = snapshot.reconciliation[MASTER]
     approved = require_actual(run.connection, actor) if admission(contract) == ADMISSION else None
+    if approved and (compatibility := contract.get("provider_compatibility")):
+        from .provider_compatibility import require_current_publication
+
+        require_current_publication(run.connection, approved, compatibility["request"],
+                                    expected=compatibility["evidence_sha256"])
     if approved and (contract["source"]["epoch"] != approved["epoch"]
                      or contract["reference_digest"] != _hash(approved["components"])
                      or (contract.get("named_ledger_fields") and contract["named_ledger_fields"] != approved.get("named_ledger_fields"))):

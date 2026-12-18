@@ -40,7 +40,7 @@ public class TallySyncService
             return false;
         try
         {
-            TallyRuntimeDirectory.Verify(endpoint, runtime.DataDirectory, runtime.ProviderVersion);
+            TallyRuntimeDirectory.Verify(endpoint, runtime);
             return true;
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException)
@@ -51,7 +51,7 @@ public class TallySyncService
 
     private sealed record CompatibilityScope(string Origin, string Workspace, string Installation,
         Guid Company, string Name, Uri Endpoint, CustomerRefreshRuntime Approved, TallySuccessorRuntime? Successor);
-    public sealed record ProviderCompatibilityStatus(string State, string Message);
+    public sealed record ProviderCompatibilityStatus(string State, string Message, bool CanReadMasters = false);
 
     private sealed record CompatibilityResult(CompatibilityScope Scope, TallyRuntimeDirectory.Listener Listener,
         DateTimeOffset RetryAfter, ProviderCompatibilityStatus Status);
@@ -88,6 +88,13 @@ public class TallySyncService
         // Keep all existing execution and publication fences authoritative.
         if (listener.Version == approved.ProviderVersion)
         {
+            if (approved.ExecutableSha256 is not null)
+            {
+                if (!CanReadApprovedRuntime(settings, approved))
+                    return new("Action required", $"TallyPrime {listener.Version} · Verify the current executable and exact enrolled company again.");
+                return new("Partially ready", $"TallyPrime {listener.Version} · Master synchronization verified. "
+                    + "Financial synchronization and invoice execution need their separate provider evidence.", CanReadMasters: true);
+            }
             _compatibility = null;
             return null;
         }
@@ -400,7 +407,8 @@ public class TallySyncService
                         synthetic_accounting = UsesSyntheticAccountingSource, actual_master = approvedXml, ledger_vouchers = approvedXml,
                         routine_finance_connected = approvedXml, routine_finance_initial = approvedXml,
                           routine_finance_initial_paged = approvedXml && _settings is SqliteSettingsRepository,
-                        routine_finance = approvedXml }, ct);
+                        routine_finance = approvedXml,
+                        provider_compatibility = settings.ManualDesktopRefresh?.CompatibilityEvidence }, ct);
                 if (approvedXml)
                     approvedMaster = admission.GetProperty("actual_master");
             }
@@ -549,13 +557,16 @@ public class TallySyncService
                 voucherRuntime.GetProperty("provider_version").GetString()!) : null;
         var masterRuntime = approved.TryGetProperty("provider_runtime", out var providerRuntime)
             ? new CustomerRefreshRuntime(providerRuntime.GetProperty("data_directory").GetString()!,
-                providerRuntime.GetProperty("provider_version").GetString()!) : runtime;
+                providerRuntime.GetProperty("provider_version").GetString()!,
+                providerRuntime.TryGetProperty("executable_sha256", out var executable) ? executable.GetString() : null) : runtime;
+        var provider = new Uri(endpoint);
+        var listener = masterRuntime?.ExecutableSha256 is not null ? TallyRuntimeDirectory.ReadListener(provider) : null;
         if (masterRuntime is not null)
-            TallyRuntimeDirectory.Verify(new Uri(endpoint), masterRuntime.DataDirectory, masterRuntime.ProviderVersion);
+            TallyRuntimeDirectory.Verify(provider, masterRuntime, listener);
         var epoch = approved.GetProperty("epoch").GetGuid();
         if (settings.SuccessorRuntime is { } successor && successor.Epoch != epoch)
             throw new InvalidDataException("Approved masters belong to a different Tally source generation.");
-        await VerifySuccessorAsync(settings, source, endpoint, name, company, ct);
+        await VerifySuccessorAsync(settings, source, endpoint, name, company, ct, listener is not null ? masterRuntime : null);
         var refreshInvoiceCatalog = ledgerAdditions && invoiceSetup
             && approved.TryGetProperty("refresh_invoice_catalog", out var refresh) && refresh.ValueKind == JsonValueKind.True;
         JsonElement? providerCensus = null;
@@ -563,7 +574,8 @@ public class TallySyncService
         if (installed && !ledgerAdditions)
         {
             var observed = await source.ReadInitialMastersAsync(endpoint, name, company, epoch,
-                masterRuntime ?? throw new InvalidDataException("The enrolled Tally runtime is missing."), ct, progress);
+                masterRuntime ?? throw new InvalidDataException("The enrolled Tally runtime is missing."), ct, progress,
+                expectedListener: listener);
             window = observed.Capture;
             providerCensus = observed.Evidence;
         }
@@ -622,11 +634,12 @@ public class TallySyncService
                                    LedgerObservations = proofs.ToDictionary(row => row.Key, row => row.Value.Evidence) };
         }
         if (masterRuntime is not null)
-            TallyRuntimeDirectory.Verify(new Uri(endpoint), masterRuntime.DataDirectory, masterRuntime.ProviderVersion);
-        await VerifySuccessorAsync(settings, source, endpoint, name, company, ct);
+            TallyRuntimeDirectory.Verify(provider, masterRuntime, listener);
+        await VerifySuccessorAsync(settings, source, endpoint, name, company, ct, listener is not null ? masterRuntime : null);
         var (manifest, pages) = MasterCaptureSync.Prepare(window, checkpoints, actualFull: true, unchangedLedgers: unchangedLedgers);
         await MasterCaptureSync.PublishWindowAsync(backend, settings, window, manifest, pages,
-            ledgerAdditions ? "TALLY_XML_LEDGER_ADDITIONS_V1" : profile!, ct, progress, providerCensus);
+            ledgerAdditions ? "TALLY_XML_LEDGER_ADDITIONS_V1" : profile!, ct, progress, providerCensus,
+            listener is not null ? () => TallyRuntimeDirectory.Verify(provider, masterRuntime!, listener) : null);
         var catalogStatus = !refreshInvoiceCatalog ? ""
             : window.Components.ContainsKey("stock_masters") ? " Invoice stock catalog refreshed."
             : " Invoice stock refresh requires review because the Tally catalog differs from the approved reference.";
@@ -735,10 +748,18 @@ public class TallySyncService
     }
 
     private static async Task VerifySuccessorAsync(ConnectionSettings settings, XmlTallyDataSource source,
-        string endpoint, string name, Guid company, CancellationToken ct)
+        string endpoint, string name, Guid company, CancellationToken ct, CustomerRefreshRuntime? requalified = null)
     {
         if (settings.SuccessorRuntime is { } successor)
+        {
+            if (requalified is not null)
+            {
+                if (successor.DataDirectory != requalified.DataDirectory)
+                    throw new InvalidDataException("The compatibility evidence belongs to a different successor directory.");
+                successor = successor with { ProviderVersion = requalified.ProviderVersion };
+            }
             await source.ObserveSuccessorAsync(endpoint, name, company, successor, ct);
+        }
     }
 
     private static (string Endpoint, string Name, Guid Company) ActualScope(ConnectionSettings settings, JsonElement approved)

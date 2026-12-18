@@ -21,7 +21,7 @@ public partial class XmlTallyDataSource
 
     internal async Task<(MasterSourceWindow Capture, JsonElement Evidence)> ReadInitialMastersAsync(
         string endpoint, string name, Guid company, Guid epoch, CustomerRefreshRuntime runtime,
-        CancellationToken ct, IProgress<SyncProgress>? progress = null)
+        CancellationToken ct, IProgress<SyncProgress>? progress = null, TallyRuntimeDirectory.Listener? expectedListener = null)
     {
         if (epoch == Guid.Empty)
             throw new InvalidDataException("Initial masters require the enrolled company generation.");
@@ -81,7 +81,7 @@ public partial class XmlTallyDataSource
 
         async Task CheckCompany()
         {
-            TallyRuntimeDirectory.Verify(new Uri(endpoint), runtime.DataDirectory, runtime.ProviderVersion);
+            TallyRuntimeDirectory.Verify(new Uri(endpoint), runtime, expectedListener);
             var companies = await DiscoverCompaniesAsync(endpoint, ct);
             if (companies.Count != 1 || companies[0].Guid != company || companies[0].Company != name)
                 throw new AmbiguousTallyCompanyException();

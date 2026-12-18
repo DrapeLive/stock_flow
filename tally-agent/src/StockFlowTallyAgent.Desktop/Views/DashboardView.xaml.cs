@@ -290,7 +290,8 @@ public partial class DashboardView : UserControl
                 DsnText.Text = verified is not null ? (pinned.InstalledOptionalSales ? "Tally available" : "Tally available · Read-only")
                     : pinned.TallyCompanyIdentifier is null ? "Confirm your Tally company in Setup."
                     : "Open the approved company in TallyPrime, then refresh.";
-                SyncNowButton.IsEnabled = pinned.OperationalCompany && (verified is not null || pinned.FleetPause is not null) && !_syncRunning;
+                SyncNowButton.IsEnabled = pinned.OperationalCompany
+                    && (verified is not null || compatibility?.CanReadMasters == true || pinned.FleetPause is not null) && !_syncRunning;
                 SyncReadinessText.Text = !pinned.OperationalCompany
                     ? "Open Tally Integration to review the active company."
                     : SyncNowButton.IsEnabled || _syncRunning ? string.Empty : DsnText.Text;

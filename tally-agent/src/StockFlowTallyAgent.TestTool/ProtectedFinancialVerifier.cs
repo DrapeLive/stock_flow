@@ -11,6 +11,7 @@ using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
 using Org.BouncyCastle.Pkcs;
 using Org.BouncyCastle.Security;
+using StockFlowTallyAgent.Core.Interfaces;
 using StockFlowTallyAgent.Core.Models;
 using StockFlowTallyAgent.Infrastructure.Data;
 using StockFlowTallyAgent.Infrastructure.Http;
@@ -105,6 +106,8 @@ internal static class ProtectedFinancialVerifier
         if (settings.FleetInstallation is null || settings.PreparationOnly) return 0;
         var backend = new TallyBackendClient(client, NullLogger<TallyBackendClient>.Instance);
         var pinned = await backend.PinWorkspaceAsync(settings, ct);
+        if (await CheckReplacementAsync(backend, pinned, profile, config, log, Signed, ct))
+            return 0;
         JsonElement work;
         try { work = await backend.FleetAsync(pinned, new { action = "routine_finance_basis" }, ct); }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden)
@@ -173,8 +176,93 @@ internal static class ProtectedFinancialVerifier
         log.Info($"Live verifier request {intent.GetProperty("request").GetInt64()} witnessed {evidence.Vouchers.Count} voucher changes.");
         return 0;
 
-        string Signed(JsonElement value) => Convert.ToHexString(Sign(key, Encoding.ASCII.GetBytes(
-            "stockflow:TALLY_XML_MOVEMENT_DELTA_V1:" + MasterCaptureSync.Hash(value)))).ToLowerInvariant();
+        string Signed(JsonElement value, string contract = "TALLY_XML_MOVEMENT_DELTA_V1") => Convert.ToHexString(Sign(key,
+            Encoding.ASCII.GetBytes($"stockflow:{contract}:" + MasterCaptureSync.Hash(value)))).ToLowerInvariant();
+    }
+
+    private static async Task<bool> CheckReplacementAsync(TallyBackendClient backend, ConnectionSettings pinned,
+        string profile, Configuration config, IFileLogger log, Func<JsonElement, string, string> sign, CancellationToken ct)
+    {
+        if (pinned.ManualDesktopRefresh is not { } approved || !pinned.OperationalCompany || pinned.FleetPause is not null
+            || !Uri.TryCreate(TallySyncService.ResolveXmlUrl(pinned), UriKind.Absolute, out var endpoint))
+            return false;
+        TallyRuntimeDirectory.Listener listener;
+        try { listener = TallyRuntimeDirectory.ReadListener(endpoint); }
+        catch (InvalidOperationException) { return false; }
+        if (listener.Version == approved.ProviderVersion && approved.ExecutableSha256 is null)
+            return false;
+        var fingerprint = TallyRuntimeDirectory.Fingerprint(endpoint, listener);
+        if (listener.Version == approved.ProviderVersion && fingerprint == approved.ExecutableSha256)
+            return true;
+
+        var journal = new SqliteSettingsRepository(profile, log);
+        using var exclusion = journal.TryEnterFleetWorker();
+        if (exclusion is null || XmlTallyDataSource.IsProviderHeld(endpoint.AbsoluteUri)
+            || journal.OpenLedgerAttempt(SqliteSettingsRepository.LedgerScope(pinned)) is not null
+            || journal.OpenLedgerAttempt(SqliteSettingsRepository.InvoiceScope(pinned)) is not null)
+            return true;
+        TallyRuntimeDirectory.Verify(endpoint, approved.DataDirectory, listener);
+        JsonElement work;
+        try
+        {
+            work = await backend.FleetAsync(pinned, new { action = "provider_compatibility_prepare",
+                runtime = new { provider_version = listener.Version, executable_sha256 = fingerprint } }, ct);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden)
+        {
+            log.Info("Changed-release master synchronization needs a current reviewed protected verifier and an idle company.");
+            return false;
+        }
+        if (work.TryGetProperty("ready", out var ready) && ready.GetBoolean()
+            || work.TryGetProperty("pending", out var pending) && pending.GetBoolean()) return true;
+        var statement = work.GetProperty("statement");
+        var scope = statement.GetProperty("scope");
+        const string contract = "TALLY_XML_MASTER_CONTINUITY_V1";
+        var company = scope.GetProperty("company_guid").GetGuid();
+        var epoch = scope.GetProperty("epoch").GetGuid();
+        var name = scope.GetProperty("company").GetString()!;
+        var requestedRuntime = statement.GetProperty("runtime");
+        if (!ConnectorSetup.IsApprovedCompany(pinned, company) || config.Company != Guid.Empty && company != config.Company
+            || config.Epoch != Guid.Empty && epoch != config.Epoch
+            || name != pinned.RegisteredCompanyName || scope.GetProperty("contract").GetString() != contract
+            || scope.GetProperty("installation").GetString() != pinned.FleetInstallation
+            || requestedRuntime.GetProperty("provider_version").GetString() != listener.Version
+            || requestedRuntime.GetProperty("executable_sha256").GetString() != fingerprint
+            || scope.GetProperty("data_directory").GetString() != approved.DataDirectory
+            || !Uri.TryCreate(scope.GetProperty("endpoint").GetString(), UriKind.Absolute, out var expected)
+            || expected is not { Scheme: "http", Host: "127.0.0.1" or "[::1]", UserInfo: "", AbsolutePath: "/", Query: "", Fragment: "" }
+            || endpoint.Port != expected.Port)
+            throw new UnauthorizedAccessException("The compatibility challenge belongs to a different enrolled source.");
+
+        endpoint = expected;
+        using var transport = XmlTallyDataSource.LocalReadOnlyClient(endpoint.AbsoluteUri);
+        var source = new XmlTallyDataSource(transport) { QualificationLog = log };
+        void Verify() => TallyRuntimeDirectory.Verify(endpoint, approved.DataDirectory, listener);
+        var observation = await source.ObserveProviderCompatibilityAsync(endpoint.AbsoluteUri, name, company,
+            approved.DataDirectory, pinned.SuccessorRuntime?.BooksFrom, pinned.SuccessorRuntime?.StartingFrom, Verify, ct);
+        var replacement = new CustomerRefreshRuntime(approved.DataDirectory, listener.Version, fingerprint);
+        var masters = await source.ReadInitialMastersAsync(endpoint.AbsoluteUri, name, company,
+            epoch, replacement, ct, expectedListener: listener);
+        Verify();
+        var fingerprints = masters.Capture.Components.ToDictionary(entry => entry.Key, entry => new
+        {
+            count = entry.Value.RecordCount,
+            digest = MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(entry.Value.SourcePages
+                .SelectMany(page => page.Records).ToDictionary(row => row.GetProperty("identity").GetString()!,
+                    MasterCaptureSync.Hash, StringComparer.Ordinal))),
+        });
+        var payload = JsonSerializer.SerializeToElement(new
+        {
+            statement,
+            identity = new { number = observation.Company.CompanyNumber, books_from = observation.Company.BooksFrom,
+                starting_from = observation.Company.StartingFrom, currency = observation.Company.CurrencyCode },
+            catalog = masters.Evidence,
+            fingerprints,
+        });
+        await backend.FleetAsync(pinned, new { action = "provider_compatibility_submit",
+            envelope = new { payload, signature = sign(payload, contract) } }, ct);
+        log.Info($"TallyPrime {listener.Version} verified unchanged installed masters for the enrolled source. Financial and invoice qualification were unchanged.");
+        return true;
     }
 
     private static byte[] Sign(Ed25519PrivateKeyParameters key, byte[] message)

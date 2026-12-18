@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
+using System.Security.Cryptography;
 using System.Text;
 using StockFlowTallyAgent.Core.Models;
 
@@ -48,6 +49,26 @@ internal static class TallyRuntimeDirectory
     internal sealed record Listener(int ProcessId, DateTime StartedAtUtc, string Executable, string Version,
         long ExecutableLength, DateTime ExecutableWrittenAtUtc);
 
+    private static readonly object FingerprintLock = new();
+    private static (Listener Listener, string Fingerprint)? _fingerprint;
+
+    internal static string Fingerprint(Uri endpoint, Listener listener)
+    {
+        lock (FingerprintLock)
+        {
+            if (ReadListener(endpoint) != listener)
+                throw new InvalidOperationException("The local Tally runtime changed before fingerprinting.");
+            if (_fingerprint is { } cached && cached.Listener == listener)
+                return cached.Fingerprint;
+            using var stream = File.Open(listener.Executable, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var fingerprint = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+            if (ReadListener(endpoint) != listener)
+                throw new InvalidOperationException("The local Tally runtime changed during fingerprinting.");
+            _fingerprint = (listener, fingerprint);
+            return fingerprint;
+        }
+    }
+
     internal static Listener ReadListener(Uri endpoint)
     {
         if (!OperatingSystem.IsWindows())
@@ -83,6 +104,20 @@ internal static class TallyRuntimeDirectory
         VerifyDirectory(directory, expected.ProcessId);
         if (ReadListener(endpoint) != expected)
             throw new InvalidOperationException("The local Tally runtime changed during verification.");
+    }
+
+    internal static void Verify(Uri endpoint, CustomerRefreshRuntime runtime, Listener? expected = null)
+    {
+        if (runtime.ExecutableSha256 is null && expected is null)
+        {
+            Verify(endpoint, runtime.DataDirectory, runtime.ProviderVersion);
+            return;
+        }
+        var observed = ReadListener(endpoint);
+        if ((expected is not null && observed != expected) || observed.Version != runtime.ProviderVersion
+            || (runtime.ExecutableSha256 is { } fingerprint && Fingerprint(endpoint, observed) != fingerprint))
+            throw new InvalidOperationException("The installed Tally runtime differs from the compatible provider.");
+        Verify(endpoint, runtime.DataDirectory, observed);
     }
 
     private static void VerifyDirectory(string directory, int listener)

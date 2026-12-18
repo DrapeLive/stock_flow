@@ -138,7 +138,8 @@ internal static class MasterCaptureSync
 
     internal static async Task PublishWindowAsync(TallyBackendClient backend, ConnectionSettings settings,
         MasterSourceWindow window, Dictionary<string, object> manifest, List<JsonElement> pages,
-        string profile, CancellationToken ct, IProgress<SyncProgress>? progress = null, JsonElement? providerCensus = null)
+        string profile, CancellationToken ct, IProgress<SyncProgress>? progress = null, JsonElement? providerCensus = null,
+        Action? verifyProvider = null)
     {
         var run = Guid.NewGuid();
         var capture = new Dictionary<string, object>
@@ -148,6 +149,7 @@ internal static class MasterCaptureSync
         };
         if (providerCensus is JsonElement census)
             capture.Add("provider_census", census);
+        verifyProvider?.Invoke();
         var reply = await backend.SendCaptureAsync(settings, "/api/tally/sync/start/", new
         {
             sync_id = run, tally_company_identifier = window.Company,
@@ -167,6 +169,7 @@ internal static class MasterCaptureSync
             progress?.Report(new("Uploading verified masters", staged, total));
         }
         progress?.Report(new("Confirming publication…"));
+        verifyProvider?.Invoke();
         var final = await backend.FinalizeMasterSyncAsync(settings, run, ct);
         if (final is { Success: true, Status: "FAILED" } && profile == "TALLY_XML_LEDGER_ADDITIONS_V1")
             throw new MasterPublicationHeldException();

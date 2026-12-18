@@ -204,21 +204,22 @@ public partial class MainWindow : Window
                     return;
                 }
                 if (_transitioning) return;
-                if (requiredBrand is null && !_invoiceSync.HasPendingInstalledInvoiceReport(settings)
-                    && await _sync.CheckProviderCompatibilityAsync(settings) is { } compatibility)
+                var compatibility = requiredBrand is null && !_invoiceSync.HasPendingInstalledInvoiceReport(settings)
+                    ? await _sync.CheckProviderCompatibilityAsync(settings) : null;
+                if (compatibility is not null)
                 {
                     _dash.DisplayFleetStatus(compatibility.Message);
-                    return;
+                    if (!compatibility.CanReadMasters) return;
                 }
                 var routineTurn = schedule.RoutineSyncHasTurn && settings.ScheduledMasterRefreshDue
                     && settings.FleetPause is null && !_invoiceSync.HasPendingInstalledInvoiceReport(settings)
                     && TallySyncService.CanReadScheduledMasters(settings);
-                if (!routineTurn && await ProcessInvoiceWorkAsync(settings))
+                if (!routineTurn && compatibility is null && await ProcessInvoiceWorkAsync(settings))
                 {
                     schedule.CompleteInvoiceTurn();
                     return;
                 }
-                if (!routineTurn && settings.InstalledOptionalObservationRequested && schedule.IsDue(OptionalObservation, OptionalObservationInterval))
+                if (!routineTurn && compatibility is null && settings.InstalledOptionalObservationRequested && schedule.IsDue(OptionalObservation, OptionalObservationInterval))
                 {
                     schedule.CompletePoll(OptionalObservation);
                     await _dash.RunSyncAsync((ct, _) => _invoiceSync.ObserveInstalledOptionalAsync(settings, ct));
@@ -253,7 +254,7 @@ public partial class MainWindow : Window
                 if (checkedWork && !_transitioning)
                 {
                     schedule.CompleteMasterCheck();
-                    if (settings.InstalledOptionalSales && settings.FleetPause is null && !TallySyncService.IsProviderHeld(settings))
+                    if (compatibility is null && settings.InstalledOptionalSales && settings.FleetPause is null && !TallySyncService.IsProviderHeld(settings))
                     {
                         var refreshed = await pairedBackend.PinWorkspaceAsync(settings, refresh: true);
                         refreshed.ProviderWindow = null;
