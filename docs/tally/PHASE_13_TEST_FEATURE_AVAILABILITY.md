@@ -110,6 +110,8 @@ The enrollment created under the old mode did not have a durable installation. T
 
 The 1.0.28 test MSI passed upgrade identity and Authenticode verification. Its SHA-256 is `E9D60D77AE4DAD038DA1E414B2DE701ED465951A64CD440946A91CA7F4D0D4B2`. Three focused PostgreSQL checks, 52 connector tests and 16 Flutter workspace tests passed. The opt-in connector test for a disposable Django fleet was skipped.
 
+When verified preparation is ready for confirmation, the backend publishes an administrator-only status update in the current workspace. An open Company Review screen can refresh its readiness through the existing change feed after the original polling window ends. The PostgreSQL rehearsal verified that the event uses the outgoing legacy workspace and that neither a missing nor a stale confirmation can activate the company.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

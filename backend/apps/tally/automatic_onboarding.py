@@ -13,7 +13,8 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from apps.business.datasets import commercial_operation
+from apps.business.datasets import commercial_operation, operating_context
+from apps.sync.events import record_change
 
 from . import company_onboarding as authority
 from .master_sync import ACTUAL_CUSTOMERS, ACTUAL_SETUP, COMPONENTS, _hash
@@ -210,3 +211,10 @@ def advance(request, agent):
         if not authority._events(technical).filter(action=decision, actor_id=actor,
                 details__source_revision=details["source_revision"], details__request=details["request"]).exists():
             raise
+    else:
+        if decision == authority.ACTIVATE:
+            # The administrator is still reading readiness from the outgoing workspace.
+            current = operating_context(technical.company_id)
+            if current.revision == details["source_revision"]:
+                record_change(current.brand_id, "tally_status", technical.pk, "updated", "administrators",
+                              dataset_id=current.dataset_id)

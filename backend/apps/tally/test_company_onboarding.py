@@ -150,7 +150,7 @@ class DurableOnboardingTests(TransactionTestCase):
     @override_settings(TALLY_SYNTHETIC_LIFECYCLE_ENABLED=False)
     def test_first_switch_verifies_and_archives_legacy_records_after_confirmation(self):
         from apps.business.restored_archive_sql import automatic_archive_install_sql
-        from apps.orders.models import Order
+        from apps.sync.models import SyncChange
 
         with connection.cursor() as cursor:
             cursor.execute("SELECT quote_literal(current_database()), quote_ident(current_user)")
@@ -170,6 +170,8 @@ class DurableOnboardingTests(TransactionTestCase):
         customer = Customer.objects.create(company=self.brand, name="Existing customer")
         order = Order.objects.create(customer=customer, status="PENDING")
         company = self._first_master_capture(legacy=True)
+        self.assertTrue(SyncChange.objects.filter(company_id=self.brand.pk, entity="tally_status",
+            entity_id=str(company.pk), scope="administrators", commercial_scope="legacy").exists())
         switch_url = self.url(company)
         preview = self.admin.get(switch_url)
         self.assertEqual(preview.status_code, 200, preview.data)
