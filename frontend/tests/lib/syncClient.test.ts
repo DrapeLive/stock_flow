@@ -130,13 +130,96 @@ describe("SyncClient", () => {
 
   it("reconnects immediately on network restoration without parallel ticket requests", async () => {
     const client = new SyncClient();
+    post.mockResolvedValue({ data: { ticket: "ticket", company_id: 1, workspace: "dataset:7@1", cursor: 4 } } as never);
     const socket = await connect(client);
+    socket.emit("sync.ready", { cursor: 4, company_id: 1, workspace: "dataset:7@1" });
     socket.close();
     window.dispatchEvent(new Event("online"));
     window.dispatchEvent(new Event("online"));
     await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(2));
+    FakeSocket.instances[1].emit("sync.ready", { cursor: 4, company_id: 1, workspace: "dataset:7@1" });
     expect(post).toHaveBeenCalledTimes(2);
+    expect(get).not.toHaveBeenCalled();
     client.stop();
+  });
+
+  it("waits for the new workspace before recovering missed changes", async () => {
+    const client = new SyncClient();
+    post.mockResolvedValueOnce({ data: { ticket: "a", company_id: 1, workspace: "dataset:7@1", cursor: 12 } } as never);
+    let verify: () => void = () => {};
+    post.mockImplementationOnce(() => new Promise((resolve) => {
+      verify = () => resolve({ data: { ticket: "b", company_id: 1, workspace: "dataset:8@2", cursor: 4 } } as never);
+    }));
+    const seen: number[] = [];
+    client.subscribe((item) => seen.push(item.sequence));
+    try {
+      const socket = await connect(client);
+      socket.close();
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("online"));
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(get).not.toHaveBeenCalled();
+
+      verify();
+      await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(2));
+      expect(captureCommercialWorkspace()).toBe("1:dataset:8@2");
+      get.mockResolvedValueOnce({ data: { changes: [event(5)], next_cursor: 5 } } as never);
+      FakeSocket.instances[1].emit("sync.ready", { cursor: 5, company_id: 1, workspace: "dataset:8@2" });
+      await vi.waitFor(() => expect(seen).toEqual([5]));
+      expect(get).toHaveBeenCalledExactlyOnceWith("/api/sync/changes/", {
+        params: { cursor: 4, limit: 200, workspace: "dataset:8@2" },
+      });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("checks a lower advertised cursor through the authorized HTTP feed", async () => {
+    const client = new SyncClient();
+    const workspace = "dataset:7@1";
+    post.mockResolvedValueOnce({ data: { ticket: "a", company_id: 1, workspace, cursor: 12 } } as never);
+    get.mockResolvedValueOnce({ data: { cursor: 4, resync_required: true, workspace } } as never);
+    const resync = vi.fn();
+    client.onResync(resync);
+    try {
+      const socket = await connect(client);
+      socket.emit("sync.ready", { cursor: 4, company_id: 1, workspace });
+      await vi.waitFor(() => expect(resync).toHaveBeenCalledTimes(1));
+      expect(get).toHaveBeenCalledExactlyOnceWith("/api/sync/changes/", {
+        params: { cursor: 12, limit: 200, workspace },
+      });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("replays the new workspace after a delayed old workspace read", async () => {
+    const client = new SyncClient();
+    post.mockResolvedValueOnce({ data: { ticket: "a", company_id: 1, workspace: "dataset:7@1", cursor: 12 } } as never)
+      .mockResolvedValueOnce({ data: { ticket: "b", company_id: 1, workspace: "dataset:8@2", cursor: 4 } } as never);
+    let finishRetiredRead: () => void = () => {};
+    get.mockImplementationOnce(() => new Promise((resolve) => {
+      finishRetiredRead = () => resolve({ data: { changes: [event(120)], next_cursor: 120 } } as never);
+    })).mockResolvedValueOnce({ data: { changes: [event(5)], next_cursor: 5 } } as never);
+    const seen: number[] = [];
+    client.subscribe((item) => seen.push(item.sequence));
+    try {
+      const socket = await connect(client);
+      socket.emit("sync.ready", { cursor: 120, company_id: 1, workspace: "dataset:7@1" });
+      await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+      socket.close();
+      window.dispatchEvent(new Event("online"));
+      await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(2));
+      FakeSocket.instances[1].emit("sync.ready", { cursor: 5, company_id: 1, workspace: "dataset:8@2" });
+      finishRetiredRead();
+      await vi.waitFor(() => expect(seen).toEqual([5]));
+      expect(get).toHaveBeenLastCalledWith("/api/sync/changes/", {
+        params: { cursor: 4, limit: 200, workspace: "dataset:8@2" },
+      });
+    } finally {
+      finishRetiredRead();
+      client.stop();
+    }
   });
 
   it("recovers through HTTP when ticket requests work but socket handshakes keep failing", async () => {
@@ -206,6 +289,8 @@ describe("SyncClient", () => {
     const socket = await connect(client);
     socket.emit("sync.ready", { cursor: 10, company_id: 2, workspace: "dataset:7" });
     expect(resync).toHaveBeenCalledTimes(1);
+    expect(get).not.toHaveBeenCalled();
+    socket.emit("sync.hint", { cursor: 11 });
     await vi.waitFor(() => expect(get).toHaveBeenCalledWith("/api/sync/changes/", {
       params: { cursor: 10, limit: 200, workspace: "dataset:7" },
     }));
@@ -241,7 +326,7 @@ describe("SyncClient", () => {
     post.mockResolvedValue({ data: { ticket: "new", cursor: 3, company_id: 1, workspace: "legacy" } } as never);
     client.start();
     await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(2));
-    FakeSocket.instances[1].emit("sync.ready", { cursor: 3, company_id: 1, workspace: "legacy" });
+    FakeSocket.instances[1].emit("sync.ready", { cursor: 4, company_id: 1, workspace: "legacy" });
     await vi.waitFor(() => expect(get).toHaveBeenCalledWith("/api/sync/changes/", {
       params: { cursor: 3, limit: 200, workspace: "legacy" },
     }));
@@ -262,7 +347,7 @@ describe("SyncClient", () => {
     client.subscribe((item) => seen.push(item.sequence));
     const socket = await connect(client);
 
-    socket.emit("sync.ready", { cursor: 0 });
+    socket.emit("sync.ready", { cursor: 1 });
     await vi.waitFor(() => expect(get).toHaveBeenCalled());
     socket.emit("ping", { cursor: 3 });
     socket.emit("sync.hint", { cursor: 2 });

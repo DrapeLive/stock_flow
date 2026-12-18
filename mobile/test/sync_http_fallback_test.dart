@@ -141,6 +141,86 @@ void main() {
     });
   }, skip: !SyncClient.enabled);
 
+  testWidgets('network restoration verifies the ticket before replaying once',
+      (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.runAsync(() async {
+      final firstSocket = _TestSocket();
+      final secondSocket = _TestSocket();
+      final disconnectRead = Completer<void>();
+      final requestedTicket = Completer<void>();
+      final reconnectRead = Completer<void>();
+      var ticketRequests = 0;
+      var socketAttempts = 0;
+      final cursors = <int>[];
+      void Function()? confirmTicket;
+      final transport = SyncClient.withSocket(
+          (_) async => socketAttempts++ == 0 ? firstSocket : secondSocket);
+      ApiClient.dio.interceptors.add(InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path == '/api/sync/ws-ticket/') {
+            void confirm(int cursor) => handler.resolve(Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: {
+                    'ticket': 'fixture-ticket',
+                    'company_id': 7,
+                    'workspace': 'dataset:11@2',
+                    'cursor': cursor,
+                  },
+                ));
+            if (++ticketRequests == 1) {
+              confirm(40);
+            } else {
+              confirmTicket = () => confirm(41);
+              requestedTicket.complete();
+            }
+          } else if (options.path == '/api/sync/changes/') {
+            final cursor = options.queryParameters['cursor'] as int;
+            cursors.add(cursor);
+            final disconnected = ticketRequests == 1;
+            handler.resolve(Response(
+              requestOptions: options,
+              statusCode: 200,
+              data: {'next_cursor': disconnected ? 40 : 41, 'changes': []},
+            ));
+            final read = disconnected ? disconnectRead : reconnectRead;
+            if (!read.isCompleted) read.complete();
+          } else {
+            handler.next(options);
+          }
+        },
+      ));
+
+      try {
+        await transport.start();
+        await firstSocket.close();
+        await disconnectRead.future.timeout(const Duration(seconds: 1));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        transport.didChangeAppLifecycleState(AppLifecycleState.resumed);
+        transport.didChangeAppLifecycleState(AppLifecycleState.resumed);
+        await requestedTicket.future.timeout(const Duration(seconds: 1));
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(cursors, [40]);
+
+        final verify = confirmTicket!;
+        confirmTicket = null;
+        verify();
+        await reconnectRead.future.timeout(const Duration(seconds: 1));
+        secondSocket.emit('{"type":"sync.ready","company_id":7,'
+            '"workspace":"dataset:11@2","cursor":41}');
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(cursors, [40, 40]);
+        expect(ticketRequests, 2);
+        expect(store.cursor, 41);
+      } finally {
+        await transport.stop();
+        confirmTicket?.call();
+        await secondSocket.close();
+      }
+    });
+  }, skip: !SyncClient.enabled);
+
   testWidgets('a replacement session starts while the previous ticket is held',
       (tester) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);

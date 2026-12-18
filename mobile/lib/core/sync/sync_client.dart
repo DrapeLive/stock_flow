@@ -127,10 +127,11 @@ class SyncClient with WidgetsBindingObserver {
     if (_socket == null) {
       _reconnect?.cancel();
       unawaited(_connect());
+      return;
     }
     if (_workspace != null) {
       unawaited(_catchUp());
-      if (_socket != null) _refreshProtectedProjections();
+      _refreshProtectedProjections();
     }
   }
 
@@ -675,8 +676,9 @@ class SyncClient with WidgetsBindingObserver {
     if (tail is! int || tail < _store.cursor) {
       // Let the authorized HTTP feed detect a reset or a legacy ticket.
       unawaited(_catchUp());
-    } else {
-      _requestCatchUp(tail);
+    } else if (tail > _store.cursor) {
+      _pendingTail = max(_pendingTail, tail);
+      unawaited(_catchUp());
     }
   }
 

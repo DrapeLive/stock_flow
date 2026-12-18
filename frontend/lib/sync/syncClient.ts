@@ -157,7 +157,7 @@ export class SyncClient {
       } else {
         // The HTTP API can remain available while a proxy rejects WebSockets.
         // Recover from the last applied cursor without waiting for sync.ready.
-        this.requestCatchUp(res.data.cursor);
+        this.catchUpTo(res.data.cursor);
       }
     } catch {
       // Workspace discovery also works when the server has realtime disabled.
@@ -165,7 +165,7 @@ export class SyncClient {
         const { data } = await api.get<Pick<TicketResponse, "workspace" | "company_id" | "cursor">>("/api/sync/state/");
         if (this.started && generation === this.sessionGeneration) {
           this.adoptWorkspace(data.workspace, data.company_id, data.cursor);
-          if (this.hasCursor) this.requestCatchUp(data.cursor);
+          if (this.hasCursor) this.catchUpTo(data.cursor);
           else {
             this.cursor = data.cursor ?? 0;
             this.hasCursor = true;
@@ -218,7 +218,7 @@ export class SyncClient {
         typeof data.company_id === "number" ? data.company_id : undefined,
         typeof data.cursor === "number" ? data.cursor : undefined,
       );
-      void this.catchUp();
+      this.catchUpTo(data.cursor);
       return;
     }
     if (data.type === "sync.hint" || data.type === "sync.event") {
@@ -227,16 +227,28 @@ export class SyncClient {
   }
 
   private onVisibility = () => {
-    if (document.visibilityState === "visible" && this.hasCursor) void this.catchUp();
+    if (document.visibilityState === "visible" && navigator.onLine && this.hasCursor) this.onOnline();
   };
 
   private onOnline = () => {
-    if (this.hasCursor) void this.catchUp();
-    if (this.ws) return;
+    if (this.ws) {
+      if (this.hasCursor) void this.catchUp();
+      return;
+    }
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     void this.connect();
   };
+
+  private catchUpTo(tail: unknown): void {
+    if (typeof tail !== "number" || tail < this.cursor) {
+      // The HTTP feed can confirm a reset or handle an older server's ticket.
+      void this.catchUp();
+    } else if (tail > this.cursor) {
+      this.pendingTail = Math.max(this.pendingTail, tail);
+      void this.catchUp();
+    }
+  }
 
   private requestCatchUp(tail: unknown): void {
     if (typeof tail !== "number" || tail <= this.cursor || !this.started) return;
@@ -292,23 +304,27 @@ export class SyncClient {
 
   private async catchUp(): Promise<void> {
     if (!this.started || this.catchingUp) return;
+    if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
     this.catchingUp = true;
     const generation = this.sessionGeneration;
+    const workspace = this.workspace;
+    const company = this.companyId;
+    const isCurrent = () => this.started && generation === this.sessionGeneration &&
+      workspace === this.workspace && company === this.companyId;
     const requestedTail = this.pendingTail;
     this.pendingTail = 0;
     try {
       let cursor = this.cursor;
-      const workspace = this.workspace;
-      const company = this.companyId;
       for (;;) {
         const res = await api.get<ChangesResponse>("/api/sync/changes/", {
           params: { cursor, limit: 200, ...(workspace ? { workspace } : {}) },
         });
-        if (!this.started || generation !== this.sessionGeneration ||
-            workspace !== this.workspace || company !== this.companyId) return;
+        if (!isCurrent()) return;
         const data = res.data;
         if (data.resync_required) {
           if (retainOrderDetails) await invalidateOrderDetails().catch(() => {});
+          if (!isCurrent()) return;
           if (data.workspace && data.workspace !== workspace) {
             this.adoptWorkspace(data.workspace, company, data.cursor);
           } else {
@@ -325,7 +341,7 @@ export class SyncClient {
             (event.entity === "customer" && ["invalidated", "deleted"].includes(event.action)));
           const orders = new Set(changes.filter((event) => event.entity === "order").map((event) => Number(event.entity_id)));
           if (invalidateAll || orders.size) await invalidateOrderDetails(scope, invalidateAll ? undefined : orders).catch(() => {});
-          if (!this.started || generation !== this.sessionGeneration || workspace !== this.workspace || company !== this.companyId) return;
+          if (!isCurrent()) return;
         }
         for (const change of changes) {
           if (this.seen.has(change.event_id)) continue;
@@ -344,7 +360,9 @@ export class SyncClient {
       if (generation === this.sessionGeneration) {
         this.catchingUp = false;
         // Only an event that arrived during this read can trigger an immediate retry.
-        if (this.pendingTail > requestedTail) this.requestCatchUp(this.pendingTail);
+        if (this.pendingTail > requestedTail || workspace !== this.workspace || company !== this.companyId) {
+          this.requestCatchUp(this.pendingTail);
+        }
       }
     }
   }
