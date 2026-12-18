@@ -3,24 +3,29 @@
 from importlib import import_module
 
 
-def relationship_guards():
+def archive_relationship_guard_bodies():
     baseline = import_module("apps.business.migrations.0005_commercial_relationship_guards")
     for root, fields in (("customer", "ARRAY['company_id','dataset_id']"), ("order", "ARRAY['dataset_id']")):
-        body = baseline.FUNCTIONS[root]
+        original = baseline.FUNCTIONS[root]
         invariant = "OLD.dataset_id IS NOT DISTINCT FROM NEW.dataset_id"
         condition = f"""(
             current_user = 'stockflow_restore_archive_executor'
             AND OLD.dataset_id IS NULL AND NEW.dataset_id IS NOT NULL
             AND to_jsonb(OLD) - {fields} = to_jsonb(NEW) - {fields}
         )"""
-        body = body.replace("    IF TG_OP = 'UPDATE' THEN",
-                            f"    IF TG_OP = 'UPDATE' THEN\n        archive_move := {condition};", 1)
+        body = original.replace("    IF TG_OP = 'UPDATE' THEN",
+                                f"    IF TG_OP = 'UPDATE' THEN\n        archive_move := {condition};", 1)
         body = body.replace("DECLARE", "DECLARE\n    archive_move boolean := false;", 1)
         body = body.replace(f"{invariant},", f"{invariant} OR archive_move,", 1)
         body = body.replace("        IF ROW(OLD.", "        IF NOT archive_move AND ROW(OLD.", 1)
         if root == "order":
             body = body.replace("SELECT dataset_id INTO parent_books",
                                 "SELECT CASE WHEN archive_move AND dataset_id IS NULL THEN NEW.dataset_id ELSE dataset_id END INTO parent_books")
+        yield root, original, body
+
+
+def relationship_guards():
+    for root, _, body in archive_relationship_guard_bodies():
         yield f"""CREATE OR REPLACE FUNCTION public.sf_dataset_{root}() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$ {body} $$;"""
 
@@ -308,14 +313,36 @@ def automatic_archive_functions():
         """WHERE t.company_id=brand
     ) OR EXISTS (
       SELECT 1 FROM public.tally_tallysyncrequest""":
-            """WHERE t.company_id=brand AND (t.id<>approved.connection_id OR NOT EXISTS (
+            """WHERE t.company_id=brand AND (NOT EXISTS (
           SELECT 1 FROM stockflow_restore_archive.resolve_scope(brand, actor, destination) resolved
-          WHERE resolved.connection_id=t.id
+          WHERE resolved.connection_id=approved.connection_id
         ) OR EXISTS (
           SELECT 1 FROM stockflow_restore_archive.scope manual
           WHERE manual.brand_id=brand AND manual.actor_id=actor AND manual.destination_id=destination
             AND manual.web_role=session_user
-        ))
+        ) OR (t.id<>approved.connection_id AND NOT EXISTS (
+          SELECT 1 FROM public.business_commercialdataset d
+          JOIN public.tally_tallyagent a ON a.connection_id=t.id
+          WHERE d.id=t.dataset_id AND d.brand_id=brand AND d.status='PREPARING' AND d.mode='TALLY'
+            AND d.verified_tally_company_guid=t.dataset_observed_guid
+            AND t.dataset_verified_at IS NOT NULL AND t.dataset_verification_source='CONNECTOR_XML'
+            AND t.is_enabled AND t.retired_at IS NULL
+            AND a.is_active AND a.is_preparation_only AND a.revoked_at IS NULL AND a.token_hash<>''
+            AND f.workspace_revision=0 AND f.pause='{}'::jsonb
+            AND f.scope @> jsonb_build_object('brand',brand,'dataset',d.id,'connection',t.id,
+                'registration',a.id,'company_guid',t.dataset_observed_guid::text,'revision',0)
+            AND (SELECT count(*) FROM jsonb_object_keys(f.installations))=1
+            AND EXISTS (
+              SELECT 1 FROM jsonb_each(f.installations) entry
+              WHERE entry.value->>'installation' IS NOT NULL
+                AND NOT coalesce((entry.value->>'revoked')::boolean,false)
+                AND entry.value->>'window' IS NULL AND entry.value->>'last_window' IS NULL
+            )
+            AND NOT EXISTS (SELECT 1 FROM public.tally_tallysyncrun r
+                            WHERE r.connection_id=t.id AND r.status='RUNNING')
+            AND NOT EXISTS (SELECT 1 FROM public.tally_tallyinvoicesyncjob j WHERE j.connection_id=t.id)
+            AND NOT EXISTS (SELECT 1 FROM public.tally_tallyledgersyncjob j WHERE j.connection_id=t.id)
+        )))
     ) OR EXISTS (
       SELECT 1 FROM public.tally_tallysyncrequest""",
         """SELECT s.connection_id INTO STRICT target_connection FROM stockflow_restore_archive.scope s

@@ -150,7 +150,7 @@ class DurableOnboardingTests(TransactionTestCase):
 
     @override_settings(TALLY_SYNTHETIC_LIFECYCLE_ENABLED=False)
     def test_first_switch_verifies_and_archives_legacy_records_after_confirmation(self):
-        from apps.business.restored_archive_sql import automatic_archive_install_sql
+        from apps.business.restored_archive_sql import archive_relationship_guard_bodies, automatic_archive_install_sql
         from apps.sync.models import SyncChange
 
         with connection.cursor() as cursor:
@@ -168,12 +168,24 @@ class DurableOnboardingTests(TransactionTestCase):
                 """))
         self.brand = Brand.objects.create(name="Legacy onboarding test tenant")
         self.admin_user = user(self.brand, "legacy-onboarding-admin", "ADMIN")
-        customer = Customer.objects.create(company=self.brand, name="Existing customer")
-        order = Order.objects.create(customer=customer, status="PENDING")
+        agent = Agent.objects.create(user=user(self.brand, "legacy-onboarding-agent", "AGENT"))
+        customer = Customer.objects.create(agent=agent, name="Existing customer")
+        order = Order.objects.create(customer=customer, agent=agent, status="PENDING")
         company = self._first_master_capture(legacy=True)
+        self.device = str(uuid4())
+        standby, _, _, _ = self.enroll("Another company in preparation")
         self.assertTrue(SyncChange.objects.filter(company_id=self.brand.pk, entity="tally_status",
             entity_id=str(company.pk), scope="administrators", commercial_scope="legacy").exists())
         switch_url = self.url(company)
+        standby_fleet = standby.fleet_states.get(workspace_revision=0)
+        entry = next(iter(standby_fleet.installations.values()))
+        entry["window"] = {"operation": "master"}
+        standby_fleet.save(update_fields=["installations"])
+        blocked = self.admin.get(switch_url)
+        self.assertIn("LEGACY_ARCHIVE_REQUIRED", {row["code"] for row in blocked.data["blockers"]})
+        self.assertNotIn("confirmation", blocked.data)
+        del entry["window"]
+        standby_fleet.save(update_fields=["installations"])
         preview = self.admin.get(switch_url)
         self.assertEqual(preview.status_code, 200, preview.data)
         self.assertEqual(preview.data["blockers"], [])
@@ -212,9 +224,23 @@ class DurableOnboardingTests(TransactionTestCase):
 
         repair = import_module("apps.business.migrations.0012_restore_legacy_archive_grants")
         receipts = import_module("apps.business.migrations.0013_legacy_archive_receipt_ids")
+        guards = import_module("apps.business.migrations.0015_restore_legacy_archive_relationship_guards")
         with connection.schema_editor() as schema_editor:
             repair.restore_archive_grants(None, schema_editor)
             receipts.update_archive_function(None, schema_editor)
+        with connection.cursor() as cursor:
+            for root, original, _ in archive_relationship_guard_bodies():
+                cursor.execute(f"CREATE OR REPLACE FUNCTION public.sf_dataset_{root}() RETURNS trigger "
+                               f"LANGUAGE plpgsql AS $$ {original} $$")
+        preview = self.admin.get(switch_url)
+        failed = self.post(self.admin, switch_url, archive_current=True, confirmation=preview.data["confirmation"])
+        self.assertEqual(failed.status_code, 400)
+        self.assertTrue(operating_context(self.brand.pk).legacy)
+        self.assertFalse(CommercialDataset.objects.filter(brand=self.brand, status="ARCHIVED").exists())
+        with connection.schema_editor() as schema_editor:
+            guards.restore_relationship_guards(None, schema_editor)
+        with self.assertRaisesRegex(IntegrityError, "customer dataset is immutable"), transaction.atomic():
+            Customer.objects.filter(pk=customer.pk).update(dataset=company.dataset, company=self.brand)
         with connection.cursor() as cursor:
             cursor.execute("""
                 SELECT has_table_privilege('stockflow_restore_archive_executor', 'public.business_brand', 'UPDATE'),
@@ -232,6 +258,10 @@ class DurableOnboardingTests(TransactionTestCase):
         switched = self.post(self.admin, switch_url, archive_current=True, confirmation=preview.data["confirmation"])
         self.assertEqual(switched.status_code, 200, switched.data)
         self.assertEqual(operating_context(self.brand.pk).dataset_id, company.dataset_id)
+        standby.dataset.refresh_from_db()
+        standby.agent.refresh_from_db()
+        self.assertEqual(standby.dataset.status, "PREPARING")
+        self.assertTrue(standby.agent.is_preparation_only)
         customer.refresh_from_db()
         order.refresh_from_db()
         changed.refresh_from_db()
@@ -239,6 +269,7 @@ class DurableOnboardingTests(TransactionTestCase):
         self.assertEqual(order.dataset_id, customer.dataset_id)
         self.assertEqual(changed.dataset_id, customer.dataset_id)
         self.assertEqual(order.status, "PENDING")
+        self.assertEqual(order.agent_id, agent.pk)
         self.assertNotEqual(customer.dataset_id, reserved_id)
         with connection.cursor() as cursor:
             cursor.execute("SELECT scope_fingerprint FROM stockflow_restore_archive.receipt WHERE archive_id=%s", [reserved_id])
