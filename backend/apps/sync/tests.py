@@ -133,6 +133,82 @@ class CustomerDirectoryTests(SyncTestBase):
         request.auth["browser"] = True
         self.assertIsNone(native_entitlement(request, **args))
 
+    def test_rotating_native_entitlement_outlives_access_and_renews_from_cursor(self):
+        from apps.accounts.authentication import rotate_refresh, rotating_session
+
+        pair = rotating_session(self.agent_user)
+        access = AccessToken(pair["access"])
+        nonce = "b" * 64
+        headers = {"HTTP_X_STOCKFLOW_OFFLINE_DEVICE": "a" * 64,
+                   "HTTP_X_STOCKFLOW_OFFLINE_NONCE": nonce}
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}", **headers)
+        first = Customer.objects.create(company=self.brand, agent=self.agent, name="Retained")
+        unchanged = Customer.objects.create(company=self.brand, agent=self.agent, name="Unchanged")
+        snapshot = self.directory(secure=True, profile="native-v1")
+        query = dict(profile="native-v1", scope=snapshot["scope"], since=snapshot["cursor"])
+        saved = self.directory(secure=True, **query)
+        grant = json.loads(base64.b64decode(saved["offline_entitlement"]["payload"]))
+        self.assertEqual({key: grant[key] for key in (
+            "schema", "projection_schema", "session", "nonce", "cursor", "scope", "projection", "tenant",
+            "user", "role", "credential_generation", "device", "origin", "workspace",
+        )}, {
+            "schema": 2, "projection_schema": 2, "session": access["session"], "nonce": nonce,
+            "cursor": saved["cursor"], "scope": saved["scope"], "projection": "customers", "tenant": self.brand.pk,
+            "user": self.agent_user.pk, "role": "AGENT", "credential_generation": self.agent_user.credential_generation,
+            "device": "a" * 64, "origin": "https://testserver", "workspace": saved["workspace"],
+        })
+        self.assertGreater(grant["expires_at"], access["exp"] * 1000)
+        self.assertEqual(grant["expires_at"], min(grant["issued_at"] + 8 * 3600 * 1000,
+                                                 access["session_expires"] * 1000))
+
+        access.set_exp(lifetime=timedelta(seconds=-1))
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}", **headers)
+        denied = self.client.get("/api/sync/snapshot/", {"entity": "customers", "protocol": 2, **query}, secure=True)
+        self.assertEqual(denied.status_code, 401)
+        self.assertNotIn("offline_entitlement", denied.data)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {saved['offline_entitlement']['payload']}", **headers)
+        self.assertEqual(self.client.get("/api/sync/snapshot/", secure=True).status_code, 401)
+
+        renewed = rotate_refresh(pair["refresh"])["access"]
+        headers["HTTP_X_STOCKFLOW_OFFLINE_NONCE"] = "c" * 64
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {renewed}", **headers)
+        quiet = self.directory(secure=True, **query)
+        next_grant = json.loads(base64.b64decode(quiet["offline_entitlement"]["payload"]))
+        self.assertEqual(next_grant["nonce"], "c" * 64)
+        self.assertEqual(next_grant["session"], grant["session"])
+        self.assertEqual((quiet["cursor"], quiet["rows"], quiet["removed_ids"]), (saved["cursor"], [], []))
+        first.agent = None
+        first.save(update_fields=["agent"])
+        changed = self.directory(secure=True, **query)
+        self.assertEqual((changed["rows"], changed["removed_ids"]), ([], [first.pk]))
+        self.assertNotIn(unchanged.pk, changed["removed_ids"])
+
+    def test_native_v2_never_extends_legacy_or_catalogue_deadlines(self):
+        from types import SimpleNamespace
+
+        now = timezone.now()
+        expires = int((now + timedelta(minutes=10)).timestamp())
+        headers = {"Authorization": "Bearer fixture", "X-StockFlow-Offline-Device": "a" * 64,
+                   "X-StockFlow-Offline-Nonce": "b" * 64}
+        request = SimpleNamespace(
+            user=self.admin, auth={"session": "db:fixture", "exp": expires},
+            headers=headers, scheme="https", get_host=lambda: "fixture.invalid",
+        )
+        args = dict(scope=f"{self.brand.pk}:{self.admin.pk}:ADMIN::0", workspace=f"catalogue:{self.brand.pk}",
+                    projection="catalogue", cursor="9", source="generation-2", now=now)
+        decode = lambda **limits: json.loads(base64.b64decode(native_entitlement(request, **args, **limits)["payload"]))
+        self.assertEqual(decode()["expires_at"], expires * 1000)
+        request.auth.update(session_expires=expires + 86400,
+                            session_authority=[self.brand.pk, self.admin.role, self.admin.business])
+        catalogue_until = now + timedelta(minutes=30)
+        permission_until = now + timedelta(minutes=20)
+        self.assertEqual(decode(catalogue_until=catalogue_until)["expires_at"], int(catalogue_until.timestamp() * 1000))
+        self.assertEqual(decode(catalogue_until=catalogue_until, permission_until=permission_until)["expires_at"],
+                         int(permission_until.timestamp() * 1000))
+        self.assertEqual(decode()["source"], "generation-2")
+        headers["X-StockFlow-Offline-Nonce"] = "invalid"
+        self.assertIsNone(native_entitlement(request, **args))
+
     def test_native_entitlement_denied_after_session_revocation(self):
         from apps.accounts.authentication import revoke_access
 

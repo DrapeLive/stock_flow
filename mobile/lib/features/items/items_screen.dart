@@ -88,11 +88,12 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       AppConfig.localCatalogue &&
       _tab != StockTab.ordered &&
       _hasRetainedCatalogue &&
-      _displayedCatalogueOwner == CatalogueSync.owner();
+      _displayedCatalogueOwner == CatalogueSync.retainedOwner();
 
   List<ItemStockEntry> _itemRows = const [];
   List<ItemStockEntry> get _items => !AppConfig.localCatalogue ||
-          _displayedCatalogueOwner == CatalogueSync.owner()
+          _displayedCatalogueOwner == (_hasRetainedCatalogue
+              ? CatalogueSync.retainedOwner() : CatalogueSync.owner())
       ? _itemRows
       : const [];
   set _items(List<ItemStockEntry> rows) => _itemRows = rows;
@@ -143,7 +144,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   }
 
   Future<void> _readCatalogue() async {
-    final owner = CatalogueSync.owner();
+    final owner = CatalogueSync.retainedOwner();
     final tag = ++_catalogueRead;
     if (owner == null) {
       if (mounted) setState(() => _items = const []);
@@ -161,7 +162,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
           search: search,
           qr: qr,
           category: category);
-      if (!mounted || tag != _catalogueRead || CatalogueSync.owner() != owner) {
+      if (!mounted || tag != _catalogueRead || CatalogueSync.retainedOwner() != owner) {
         return;
       }
       if (cached != null) {
@@ -193,7 +194,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
         items = const [];
       }
     }
-    if (!mounted || tag != _catalogueRead || CatalogueSync.owner() != owner) {
+    if (!mounted || tag != _catalogueRead || CatalogueSync.retainedOwner() != owner) {
       return;
     }
     setState(() {

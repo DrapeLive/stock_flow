@@ -60,4 +60,5 @@ def catalogue_page(request, items, limit, serialize, size_options):
         visible=lambda changes: changes.filter(types), affected=affected, minutes=30 if agent_id else 120,
         row_key="items", removal_key="removed_item_ids",
         metadata={"archive_after_days": settings.ARCHIVE_AFTER_DAYS}, initial={"size_options": size_options},
+        offline_catalogue=True,
     )

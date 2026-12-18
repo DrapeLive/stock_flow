@@ -37,12 +37,13 @@ class CatalogueDatabase {
   Future<Database> _open() async {
     if (!encrypted) {
       return openDatabase('${await getDatabasesPath()}/stockflow-catalogue.db',
-          version: 2, onConfigure: _configure, onCreate: _create,
+          version: 3, onConfigure: _configure, onCreate: _create,
           onUpgrade: (db, from, _) async {
         if (from < 2) {
           await _createCatalogueImages(db);
           await _indexExistingImages(db);
         }
+        if (from < 3) await _addOfflineGrant(db);
       });
     }
     const secure = FlutterSecureStorage(
@@ -103,8 +104,8 @@ class CatalogueDatabase {
         'FOREIGN KEY (owner, slot, item) REFERENCES catalogue_items (owner, slot, id) ON DELETE CASCADE)');
     await db.execute(
         'CREATE INDEX catalogue_qr_item ON catalogue_qr (owner, slot, item)');
+    await _addOfflineGrant(db);
     if (encrypted) {
-      await _addOfflineGrant(db);
       await _createOrderDetails(db);
       await _createLocalOrderDrafts(db);
       await _createFinancialBills(db);
@@ -169,11 +170,10 @@ class CatalogueDatabase {
   Future<int?> imageDeadline(String owner, String url) async {
     final db = await _db();
     final rows = await db.rawQuery(
-        'SELECT s.expires_at FROM catalogue_state s WHERE s.owner = ? '
-        'AND ? >= s.saved_at AND ? < s.expires_at AND EXISTS ('
+        'SELECT s.* FROM catalogue_state s WHERE s.owner = ? AND EXISTS ('
         'SELECT 1 FROM catalogue_image_refs r WHERE r.owner = s.owner AND r.slot = s.slot AND r.url = ?)',
-        [owner, DateTime.now().millisecondsSinceEpoch, DateTime.now().millisecondsSinceEpoch, url]);
-    return rows.firstOrNull?['expires_at'] as int?;
+        [owner, url]);
+    return _readDeadline(rows.firstOrNull);
   }
 
   Future<Map<String, Object?>?> imageVersion(String owner, String url) async {
@@ -703,20 +703,45 @@ class CatalogueDatabase {
 
   Future<int?> _readDeadline(Map<String, Object?>? state) async {
     if (state == null) return null;
-    if (!encrypted) {
-      return isReadable(state, DateTime.now().millisecondsSinceEpoch)
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final access = AppCache.sessionGet('access');
+    final authority = OfflineEntitlement.authority(access);
+    final legacyRemaining = OfflineEntitlement.accessDeadline(access) - now;
+    final grant = state['offline_grant'];
+    if (!encrypted && grant == null) {
+      return !AppConfig.rotatingSessions && legacyRemaining > 0 && isReadable(state, now)
           ? state['expires_at'] as int
           : null;
     }
-    if (state['offline_grant'] == null) return null;
+    if (grant == null || authority == null) return null;
     final time = await OfflineEntitlement.sample();
     if (time == null) return null;
-    final remaining = OfflineEntitlement.remaining(state['offline_grant'], time,
-        device: await OfflineEntitlement.device(),
-        session: OfflineEntitlement.session(AppCache.sessionGet('access')));
+    final stored = encrypted ? grant : await OfflineEntitlement.openCatalogue(grant);
+    final List stateOwner;
+    final String origin;
+    try {
+      stateOwner = jsonDecode(state['owner'] as String) as List;
+      if ((!encrypted && stateOwner.length != 5) ||
+          (encrypted && !const {6, 7}.contains(stateOwner.length)) ||
+          stateOwner.last is! String || (stateOwner.length == 7 && stateOwner[5] is! String)) return null;
+      origin = Uri.parse(stateOwner.first as String).origin;
+    } catch (_) {
+      return null;
+    }
+    final device = await OfflineEntitlement.device();
+    if (authority != OfflineEntitlement.authority(AppCache.sessionGet('access'))) return null;
+    final remaining = OfflineEntitlement.remaining(stored, time,
+        device: device,
+        session: authority.family, generation: authority.generation,
+        origin: origin,
+        scope: state['scope'] as String,
+        cursor: state['cursor'] as String,
+        projection: !encrypted ? 'catalogue' : stateOwner.length == 6 ? 'customers' : stateOwner[5] as String,
+        workspace: encrypted ? stateOwner.last as String : 'catalogue:${stateOwner[1]}',
+        legacyAccessRemaining: legacyRemaining);
     return remaining == null
         ? null
-        : DateTime.now().millisecondsSinceEpoch + remaining;
+        : now + remaining;
   }
 
   Future<({List<CatalogueRow> rows, bool more, Map<String, Object?> state})?>

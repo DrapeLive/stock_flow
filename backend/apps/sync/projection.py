@@ -17,10 +17,12 @@ DELTA_LIMIT = 100
 
 def projection_page(request, queryset, *, company, scope, limit, serialize, visible,
                     affected, minutes, salt, row_key, removal_key, metadata=None, initial=None,
-                    reset_on=None, reset_entities=(), delta_limit=DELTA_LIMIT, keyed_rows=None):
+                    reset_on=None, reset_entities=(), delta_limit=DELTA_LIMIT, keyed_rows=None,
+                    offline_catalogue=False):
     """Use the same commit boundary for snapshot continuations and catch-up."""
     query = request.query_params
     now = timezone.now()
+    authorized_until = now + timedelta(minutes=minutes)
     boundary = tail_cursor(company)
     pruned = pruned_through(company)
 
@@ -28,12 +30,15 @@ def projection_page(request, queryset, *, company, scope, limit, serialize, visi
         entitlement = None
         if values.get("mode") == "delta" and not values.get("has_more"):
             entitlement = native_entitlement(
-                request, scope=scope, workspace=(metadata or {}).get("workspace"),
-                projection=query.get("entity"), now=now,
+                request, scope=scope, now=now, cursor=values["cursor"],
+                workspace=f"catalogue:{company}" if offline_catalogue else (metadata or {}).get("workspace"),
+                projection="catalogue" if offline_catalogue else query.get("entity"),
+                source=(metadata or {}).get("source_generation"),
+                catalogue_until=authorized_until if offline_catalogue else None,
             )
         response = Response({
             "schema": 2, "scope": scope, "server_time": now.isoformat(),
-            "authorized_until": (now + timedelta(minutes=minutes)).isoformat(),
+            "authorized_until": authorized_until.isoformat(),
             **(metadata or {}), **values,
             **({"offline_entitlement": entitlement} if entitlement else {}),
         })

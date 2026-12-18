@@ -78,6 +78,9 @@ class SessionController extends Notifier<Session?> {
           intent == _authIntent && identical(_current, current)) {
         ApiClient.onUnauthorized?.call();
       }
+      // Retry through the existing reconnect path. Sending the old access
+      // after a temporarily unavailable renewal can create a false sign-out.
+      rethrow;
     }
   }
 

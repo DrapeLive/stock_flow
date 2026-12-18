@@ -88,20 +88,15 @@ class CatalogueSync {
   void Function()? onHistoryReady;
   void Function()? onEntitlementRenewed;
 
-  static int sessionExpiry() {
-    try {
-      final token = AppCache.sessionGet('access') as String;
-      final claims = jsonDecode(utf8.decode(
-          base64Url.decode(base64Url.normalize(token.split('.')[1])))) as Map;
-      return (claims['exp'] as num).toInt() * 1000;
-    } catch (_) {
-      return 0;
-    }
-  }
+  static int sessionExpiry() => OfflineEntitlement.accessDeadline(AppCache.sessionGet('access'));
 
-  static String? owner() {
-    if (!ApiClient.hasToken ||
-        sessionExpiry() <= DateTime.now().millisecondsSinceEpoch) {
+  static String? owner() => sessionExpiry() <= DateTime.now().millisecondsSinceEpoch
+      ? null : retainedOwner();
+
+  // The retained namespace may survive the access credential's expiry. Callers
+  // must independently validate the applicable retained projection grant.
+  static String? retainedOwner() {
+    if (!ApiClient.hasToken) {
       return null;
     }
     try {
@@ -129,7 +124,7 @@ class CatalogueSync {
   }
 
   String? _owner() {
-    final base = owner();
+    final base = retainedOwner();
     if (!isDirectory || base == null) return base;
     final identity = jsonDecode(base) as List;
     if ((entity == 'agents' || entity == 'order-archives' || _supplier || _vouchers || _masterReference) &&
@@ -808,10 +803,12 @@ class CatalogueSync {
       String identity, bool Function() current, CatalogueRow params) async {
     if (!current()) throw StateError('Catalogue session changed.');
     final workspace = ApiClient.workspace;
-    final started = isDirectory && (workspace != null || _sharedReference)
+    final started = (!isDirectory || workspace != null || _sharedReference) &&
+            !kIsWeb && defaultTargetPlatform == TargetPlatform.android
         ? await OfflineEntitlement.sample()
         : null;
     final device = started == null ? null : await OfflineEntitlement.device();
+    final nonce = device == null ? null : OfflineEntitlement.nonce();
     if (!current() || (isDirectory && !_sharedReference && workspace != ApiClient.workspace)) {
       throw StateError('Catalogue session changed.');
     }
@@ -829,6 +826,7 @@ class CatalogueSync {
         options: ApiClient.pinWorkspace(isDirectory && !_sharedReference ? workspace : null)
             .copyWith(headers: {
           if (device != null) 'X-StockFlow-Offline-Device': device,
+          if (nonce != null) 'X-StockFlow-Offline-Nonce': nonce,
         }));
     final data = response.data;
     if (!current() ||
@@ -846,25 +844,37 @@ class CatalogueSync {
       }
       throw StateError('Catalogue response is incompatible with the session.');
     }
-    final session = OfflineEntitlement.session(AppCache.sessionGet('access'));
-    final sentSession = OfflineEntitlement.session(
+    final expectedOrigin = Uri.parse(ApiClient.dio.options.baseUrl).origin;
+    final authority = OfflineEntitlement.authority(AppCache.sessionGet('access'));
+    final sentAuthority = OfflineEntitlement.authority(
         (response.requestOptions.headers['Authorization'] as String?)
             ?.replaceFirst('Bearer ', ''));
-    final verified = started == null || device == null || sentSession != session
+    final verified = nonce == null || authority == null || sentAuthority != authority ||
+            response.realUri.origin != expectedOrigin ||
+            response.requestOptions.uri.origin != expectedOrigin
         ? null
-        : await OfflineEntitlement.verify(data['offline_entitlement']);
-    if (!current()) throw StateError('Catalogue session changed.');
+        : await OfflineEntitlement.verify(data['offline_entitlement'], origin: expectedOrigin, nonce: nonce);
+    final grant = started == null || device == null || verified == null
+        ? null
+        : OfflineEntitlement.accept(verified, started,
+            origin: expectedOrigin,
+            scope: data['scope'] as String,
+            workspace: isDirectory ? data['workspace'] as String : 'catalogue:${(jsonDecode(identity) as List)[1]}',
+            projection: entity ?? 'catalogue',
+            device: device,
+            session: authority?.family,
+            generation: authority?.generation,
+            nonce: nonce,
+            cursor: data['cursor'] as String?,
+            source: data['source_generation'] as String?);
+    final stored = !isDirectory && grant != null
+        ? await OfflineEntitlement.sealCatalogue(grant) : grant;
+    if (!current() || authority != OfflineEntitlement.authority(AppCache.sessionGet('access'))) {
+      throw StateError('Catalogue session changed.');
+    }
     return {
       ...data,
-      '_offline_grant': started == null || device == null || verified == null
-          ? null
-          : OfflineEntitlement.accept(verified, started,
-              origin: response.requestOptions.uri.origin,
-              scope: data['scope'] as String,
-              workspace: data['workspace'] as String,
-              projection: entity!,
-              device: device,
-              session: session),
+      '_offline_grant': stored,
     };
   }
 
@@ -884,7 +894,7 @@ class CatalogueSync {
       'cursor': page['cursor'],
       'saved_at': now,
       'expires_at': (now + granted).clamp(0, sessionExpiry()),
-      if (isDirectory) 'offline_grant': page['_offline_grant'],
+      'offline_grant': page['_offline_grant'],
       'server_offset': server - now,
       'archive_days': page['archive_after_days'] ?? 0,
       'options': options

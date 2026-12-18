@@ -27,10 +27,12 @@ def _encode(data):
     return base64.b64encode(data).decode("ascii")
 
 
-def native_entitlement(request, *, scope, workspace, projection, now, permission_until=None):
+def native_entitlement(request, *, scope, workspace, projection, now, permission_until=None,
+                       cursor=None, source=None, catalogue_until=None):
     device = request.headers.get("X-StockFlow-Offline-Device", "")
+    nonce = request.headers.get("X-StockFlow-Offline-Nonce")
     token = request.auth
-    if (not workspace or not DEVICE_ID.fullmatch(device) or token is None
+    if (not workspace or not projection or not DEVICE_ID.fullmatch(device) or token is None
             or not request.headers.get("Authorization", "").startswith("Bearer ")
             or token.get("browser") is True):
         return None
@@ -43,17 +45,45 @@ def native_entitlement(request, *, scope, workspace, projection, now, permission
     if not isinstance(session, str) or not isinstance(deadline, int) or not isinstance(session_deadline, int):
         return None
     issued = int(now.timestamp() * 1000)
+    authority = None
+    if nonce is not None:
+        if not DEVICE_ID.fullmatch(nonce) or not isinstance(cursor, str) or deadline * 1000 <= issued:
+            return None
+        user = request.user
+        family = token.get("session_expires")
+        if (not user.is_active or not user.brand_id or user.role not in ("ADMIN", "AGENT")
+                or token.get("credential_generation", 0) != user.credential_generation):
+            return None
+        if family is not None:
+            if (not session.startswith("db:") or family < deadline
+                    or token.get("session_authority") != [user.brand_id, user.role, user.business]):
+                return None
+            deadline = family
+        authority = {
+            "nonce": nonce, "cursor": cursor, "source": source,
+            "user": user.pk, "tenant": user.brand_id, "role": user.role,
+            "credential_generation": user.credential_generation,
+            # The authorized scope and applied cursor jointly identify the
+            # permission/assignment state reconciled by this projection.
+            "projection_schema": 2,
+        }
+    elif catalogue_until is not None:
+        # Older clients do not understand the native catalogue authority.
+        return None
     expires = min(int((now + timedelta(hours=MAX_OFFLINE_HOURS)).timestamp() * 1000),
                   deadline * 1000, session_deadline * 1000)
-    if permission_until is not None:
-        expires = min(expires, int(permission_until.timestamp() * 1000))
+    for restriction in (permission_until, catalogue_until):
+        if restriction is not None:
+            expires = min(expires, int(restriction.timestamp() * 1000))
     if expires <= issued:
         return None
     claims = {
-        "schema": 1, "origin": f"{request.scheme}://{host}",
+        "schema": 2 if authority is not None else 1, "origin": f"{request.scheme}://{host}",
         "scope": scope, "workspace": workspace, "projection": projection,
         "device": device, "session": session, "issued_at": issued, "expires_at": expires,
     }
+    if authority is not None:
+        claims.update(authority)
     key = _signing_key(settings.SECRET_KEY)
     payload = json.dumps(claims, separators=(",", ":")).encode()
     signature = key.sign(payload, ec.ECDSA(hashes.SHA256()))

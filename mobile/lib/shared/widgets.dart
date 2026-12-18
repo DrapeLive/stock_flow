@@ -657,7 +657,7 @@ class _ScopedCataloguePhoto extends StatelessWidget {
     listenable: Listenable.merge([ApiClient.commercialReadRevision,
       CatalogueImageCache.instance.accessRevision]),
     builder: (context, _) {
-      final owner = CatalogueSync.owner();
+      final owner = CatalogueSync.retainedOwner();
       if (owner == null) return placeholder;
       return _RetainedCataloguePhoto(
           key: ValueKey((owner, url, CatalogueImageCache.instance.accessRevision.value)),

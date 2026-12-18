@@ -60,7 +60,7 @@ class LedgerMirror {
       '$session|$ledger|$customer|';
 
   static String _historyScope(String session, int ledger, int customer) =>
-      '${ledgerScope(session, ledger, customer)}history:${CatalogueSync.owner()}|';
+      '${ledgerScope(session, ledger, customer)}history:${CatalogueSync.retainedOwner()}|';
 
   static String _documentKey(String scope, LedgerData row) =>
       "$scope${row['kind']}:${row['id']}:${row['version']}";

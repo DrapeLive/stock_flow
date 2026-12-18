@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -76,6 +77,123 @@ void main() {
         accept({...envelope, 'expires_at': 2000000000 + duration + 1}), isNull);
     expect(accept({...envelope, 'expires_at': 2000000000}), isNull);
     expect(accept({...envelope, 'expires_at': 2000000001}), isNotNull);
+  });
+
+  test('version 2 survives access expiry only in its authorized publication',
+      () {
+    const nonce = 'request-nonce';
+    const cursor = '923';
+    final claims = {
+      ...envelope,
+      'schema': 2,
+      'nonce': nonce,
+      'projection_schema': 2,
+      'source': 'financial-generation',
+      'cursor': cursor,
+      'tenant': 1,
+      'user': 2,
+      'role': 'ADMIN',
+      'credential_generation': 3,
+    };
+    String? acceptV2(Map<String, Object> grant) => OfflineEntitlement.accept(
+          grant,
+          start,
+          origin: 'https://fixture.invalid',
+          scope: '1:2:ADMIN::0:dataset:9@3',
+          workspace: 'dataset:9@3',
+          projection: 'customer-finance',
+          device: 'fixture-install',
+          session: 'fixture-session',
+          generation: 3,
+          nonce: nonce,
+          cursor: cursor,
+          source: 'financial-generation',
+        );
+    final saved = acceptV2(claims);
+    expect(saved, isNotNull);
+    for (final key in [
+      'nonce',
+      'cursor',
+      'source',
+      'tenant',
+      'user',
+      'role',
+      'credential_generation',
+      'projection_schema'
+    ]) {
+      expect(acceptV2({...claims, key: 'wrong'}), isNull, reason: key);
+    }
+
+    int? remaining(int elapsed,
+            {int generation = 3,
+            String workspace = 'dataset:9@3',
+            String appliedCursor = cursor,
+            int boot = 7}) =>
+        OfflineEntitlement.remaining(
+          saved,
+          (boot: boot, elapsed: elapsed),
+          device: 'fixture-install',
+          session: 'fixture-session',
+          generation: generation,
+          origin: 'https://fixture.invalid',
+          scope: '1:2:ADMIN::0:dataset:9@3',
+          cursor: appliedCursor,
+          projection: 'customer-finance',
+          workspace: workspace,
+          legacyAccessRemaining: -3600000,
+        );
+    final during = start.elapsed + const Duration(hours: 2).inMilliseconds;
+    expect(remaining(during), const Duration(hours: 6).inMilliseconds);
+    expect(remaining(during, boot: 8), isNull);
+    expect(remaining(during, workspace: 'dataset:9@4'), isNull);
+    expect(remaining(during, generation: 4), isNull);
+    expect(remaining(during, appliedCursor: '922'), isNull);
+    expect(remaining(start.elapsed + duration), isNull);
+    expect(remaining(start.elapsed - 1), isNull);
+  });
+
+  test(
+      'pinned issuer refuses substitution and catalogue anchor rejects tampering',
+      () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const platform = MethodChannel('stockflow/offline-time');
+    var verifications = 0;
+    messenger.setMockMethodCallHandler(platform, (_) async {
+      verifications++;
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+    Map<String, String> wire(String key, String nonce) => {
+          'payload': base64.encode(utf8.encode(jsonEncode({
+            'schema': 2,
+            'origin': 'https://fixture.invalid',
+            'nonce': nonce
+          }))),
+          'key': key,
+          'signature': 'signature',
+        };
+    Future<Map<String, dynamic>?> verify(Map<String, String> grant) =>
+        OfflineEntitlement.verify(
+          grant,
+          origin: 'https://fixture.invalid',
+          nonce: 'expected',
+        );
+    expect(await verify(wire('untrusted', 'wrong-nonce')), isNull);
+    expect(await verify(wire('first-key', 'expected')), isNotNull);
+    expect(await verify(wire('different-key', 'expected')), isNull);
+    expect(await verify(wire('first-key', 'expected')), isNotNull);
+    expect(verifications, 2);
+
+    final sealed = await OfflineEntitlement.sealCatalogue('fixture-anchor');
+    expect(await OfflineEntitlement.openCatalogue(sealed), 'fixture-anchor');
+    expect(
+        await OfflineEntitlement.openCatalogue(
+            sealed!.replaceFirst('fixture-anchor', 'forged')),
+        isNull);
+    FlutterSecureStorage.setMockInitialValues({});
+    expect(await OfflineEntitlement.openCatalogue(sealed), isNull);
   });
 
   testSessionWidgets('definitive sign-out hides access before cleanup finishes',

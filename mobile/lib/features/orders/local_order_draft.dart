@@ -33,14 +33,14 @@ class LocalOrderDraft {
       (_data['items'] as List).cast<CatalogueRow>();
 
   bool get sameScope =>
-      CatalogueSync.owner() == _owner &&
+      CatalogueSync.retainedOwner() == _owner &&
       SyncStore.instance.workspace == workspace &&
       !ApiClient.commercialRefreshPending &&
       (ApiClient.workspace == null || ApiClient.workspace == workspace);
 
   static Future<LocalOrderDraft?> open(Customer customer) async {
     if (!CatalogueSync.ordersEnabled) return null;
-    final owner = CatalogueSync.owner();
+    final owner = CatalogueSync.retainedOwner();
     final workspace = SyncStore.instance.workspace;
     if (owner == null || workspace == null) return null;
     final draft = LocalOrderDraft._(owner, workspace, customer, {});
@@ -64,7 +64,7 @@ class LocalOrderDraft {
   }
 
   static Future<({List<Order> orders, int? expiresAt})> summaries() async {
-    final owner = CatalogueSync.owner();
+    final owner = CatalogueSync.retainedOwner();
     final workspace = SyncStore.instance.workspace;
     const empty = (orders: <Order>[], expiresAt: null);
     if (!CatalogueSync.ordersEnabled || owner == null || workspace == null)
@@ -97,7 +97,7 @@ class LocalOrderDraft {
             0, (sum, line) => sum + line.quantity * (line.pieceCount ?? 1)),
       ));
     }
-    return owner == CatalogueSync.owner() &&
+    return owner == CatalogueSync.retainedOwner() &&
             workspace == SyncStore.instance.workspace
         ? (orders: summaries, expiresAt: expiresAt)
         : empty;

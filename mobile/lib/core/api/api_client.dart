@@ -71,7 +71,16 @@ class ApiClient {
           }.contains(options.path);
           if (AppConfig.rotatingSessions && !explicit && !sessionRequest) {
             final generation = _authenticationGeneration;
-            await renewSession?.call();
+            try {
+              await renewSession?.call();
+            } on ApiException catch (error) {
+              handler.reject(DioException(
+                requestOptions: options,
+                type: error.isNetwork ? DioExceptionType.connectionError : DioExceptionType.unknown,
+                error: error,
+              ));
+              return;
+            }
             if (generation != _authenticationGeneration) {
               handler.reject(DioException(
                 requestOptions: options,

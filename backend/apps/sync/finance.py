@@ -398,7 +398,8 @@ def master_reference(request, limit, entity):
             affected=affected, minutes=15, salt=f"stockflow.{topic}.snapshot.v1",
             row_key="rows", removal_key="removed_ids", reset_on=(topic, "0"),
             initial={"reference_options": options}, metadata={"workspace": context.event_scope,
-                "connection_id": connection_id, "connection_name": checkpoint.connection.name},
+                "connection_id": connection_id, "connection_name": checkpoint.connection.name,
+                "source_generation": generation},
             keyed_rows=descriptive,
         )
 

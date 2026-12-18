@@ -93,6 +93,14 @@ class ItemSyncService with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      if (AppConfig.localCatalogue) revision.value++;
+      if (CatalogueSync.directoryEnabled) {
+        // The device can sleep while Dart timers are suspended. Check the
+        // local lease without waiting for the next network request.
+        for (final projection in CatalogueSync.protectedProjections) {
+          projection.directoryRevision.value++;
+        }
+      }
       trigger();
     } else {
       unawaited(stopImagePrefetch());
@@ -139,12 +147,12 @@ class ItemSyncService with WidgetsBindingObserver {
 
   Future<void> _run(DateTime started, {required bool force}) async {
     if (AppConfig.localCatalogue) {
-      final owner = CatalogueSync.owner();
+      final owner = CatalogueSync.retainedOwner();
       if (owner == null) return;
       try {
         await CatalogueSync.instance
             .synchronize(owner, (count) => snapshotItems.value = count);
-        if (CatalogueSync.owner() == owner) {
+        if (CatalogueSync.retainedOwner() == owner) {
           lastSynced.value = DateTime.now();
           if (_attached &&
               WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {

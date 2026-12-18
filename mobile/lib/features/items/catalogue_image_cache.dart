@@ -105,10 +105,10 @@ class CatalogueImageCache {
   bool _current(String owner, int epoch) =>
       epoch == _epoch &&
       _blockedOwner != owner &&
-      CatalogueSync.owner() == owner;
+      CatalogueSync.retainedOwner() == owner;
 
   void suspendAuthorization() {
-    _blockedOwner = CatalogueSync.owner();
+    _blockedOwner = CatalogueSync.retainedOwner();
     unawaited(stop());
   }
 
@@ -155,13 +155,12 @@ class CatalogueImageCache {
 
   Future<void> _prefetch(String owner, int epoch) async {
     final state = await _store.state(owner);
-    if (!_current(owner, epoch) ||
-        !_store.isReadable(state, DateTime.now().millisecondsSinceEpoch))
-      return;
-    final slot = state!['slot'] as int;
+    final deadline = await _store.offlineDeadline(owner);
+    if (!_current(owner, epoch) || state == null || deadline == null) return;
+    final slot = state['slot'] as int;
     final previousCoverage = coverage.value;
     final publication = (owner, slot, state['cursor'] as String);
-    _lease(state['expires_at'] as int);
+    _lease(deadline);
     if (_publication != publication) {
       _publication = publication;
       coverage.value = null;
@@ -207,7 +206,7 @@ class CatalogueImageCache {
     if (!_current(owner, epoch) ||
         latest?['slot'] != slot ||
         latest?['cursor'] != publication.$3 ||
-        !_store.isReadable(latest, DateTime.now().millisecondsSinceEpoch))
+        await _store.offlineDeadline(owner) == null || !_current(owner, epoch))
       return;
     coverage.value = (
       authorized: retained + unavailable + failed,
@@ -244,7 +243,7 @@ class CatalogueImageCache {
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
       return null;
     }
-    final owner = CatalogueSync.owner();
+    final owner = CatalogueSync.retainedOwner();
     if (owner == null) return null;
     final epoch = _epoch;
     final before = await _store.imageDeadline(owner, url);
