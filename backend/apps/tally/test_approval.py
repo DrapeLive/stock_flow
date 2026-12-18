@@ -697,6 +697,79 @@ class ApprovalReadinessTests(TallyTestBase):
         self.assertTrue(issues_by_code["gst_rate_conflict"]["invoice_blocking"])
         self.assertFalse(result["ready"])
 
+    def _conflicting_item_rates(self):
+        other = TallyStockMaster.objects.create(
+            company=self.company, connection=self.connection, external_id="other-stock",
+            name="Other stock", hsn="9999", unit="pcs",
+        )
+        for rate in ("9.00", "12.00"):
+            TallyGstRate.objects.create(
+                company=self.company, connection=self.connection, stock_master=other,
+                component="CGST", rate=Decimal(rate), effective_from="2026-01-01", source="STOCK_ITEM",
+            )
+        return other.gst_rates.all()
+
+    def test_unrelated_item_gst_conflict_does_not_block_verified_invoice(self):
+        rates = self._conflicting_item_rates()
+        self.admin_credentials()
+        setup = self.client.get(f"/api/tally/connections/{self.connection.pk}/accounting-readiness/")
+        self.assertTrue(setup.data["ready"], setup.data)
+        self.assertIn("unselected_stock_gst_rate_conflict", {issue["code"] for issue in setup.data["issues"]})
+        self.connection.refresh_from_db()
+        self.assertEqual(self.connection.accounting_config_state, "VERIFIED")
+
+        invoice = self.make_invoice()
+        response = self.client.post(f"/api/orders/invoices/{invoice.pk}/", format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        invoice.refresh_from_db()
+        approved = invoice.approved_tally_snapshot
+        self.assertEqual(Decimal(approved["tax"]), Decimal("50.00"))
+        rates.update(stock_master=self.stock_config.verified_stock_master)
+        result = invoice_readiness(invoice, self.connection, self.ledger_row, include_snapshot=True)
+        self.assertIn("gst_rate_conflict", {issue["code"] for issue in result["blocking"]})
+        self.assertEqual(result["snapshot"], approved)
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.approved_tally_snapshot, approved)
+
+    def test_shared_and_unknown_gst_dependencies_keep_the_existing_guard(self):
+        from apps.tally.models import TallyStockGroup
+
+        rates = self._conflicting_item_rates()
+        invoice = self.make_invoice()
+        config = {**self.connection.accounting_config, "invoice_stock_master_id": rates.first().stock_master_id}
+        setup = accounting_config_readiness(self.connection, config, for_setup=True)
+        self.assertFalse(setup["ready"])
+        self.assertIn("gst_rate_conflict", {issue["code"] for issue in setup["issues"]})
+
+        self.stock_config.gst_rate = None
+        self.stock_config.save(update_fields=["gst_rate"])
+        result = invoice_readiness(invoice, self.connection, self.ledger_row)
+        self.assertIn("gst_rate_conflict", {issue["code"] for issue in result["blocking"]})
+
+        self.stock_config.gst_rate = Decimal("5")
+        self.stock_config.save(update_fields=["gst_rate"])
+        group = TallyStockGroup.objects.create(
+            company=self.company, connection=self.connection, external_id="gst-shared-group", name="Shared group",
+        )
+        rates.update(stock_master=None, stock_group=group, source="STOCK_GROUP")
+        result = invoice_readiness(invoice, self.connection, self.ledger_row)
+        self.assertIn("gst_rate_conflict", {issue["code"] for issue in result["blocking"]})
+
+    def test_taxable_accounting_layout_requires_own_proof_and_not_inventory_capability(self):
+        self.voucher.is_inventory_voucher = False
+        self.voucher.save(update_fields=["is_inventory_voucher"])
+        invoice = self.make_invoice()
+        config = {**self.connection.accounting_config, "invoice_representation": "ACCOUNTING"}
+        unverified = invoice_readiness(invoice, self.connection, self.ledger_row, config_override=config)
+        self.assertIn("invoice_representation_unverified", {issue["code"] for issue in unverified["blocking"]})
+        verified = invoice_readiness(
+            invoice, self.connection, self.ledger_row, config_override={**config, "accounting_voucher_verified": True},
+        )
+        self.assertTrue(verified["ready"], verified)
+        self.assertEqual(Decimal(verified["total"]), Decimal("1050.00"))
+        inventory = invoice_readiness(invoice, self.connection, self.ledger_row)
+        self.assertIn("voucher_type_not_inventory", {issue["code"] for issue in inventory["blocking"]})
+
     def test_missing_gst_rates_is_blocking(self):
         """No GST rates extracted is blocking (fail closed at readiness)."""
         # Clear any fallback GST rate on stock master configurations.

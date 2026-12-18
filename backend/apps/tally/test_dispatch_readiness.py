@@ -1151,6 +1151,24 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
                 self.assertEqual([row["ledger"] for row in snapshot["tax_allocations"]], ["Synthetic IGST"])
                 self.assertEqual(Decimal(snapshot["tax"]), Decimal(snapshot["subtotal"]) * Decimal("0.05"))
 
+    def test_sales_rule_gst_readiness_checks_the_shipped_item(self):
+        self._invoice_rule("29ABCDE1234F1ZW", rule_id="verified-b2c", supply="INTERSTATE",
+                           treatment="TAXABLE", rate="5", tax_kinds={"IGST"})
+        self._import_rates({"IGST": "5"})
+        other = self.master("Unrelated synthetic stock")
+        for rate in ("5", "12"):
+            TallyGstRate.objects.create(
+                company=self.brand, connection=self.first, stock_master=other, source="STOCK_ITEM",
+                component="IGST", rate=Decimal(rate), effective_from=self.now.date() - timedelta(days=1),
+            )
+        result = self._rule_readiness("verified-b2c")
+        self.assertTrue(result["ready"], result["blocking"])
+
+        self._import_rates({"IGST": "12"})
+        result = self._rule_readiness("verified-b2c")
+        self.assertIn("stock_master_gst_ambiguous", {row["code"] for row in result["blocking"]})
+        self.assertFalse(result["ready"])
+
     def test_zero_tax_sales_rule_requires_explicit_tally_rate_for_each_shipped_item(self):
         self._invoice_rule("27ABCDE1234F1Z0", rule_id="verified-zero", supply="INTRASTATE",
                            treatment="EXEMPT", rate="0", tax_kinds=set())

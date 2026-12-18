@@ -1927,7 +1927,7 @@ def first_gst_rate_conflict(rows):
     return None
 
 
-def accounting_config_readiness(connection, config, *, for_setup=False):
+def accounting_config_readiness(connection, config, *, for_setup=False, invoice_stock_ids=None):
     """Return structured readiness checklist for accounting configuration.
 
     Returns dict with:
@@ -1991,7 +1991,7 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
     sales_ledger_id = config.get("sales_ledger_id")
     representation = str(config.get("invoice_representation") or config.get("voucher_mode") or "").upper()
     voucher_mode = representation
-    needs_inventory_capability = not (invoice_tax_mode == "NO_GST_TEST" and representation == "ACCOUNTING")
+    needs_inventory_capability = representation != "ACCOUNTING"
     unit = str(config.get("unit") or "").strip()
     supplier_state = str(config.get("supplier_state") or "").strip()
     supplier_state_code = str(config.get("supplier_state_code") or "").strip()
@@ -2133,6 +2133,7 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
             )
 
     shared_id = config.get("invoice_stock_master_id")
+    shared_master = None
     if shared_id:
         shared_master = TallyStockMaster.objects.filter(
             connection=connection, pk=shared_id
@@ -2285,20 +2286,37 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
                 action="Sync stock items and stock groups from Tally so GST rates are extracted, or configure a GST rate in accounting configuration or stock master mapping. Do not assume a GST rate.",
                 invoice_blocking=True,
             )
-        elif conflict := first_gst_rate_conflict(gst_rate_rows.order_by("stock_master_id", "stock_group_id",
-                                                                        "component", "effective_from", "pk")):
+        relevant_rates = gst_rate_rows
+        outside_setup = None
+        if invoice_stock_ids is not None or for_setup:
+            stock_ids = set(invoice_stock_ids or ())
+            if shared_master is not None:
+                stock_ids.add(shared_master.pk)
+            # A group-level or connection-wide rate can affect multiple stock items.
+            relevant_scope = Q(stock_master__isnull=True) | Q(stock_group__isnull=False) | Q(stock_master_id__in=stock_ids)
+            relevant_rates = gst_rate_rows.filter(relevant_scope)
+            if for_setup:
+                outside_setup = gst_rate_rows.exclude(relevant_scope)
+        rate_order = ("stock_master_id", "stock_group_id", "component", "effective_from", "pk")
+        conflict = first_gst_rate_conflict(relevant_rates.order_by(*rate_order))
+        if conflict is None and outside_setup is not None:
+            conflict = first_gst_rate_conflict(outside_setup.order_by(*rate_order))
+            unrelated = conflict is not None
+        else:
+            unrelated = False
+        if conflict:
             earlier, later = conflict
             source = earlier.stock_master or earlier.stock_group
             scope = f" for '{source.name}'" if source else ""
             earlier_end = earlier.effective_to or "open"
             later_end = later.effective_to or "open"
             add(
-                "gst_rate_conflict",
+                "unselected_stock_gst_rate_conflict" if unrelated else "gst_rate_conflict",
                 f"{earlier.component} rates{scope} overlap: {earlier.rate}% ({earlier.effective_from} to {earlier_end}) "
                 f"and {later.rate}% ({later.effective_from} to {later_end}).",
-                severity="error",
+                severity="warning" if unrelated else "error",
                 action="Refresh the verified GST rate history from Tally. If the overlap remains, review the source, dates and applicability of these rates in Tally before preparing invoices.",
-                invoice_blocking=True,
+                invoice_blocking=not unrelated,
             )
 
     if invoice_tax_mode == "NORMAL_GST" and settings.TALLY_RULE_ENGINE_ENABLED:
@@ -2524,7 +2542,15 @@ def invoice_readiness(invoice, connection, ledger=None, *, mapped_items=None, in
                                          selected_sales_ledger=selected_sales_ledger, selected_voucher_type=selected_voucher_type,
                                          voucher_class=voucher_class, config_override=config_override)
     errors = set(invoice_validation_errors(snapshot))
-    config_issues = accounting_config_readiness(connection, snapshot["accounting_config"])["issues"]
+    lines = snapshot.get("items") or []
+    stock_ids = None
+    # Scope the check only once every line is mapped and has explicit tax evidence.
+    if lines and all(line.get("stock_mapping_status") == "VERIFIED"
+                     and type(line.get("stock_master_id")) is int
+                     and line.get("gst_rate") not in (None, "") and line.get("cess_rate") not in (None, "")
+                     for line in lines):
+        stock_ids = {line["stock_master_id"] for line in lines}
+    config_issues = accounting_config_readiness(connection, snapshot["accounting_config"], invoice_stock_ids=stock_ids)["issues"]
 
     code_map = {
         "voucher_type": ("voucher_type_missing", "Voucher type is required in accounting config.", "error", "Configure accounting for this connection."),
