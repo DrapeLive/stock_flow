@@ -185,7 +185,7 @@ public partial class MainWindow : Window
             }
             if (_transitioning) return;
             if (requiredBrand is not null && (settings.CommercialWorkspace?.StartsWith($"{requiredBrand}:", StringComparison.Ordinal) != true
-                || !settings.ManagedFleet || (!settings.ApprovedXmlMaster && !settings.InstalledOptionalSales)))
+                || !settings.ManagedFleet || (!settings.PreparationOnly && !settings.ApprovedXmlMaster && !settings.InstalledOptionalSales)))
                 return;
             if (settings.PreparationOnly)
             {

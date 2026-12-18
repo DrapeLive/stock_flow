@@ -236,20 +236,17 @@ public partial class SettingsView : UserControl
             CompanySelectionCard.Visibility = StartupSyncCard.Visibility = Visibility.Visible;
             AccountStep.Visibility = Visibility.Visible;
             AccountHeading.Text = "Connect to XL Apparals";
-            CompanyStatus.Text = "The saved company is connected. Choose Refresh company to check Tally.";
-            RefreshCompanyButton.Visibility = Visibility.Visible;
+            ConfiguredCompanyText.Text = $"Current connector setup: {paired.CompanyName}";
+            CompanyStatus.Text = "The saved company is connected. Refresh the list to check which companies are open in Tally.";
             UpdateAutoSyncAvailability(paired);
             AutoSyncBox.IsChecked = AutoSyncBox.IsEnabled && paired.AutoSyncEnabled;
         }
-        else await DiscoverAsync(scanUnpaired: !paired.PreparationOnly);
+        else await DiscoverAsync();
         UpdateDiagnosticsAvailability(paired);
         EnrollmentChanged?.Invoke(paired);
     }
 
     private async void FindTally_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(() => DiscoverAsync());
-
-    private async void RefreshCompany_Click(object sender, RoutedEventArgs e) =>
-        await WithSetupAsync(() => DiscoverAsync(scanUnpaired: false));
 
     internal void FocusSyncPreferences() => Dispatcher.BeginInvoke(() =>
     {
@@ -430,14 +427,16 @@ public partial class SettingsView : UserControl
         AccountStep.Visibility = Visibility.Collapsed;
         AccountHeading.Text = "Administrator sign-in";
         AdminSignInButton.Content = "Sign in";
+        ConfiguredCompanyText.Text = "Sign in to reconnect the saved company.";
         AccountStatus.Text = _selectingCompanyForReenrollment ? "The saved device enrollment was declined."
             : "Signed out. Sign in as an administrator to resume synchronization.";
         CompanyStatus.Text = _selectingCompanyForReenrollment
-            ? "Open the saved company in TallyPrime, then choose Find companies."
+            ? "Open the saved company in TallyPrime, then refresh the list."
             : "Sign in to access the saved company.";
         PairingForm.Visibility = App.BackendOrigin is null ? Visibility.Collapsed : Visibility.Visible;
-        ManualPairing.Visibility = ManagedInvoicePauseBox.Visibility = ResumeDiscoveryButton.Visibility
-            = RefreshCompanyButton.Visibility = Visibility.Collapsed;
+        ManualPairing.Visibility = ManagedInvoicePauseBox.Visibility = ResumeDiscoveryButton.Visibility = Visibility.Collapsed;
+        _preparation = _verifiedWorkspace = null;
+        _pairedCompany = null;
         AutoSyncBox.IsChecked = false;
         AutoSyncBox.IsEnabled = false;
         UpdateCompanySelection();
@@ -458,15 +457,13 @@ public partial class SettingsView : UserControl
         {
             ShowSignedOut();
             if (_selectingCompanyForReenrollment && scanUnpaired)
-                await ScanCompaniesAsync(current, previouslySelected, scanUnpaired);
+                await ScanCompaniesAsync(current, previouslySelected);
             return;
         }
         CompanySelectionCard.Visibility = StartupSyncCard.Visibility = Visibility.Visible;
         AccountStep.Visibility = Visibility.Visible;
         AccountHeading.Text = "Connect to XL Apparals";
-        AdminSignInButton.Content = "Sign in and connect device";
-        RefreshCompanyButton.Visibility = FirstNonEmpty(current.TallyCompanyIdentifier, current.PairedCompanyIdentifier) is not null
-            ? Visibility.Visible : Visibility.Collapsed;
+        AdminSignInButton.Content = "Sign in and connect company";
         AccountStatus.Tag = null;
         _preparation = current.PreparationOnly ? current : null;
         _pairedCompany = Guid.TryParse(current.PairedCompanyIdentifier, out var paired) ? paired : null;
@@ -518,21 +515,24 @@ public partial class SettingsView : UserControl
         }
         else
             AccountStatus.Text = "This device is configured. Manage its connection in Advanced settings.";
+        ConfiguredCompanyText.Text = fresh
+            ? "No company connected on this device."
+            : $"Current connector setup: {current.CompanyName ?? "Company pending"}";
         if (fresh && !scanUnpaired)
         {
-            CompanyStatus.Text = "Open your company in TallyPrime, then choose Find companies.";
+            CompanyStatus.Text = "Open your company in TallyPrime, then refresh the list.";
             return;
         }
 
-        await ScanCompaniesAsync(current, previouslySelected, scanUnpaired);
+        await ScanCompaniesAsync(current, previouslySelected);
     }
 
-    private async Task ScanCompaniesAsync(ConnectionSettings current, LocalTallyCompany? previouslySelected, bool scanUnpaired)
+    private async Task ScanCompaniesAsync(ConnectionSettings current, LocalTallyCompany? previouslySelected)
     {
         CompanyStatus.Text = "Looking for open companies in TallyPrime…";
         Guid? company = Guid.TryParse(current.PairedCompanyIdentifier ?? current.TallyCompanyIdentifier, out var id) ? id : null;
         var result = await LocalTallyDiscovery.ScanAsync(current.TallyXmlUrl, company, current.CompanyName,
-            includeOtherCompanies: scanUnpaired);
+            includeOtherCompanies: true);
         CompatibleDsnBox.ItemsSource = result.Inventory.DataSources;
         ShowCompanies(result.Companies, previouslySelected);
         if (_verifiedWorkspace is not null && !result.Companies.Any(IsApproved)
@@ -545,13 +545,14 @@ public partial class SettingsView : UserControl
         else if (result.Companies.Count == 0 && result.Inventory.Endpoints.Any(XmlTallyDataSource.IsProviderHeld))
             CompanyStatus.Text = "Tally discovery is paused. Check the paired workspace and that reports open normally in TallyPrime.";
         else if (result.HasAmbiguousCompany)
-            CompanyStatus.Text = LocalTallyDiscovery.AmbiguousCompanyMessage;
+            CompanyStatus.Text = result.Companies.Count == 0 ? LocalTallyDiscovery.AmbiguousCompanyMessage
+                : "Companies with a repeated name or company ID were omitted. Close the extra copy before connecting one of them.";
         else if (result.Companies.Count == 0)
-            CompanyStatus.Text = $"Open {current.CompanyName ?? "your company"} in TallyPrime and choose Find companies. The local XML server must be available.";
+            CompanyStatus.Text = "No open companies found. Open the company in TallyPrime, then refresh the list.";
         else if (_verifiedWorkspace is not null && !result.Companies.Any(IsApproved))
-            CompanyStatus.Text = $"Open {current.CompanyName ?? "the approved company"} in TallyPrime and choose Find companies.";
+            CompanyStatus.Text = $"{current.CompanyName ?? "The current company"} is closed in TallyPrime. You can reopen it or choose a different company to set up.";
         else
-            CompanyStatus.Text = $"Open companies found: {result.Companies.Count:N0}. Choose one from the list.";
+            CompanyStatus.Text = $"{result.Companies.Count:N0} open. Choose a company to see its setup options.";
         DiscoveryDiagnostics.Text = $"{string.Join(", ", result.Inventory.Processes.DefaultIfEmpty("No running Tally process"))} · {result.Inventory.Installations.Length} installations\n"
             + $"Local listeners {string.Join(", ", result.Inventory.Endpoints.DefaultIfEmpty("none"))}\n"
             + $"Compatible ODBC drivers {string.Join(", ", result.Inventory.Drivers.DefaultIfEmpty("none"))}\n"
@@ -565,24 +566,21 @@ public partial class SettingsView : UserControl
             return;
         if (await _setup.HasSavedCompanyAsync(origin, selected, CancellationToken.None))
         {
-            CompanyStatus.Text = "This company already has a setup. Choose Use saved company setup.";
+            var saved = await _setup.UseSavedCompanyAsync(origin, selected, CancellationToken.None);
+            await LoadAsync();
+            await DiscoverAsync();
+            EnrollmentChanged?.Invoke(saved);
             return;
         }
         _additionalCompany = selected;
         ManualPairing.Visibility = Visibility.Collapsed;
         PairingForm.Visibility = Visibility.Visible;
         AccountStatus.Text = $"Sign in as an administrator to connect {selected.Name}.";
+        AdminSignInButton.Content = "Sign in and connect company";
         AccountStatus.Tag = null;
-        ShowPairingFeedback("This company will be prepared for a verified read-only import.");
-    });
-
-    private async void UseSavedCompany_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
-    {
-        if (App.BackendOrigin is not { } origin || CompaniesBox.SelectedItem is not LocalTallyCompany selected)
-            return;
-        await _setup.UseSavedCompanyAsync(origin, selected, CancellationToken.None);
-        await LoadAsync();
-        await DiscoverAsync();
+        ShowPairingFeedback("The connector prepares the company after sign-in. Activate it in Company Workspaces when it is ready.");
+        AccountSetupCard.BringIntoView();
+        AdminEmailBox.Focus();
     });
 
     private async void ResumeDiscovery_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
@@ -599,7 +597,7 @@ public partial class SettingsView : UserControl
         _heldDiscoveryEndpoint = null;
         ResumeDiscoveryButton.Visibility = Visibility.Collapsed;
         ShowCompanies([company]);
-        CompanyStatus.Text = "The paired company is available. Choose it from the list, then confirm.";
+        CompanyStatus.Text = "The paired company is available. Refresh the list to see other open companies.";
     });
 
     private void ShowCompanies(IReadOnlyList<LocalTallyCompany> companies, LocalTallyCompany? previouslySelected = null)
@@ -611,7 +609,7 @@ public partial class SettingsView : UserControl
         CompaniesBox.SelectedItem = rows.FirstOrDefault(row => previouslySelected is not null && row.Id == previouslySelected.Id
             && string.Equals(row.Name, previouslySelected.Name, StringComparison.OrdinalIgnoreCase)
             && row.Endpoint == previouslySelected.Endpoint)
-            ?? rows.FirstOrDefault(row => IsPrepared(row) && row.Endpoint.TrimEnd('/') == _preparation?.TallyXmlUrl?.TrimEnd('/'));
+            ?? rows.FirstOrDefault(row => IsPrepared(row) || IsApproved(row));
         UpdateCompanySelection();
     }
 
@@ -655,12 +653,12 @@ public partial class SettingsView : UserControl
         if (_preparation is { } preparation && IsPrepared(company))
             SelectionStatus.Text = _sync.PreparedCompanyFolderProblem(preparation)
                 ?? (preparation.InitialCompanyDirectory is not null
-                    ? "Company folder saved. The connector checks that Tally is using it before importing."
-                    : "The connector checks Tally’s configured data folder automatically. If you opened this company from another location, use Select company data folder.");
+                    ? "Connected for automatic preparation. The company folder is verified before each import."
+                    : "Connected for automatic preparation. Select the data folder if this company was opened from a custom location.");
         else if (_pairedCompany.HasValue && company.Id != _pairedCompany)
-            SelectionStatus.Text = "Use this device’s saved setup or connect this company with admin sign-in.";
+            SelectionStatus.Text = "Selected for setup. The connector will use the saved setup or ask you to sign in.";
         else if (_verifiedWorkspace is null)
-            SelectionStatus.Text = "Sign in as an administrator to connect this company.";
+            SelectionStatus.Text = "Selected for setup. Sign in below to connect this company.";
         else if (ConnectorSetup.IsApprovedCompany(_verifiedWorkspace, company.Id) && !IsApproved(company))
             SelectionStatus.Text = ConnectorSetup.SourceReviewRequired;
         else if (!IsApproved(company))
@@ -671,11 +669,12 @@ public partial class SettingsView : UserControl
         {
             var configured = Guid.TryParse(_verifiedWorkspace.TallyCompanyIdentifier, out var bound) && bound == company.Id;
             var endpoint = _verifiedWorkspace.TallyXmlUrl?.TrimEnd('/');
-            SelectionStatus.Text = configured && endpoint == company.Endpoint.TrimEnd('/')
-                ? $"{company.Name} is selected for sync."
-                : $"{company.Name} is approved. Choose Confirm company to use this connection.";
-            ConfirmButton.IsEnabled = !_setupBusy;
-            ConfirmButton.Visibility = Visibility.Visible;
+            var currentConnection = configured && endpoint == company.Endpoint.TrimEnd('/');
+            SelectionStatus.Text = currentConnection
+                ? "Connected. Change the active financial company in Company Workspaces in the app."
+                : "This company is approved. Save this connection to use the newly found Tally listener.";
+            ConfirmButton.IsEnabled = !_setupBusy && !currentConnection;
+            ConfirmButton.Visibility = currentConnection ? Visibility.Collapsed : Visibility.Visible;
         }
     }
 
@@ -734,7 +733,7 @@ public partial class SettingsView : UserControl
     {
         if (_setupBusy) return;
         _setupBusy = true;
-        PairingForm.IsEnabled = DiscoverButton.IsEnabled = RefreshCompanyButton.IsEnabled = CompaniesBox.IsEnabled = ConfirmButton.IsEnabled =
+        PairingForm.IsEnabled = DiscoverButton.IsEnabled = CompaniesBox.IsEnabled = ConfirmButton.IsEnabled =
             ResumeDiscoveryButton.IsEnabled = false;
         try { await action(); }
         catch (Exception ex)
@@ -763,7 +762,7 @@ public partial class SettingsView : UserControl
         finally
         {
             _setupBusy = false;
-            PairingForm.IsEnabled = DiscoverButton.IsEnabled = RefreshCompanyButton.IsEnabled = ResumeDiscoveryButton.IsEnabled = true;
+            PairingForm.IsEnabled = DiscoverButton.IsEnabled = ResumeDiscoveryButton.IsEnabled = true;
             UpdatePairButton();
             UpdateCompanySelection();
         }

@@ -13,7 +13,7 @@ namespace StockFlowTallyAgent.Infrastructure.Http;
 internal sealed class MasterReferenceMismatchException(string component, int expected, int observed)
     : IOException($"Tally {component.Replace('_', ' ')} differ from the approved reference ({observed} received, {expected} approved). A current independent export is required before publishing.");
 
-internal sealed class AmbiguousTallyCompanyException()
+public sealed class AmbiguousTallyCompanyException()
     : InvalidOperationException(LocalTallyDiscovery.AmbiguousCompanyMessage);
 
 public partial class XmlTallyDataSource
@@ -42,23 +42,41 @@ public partial class XmlTallyDataSource
 
     internal async Task<IReadOnlyList<CompanyXmlObservation>> DiscoverCompaniesAsync(string endpoint, CancellationToken ct)
     {
+        var companies = await ReadOpenCompaniesAsync(endpoint, ct);
+        if (companies.Select(row => row.Guid).Distinct().Count() != companies.Count)
+            throw new AmbiguousTallyCompanyException();
+        return companies;
+    }
+
+    internal async Task<IReadOnlyList<CompanyXmlObservation>> ReadOpenCompaniesAsync(string endpoint, CancellationToken ct)
+    {
         var xml = await PostXmlAsync(endpoint,
             BuildCollectionRequest("StockFlowDiscovery", "Company", null, "Name", "GUID"), ct);
+        ThrowIfTallyFailed(xml);
         var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(xml.ToString(SaveOptions.DisableFormatting)))).ToLowerInvariant();
-        var companies = new Dictionary<Guid, CompanyXmlObservation>();
+        var companies = new List<CompanyXmlObservation>();
         foreach (var row in xml.Descendants("COMPANY").Where(node => node.Parent?.Name != "CMPINFO"))
         {
             var names = row.Elements("NAME").ToArray();
             var ids = row.Elements("GUID").ToArray();
             if (names.Length != 1 || ids.Length != 1 || string.IsNullOrWhiteSpace(names[0].Value)
                 || !Guid.TryParse(ids[0].Value, out var id) || id == Guid.Empty)
-                continue;
+                throw new InvalidDataException("Tally returned an open company without a verifiable name and ID.");
             var name = names[0].Value.Trim();
-            if (!companies.TryAdd(id, new(id, name, digest)))
-                throw new AmbiguousTallyCompanyException();
+            companies.Add(new(id, name, digest));
         }
-        return companies.Values.ToArray();
+        return companies;
+    }
+
+    internal static bool MatchesOpenCompany(CompanyXmlObservation row, string name, Guid company) =>
+        row.Guid == company || string.Equals(row.Company, name, StringComparison.OrdinalIgnoreCase);
+
+    internal static void RequireUnambiguousOpenCompany(IReadOnlyList<CompanyXmlObservation> open, string name, Guid company)
+    {
+        var candidates = open.Where(row => MatchesOpenCompany(row, name, company)).Take(2).ToArray();
+        if (candidates.Length != 1 || candidates[0].Guid != company || candidates[0].Company != name)
+            throw new AmbiguousTallyCompanyException();
     }
 
     private sealed class LocalExportHandler(Uri endpoint, Func<string?>? approvedDocument)

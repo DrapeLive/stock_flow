@@ -79,11 +79,14 @@ public class LocalTallyDiscoveryTests
         var second = Guid.NewGuid();
         var endpoint = "http://127.0.0.1:9307";
         var inventory = new LocalTallyInventory([], [], [endpoint], [], []);
-        var handler = new CompanyListHandler(paired, second);
+        var reads = 0;
+        var listing = $"<ENVELOPE><COMPANY><NAME>Fixture</NAME><GUID>{paired:D}</GUID></COMPANY>"
+            + $"<COMPANY><NAME>Other company</NAME><GUID>{second:D}</GUID></COMPANY></ENVELOPE>";
         var result = await LocalTallyDiscovery.ProbeAsync(inventory, endpoint, paired, "Fixture",
-            _ => new HttpClient(handler), default, includeOtherCompanies: true);
+            _ => new HttpClient(new DiscoveryHandler(listing, () => reads++)), default, includeOtherCompanies: true);
 
         Assert.Equal(new[] { paired, second }.Order(), result.Companies.Select(row => row.Id).Order());
+        Assert.Equal(1, reads);
     }
 
     [Theory]
@@ -117,17 +120,39 @@ public class LocalTallyDiscoveryTests
         Assert.Equal(company, Assert.Single(resolved.Companies).Id);
     }
 
-    private sealed class CompanyListHandler(Guid paired, Guid second) : HttpMessageHandler
+    [Fact]
+    public async Task AClonedCompanyDoesNotHideAnUnrelatedCompanyOnTheSameListener()
     {
-        private bool _observed;
+        var copy = Guid.NewGuid();
+        var independent = Guid.NewGuid();
+        const string endpoint = "http://127.0.0.1:9308";
+        var both = $"<ENVELOPE><COMPANY><NAME>Fixture</NAME><GUID>{copy:D}</GUID></COMPANY>"
+            + $"<COMPANY><NAME>Restored fixture</NAME><GUID>{copy:D}</GUID></COMPANY>"
+            + $"<COMPANY><NAME>Independent</NAME><GUID>{independent:D}</GUID></COMPANY></ENVELOPE>";
+        var result = await LocalTallyDiscovery.ProbeAsync(new([], [], [endpoint], [], []), endpoint, copy, "Fixture",
+            _ => new HttpClient(new DiscoveryHandler(both)), default, includeOtherCompanies: true);
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var xml = _observed ? $"<ENVELOPE><COMPANY><NAME>Other company</NAME><GUID>{second:D}</GUID></COMPANY></ENVELOPE>"
-                : CompanyXml(paired);
-            _observed = true;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(xml) });
-        }
+        Assert.True(result.HasAmbiguousCompany);
+        Assert.Equal(independent, Assert.Single(result.Companies).Id);
+    }
+
+    [Fact]
+    public void SeveralOpenCompaniesRequireBothAUniqueTargetAndCompanyOwnedMasters()
+    {
+        var target = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var selected = new CompanyXmlObservation(target, "Fixture", "digest");
+        var independent = new CompanyXmlObservation(other, "Independent", "digest");
+        XmlTallyDataSource.RequireUnambiguousOpenCompany([selected, independent], selected.Company, target);
+        XmlTallyDataSource.RequireCompanyOwnedInitialMasterIdentities(target, [$"{target:D}-00000001"]);
+        Assert.Throws<AmbiguousTallyCompanyException>(() => XmlTallyDataSource.RequireUnambiguousOpenCompany(
+            [selected, independent with { Company = "FIXTURE" }], selected.Company, target));
+        Assert.Throws<AmbiguousTallyCompanyException>(() => XmlTallyDataSource.RequireUnambiguousOpenCompany(
+            [selected, independent with { Guid = target }], selected.Company, target));
+        Assert.Throws<AmbiguousTallyCompanyException>(() => XmlTallyDataSource.RequireCompanyOwnedInitialMasterIdentities(
+            target, [$"{target:D}-00000001", $"{other:D}-00000002"]));
+        Assert.Throws<AmbiguousTallyCompanyException>(() => XmlTallyDataSource.RequireCompanyOwnedInitialMasterIdentities(
+            target, [other.ToString("D")]));
     }
 
     [Fact]

@@ -26,10 +26,12 @@ public partial class XmlTallyDataSource
         if (epoch == Guid.Empty)
             throw new InvalidDataException("Initial masters require the enrolled company generation.");
         var timing = Stopwatch.StartNew();
-        await CheckCompany();
+        var (openingCompany, multipleAtStart) = await CheckCompany();
         var labels = InitialMasterScopes.Select(scope => scope.Statistic).Where(label => label.Length != 0).ToArray();
         var statistics = ReadMasterStatistics(await ReadStatisticsAsync(endpoint, name, ct), labels);
         var before = await ReadCensus();
+        if (multipleAtStart)
+            RequireCompanyOwnedInitialMasterIdentities(company, before.Values.SelectMany(identities => identities));
         var rawTaxUnits = Array.Empty<string>();
         Dictionary<string, Dictionary<string, JsonElement?>>? classes = null;
         var captured = await NormalizeMastersAsync(name, company, async (component, request) =>
@@ -52,9 +54,13 @@ public partial class XmlTallyDataSource
 
         var after = await ReadCensus();
         var closing = ReadMasterStatistics(await ReadStatisticsAsync(endpoint, name, ct), labels);
-        await CheckCompany();
-        if (labels.Any(label => statistics[label] != closing[label]))
+        var (closingCompany, multipleAtEnd) = await CheckCompany();
+        if (openingCompany.BooksFrom != closingCompany.BooksFrom
+            || openingCompany.StartingFrom != closingCompany.StartingFrom
+            || labels.Any(label => statistics[label] != closing[label]))
             throw new InvalidDataException("Tally master totals changed during the first import.");
+        if (!multipleAtStart && multipleAtEnd)
+            RequireCompanyOwnedInitialMasterIdentities(company, before.Values.SelectMany(identities => identities));
         foreach (var (component, part) in captured)
         {
             var identities = part.SourcePages.SelectMany(page => page.Records)
@@ -79,13 +85,16 @@ public partial class XmlTallyDataSource
         QualificationLog?.Info($"Installed master verification: elapsedMs={timing.ElapsedMilliseconds} components={captured.Count}");
         return (capture, evidence);
 
-        async Task CheckCompany()
+        async Task<(CompanyXmlObservation Identity, bool MultipleOpen)> CheckCompany()
         {
             TallyRuntimeDirectory.Verify(new Uri(endpoint), runtime, expectedListener);
-            var companies = await DiscoverCompaniesAsync(endpoint, ct);
-            if (companies.Count != 1 || companies[0].Guid != company || companies[0].Company != name)
+            var open = await ReadOpenCompaniesAsync(endpoint, ct);
+            RequireUnambiguousOpenCompany(open, name, company);
+            var identity = await ObserveInitialMasterCompanyAsync(endpoint, name, ct);
+            if (identity.Guid != company || identity.Company != name
+                || identity.CompanyNumber != Path.GetFileName(Path.TrimEndingDirectorySeparator(runtime.DataDirectory)))
                 throw new AmbiguousTallyCompanyException();
-            await RequireExactCompanyAsync(endpoint, name, company, ct);
+            return (identity, open.Count > 1);
         }
 
         async Task<Dictionary<string, string[]>> ReadCensus()
@@ -106,5 +115,19 @@ public partial class XmlTallyDataSource
         }
         string[] ReadTaxIdentities(XDocument document) =>
             MasterObjects(document, "TAXUNIT").Select(row => NativeIdentity(row, company)).Order(StringComparer.Ordinal).ToArray();
+    }
+
+    internal static void RequireCompanyOwnedInitialMasterIdentities(Guid company, IEnumerable<string> identities)
+    {
+        var prefix = company.ToString("D") + "-";
+        var found = false;
+        foreach (var identity in identities)
+        {
+            if (!identity.StartsWith(prefix, StringComparison.Ordinal) || identity.Length != 45)
+                throw new AmbiguousTallyCompanyException();
+            found = true;
+        }
+        if (!found)
+            throw new AmbiguousTallyCompanyException();
     }
 }

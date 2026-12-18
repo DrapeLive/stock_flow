@@ -46,11 +46,13 @@
                     <TextBlock Text="1" Style="{StaticResource StepNumber}"/>
                 </Border>
                 <StackPanel>
-                    <TextBlock Text="Select Tally company" Style="{StaticResource SectionTitle}"/>
+                    <TextBlock Text="Tally companies" Style="{StaticResource SectionTitle}"/>
+                    <TextBlock x:Name="ConfiguredCompanyText" TextWrapping="Wrap" Margin="0,7,0,2"
+                               FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
                     <Label Content="_Open companies in TallyPrime" Target="{Binding ElementName=CompaniesBox}"
                            Padding="0" Margin="0,5,0,4" FontWeight="SemiBold"/>
                     <DockPanel>
-                        <Button x:Name="DiscoverButton" DockPanel.Dock="Right" Content="Find companies"
+                        <Button x:Name="DiscoverButton" DockPanel.Dock="Right" Content="Refresh list"
                                 Tag="&#xE721;" ContentTemplate="{StaticResource ButtonWithIcon}"
                                 Margin="8,0,0,0" Click="FindTally_Click"/>
                         <ComboBox x:Name="CompaniesBox" IsEnabled="False" IsTextSearchEnabled="True"
@@ -59,7 +61,7 @@
                                   AutomationProperties.Name="Open Tally companies"
                                   SelectionChanged="CompanySelection_Changed"/>
                     </DockPanel>
-                    <TextBlock x:Name="CompanyStatus" Text="Open your company in TallyPrime, then choose Find companies."
+                    <TextBlock x:Name="CompanyStatus" Text="Open your company in TallyPrime, then refresh the list."
                                Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{StaticResource Muted}"
                                AutomationProperties.LiveSetting="Polite"/>
                     <Button x:Name="ResumeDiscoveryButton" Content="Resume company discovery"
@@ -68,17 +70,14 @@
                     <TextBlock x:Name="SelectionStatus" Margin="0,6,0,0" TextWrapping="Wrap" FontWeight="SemiBold"
                                Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
                     <WrapPanel Margin="0,8,0,0">
-                        <Button x:Name="RefreshCompanyButton" Content="Refresh company" Tag="&#xE72C;"
-                                ContentTemplate="{StaticResource ButtonWithIcon}" Visibility="Collapsed"
-                                Style="{StaticResource PrimaryButton}" Margin="0,0,8,4" Click="RefreshCompany_Click"/>
-                        <Button x:Name="ConfirmButton" Content="Confirm company" IsEnabled="False" Visibility="Collapsed"
+                        <Button x:Name="ConfirmButton" Content="Use this Tally connection" IsEnabled="False" Visibility="Collapsed"
                                 Margin="0,0,8,4" Click="ConfirmCompany_Click"/>
                         <Button x:Name="CompanyDirectoryButton" Content="Select company data folder" Visibility="Collapsed"
                                 Margin="0,0,8,4" Click="CompanyDirectory_Click"/>
                     </WrapPanel>
                     <WrapPanel x:Name="AdditionalCompanyActions" Margin="0,8,0,0" Visibility="Collapsed">
-                        <Button Content="Use saved company setup" Margin="0,0,8,0" Click="UseSavedCompany_Click"/>
-                        <Button Content="Connect another company" Click="AddCompany_Click"/>
+                        <Button Content="Set up selected company"
+                                Style="{StaticResource PrimaryButton}" Click="AddCompany_Click"/>
                     </WrapPanel>
                 </StackPanel>
               </DockPanel>

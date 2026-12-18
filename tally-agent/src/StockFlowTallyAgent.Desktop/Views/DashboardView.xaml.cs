@@ -185,6 +185,12 @@ public partial class DashboardView : UserControl
             FinishProgress("Waiting for company folder");
             SetState("Company folder required");
         }
+        catch (AmbiguousTallyCompanyException ex)
+        {
+            StatusText.Text = ex.Message;
+            FinishProgress("Waiting for Tally company verification");
+            SetState("Company verification required");
+        }
         catch (Exception ex)
         {
 #if !STOCKFLOW_ACTUAL_MASTER_BUILD

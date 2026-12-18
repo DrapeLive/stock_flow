@@ -20,7 +20,7 @@ public class TallySyncService
     private readonly XmlTallyDataSource? _xmlDataSource;
     private readonly bool _actualMasterQualification;
     private sealed record PreparationFolder(string Backend, string? Enrollment, string? Company, string? Endpoint, string? Directory);
-    private sealed record PreparationFolderHold(PreparationFolder Folder, string Message, DateTimeOffset RetryAfter);
+    private sealed record PreparationFolderHold(PreparationFolder Folder, string State, string Message, DateTimeOffset RetryAfter);
     private PreparationFolderHold? _preparationFolderHold;
     private (string Scope, VoucherBrowseCache Cache)? _voucherBrowseCache;
     private readonly HashSet<(string Origin, string Workspace, Guid Company, Guid Epoch)> _deferredFinance = new();
@@ -233,8 +233,8 @@ public class TallySyncService
             return (false, "Setup needed", "Open Setup to check the connected company.");
         if (IsProviderHeld(settings))
             return (false, "Action required", XmlTallyDataSource.ProviderHeldMessage);
-        if (WaitForFolderRetry(settings) && PreparedCompanyFolderProblem(settings) is { } folderMessage)
-            return (false, "Company folder required", folderMessage);
+        if (_preparationFolderHold is { } hold && hold.Folder == PreparedFolder(settings) && hold.RetryAfter > DateTimeOffset.UtcNow)
+            return (false, hold.State, hold.Message);
         try
         {
             var status = await backend.PreparedMastersAsync(settings, new
@@ -329,9 +329,10 @@ public class TallySyncService
             }
         }
         catch (PreparedMasterVerificationPendingException) { return manual ? ReviewPreparedCompany : null; }
-        catch (TallyCompanyFolderRequiredException error)
+        catch (InvalidOperationException error) when (error is TallyCompanyFolderRequiredException or AmbiguousTallyCompanyException)
         {
-            _preparationFolderHold = new(PreparedFolder(settings), error.Message, DateTimeOffset.UtcNow.AddMinutes(1));
+            var state = error is TallyCompanyFolderRequiredException ? "Company folder required" : "Company verification required";
+            _preparationFolderHold = new(PreparedFolder(settings), state, error.Message, DateTimeOffset.UtcNow.AddMinutes(1));
             _logger.Info($"Initial master verification stopped: {error.Message}");
             if (manual) throw;
             return null;

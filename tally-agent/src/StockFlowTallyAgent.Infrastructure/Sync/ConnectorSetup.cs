@@ -149,6 +149,8 @@ public sealed class ConnectorSetup(ISettingsRepository settings, TallyBackendCli
             {
                 using var http = XmlTallyDataSource.LocalReadOnlyClient(selected.Endpoint);
                 var source = new XmlTallyDataSource(http);
+                XmlTallyDataSource.RequireUnambiguousOpenCompany(
+                    await source.ReadOpenCompaniesAsync(selected.Endpoint, ct), selected.Name, selected.Id);
                 observation = successor is null
                     ? await source.ObserveCompanyAsync(selected.Endpoint, selected.Name, ct)
                     : await source.ObserveSuccessorAsync(selected.Endpoint, selected.Name, selected.Id, successor, ct);
@@ -158,7 +160,8 @@ public sealed class ConnectorSetup(ISettingsRepository settings, TallyBackendCli
             {
                 var message = XmlTallyDataSource.IsProviderHeld(selected.Endpoint)
                     ? XmlTallyDataSource.ProviderHeldMessage
-                    : "Keep only the intended company open in TallyPrime. Check the local XML port and choose Find companies again.";
+                    : ex is AmbiguousTallyCompanyException ? ex.Message
+                    : "Open the selected company in TallyPrime, then refresh the company list.";
                 throw new ConnectorEnrollmentException("Tally company verification", $"Tally company verification stopped. {message}", ex);
             }
             if (observation.Guid != selected.Id)

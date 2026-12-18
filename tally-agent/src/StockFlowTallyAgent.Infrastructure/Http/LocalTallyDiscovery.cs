@@ -24,7 +24,7 @@ public sealed record LocalTallyResult(LocalTallyInventory Inventory, IReadOnlyLi
 
 public static class LocalTallyDiscovery
 {
-    public const string AmbiguousCompanyMessage = "Tally found companies sharing one identity. Close the other copies, leave only the intended company open, then choose Find companies again.";
+    public const string AmbiguousCompanyMessage = "The selected Tally company could not be identified uniquely. Close any other copy with the same name or company ID, then refresh the company list.";
 
     public static async Task<LocalTallyResult> ScanAsync(string? preferred, Guid? company = null, string? name = null,
         CancellationToken ct = default, bool includeOtherCompanies = false)
@@ -45,23 +45,17 @@ public static class LocalTallyDiscovery
             if (deadline.IsCancellationRequested) break;
             var port = new Uri(endpoint).Port;
             if (ambiguousPorts.Contains(port)) continue;
-            // Wait for the listing before exposing an exact-name match on this listener.
-            LocalTallyCompany? exact = null;
             try
             {
                 using var http = open(endpoint);
                 var source = new XmlTallyDataSource(http);
-                if (company is Guid id && !string.IsNullOrWhiteSpace(name))
+                if (!includeOtherCompanies && company is Guid id && !string.IsNullOrWhiteSpace(name))
                 {
                     try
                     {
                         await source.RequireExactCompanyAsync(endpoint, name, id, deadline.Token);
-                        exact = new(name, id, endpoint);
-                        if (!includeOtherCompanies)
-                        {
-                            found.TryAdd((id, name.ToUpperInvariant()), exact);
-                            continue;
-                        }
+                        found.TryAdd((id, name.ToUpperInvariant()), new(name, id, endpoint));
+                        continue;
                     }
                     catch (Exception error) when (!XmlTallyDataSource.IsProviderHeld(endpoint)
                         && error is (Core.Interfaces.CompanyMismatchException or Core.Interfaces.CompanyNotFoundException
@@ -70,26 +64,21 @@ public static class LocalTallyDiscovery
                         // Another open company can be shown in Setup without replacing the approved company.
                     }
                 }
-                var observations = await source.DiscoverCompaniesAsync(endpoint, deadline.Token);
-                if (exact is not null)
-                    found.TryAdd((exact.Id, exact.Name.ToUpperInvariant()), exact);
-                foreach (var observation in observations)
+                var observations = await source.ReadOpenCompaniesAsync(endpoint, deadline.Token);
+                var conflicts = observations.GroupBy(row => row.Guid).Where(group => group.Count() > 1)
+                    .SelectMany(group => group).Concat(observations.GroupBy(row => row.Company, StringComparer.OrdinalIgnoreCase)
+                        .Where(group => group.Count() > 1).SelectMany(group => group)).ToHashSet();
+                if (conflicts.Count != 0)
+                    ambiguousPorts.Add(port);
+                foreach (var observation in observations.Where(row => !conflicts.Contains(row)))
                     found.TryAdd((observation.Guid, observation.Company.ToUpperInvariant()),
                         new(observation.Company, observation.Guid, endpoint));
-            }
-            catch (AmbiguousTallyCompanyException)
-            {
-                ambiguousPorts.Add(port);
-                foreach (var key in found.Where(row => new Uri(row.Value.Endpoint).Port == port).Select(row => row.Key).ToArray())
-                    found.Remove(key);
             }
             catch (Exception error) when (error is HttpRequestException or InvalidOperationException or InvalidDataException
                 or UnauthorizedAccessException or OperationCanceledException or Core.Interfaces.CompanyMismatchException
                 or Core.Interfaces.CompanyNotFoundException)
             {
                 ct.ThrowIfCancellationRequested();
-                if (exact is not null)
-                    found.TryAdd((exact.Id, exact.Name.ToUpperInvariant()), exact);
             }
         }
         var ambiguous = found.Values.GroupBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
