@@ -178,17 +178,17 @@ internal static class ProtectedFinancialVerifier
 
     private static HttpClient BackendClient(Configuration config)
     {
+        if (string.IsNullOrEmpty(config.CertificateSha256))
+            return new HttpClient(BackendHttpTransport.Create()) { Timeout = TimeSpan.FromSeconds(45) };
+
         var handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false, UseCookies = false };
-        if (!string.IsNullOrEmpty(config.CertificateSha256))
-        {
-            var pin = Convert.FromHexString(config.CertificateSha256);
-            handler.ServerCertificateCustomValidationCallback = (request, certificate, chain, errors) =>
-                request.RequestUri?.GetLeftPart(UriPartial.Authority) == config.Origin && certificate is not null
-                && CryptographicOperations.FixedTimeEquals(certificate.GetCertHash(HashAlgorithmName.SHA256), pin)
-                && certificate.NotBefore.ToUniversalTime() <= DateTime.UtcNow && certificate.NotAfter.ToUniversalTime() > DateTime.UtcNow
-                && (errors == SslPolicyErrors.None || (errors == SslPolicyErrors.RemoteCertificateChainErrors
-                    && chain?.ChainStatus.All(status => status.Status == System.Security.Cryptography.X509Certificates.X509ChainStatusFlags.UntrustedRoot) == true));
-        }
+        var pin = Convert.FromHexString(config.CertificateSha256);
+        handler.ServerCertificateCustomValidationCallback = (request, certificate, chain, errors) =>
+            request.RequestUri?.GetLeftPart(UriPartial.Authority) == config.Origin && certificate is not null
+            && CryptographicOperations.FixedTimeEquals(certificate.GetCertHash(HashAlgorithmName.SHA256), pin)
+            && certificate.NotBefore.ToUniversalTime() <= DateTime.UtcNow && certificate.NotAfter.ToUniversalTime() > DateTime.UtcNow
+            && (errors == SslPolicyErrors.None || (errors == SslPolicyErrors.RemoteCertificateChainErrors
+                && chain?.ChainStatus.All(status => status.Status == System.Security.Cryptography.X509Certificates.X509ChainStatusFlags.UntrustedRoot) == true));
         return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(45) };
     }
 

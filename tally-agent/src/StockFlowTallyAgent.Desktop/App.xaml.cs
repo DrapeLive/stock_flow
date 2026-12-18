@@ -309,10 +309,10 @@ public partial class App : Application
     private sealed class PinnedBackendHandler(string? origin)
         : DelegatingHandler(CreateTransport(origin))
     {
-        private static HttpClientHandler CreateTransport(string? origin)
+        private static HttpMessageHandler CreateTransport(string? origin)
         {
-        var transport = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false };
 #if STOCKFLOW_ISOLATED_BACKEND_PROFILE
+            var transport = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false };
             var pin = typeof(App).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .SingleOrDefault(entry => entry.Key == "StockFlowIsolatedTlsSha256")?.Value;
             if (origin is null || new Uri(origin) is not { IsLoopback: true, Scheme: "https" } || pin is not { Length: 64 })
@@ -325,8 +325,10 @@ public partial class App : Application
                 && certificate.NotAfter.ToUniversalTime() > DateTime.UtcNow
                 && (errors == SslPolicyErrors.None || (errors == SslPolicyErrors.RemoteCertificateChainErrors
                     && chain?.ChainStatus.All(status => status.Status == X509ChainStatusFlags.UntrustedRoot) == true));
-#endif
             return transport;
+#else
+            return BackendHttpTransport.Create();
+#endif
         }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
