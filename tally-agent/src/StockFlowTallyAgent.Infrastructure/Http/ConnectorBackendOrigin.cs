@@ -9,11 +9,15 @@ public static class ConnectorBackendOrigin
 {
     public static string ProfileDirectory(string root, string? origin, string? installedOrigin)
     {
-        if (origin is null || origin == installedOrigin) return root;
+        if (origin is null) return root;
         if (HttpsOrigin(origin) != origin)
             throw new ArgumentException("Use a canonical HTTPS origin for the connector profile.", nameof(origin));
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(origin)));
-        return Path.Combine(root, "backends", key);
+        var configured = origin == installedOrigin ? root : Path.Combine(root, "backends", key);
+        var isolated = Path.Combine(root, "profiles", key);
+        // An installed acceptance profile already has its own credentials and journal for this origin.
+        return !File.Exists(Path.Combine(configured, "agent.db")) && File.Exists(Path.Combine(isolated, "agent.db"))
+            ? isolated : configured;
     }
 
     public static string? HttpsOrigin(string? input)

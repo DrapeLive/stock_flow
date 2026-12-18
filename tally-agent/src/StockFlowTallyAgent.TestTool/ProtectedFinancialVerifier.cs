@@ -24,8 +24,10 @@ internal static class ProtectedFinancialVerifier
     private sealed record Configuration(string Origin, string? CertificateSha256, string Profile, string Key,
         string? EvidenceDirectory, Guid Company, Guid Epoch, string? Sid);
 
-    public static async Task<int> RunAsync(string path, bool provision)
+    public static async Task<int> RunAsync(string path, string mode)
     {
+        var provision = mode == "--provision-financial-verifier";
+        var preflight = mode is "--check-financial-verifier-destination" or "--check-financial-verifier-drain";
         using var identity = WindowsIdentity.GetCurrent();
         if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
             throw new UnauthorizedAccessException("Run the protected verifier with its machine elevation boundary.");
@@ -35,12 +37,17 @@ internal static class ProtectedFinancialVerifier
             ?? throw new InvalidDataException("The protected verifier configuration is unavailable.");
         if (!provision && config.Sid is not null && identity.User?.Value != config.Sid)
             throw new UnauthorizedAccessException("The verifier must run under the Windows account enrolled during setup.");
+        if (ConnectorBackendOrigin.HttpsOrigin(config.Origin) != config.Origin
+            || !Uri.TryCreate(config.Origin, UriKind.Absolute, out var origin)
+            || !string.IsNullOrEmpty(config.CertificateSha256) && (!origin.IsLoopback
+                || config.CertificateSha256.Length != 64 || !config.CertificateSha256.All(Uri.IsHexDigit)))
+            throw new InvalidDataException("The machine verifier requires an approved HTTPS origin.");
+        if (preflight)
+        {
+            await CheckTransitionAsync(config, outgoing: mode == "--check-financial-verifier-drain");
+            return 0;
+        }
         RequireProtected(Path.GetDirectoryName(Path.GetFullPath(config.Key))!, allowRead: false, directory: true);
-        if (!Uri.TryCreate(config.Origin, UriKind.Absolute, out var origin) || origin.Scheme != Uri.UriSchemeHttps
-            || origin.AbsolutePath != "/" || origin.Query.Length != 0 || origin.Fragment.Length != 0
-            || origin.UserInfo.Length != 0
-            || !string.IsNullOrEmpty(config.CertificateSha256) && (!origin.IsLoopback || config.CertificateSha256.Length != 64))
-            throw new InvalidDataException("The machine verifier requires a pinned HTTPS origin.");
         if (provision && !File.Exists(config.Key))
         {
             var generated = new Ed25519PrivateKeyParameters(new SecureRandom());
@@ -80,19 +87,8 @@ internal static class ProtectedFinancialVerifier
             Console.WriteLine(publicKey);
             return 0;
         }
-        var expectedOrigin = origin.GetLeftPart(UriPartial.Authority);
-        using var handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false };
-        if (!string.IsNullOrEmpty(config.CertificateSha256))
-        {
-            var pin = Convert.FromHexString(config.CertificateSha256);
-            handler.ServerCertificateCustomValidationCallback = (request, certificate, chain, errors) =>
-                request.RequestUri?.GetLeftPart(UriPartial.Authority) == expectedOrigin && certificate is not null
-                && CryptographicOperations.FixedTimeEquals(certificate.GetCertHash(HashAlgorithmName.SHA256), pin)
-                && certificate.NotBefore.ToUniversalTime() <= DateTime.UtcNow && certificate.NotAfter.ToUniversalTime() > DateTime.UtcNow
-                && (errors == SslPolicyErrors.None || (errors == SslPolicyErrors.RemoteCertificateChainErrors
-                    && chain?.ChainStatus.All(status => status.Status == System.Security.Cryptography.X509Certificates.X509ChainStatusFlags.UntrustedRoot) == true));
-        }
-        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(45) };
+        var expectedOrigin = config.Origin;
+        using var client = BackendClient(config);
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         var ct = deadline.Token;
         var log = new FileLogger(Path.Combine(Path.GetDirectoryName(config.Key)!, "verifier.log"));
@@ -178,6 +174,79 @@ internal static class ProtectedFinancialVerifier
 
         string Signed(JsonElement value, string contract = "TALLY_XML_MOVEMENT_DELTA_V1") => Convert.ToHexString(Sign(key,
             Encoding.ASCII.GetBytes($"stockflow:{contract}:" + MasterCaptureSync.Hash(value)))).ToLowerInvariant();
+    }
+
+    private static HttpClient BackendClient(Configuration config)
+    {
+        var handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false, UseCookies = false };
+        if (!string.IsNullOrEmpty(config.CertificateSha256))
+        {
+            var pin = Convert.FromHexString(config.CertificateSha256);
+            handler.ServerCertificateCustomValidationCallback = (request, certificate, chain, errors) =>
+                request.RequestUri?.GetLeftPart(UriPartial.Authority) == config.Origin && certificate is not null
+                && CryptographicOperations.FixedTimeEquals(certificate.GetCertHash(HashAlgorithmName.SHA256), pin)
+                && certificate.NotBefore.ToUniversalTime() <= DateTime.UtcNow && certificate.NotAfter.ToUniversalTime() > DateTime.UtcNow
+                && (errors == SslPolicyErrors.None || (errors == SslPolicyErrors.RemoteCertificateChainErrors
+                    && chain?.ChainStatus.All(status => status.Status == System.Security.Cryptography.X509Certificates.X509ChainStatusFlags.UntrustedRoot) == true));
+        }
+        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(45) };
+    }
+
+    private static async Task CheckTransitionAsync(Configuration config, bool outgoing)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct = deadline.Token;
+        using var client = BackendClient(config);
+        await ConnectorBackendOrigin.VerifyAsync(client, config.Origin, ct);
+        var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), config.Profile);
+        var settings = await SqliteSettingsRepository.ReadVerifierProfileAsync(profile, ct, requireIdleJournal: true,
+            readParkedEnrollmentForDrain: outgoing);
+        if (ConnectorBackendOrigin.HttpsOrigin(settings.BackendUrl) != config.Origin || settings.SignedOut
+            || !ConnectorSetup.HasConfirmedPairedCompany(settings)
+            || !Guid.TryParse(settings.FleetInstallation, out var installation) || installation == Guid.Empty
+            || string.IsNullOrWhiteSpace(settings.FleetSecret))
+            throw new UnauthorizedAccessException("Sign in to the selected backend and verify its enrolled Tally company first.");
+        var backend = new TallyBackendClient(client, NullLogger<TallyBackendClient>.Instance);
+        var pinned = await backend.PinWorkspaceAsync(settings, ct, refresh: true);
+        var state = await backend.FleetAsync(pinned, new { action = "status" }, ct);
+        var scope = state.GetProperty("scope");
+        var company = scope.GetProperty("company_guid").GetGuid();
+        var workspace = FormattableString.Invariant(
+            $"""{scope.GetProperty("brand").GetInt64()}:dataset:{scope.GetProperty("dataset").GetInt64()}@{scope.GetProperty("revision").GetInt64()}""");
+        var installations = state.GetProperty("installations").EnumerateArray().ToArray();
+        if (!pinned.OperationalCompany || !pinned.ManagedFleet || pinned.CommercialWorkspace != workspace
+            || !ConnectorSetup.IsApprovedCompany(pinned, company) || config.Company != Guid.Empty && config.Company != company
+            || !installations.Any(row => row.GetProperty("id").GetGuid() == installation && row.GetProperty("enrolled").GetBoolean())
+            || installations.Any(row => row.GetProperty("active_window").GetBoolean())
+            || pinned.InstalledOptionalRequested || pinned.InstalledOptionalObservationRequested
+            || pinned.InterruptedOptionalObservation || pinned.InvoiceSetupCheckWaiting)
+            throw new UnauthorizedAccessException("The enrolled workspace does not match or still has active provider or invoice work.");
+        if (outgoing)
+        {
+            if (state.GetProperty("state").GetString() != "DRAINED")
+                throw new UnauthorizedAccessException("Positively drain the outgoing backend's connector fleet before changing the verifier.");
+            return;
+        }
+        if (pinned.RegisteredCompanyName is not { Length: > 0 } name || pinned.ManualDesktopRefresh is not { } runtime
+            || TallySyncService.ResolveXmlUrl(pinned) is not { } endpoint)
+            throw new UnauthorizedAccessException("Verify the destination company's exact provider runtime through the existing enrollment.");
+        var local = new Uri(endpoint);
+        var listener = TallyRuntimeDirectory.ReadListener(local);
+        TallyRuntimeDirectory.Verify(local, runtime.DataDirectory, listener);
+        using var tally = XmlTallyDataSource.LocalReadOnlyClient(endpoint);
+        var source = new XmlTallyDataSource(tally);
+        var companies = await source.DiscoverCompaniesAsync(endpoint, ct);
+        if (companies.Count != 1 || companies[0].Company != name || companies[0].Guid != company)
+            throw new AmbiguousTallyCompanyException();
+        if (pinned.SuccessorRuntime is { } successor)
+            await source.ObserveSuccessorAsync(endpoint, name, company, successor, ct);
+        else
+        {
+            var observed = await source.ObserveInitialFinancialBooksAsync(endpoint, name, company, ct);
+            if (observed.CompanyNumber != Path.GetFileName(runtime.DataDirectory) || observed.StartingFrom is null)
+                throw new UnauthorizedAccessException("Tally did not verify the destination's numbered directory and fiscal dates.");
+        }
+        TallyRuntimeDirectory.Verify(local, runtime.DataDirectory, listener);
     }
 
     private static async Task<bool> CheckReplacementAsync(TallyBackendClient backend, ConnectionSettings pinned,

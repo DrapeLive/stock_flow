@@ -86,13 +86,32 @@ if ($IsolatedProfile) {
     $scopeFlags += '-p:StockFlowIsolatedBackendProfile=true'
     $scopeFlags += "-p:StockFlowIsolatedTlsSha256=$IsolatedTlsPin"
 }
-$publish = @('-c','Release','-r','win-x64','--self-contained','true','-p:DebugType=None')
+$publish = @('-c','Release','-r','win-x64','--self-contained','true','-p:DebugType=None',
+    '--artifacts-path', (Join-Path $outputDirectory 'dotnet-artifacts'))
 & dotnet publish (Join-Path $source 'StockFlowTallyAgent.Desktop/StockFlowTallyAgent.Desktop.csproj') @publish @scopeFlags -o $payload
 if ($LASTEXITCODE -ne 0) { throw 'Windows connector publish failed.' }
 $desktop = Join-Path $payload 'StockFlowTallyAgent.Desktop.exe'
 if (!(Test-Path -LiteralPath $desktop -PathType Leaf)) { throw 'Connector desktop executable is missing.' }
+$verifierDirectory = Join-Path $payload 'verifier'
+$verifierProject = Join-Path $source 'StockFlowTallyAgent.TestTool/tally-agent.TestTool.csproj'
+& dotnet publish $verifierProject @publish '-p:StockFlowVerifierBuild=true' '-p:PublishSingleFile=true' -o $verifierDirectory
+if ($LASTEXITCODE -ne 0) { throw 'Protected financial verifier publish failed.' }
+$verifier = Join-Path $verifierDirectory 'tally-agent.TestTool.exe'
+if (!(Test-Path -LiteralPath $verifier -PathType Leaf)) { throw 'Protected financial verifier executable is missing.' }
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-FinancialVerifier.ps1') -Destination $payload
+$profile = 'StockFlowTallyAgent\agent.db'
+if ($IsolatedProfile) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($origin))).Replace('-', '') }
+    finally { $sha.Dispose() }
+    $profile = "StockFlowTallyAgent\profiles\$key\agent.db"
+}
+@{ origin = $origin; pin = $IsolatedTlsPin; profile = $profile } | ConvertTo-Json |
+    Set-Content -LiteralPath (Join-Path $payload 'verifier-release.json') -Encoding utf8
 $ownedBinaries = @(Get-ChildItem -LiteralPath $payload -File | Where-Object {
     $_.Name -like 'StockFlowTallyAgent.*' -and $_.Extension -in '.exe', '.dll'
+}) + @(Get-ChildItem -LiteralPath $verifierDirectory -File | Where-Object {
+    $_.Name -like 'StockFlowTallyAgent.*.dll' -or $_.FullName -eq $verifier
 })
 if (!$IsolatedProfile) {
     foreach ($binary in $ownedBinaries) { Protect-ReleaseFile $binary.FullName }

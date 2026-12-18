@@ -17,12 +17,14 @@ class Program
     static async Task<int> Main(string[] args)
     {
         if (args is [var mode, var config] && OperatingSystem.IsWindows()
-            && mode is "--live-financial-verifier" or "--provision-financial-verifier")
+            && mode is "--live-financial-verifier" or "--provision-financial-verifier"
+                or "--check-financial-verifier-destination" or "--check-financial-verifier-drain")
         {
-            try { return await ProtectedFinancialVerifier.RunAsync(config, mode == "--provision-financial-verifier"); }
+            try { return await ProtectedFinancialVerifier.RunAsync(config, mode); }
             catch (Exception ex)
             {
-                Console.Error.WriteLine(ex is UnauthorizedAccessException ? ex.Message : $"Protected verifier failed ({ex.GetType().Name}).");
+                Console.Error.WriteLine(ex is UnauthorizedAccessException
+                    ? ex.Message : $"Protected verifier failed ({ex.GetType().Name}).");
                 return 1;
             }
         }

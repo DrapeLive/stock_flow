@@ -261,7 +261,7 @@ public partial class SettingsView : UserControl
     {
         _editingBackend = true;
         SetBackendButtons();
-        BackendStatus.Text = "Saving a different backend ends this session. You’ll need to sign in to the new backend.";
+        BackendStatus.Text = "Saving a different backend ends this session. Sign in and enroll on the new backend. If you use the protected financial verifier, drain the current fleet first and change the verifier binding through its Windows administrator setup after enrollment.";
         BackendUrlBox.Focus();
         BackendUrlBox.SelectAll();
     }

@@ -97,7 +97,8 @@ public partial class SqliteSettingsRepository : ISettingsRepository
         return settings;
     }
 
-    internal static async Task<ConnectionSettings> ReadVerifierProfileAsync(string path, CancellationToken ct)
+    internal static async Task<ConnectionSettings> ReadVerifierProfileAsync(string path, CancellationToken ct,
+        bool requireIdleJournal = false, bool readParkedEnrollmentForDrain = false)
     {
         await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
@@ -107,7 +108,18 @@ public partial class SqliteSettingsRepository : ISettingsRepository
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;";
         await command.ExecuteNonQueryAsync(ct);
+        if (requireIdleJournal || readParkedEnrollmentForDrain)
+        {
+            command.CommandText = "SELECT 1 FROM ledger_execution WHERE stage <> $ack LIMIT 1";
+            command.Parameters.AddWithValue("$ack", (int)LedgerStage.Acknowledged);
+            if (await command.ExecuteScalarAsync(ct) is not null)
+                throw new InvalidOperationException("Resolve the outstanding accounting journal in its original backend before changing the verifier.");
+        }
         var (settings, requiresMigration) = await ReadAsync(connection, null, ct);
+        // Verifier setup may check positive drain after Setup parked the old origin.
+        // Only the elevated, outgoing status check requests this read.
+        if (!requiresMigration && settings.SignedOut && readParkedEnrollmentForDrain)
+            (settings, requiresMigration) = await ReadAsync(connection, null, ct, ParkedEnrollment);
         if (requiresMigration)
             throw new InvalidDataException("Open the Windows connector to update this profile before running financial verification.");
         return settings;
