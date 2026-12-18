@@ -261,6 +261,11 @@ public sealed class ConnectorSetup(ISettingsRepository settings, TallyBackendCli
             await new XmlTallyDataSource(http).ObserveSuccessorAsync(endpoint, name, company, successor, ct, healthCheck: true);
             return new(name, company, endpoint);
         }
+        if (workspace.ManualDesktopRefresh is not null)
+        {
+            await TallySyncService.RecoverEnrolledCompanyAsync(workspace, endpoint, company, ct);
+            return new(name, company, endpoint);
+        }
         return await LocalTallyDiscovery.RecoverCompanyAsync(endpoint, name, company,
             XmlTallyDataSource.LocalReadOnlyClient, ct);
     }

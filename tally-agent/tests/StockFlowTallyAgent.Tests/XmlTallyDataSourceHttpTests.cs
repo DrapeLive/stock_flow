@@ -1391,6 +1391,31 @@ public class XmlTallyDataSourceHttpTests
         var result = await _dataSource.ReadTypedVoucherCensusAsync("http://127.0.0.1:9099", "Books",
             company, day, day, ["Sales"], default, [prior]);
         Assert.Equal(2, result.Count);
+        var xml = System.Xml.Linq.XDocument.Parse(Assert.Single(requests));
+        Assert.Equal("StockFlowExactMaster", Assert.Single(xml.Descendants("FILTER")).Value);
+        var rangeFilter = xml.Descendants("SYSTEM").Single(formula => (string?)formula.Attribute("NAME") == "StockFlowExactMaster");
+        Assert.Equal("$AlterID > 0 AND $Date >= $$Date:\"11-Dec-2026\" AND $Date <= $$Date:\"11-Dec-2026\"", rangeFilter.Value);
+        Assert.Equal("20261211", xml.Descendants("SVFROMDATE").Single().Value);
+        Assert.Equal("20261211", xml.Descendants("SVTODATE").Single().Value);
+    }
+
+    [Fact]
+    public async Task TypedCensusRejectsAnOutOfPeriodReplyEvenWithItsNativeDateFilter()
+    {
+        var company = Guid.NewGuid();
+        var day = new DateTime(2026, 10, 26);
+        var requests = new List<string>();
+        SetupCapturedSingleResponse(HttpStatusCode.OK,
+            "<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION>" +
+            $"<VOUCHER><GUID>{company}-00000001</GUID><MASTERID>1</MASTERID><ALTERID>1</ALTERID>" +
+            "<DATE>20260401</DATE><ISCANCELLED>No</ISCANCELLED><ISOPTIONAL>No</ISOPTIONAL>" +
+            "<VOUCHERTYPENAME>Sales</VOUCHERTYPENAME></VOUCHER></COLLECTION></DATA></BODY></ENVELOPE>", requests);
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            _dataSource.ReadTypedVoucherCensusAsync("http://127.0.0.1:9099", "Books",
+                company, day, day, ["Sales"], default));
+
+        Assert.Contains("2026-04-01", error.Message);
         Assert.Single(requests);
     }
 

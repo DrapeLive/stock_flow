@@ -189,7 +189,8 @@ public partial class XmlTallyDataSource
 
             async Task<VoucherCensusRow[]> PageAsync(string? type, TallyAlterKey? afterKey, int max, TallyAlterKey? through)
             {
-                var request = BoundAlterCollection(VoucherMetadata(companyName, from, to, type), 0, reference.Upper, afterKey, max, through);
+                var request = BoundAlterCollection(VoucherMetadata(companyName, from, to, type), 0, reference.Upper, afterKey, max, through,
+                    dates: type is null ? null : (from, to));
                 return (await ReadVoucherAlterHeadersAsync(endpoint, request, ct)).Select(row =>
                     new VoucherCensusRow(new((long?)row.Element("ALTERID") ?? -1,
                         row.Element("GUID")?.Value.Trim().ToLowerInvariant() ?? ""),
@@ -280,7 +281,8 @@ public partial class XmlTallyDataSource
 
         // Fetch one extra row so truncation cannot look like an exact reference match.
         return BoundAlterCollection(VoucherMetadata(window.CompanyName, window.From, window.To, window.VoucherType),
-            window.Lower, window.Upper, window.After, window.Expected.Count + 1, window.Through);
+            window.Lower, window.Upper, window.After, window.Expected.Count + 1, window.Through,
+            dates: window.VoucherType is null ? null : (window.From, window.To));
     }
 
     private static string VoucherMetadata(string companyName, DateTime from, DateTime to, string? voucherType = null)
@@ -313,7 +315,7 @@ public partial class XmlTallyDataSource
     }
 
     private static string BoundAlterCollection(string collection, long lower, long? upper, TallyAlterKey? after, int? max = null,
-        TallyAlterKey? through = null)
+        TallyAlterKey? through = null, (DateTime From, DateTime To)? dates = null)
     {
         var filter = FormattableString.Invariant($"$AlterID > {lower}");
         if (upper is not null)
@@ -324,6 +326,10 @@ public partial class XmlTallyDataSource
         if (through is not null)
             filter += FormattableString.Invariant(
                 $" AND ($AlterID < {through.Marker} OR ($AlterID = {through.Marker} AND $GUID <= \"{through.Identity}\"))");
+        // The voucher-type child collection can ignore the report period.
+        // Apply the dates and marker bounds in the same native filter.
+        if (dates is { } range)
+            filter += FormattableString.Invariant($" AND $Date >= $$Date:\"{range.From:d-MMM-yyyy}\" AND $Date <= $$Date:\"{range.To:d-MMM-yyyy}\"");
         var request = XDocument.Parse(WithVoucherFilter(collection, filter));
         var definition = request.Descendants("COLLECTION").Single();
         definition.Add(new XElement("SORT", "Default : $AlterID, $GUID"));

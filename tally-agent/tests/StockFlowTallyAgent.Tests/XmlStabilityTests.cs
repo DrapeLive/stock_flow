@@ -88,6 +88,48 @@ public class XmlStabilityTests
     }
 
     [Fact]
+    public async Task EnrolledRecoveryKeepsHoldForMultipleOpenCompaniesOrChangedRuntime()
+    {
+        var company = Guid.NewGuid();
+        var companyRow = $"<COMPANY><NAME>Acme</NAME><GUID>{company:D}</GUID></COMPANY>";
+        var reply = "<invalid";
+        var sends = 0;
+        var handler = new Handler((_, _) =>
+        {
+            sends++;
+            return Task.FromResult(reply);
+        });
+        var source = new XmlTallyDataSource(new HttpClient(handler));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => source.GetCompanyAsync(Url));
+        Assert.True(XmlTallyDataSource.IsProviderHeld(Url));
+
+        reply = $"<RESPONSE>{companyRow}{companyRow}</RESPONSE>";
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            source.RecoverEnrolledCompanyAsync(Url, "Acme", company, default));
+        Assert.True(XmlTallyDataSource.IsProviderHeld(Url));
+
+        reply = $"<RESPONSE>{companyRow}</RESPONSE>";
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            source.RecoverEnrolledCompanyAsync(Url, "Acme", company, default,
+                () => throw new InvalidOperationException("Wrong company directory")));
+        Assert.Equal(2, sends);
+        Assert.True(XmlTallyDataSource.IsProviderHeld(Url));
+
+        var checks = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            source.RecoverEnrolledCompanyAsync(Url, "Acme", company, default, () =>
+            {
+                if (++checks == 2) throw new InvalidOperationException("Provider restarted");
+            }));
+        Assert.Equal(3, sends);
+        Assert.True(XmlTallyDataSource.IsProviderHeld(Url));
+
+        await source.RecoverEnrolledCompanyAsync(Url, "Acme", company, default);
+        Assert.Equal(4, sends);
+        Assert.False(XmlTallyDataSource.IsProviderHeld(Url));
+    }
+
+    [Fact]
     public async Task InFlightCancellationLeavesDurableHoldAndLoopbackAliasesShareTheLease()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -137,7 +137,7 @@ public static class LocalTallyDiscovery
         Func<string, HttpClient> open, CancellationToken ct)
     {
         using var http = open(endpoint);
-        await new XmlTallyDataSource(http).RequireExactCompanyAsync(endpoint, name, company, ct, healthCheck: true);
+        await new XmlTallyDataSource(http).RecoverEnrolledCompanyAsync(endpoint, name, company, ct);
         return new(name, company, endpoint);
     }
 

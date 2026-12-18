@@ -507,10 +507,7 @@ public class TallySyncService
                 || !Guid.TryParse(settings.TallyCompanyIdentifier, out var company) || paired != company
                 || string.IsNullOrWhiteSpace(settings.CompanyName))
                 return "Confirm the enrolled Tally company before resuming the provider.";
-            var endpoint = settings.TallyXmlUrl!;
-            using var client = XmlTallyDataSource.LocalReadOnlyClient(endpoint);
-            await new XmlTallyDataSource(client).RequireExactCompanyAsync(endpoint, settings.CompanyName, company,
-                ct, healthCheck: true);
+            await RecoverEnrolledCompanyAsync(settings, settings.TallyXmlUrl!, company, ct);
         }
         return await new FleetWorker(backend, _settings).RunAsync(settings, async scoped =>
         {
@@ -1429,8 +1426,36 @@ public class TallySyncService
                     return;
                 }
             }
+            await RecoverEnrolledCompanyAsync(pinned, endpoint, company, ct);
+            return;
         }
         await source.ReestablishHealthAsync(endpoint, settings.CompanyName, settings.TallyCompanyIdentifier!, ct);
+    }
+
+    internal static async Task RecoverEnrolledCompanyAsync(ConnectionSettings settings, string endpoint,
+        Guid company, CancellationToken ct)
+    {
+        if (!ConnectorSetup.IsApprovedCompany(settings, company) ||
+            (settings.RegisteredCompanyName ?? settings.CompanyName) is not { Length: > 0 } name)
+            throw new InvalidOperationException("Confirm the enrolled Tally company before resuming the provider.");
+
+        using var client = XmlTallyDataSource.LocalReadOnlyClient(endpoint);
+        var source = new XmlTallyDataSource(client);
+        if (settings.SuccessorRuntime is { } successor)
+        {
+            await source.ObserveSuccessorAsync(endpoint, name, company, successor, ct, healthCheck: true);
+            return;
+        }
+
+        Action? verifyRuntime = null;
+        if (settings.ManualDesktopRefresh is { } runtime)
+        {
+            var origin = new Uri(endpoint);
+            var listener = TallyRuntimeDirectory.ReadListener(origin);
+            // Recovering the read circuit does not qualify this release for any operation.
+            verifyRuntime = () => TallyRuntimeDirectory.Verify(origin, runtime.DataDirectory, listener);
+        }
+        await source.RecoverEnrolledCompanyAsync(endpoint, name, company, ct, verifyRuntime);
     }
 
     internal static string? ResolveXmlUrl(ConnectionSettings settings)

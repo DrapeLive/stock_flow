@@ -78,6 +78,19 @@ public partial class XmlTallyDataSource : ITallyDataSource
         await VerifyCompanyAsync(url, expectedName, expectedGuid, ct, healthCheck: true);
     }
 
+    internal async Task RecoverEnrolledCompanyAsync(string endpoint, string name, Guid company,
+        CancellationToken ct, Action? verifyRuntime = null)
+    {
+        verifyRuntime?.Invoke();
+        var request = BuildCollectionRequest("StockFlowCompanies", "Company", null, "Name", "GUID");
+        await PostXmlAsync(endpoint, request, ct, reply =>
+        {
+            if (ReadCompanyObservation(reply, name).Guid != company)
+                throw new CompanyMismatchException(name, "Different or incomplete Tally identity");
+            verifyRuntime?.Invoke();
+        });
+    }
+
     public async Task<bool> TestConnectionAsync(string dsnOrConnectionString, CancellationToken ct = default)
     {
         try
@@ -370,7 +383,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
 
         async Task ReadRangeAsync(string type, long lower, long? upper)
         {
-            var query = BoundAlterCollection(VoucherMetadata(company, from, to, type), lower, upper, null, limit);
+            var query = BoundAlterCollection(VoucherMetadata(company, from, to, type), lower, upper, null, limit, dates: (from, to));
             var rows = await ReadVoucherAlterHeadersAsync(url, query, ct);
             if (rows.Length > limit)
                 throw new InvalidDataException("Tally exceeded the requested voucher page size.");

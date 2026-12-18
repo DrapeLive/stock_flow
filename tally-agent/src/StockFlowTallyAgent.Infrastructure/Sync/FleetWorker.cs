@@ -112,8 +112,11 @@ public sealed class FleetWorker(TallyBackendClient backend, ISettingsRepository 
         var source = new XmlTallyDataSource(http);
         if (current.SuccessorRuntime is { } successor)
             await source.ObserveSuccessorAsync(endpoint, current.CompanyName, company, successor, ct, healthCheck);
+        else if (healthCheck)
+            await source.RecoverEnrolledCompanyAsync(endpoint, current.CompanyName, company, ct,
+                () => TallyRuntimeDirectory.Verify(new Uri(endpoint), directory, version));
         else
-            await source.RequireExactCompanyAsync(endpoint, current.CompanyName, company, ct, healthCheck);
+            await source.RequireExactCompanyAsync(endpoint, current.CompanyName, company, ct);
         TallyRuntimeDirectory.Verify(new Uri(endpoint), directory, version);
         var closing = current.WithCommercialWorkspace(current.CommercialWorkspace!);
         closing.ProviderWindow = recovery.GetProperty("window").GetString();
