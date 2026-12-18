@@ -199,6 +199,27 @@ class ApiClient {
 
   static bool get hasToken => _token != null && _token!.isNotEmpty;
 
+  static Future<Map<String, String>> catalogueImageHeaders(String url) async {
+    final uri = Uri.parse(url);
+    final backend = Uri.parse(AppConfig.baseUrl);
+    if (!const {'https', 'http'}.contains(uri.scheme) ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasFragment ||
+        uri.origin != backend.origin ||
+        !uri.path.startsWith('/media/items/') ||
+        !hasToken) {
+      return const {};
+    }
+    final generation = _authenticationGeneration;
+    if (AppConfig.rotatingSessions) await renewSession?.call();
+    final token = _token;
+    if (generation != _authenticationGeneration || token == null) {
+      return const {};
+    }
+    return {'Authorization': 'Bearer $token'};
+  }
+
   static Future<void> revokeSession(String access) async {
     try {
       await dio.post<void>('/api/auth/logout/',

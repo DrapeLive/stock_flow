@@ -336,9 +336,12 @@ class CatalogueImageCache {
         source = legacy.file.openRead();
       } else {
         downloaded = true;
+        final headers = await ApiClient.catalogueImageHeaders(url);
+        if (!await allowed()) return _failed;
         final response = await _media.get<ResponseBody>(url,
             cancelToken: cancel,
             options: Options(
+                headers: headers,
                 responseType: ResponseType.stream,
                 validateStatus: (status) =>
                     status == 200 || status == 404 || status == 410));
