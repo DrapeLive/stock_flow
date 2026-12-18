@@ -363,6 +363,34 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         TallyMappingRule.objects.filter(connection=self.first).update(stock_master=replacement)
         self.assert_blocked("mapping_rule_ambiguous")
 
+    @override_settings(TALLY_RULE_ENGINE_ENABLED=True)
+    def test_observed_cess_must_agree_with_the_selected_items_verified_mapping(self):
+        TallyMappingRule.objects.create(
+            company=self.brand, connection=self.first, rule_name="Shirt mapping", stock_master=self.stock_master,
+        )
+        self._import_rates({"CGST": "2.5", "SGST": "2.5", "CESS": "2"})
+        cess = self.imported_ledger("Synthetic Cess", "Duties & Taxes")
+        tax_ledgers = [*self.config["tax_ledgers"], {"kind": "CESS", "ledger_id": cess.pk}]
+        for tax in tax_ledgers:
+            TallyTaxLedgerRule.objects.create(
+                company=self.brand, connection=self.first, rule_name=tax["kind"], tax_kind=tax["kind"],
+                ledger_id=tax["ledger_id"],
+                rate_thresholds=[{"min_rate": 0, "max_rate": 10}],
+            )
+        self.assert_blocked("stock_master_cess_conflict")
+
+        self.mapping.cess_rate = Decimal("2")
+        self.mapping.save(update_fields=["cess_rate"])
+        TallyGstRate.objects.filter(stock_master=self.stock_master, component="CESS").update(place_of_supply_code="27")
+        TallyGstRate.objects.create(
+            company=self.brand, connection=self.first, stock_master=self.stock_master, source="STOCK_ITEM",
+            component="CESS", rate=Decimal("8"), effective_from=self.now.date(), place_of_supply_code="29",
+        )
+        readiness = self.readiness()
+        self.assertTrue(readiness["ready"], readiness["blocking"])
+        cess_amounts = [Decimal(tax["amount"]) for tax in readiness["tax_allocations"] if tax["ledger_id"] == cess.pk]
+        self.assertEqual(sum(cess_amounts), Decimal(readiness["subtotal"]) * Decimal("0.02"))
+
     def test_stock_effect_requires_scoped_authorization_even_with_config_flag(self):
         self.config.update(invoice_representation="INVENTORY", tally_stock_deduction_allowed=True, unit="pcs")
         self.save_config()

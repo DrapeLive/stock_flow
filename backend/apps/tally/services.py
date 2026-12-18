@@ -3040,7 +3040,8 @@ def resolve_gst_rate_for_invoice(
     return rates[0].rate, []
 
 
-def _resolved_gst_rate_for_invoice_item(invoice, connection, master, config, *, invoice_date=None, accounting_config=None):
+def _resolved_gst_rate_for_invoice_item(invoice, connection, master, config, *, invoice_date=None, accounting_config=None,
+                                        check_cess=False):
     """Resolve CGST and SGST rates independently for an invoice line item.
 
     Prefers structured Tally GSTDETAILS.LIST data (TallyGstRate), resolved by
@@ -3087,6 +3088,14 @@ def _resolved_gst_rate_for_invoice_item(invoice, connection, master, config, *, 
             else _cgst_conflicts + _sgst_conflicts
         ),
     }
+    if check_cess:
+        observed_cess, cess_conflicts = resolve_gst_rate_for_invoice(
+            connection, master, invoice_date, "CESS", context, place,
+        )
+        configured_cess = config.cess_rate if config else None
+        # Imported flat rates can disprove a mapping. They do not establish
+        # an executable Cess rule without the existing configured evidence.
+        result["cess_conflict"] = bool(cess_conflicts or observed_cess is not None and observed_cess != configured_cess)
 
     if supplier and place and supplier == place and cgst_rate is not None and sgst_rate is not None:
         result["total_gst_rate"] = str((cgst_rate + sgst_rate).quantize(Decimal("0.01")))
@@ -3159,6 +3168,7 @@ def resolve_invoice_stock_mappings(invoice, connection, *, require_explicit=Fals
         frozen = dict(item)
         gst_result = _resolved_gst_rate_for_invoice_item(
             invoice, connection, master, config, invoice_date=invoice_date, accounting_config=accounting_config,
+            check_cess=require_explicit,
         )
         if require_explicit:
             if use_setup_item:
@@ -3171,6 +3181,8 @@ def resolve_invoice_stock_mappings(invoice, connection, *, require_explicit=Fals
                 issue = issue or explicit_mapping_issue(connection, config, master)
             if not issue and gst_result.get("rate_conflicts"):
                 issue = "stock_master_gst_ambiguous"
+            if not issue and gst_result.get("cess_conflict"):
+                issue = "stock_master_cess_conflict"
             if not issue and config and config.gst_rate is not None and gst_result.get("total_gst_rate") is not None:
                 if config.gst_rate != Decimal(gst_result["total_gst_rate"]):
                     issue = "stock_master_gst_conflict"

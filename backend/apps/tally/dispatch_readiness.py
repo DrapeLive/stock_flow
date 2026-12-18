@@ -936,7 +936,10 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
             continue
         master = masters.get(line["stock_master_id"])
         line_id = line["order_item_id"]
-        if stock_proof and line["stock_mapping_issue"] != "stockflow_item_ineligible":
+        if line["stock_mapping_issue"] == "stock_master_cess_conflict":
+            block("stock_master_cess_conflict", "Review the conflicting Tally and configured Cess for this item and invoice date.",
+                  order_item_id=line_id)
+        elif stock_proof and line["stock_mapping_issue"] != "stockflow_item_ineligible":
             line.update(stock_mapping_issue=None, stock_mapping_status="VERIFIED", stock_master_id=None,
                         stock_master_configuration_id=None, stock_item_description=stock_proof["name"],
                         tally_stock_item_name=stock_proof["name"], verified_tally_stock_identity=stock_proof["identity"],
