@@ -31,4 +31,6 @@ The physical Samsung SM-S901E ran Android 16 and the isolated fixture `com.xlapp
 
 The debug APK build took 279.2 seconds. The latest host regression checks also cover the final immediate compatibility-read logout fence added after that APK build. This exercise used one isolated APK to construct and migrate legacy data. A signed upgrade from a distinct older APK remains part of installed release acceptance. The standard and earlier acceptance packages stayed installed. Raw artifact, package and phase logs are in `D:\dev-cache\stockflow-development-builds\controlled-batch3-20261218\s06-evidence`.
 
+The integrated branch passed 17 focused Flutter tests with realtime enabled. These covered migration and logout while retaining the existing order, packing and Sales Rule preparation paths. The retained-finance widget case skipped in the earlier flag-disabled run passed separately with `REALTIME_SYNC`, `LOCAL_CATALOGUE`, `LOCAL_DIRECTORY` and `LOCAL_FINANCIAL` enabled. It verified that retained finance opens without a live workspace and is cleared on resynchronization.
+
 **S06 PASS for the isolated native storage migration.** Release-signing and full installed application gates are tracked separately.
