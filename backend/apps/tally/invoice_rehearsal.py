@@ -286,7 +286,15 @@ def report_optional_invoice(*, job_id, connector, report, installed=None, recove
         previous = job.status
         if recovering and not _held_installed_invoice(job):
             raise ValidationError("Only an original held invoice can receive a recovered readback.")
-        if not recovering and (not installed or report.get("status") != "NEEDS_REVIEW"):
+        # The lease authorizes a send, not the receipt of a verified result.
+        # An installed connector may need to deliver its protected journal
+        # after an outage. Its original window and exact claim still apply.
+        report_status = report.get("status")
+        installed_outcome = installed is not None and (
+            report_status == "NEEDS_REVIEW"
+            or (previous == "PROCESSING" and report_status == "OPTIONAL_PENDING")
+        )
+        if not recovering and not installed_outcome:
             _require_lease(job)
         if not recovering and previous not in {"CLAIMED", "PROCESSING"}:
             raise ValidationError("The original attempt already has a different result.")

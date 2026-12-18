@@ -1531,6 +1531,39 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             for part in ("orders", "items", "stock", "logs", "jobs"):
                 self.assertEqual(after[part], before[part])
 
+    def test_new_invoice_requires_a_current_preview_even_with_a_default_sales_rule(self):
+        self.fresh_order()
+        scope = {"commercial_testing_brand": self.brand.pk, "dataset": self.a.pk,
+                 "workspace_revision": operating_context(self.brand.pk).provenance}
+        api, request_headers = self.admin_api(), headers(self.brand)
+        path = f"/api/orders/{self.order.pk}/prepare-dispatch-invoice/"
+        with self.settings(TALLY_ACTUAL_DOCKER_QUALIFICATION=True, TALLY_ACTUAL_MASTER_BASELINE=scope,
+                           TALLY_DISPATCH_FRESHNESS_POLICY=self.freshness):
+            dispatched = self.dispatch_api({"stockflow_only": True})
+            self.assertEqual(dispatched.status_code, 200, dispatched.data)
+            self._invoice_rule("29ABCDE1234F1ZW", rule_id="verified-default", supply="INTERSTATE",
+                               treatment="TAXABLE", rate="5", tax_kinds={"IGST"})
+            self._import_rates({"IGST": "5"})
+            preview = api.get(path, **request_headers)
+            self.assertEqual(preview.status_code, 200, preview.data)
+            self.assertTrue(preview.data["ready"], preview.data)
+            self.assertEqual(preview.data["options"]["sales_rule"]["id"], "verified-default")
+            before = self.dispatch_state()
+            missing = api.post(path, {}, format="json", **request_headers)
+            self.assertEqual(missing.status_code, 400, missing.data)
+            self.assertIn("Refresh the invoice preview", str(missing.data))
+            stale = api.post(path, {"preview_digest": "f" * 64}, format="json", **request_headers)
+            self.assertEqual(stale.status_code, 409, stale.data)
+            self.assertFalse(self.order.shipment_invoices.exists())
+            self.assertEqual(self.dispatch_state(), before)
+            reviewed = {"sales_rule_id": "verified-default", "preview_digest": preview.data["preview_digest"]}
+            created = api.post(path, reviewed, format="json", **request_headers)
+            self.assertEqual(created.status_code, 201, created.data)
+            retry = api.post(path, reviewed, format="json", **request_headers)
+            self.assertEqual((retry.status_code, retry.data), (200, created.data))
+            self.assertEqual(self.order.shipment_invoices.count(), 1)
+            self.assertEqual(self.dispatch_state()["jobs"], before["jobs"])
+
     def test_prepared_invoice_business_approval_does_not_authorize_tally_send(self):
         from .invoice_setup_verification import PREPARED
         from .optional_execution_authority import BUSINESS_APPROVED
@@ -2085,6 +2118,19 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             financial_changes = SyncChange.objects.filter(company_id=self.brand.pk, entity="financial", action="invalidated")
             start_count = financial_changes.count()
             proof = self._optional_readback(claim, identity=f"{self.first.dataset_observed_guid}-00000049")
+            # Windows wrote the exact result in its protected journal before
+            # StockFlow became unreachable. A late report cannot permit another send.
+            TallyInvoiceSyncJob.objects.filter(pk=prepared.data["id"]).update(
+                claim_expires_at=timezone.now() - timedelta(seconds=1),
+            )
+            self.assertEqual(device_call("claim_optional_invoice", window).status_code, 409)
+            self.assertEqual(device_call("recheck_optional_invoice", window, claim["scope"]).status_code, 400)
+            wrong_scope = {**proof, "scope": {**claim["scope"], "installation_id": str(uuid4())}}
+            self.assertEqual(device_call("report_optional_invoice", window, wrong_scope).status_code, 400)
+            wrong_receipt = {**proof, "receipt": {**proof["receipt"], "master_id": 99}}
+            self.assertEqual(device_call("report_optional_invoice", window, wrong_receipt).status_code, 400)
+            self.assertEqual(TallyInvoiceSyncJob.objects.get(pk=prepared.data["id"]).status, "PROCESSING")
+            self.assertEqual(financial_changes.count(), start_count)
             with mock.patch("apps.tally.invoice_rehearsal._current_dispatch_approval",
                             side_effect=ValidationError({"invoice": ["verification_stale"]})):
                 result = device_call("report_optional_invoice", window, proof)

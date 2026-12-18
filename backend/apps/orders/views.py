@@ -1533,6 +1533,10 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         remaining = _remaining_invoice_pieces(shipment, invoices)
         if quantities is None and invoices and not any(remaining.values()):
             return Response({"invoice_id": invoices[-1].pk, "invoice_number": invoices[-1].invoice_number})
+        if not preview_only and company and company.sales_rules is not None and (
+            not isinstance(digest, str) or not fullmatch(r"[0-9a-f]{64}", digest)
+        ):
+            raise ValidationError("Refresh the invoice preview before preparing this invoice.")
         if state and state.pause.get("purpose") == "RETIREMENT":
             raise WorkBlocked("Company switching is in progress. Reopen the order after the workspace is active.")
         selected_pieces = remaining if quantities is None else quantities
