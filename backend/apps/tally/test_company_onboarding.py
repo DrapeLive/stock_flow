@@ -1,4 +1,5 @@
 from datetime import timedelta
+from importlib import import_module
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -183,6 +184,51 @@ class DurableOnboardingTests(TransactionTestCase):
         self.assertEqual(self.post(self.admin, switch_url, archive_current=True,
                                   confirmation=preview.data["confirmation"]).status_code, 400)
         preview = self.admin.get(switch_url)
+        with connection.cursor() as cursor:
+            # Reproduce the restored database's missing column ACLs. The census
+            # can still pass with its read grants, but activation must roll back.
+            cursor.execute("""
+                REVOKE UPDATE (first_managed_at, workspace_revision) ON public.business_brand
+                    FROM stockflow_restore_archive_executor;
+                REVOKE INSERT (id,brand_id,name,mode,status,created_at,updated_at,archived_at),
+                    UPDATE (status,activated_at,archived_at) ON public.business_commercialdataset
+                    FROM stockflow_restore_archive_executor;
+                REVOKE UPDATE (id) ON public.accounts_user, public.agents_agent
+                    FROM stockflow_restore_archive_executor;
+                REVOKE UPDATE (dataset_id,company_id) ON public.customers_customer
+                    FROM stockflow_restore_archive_executor;
+                REVOKE UPDATE (dataset_id) ON public.orders_order FROM stockflow_restore_archive_executor;
+            """)
+        self.assertEqual(self.admin.get(switch_url).data["blockers"], [])
+        self.admin.raise_request_exception = False
+        try:
+            failed = self.post(self.admin, switch_url, archive_current=True, confirmation=preview.data["confirmation"])
+        finally:
+            self.admin.raise_request_exception = True
+        self.assertEqual(failed.status_code, 500)
+        self.assertTrue(operating_context(self.brand.pk).legacy)
+        self.assertFalse(Customer.objects.filter(company=self.brand, dataset_id=company.dataset_id).exists())
+        self.assertFalse(CommercialDataset.objects.filter(brand=self.brand, status="ARCHIVED").exists())
+
+        repair = import_module("apps.business.migrations.0012_restore_legacy_archive_grants")
+        receipts = import_module("apps.business.migrations.0013_legacy_archive_receipt_ids")
+        with connection.schema_editor() as schema_editor:
+            repair.restore_archive_grants(None, schema_editor)
+            receipts.update_archive_function(None, schema_editor)
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT has_table_privilege('stockflow_restore_archive_executor', 'public.business_brand', 'UPDATE'),
+                       has_column_privilege('stockflow_restore_archive_executor', 'public.business_brand', 'workspace_revision', 'UPDATE'),
+                       has_column_privilege('stockflow_restore_archive_executor', 'public.business_brand', 'is_active', 'UPDATE')
+            """)
+            self.assertEqual(cursor.fetchone(), (False, True, False))
+            cursor.execute("SELECT last_value + CASE WHEN is_called THEN 1 ELSE 0 END FROM business_commercialdataset_id_seq")
+            reserved_id = cursor.fetchone()[0]
+            cursor.execute(
+                "INSERT INTO stockflow_restore_archive.receipt VALUES (%s, %s, clock_timestamp())",
+                [reserved_id, "receipt retained by a prior restore"],
+            )
+        preview = self.admin.get(switch_url)
         switched = self.post(self.admin, switch_url, archive_current=True, confirmation=preview.data["confirmation"])
         self.assertEqual(switched.status_code, 200, switched.data)
         self.assertEqual(operating_context(self.brand.pk).dataset_id, company.dataset_id)
@@ -193,6 +239,13 @@ class DurableOnboardingTests(TransactionTestCase):
         self.assertEqual(order.dataset_id, customer.dataset_id)
         self.assertEqual(changed.dataset_id, customer.dataset_id)
         self.assertEqual(order.status, "PENDING")
+        self.assertNotEqual(customer.dataset_id, reserved_id)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT scope_fingerprint FROM stockflow_restore_archive.receipt WHERE archive_id=%s", [reserved_id])
+            self.assertEqual(cursor.fetchone()[0], "receipt retained by a prior restore")
+        self.assertTrue(TallySyncRequest.objects.filter(connection=company, status="QUEUED", workspace_revision=1).exists())
+        self.assertNotEqual(self.post(self.admin, switch_url, archive_current=True,
+                                     confirmation=preview.data["confirmation"]).status_code, 200)
 
     def _first_master_capture(self, *, legacy=False):
         from .automatic_onboarding import STATISTICS

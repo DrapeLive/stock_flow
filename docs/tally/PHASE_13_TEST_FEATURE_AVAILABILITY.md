@@ -124,6 +124,14 @@ The connector uses automatic folder verification for the configured Tally path a
 
 The signed 1.0.29 test MSI is staged at `%LOCALAPPDATA%\StockFlow\qualification-builds\onboarding-continuation\signed-test-1.0.29\XL-Apparals-Tally-Connector-Test-Setup.msi`. Package identity and the test publisher signature passed verification. SHA-256 `AB137812758EBB58C6FBC5CB3CF9D387E02C148A3BFAC03DB9FFBC941FD51B6D`. The source fix has focused regression and package-build evidence. Installed preparation evidence remains from 1.0.28 after folder selection.
 
+### Archive and Activate on the restored backend
+
+The Samsung received a valid company-switch preview, then the activation POST returned HTTP 500. PostgreSQL recorded SQLSTATE 42501 on the brand row lock inside the archive routine. The existing archive role could read the census and was missing its original column-level archive grants. The transaction rolled back. The rollout also found that the dataset sequence would next return ID 3, which a retained archive receipt still reserved.
+
+Migrations `business.0012_restore_legacy_archive_grants` and `business.0013_legacy_archive_receipt_ids` restore the installer grants for the dedicated non-login role and make the archive routine reserve an available ID in the same transaction as activation. The existing receipt and signed preview, tenant and workspace checks remain in use. Only the test database was migrated. The existing API, worker, routes and database volume remained in service. The pre-migration schema and ACL snapshot was verified. Before and after the migration, the database had 1,432 customers, 328 orders, two preparing datasets, one retained receipt and zero financial checkpoints. Public test HTTPS health returned HTTP 200.
+
+Three focused PostgreSQL regressions passed. The activation test reproduced the missing grants and rollback, repaired the grants, activated through the API with a fresh confirmation, preserved the conflicting receipt and order status, rejected replay and queued the initial financial sync. The operator confirms the installed Samsung switch through the existing app.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

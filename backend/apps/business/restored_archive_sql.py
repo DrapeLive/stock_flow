@@ -25,6 +25,18 @@ def relationship_guards():
 LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$ {body} $$;"""
 
 
+ARCHIVE_WRITE_GRANTS = """
+GRANT INSERT ON stockflow_restore_archive.receipt TO stockflow_restore_archive_executor;
+GRANT UPDATE (first_managed_at, workspace_revision) ON public.business_brand TO stockflow_restore_archive_executor;
+GRANT INSERT (id,brand_id,name,mode,status,created_at,updated_at,archived_at),
+    UPDATE (status,activated_at,archived_at) ON public.business_commercialdataset TO stockflow_restore_archive_executor;
+GRANT USAGE ON SEQUENCE public.business_commercialdataset_id_seq TO stockflow_restore_archive_executor;
+GRANT UPDATE (id) ON public.accounts_user, public.agents_agent TO stockflow_restore_archive_executor;
+GRANT UPDATE (dataset_id, company_id) ON public.customers_customer TO stockflow_restore_archive_executor;
+GRANT UPDATE (dataset_id) ON public.orders_order TO stockflow_restore_archive_executor;
+"""
+
+
 SQL = r"""
 BEGIN;
 SELECT public.sf_dataset_require(current_database() = :'archive_database', 'incorrect test database');
@@ -45,20 +57,13 @@ INSERT INTO stockflow_restore_archive.scope VALUES (
 
 GRANT USAGE ON SCHEMA public, stockflow_restore_archive TO stockflow_restore_archive_executor;
 GRANT SELECT ON stockflow_restore_archive.scope TO stockflow_restore_archive_executor;
-GRANT INSERT ON stockflow_restore_archive.receipt TO stockflow_restore_archive_executor;
 GRANT SELECT ON public.business_brand, public.business_commercialdataset,
     public.customers_customer, public.orders_order, public.accounts_user, public.agents_agent,
     public.orders_dispatchinvoice, public.orders_orderitem, public.items_item, public.items_itemvariant,
     public.tally_tallycompanyconnection, public.tally_tallyledger,
     public.tally_tallyinvoicesyncjob, public.tally_tallyledgersyncjob,
     public.tally_tallyfleetstate, public.tally_tallysyncrequest TO stockflow_restore_archive_executor;
-GRANT UPDATE (first_managed_at, workspace_revision) ON public.business_brand TO stockflow_restore_archive_executor;
-GRANT INSERT (brand_id,name,mode,status,created_at,updated_at,archived_at),
-    UPDATE (status,activated_at,archived_at) ON public.business_commercialdataset TO stockflow_restore_archive_executor;
-GRANT USAGE ON SEQUENCE public.business_commercialdataset_id_seq TO stockflow_restore_archive_executor;
-GRANT UPDATE (id) ON public.accounts_user, public.agents_agent TO stockflow_restore_archive_executor;
-GRANT UPDATE (dataset_id, company_id) ON public.customers_customer TO stockflow_restore_archive_executor;
-GRANT UPDATE (dataset_id) ON public.orders_order TO stockflow_restore_archive_executor;
+""" + ARCHIVE_WRITE_GRANTS + r"""
 
 CREATE FUNCTION stockflow_restore_archive.census(brand bigint, actor bigint, destination bigint)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $census$
@@ -172,8 +177,16 @@ BEGIN
         RAISE EXCEPTION 'Restored archive requires verified destination customers' USING ERRCODE='23514';
     END IF;
 
-    INSERT INTO public.business_commercialdataset(brand_id,name,mode,status,created_at,updated_at,archived_at)
-      VALUES(brand,'Existing StockFlow data','STANDALONE','ARCHIVED',boundary,boundary,boundary) RETURNING id INTO archived;
+    -- A restored receipt may reserve an ID beyond the current dataset sequence.
+    -- Reserve a free archive ID in this transaction before writing any records.
+    LOOP
+        archived := nextval('public.business_commercialdataset_id_seq');
+        INSERT INTO stockflow_restore_archive.receipt VALUES(archived,expected,boundary)
+          ON CONFLICT DO NOTHING;
+        EXIT WHEN FOUND;
+    END LOOP;
+    INSERT INTO public.business_commercialdataset(id,brand_id,name,mode,status,created_at,updated_at,archived_at)
+      VALUES(archived,brand,'Existing StockFlow data','STANDALONE','ARCHIVED',boundary,boundary,boundary);
     UPDATE public.customers_customer c SET dataset_id=archived, company_id=brand
       WHERE c.dataset_id IS NULL AND (c.company_id=brand OR EXISTS (
         SELECT 1 FROM public.agents_agent a JOIN public.accounts_user u ON u.id=a.user_id
@@ -187,7 +200,6 @@ BEGIN
     PERFORM public.sf_dataset_require(affected=(proof->>'orders')::bigint, 'order archive coverage changed');
     UPDATE public.business_commercialdataset SET status='ACTIVE', activated_at=boundary WHERE id=destination AND brand_id=brand;
     UPDATE public.business_brand SET first_managed_at=boundary, workspace_revision=1 WHERE id=brand;
-    INSERT INTO stockflow_restore_archive.receipt VALUES(archived,expected,boundary);
     RETURN archived;
 END
 $apply$;
@@ -207,6 +219,19 @@ def archive_functions():
     start = SQL.index("CREATE FUNCTION stockflow_restore_archive.census(")
     end = SQL.index("ALTER FUNCTION stockflow_restore_archive.census(")
     return SQL[start:end].replace("CREATE FUNCTION ", "CREATE OR REPLACE FUNCTION ")
+
+
+def archive_apply_installed(cursor):
+    cursor.execute("""
+        SELECT EXISTS (
+            SELECT 1 FROM pg_catalog.pg_proc AS f
+            JOIN pg_catalog.pg_roles AS r ON r.oid = f.proowner
+            WHERE f.oid = pg_catalog.to_regprocedure('stockflow_restore_archive.apply(bigint,bigint,bigint,text)')
+              AND f.prosecdef AND r.rolname = 'stockflow_restore_archive_executor'
+              AND NOT r.rolcanlogin AND NOT r.rolsuper
+        )
+    """)
+    return cursor.fetchone()[0]
 
 
 AUTOMATIC_SCOPE = """
