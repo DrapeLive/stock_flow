@@ -1,5 +1,7 @@
 # P09 web financial storage
 
+**Approved 18 December 2026 platform policy.** Financial reports and documents on web and installed PWA require a current authorized online response. Full supported offline financial access belongs to the qualified native application. The earlier browser financial-persistence objective is superseded. Existing browser catalogue, order and draft retention remain in scope. The existing online-only implementation has focused evidence. Installed browser and PWA acceptance of that boundary remains open.
+
 Baseline `ea6ff92602a41f0673b76a8081caebf82a98b4b8` includes the accepted P06 native order history. P05 was verified at `55f67bfe9ecc1929534a0f2e6308630cf636ab1f`.
 
 ## Browser security boundary

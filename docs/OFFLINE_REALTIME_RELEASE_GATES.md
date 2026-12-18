@@ -1,6 +1,6 @@
 # Mandatory offline and realtime release gates
 
-**Decision recorded: 15 December 2026. Production status: NO-GO.**
+**Decision recorded 15 December 2026. Platform policy updated 18 December 2026. Production NO-GO.**
 
 Complete supported offline operation and application-wide automatic freshness are mandatory release requirements for XL Apparals / StockFlow. They are no longer optional enhancements. Every blocking gate below must have qualifying evidence for the intended release before production approval.
 
@@ -22,7 +22,8 @@ Installed financial company switching is also a mandatory production gate. The i
 - Retained data must identify its freshness and coverage. A bounded subset must not be presented as the complete server history.
 - Local data must remain scoped to API origin, tenant/Brand, user, role, business, dataset/workspace revision and applicable permissions.
 - Retained access lasts only for the authorized offline lease, capped by session expiry. Expired or definitively denied content must be hidden, including on an already-open screen.
-- Eligible encrypted Android projections have an approved maximum of eight hours under a signed entitlement. Expiry preserves encrypted records, exact document versions, eligible drafts and synchronization cursors. Renewal requires an authenticated catch-up for the current scope. Only a genuine cursor or scope reset rebuilds the affected projection. [Technical contract](realtime-sync-deployment.md#native-offline-entitlement)
+- Eligible encrypted Android projections use a separate signed offline entitlement. The approved deadline is the earliest of eight hours after issuance, session-family expiry, the applicable permission deadline and any stricter projection or security deadline. It may outlive the online access JWT and cannot authorize API calls or confirmed writes. Expiry preserves encrypted records, exact document versions, eligible drafts and synchronization cursors. Renewal requires an authenticated catch-up for the current scope. Only a genuine cursor or scope reset rebuilds the affected projection. [Technical contract](realtime-sync-deployment.md#native-offline-entitlement)
+- A disconnected device may continue authorized local reads until its remaining signed grant expires. Reconnect must apply server-side revocation before restoring protected access. Process restart and sleep must preserve the elapsed-time deadline. Reboot and lost or invalid time or key evidence require fresh online authority.
 - Local order drafts must preserve items, sizes, quantities, displayed prices, notes, delivery fields, operation identity and uncertain submission state across restarts and supported upgrades.
 - Reconnection must recover the current authorized state automatically. An eligible draft is placed only after the user explicitly submits it online.
 - Stock reservation, packing confirmation, dispatch, invoices and accounting effects require authoritative server acknowledgment. An offline draft does not reserve stock or promise availability.
@@ -35,10 +36,10 @@ Installed financial company switching is also a mandatory production gate. The i
 | --- | --- | --- |
 | Flutter on supported Android devices | Catalogue, authorized directory and orders, durable drafts, supported protected financial projections and on-demand documents, applicable reference and summary views. | Sensitive persistence uses SQLCipher and OS-protected keys. Current encrypted directory pilot is Android-specific. |
 | Web and installed PWA | Authorized retained catalogue, directory, orders and drafts through the existing IndexedDB and application shell paths; supported nonfinancial references and summaries. | IndexedDB is protected by the application origin, not encrypted against code executing in that origin. Keep stored fields minimized. |
-| Browser financial reports | Current authorized reports refresh automatically when connected and clearly show unavailability while disconnected. | Financial payloads and credentials remain outside IndexedDB and the service-worker cache. This is an explicit platform boundary; this document does not authorize persistent browser financial data. |
+| Browser and PWA financial reports and documents | Current authorized reports refresh automatically when connected and clearly show unavailability while disconnected. Full supported offline financial access is a native application requirement. | The approved online-only policy supersedes the former browser financial-persistence requirement. Financial payloads and credentials remain outside IndexedDB and the service-worker cache. |
 | Archived or oversized information | Existing authorized on-demand reads with truthful unavailable/coverage states when beyond the retained window. | Do not broaden historical access, fabricate zero balances, or silently substitute an incomplete projection for a complete report. |
 
-Adding browser financial persistence or expanding native sensitive fields requires its own reviewed security design. Missing customer-detail, dashboard or other eligible offline coverage cannot be dismissed as complete merely because a list shell is cached.
+Test the approved browser financial boundary independently of browser commerce retention. Reconcile retained records and coverage for eligible customer details, dashboards and other offline surfaces before qualifying them.
 
 ### Automatic freshness
 
@@ -165,7 +166,7 @@ Qualify the 30-reader prerequisite before higher financial tiers. For every load
 3. Retain and restart a draft in the existing cart, reconnect and explicitly submit. Exercise uncertain results, stale concurrent tabs and replay.
 4. Test service-worker upgrade, stale asset replacement, quota failure and site-data eviction. Recovery must not mix accounts, workspaces or incomplete snapshots.
 5. Exercise rotating session renewal, competing tabs, logout, offline logout/reconnect revocation, role changes, reassignment and workspace changes.
-6. Confirm authorized financial refresh online. Inspect storage and requests to ensure financial API responses and credentials are not persisted by the service worker or entity stores.
+6. Confirm authorized financial refresh online, clear protected views on disconnect and reauthorize restored pages. Inspect HTTP and service-worker caches, IndexedDB and other browser storage for financial payloads. Check that delayed responses after logout, account replacement or workspace switching cannot restore financial content.
 7. Run the installed agent PWA cases on both supported Android and iPhone environments. A development browser result does not qualify the optimized installed PWA.
 8. Record page-ready and commit-to-visible latency alongside complete HTTP measurements. Verify reconnect recovery without manual refresh.
 
