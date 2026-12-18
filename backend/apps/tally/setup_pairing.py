@@ -12,7 +12,7 @@ from apps.business.models import CommercialDataset
 
 from . import fleet
 from .company_observations import consume_challenge, issue_challenge, verified_observation
-from .connection_lifecycle import matches_identifier
+from .connection_lifecycle import guid, matches_identifier
 from .dataset_identity import bind_verified_connection
 from .models import (
     CompanyIdentityEvidence, TallyAgent, TallyCompanyConnection, TallyFleetState, TallyManagementAudit,
@@ -180,3 +180,34 @@ def _enroll_prepared_year(technical, agent, context, actor, device):
     state.save(update_fields=["scope", "installations"])
     fleet.audit(state, YEAR_ENROLLED, actor, fleet_id=state.pk, enrollment=key, credential=scope["credential"])
     return {"installation": key, "secret": secret}
+
+
+def upgrade_preparation_installation(agent, raw_device, *, claim):
+    """Reuse the original administrator and device authorization for an unmigrated preparation."""
+    from . import company_onboarding as authority
+
+    device = guid(raw_device)
+    if not device or not agent.is_preparation_only or not authority.enabled():
+        return None
+    with commercial_operation(agent.company.pk) as context:
+        technical = authority._technical(context.brand_id, agent.connection.dataset_id)
+        if (not technical or technical.agent.pk != agent.pk or technical.successor_review_id
+                or technical.dataset.status != "PREPARING" or not context.available or context.paused):
+            return None
+        audits = authority._events(technical)
+        enrollment = audits.filter(action=REDEEMED).select_related("actor").order_by("-pk").first()
+        if (not enrollment or enrollment.details.get("device") != str(device)
+                or not active_request_administrator(enrollment.actor_id, context.brand_id)
+                or not TallyManagementAudit.objects.filter(pk=enrollment.details.get("invitation"), company_id=context.brand_id,
+                    actor_id=enrollment.actor_id, action=ISSUED, details__workspace=context.event_scope).exists()
+                or audits.filter(action__in=(authority.PREPARE, authority.ACTIVATE, authority.REVOKE)).exists()
+                or TallySyncRequest.objects.filter(connection=technical).exists()
+                or TallySyncRun.objects.filter(connection=technical).exists()):
+            return None
+        if not claim:
+            return {"enabled": True, "initial_automatic": True, "request": None}
+        installed = _enroll_prepared_year(technical, agent, context, enrollment.actor, device)
+        audits.get_or_create(company_id=context.brand_id, actor=enrollment.actor, connection=technical,
+            action=authority.REQUEST, details={"source_revision": context.revision})
+        return {"enabled": True, "initial_automatic": True, "request": None,
+                "preparation_installation": installed}

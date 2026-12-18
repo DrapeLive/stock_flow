@@ -174,7 +174,8 @@ def _year_destination(context, destination, prepared, blockers, *, pin_required=
     approval = (prepared if pin_required else
                 financial_year_baseline(context.brand_id, destination.pk, 1 if context.legacy else context.revision + 2))
     if not approval or destination.mode != CommercialDataset.Mode.TALLY:
-        blockers["VERIFIED_LEDGER_SYNC_REQUIRED" if pin_required else "FINANCIAL_YEAR_APPROVAL_REQUIRED"] += 1
+        first_company = enabled() and context.mode == CommercialDataset.Mode.STANDALONE
+        blockers["VERIFIED_LEDGER_SYNC_REQUIRED" if pin_required or first_company else "FINANCIAL_YEAR_APPROVAL_REQUIRED"] += 1
         return None, None, None
     states = list(TallyFleetState.objects.filter(connection_id=approval.get("connection"),
         connection__company_id=context.brand_id, connection__dataset=destination,
@@ -452,7 +453,7 @@ def _switch_guidance(context, destination, preview):
     elif enabled():
         state, _ = installation(technical)
         if state is None:
-            message = "This company is connected. Complete authorization for its Windows installation in Company review."
+            message = "Open the Windows connector to resume this company's device setup and first verified sync."
         elif preview.get("initial_sync"):
             message = "Keep the Windows connector open until its verified ledger import finishes."
         else:

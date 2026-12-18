@@ -279,6 +279,11 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
     final ready = _switchReady(preview) && _error == null;
     final loading = _busy && preview == null;
     final outgoingScope = _scope(preview?['workspace'] as Map?);
+    final standaloneSource =
+        (preview?['current'] as Map?)?['mode'] == 'STANDALONE';
+    final awaitingFirstLedgerSync =
+        (preview?['destination'] as Map?)?['status'] == 'PREPARING' &&
+            blockers.containsKey('VERIFIED_LEDGER_SYNC_REQUIRED');
     final otherCodes = blockers.keys.toSet().difference({
       ..._orderChecks,
       ..._invoiceChecks,
@@ -310,7 +315,7 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
           checked: preview != null),
       _checkRow('Outgoing connector', _fleetChecks, blockers,
           label: fleet == null
-              ? (ready ? 'Not required' : null)
+              ? (standaloneSource || ready ? 'Not required' : null)
               : switch (fleet['state']) {
                   'ACTIVE' => 'Active',
                   'DRAINED'
@@ -319,7 +324,8 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
                     'Drained',
                   _ => 'Awaiting drain',
                 },
-          checked: ready ||
+          checked: standaloneSource ||
+              ready ||
               fleet?['state'] == 'DRAINED' && fleet?['purpose'] == 'RETIREMENT',
           waiting: true,
           awaiting:
@@ -330,7 +336,11 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
           checked: ready || preview?['invoice_configuration'] != null),
       _checkRow(
           'Financial readiness and company identity', _identityChecks, blockers,
-          checked: ready || preview?['invoice_configuration'] != null),
+          checked: ready || preview?['invoice_configuration'] != null,
+          awaiting: awaitingFirstLedgerSync,
+          note: awaitingFirstLedgerSync
+              ? 'Financial readiness is checked after the first verified ledger sync.'
+              : null),
       if (blockers.containsKey('LEGACY_ARCHIVE_REQUIRED'))
         _checkRow('Archive existing StockFlow data',
             const {'LEGACY_ARCHIVE_REQUIRED'}, blockers,

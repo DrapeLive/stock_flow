@@ -111,6 +111,42 @@ class DurableOnboardingTests(TransactionTestCase):
     def test_enrolled_admin_authorizes_first_master_capture(self):
         self._first_master_capture()
 
+    def test_existing_preparation_device_can_resume_after_durable_onboarding_is_enabled(self):
+        from .company_onboarding import REQUEST, installation
+
+        identity = str(uuid4())
+        with override_settings(TALLY_DURABLE_ONBOARDING_ENABLED=False):
+            issued = self.post(self.admin, "/api/tally/device-pairing/", device=self.device)
+            self.assertEqual(issued.status_code, 201, issued.data)
+            connector = APIClient()
+            result = connector.post("/api/tally/connector/device-pairing/", {
+                "code": issued.data["code"], "device": self.device, "observed_guid": identity,
+                "observed_company": "Previously prepared", "payload_sha256": "a" * 64,
+            }, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        connector.credentials(HTTP_AUTHORIZATION=f"Bearer {result.data['token']}")
+        self.assertNotIn("installation", result.data)
+        company = TallyCompanyConnection.objects.get(company=self.brand, external_id=identity)
+        rejected = self.post(connector, self.prepared_url, action="claim", enrollment_device=str(uuid4()))
+        self.assertEqual(rejected.status_code, 403, rejected.data)
+        status = self.post(connector, self.prepared_url, action="status", enrollment_device=self.device)
+        self.assertTrue(status.data["initial_automatic"])
+        self.assertEqual(installation(company), (None, None))
+        upgraded = self.post(connector, self.prepared_url, action="claim", enrollment_device=self.device)
+        self.assertEqual(upgraded.status_code, 200, upgraded.data)
+        new_installation = upgraded.data["preparation_installation"]
+        self.assertEqual(TallyManagementAudit.objects.filter(connection=company, action=REQUEST).count(), 1)
+        retry = self.post(connector, self.prepared_url, action="claim", enrollment_device=self.device)
+        self.assertEqual(retry.status_code, 200, retry.data)
+        new_installation = retry.data["preparation_installation"]
+        connector.credentials(HTTP_AUTHORIZATION=f"Bearer {result.data['token']}",
+                              HTTP_X_TALLY_INSTALLATION=new_installation["installation"],
+                              HTTP_X_TALLY_INSTALLATION_KEY=new_installation["secret"])
+        claim = self.post(connector, self.prepared_url, action="claim")
+        self.assertEqual(claim.status_code, 200, claim.data)
+        self.assertIn("initial_probe", claim.data)
+        self.assertFalse(TallySyncRun.objects.filter(connection=company).exists())
+
     @override_settings(TALLY_SYNTHETIC_LIFECYCLE_ENABLED=False)
     def test_first_switch_verifies_and_archives_legacy_records_after_confirmation(self):
         from apps.business.restored_archive_sql import automatic_archive_install_sql

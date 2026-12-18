@@ -241,7 +241,7 @@ void main() {
       'datasets': [company],
     });
     mockGet('/api/tally/workspaces/2/', body: {
-      'current': {'name': 'Existing StockFlow data'},
+      'current': {'name': 'Existing StockFlow data', 'mode': 'STANDALONE'},
       'destination': company,
       'archive': {'customers': 1431, 'orders': 326, 'open_orders': 12},
       'destination_customers': 1425,
@@ -265,6 +265,7 @@ void main() {
     expect(find.text('Customers in current workspace'), findsOneWidget);
     expect(find.text('326'), findsOneWidget);
     await _openChecks(tester);
+    expect(find.text('Not required'), findsOneWidget);
     await tester.tap(find.text('Archive existing StockFlow data'));
     await tester.pumpAndSettle();
     expect(find.textContaining('need a verified archive'), findsOneWidget);

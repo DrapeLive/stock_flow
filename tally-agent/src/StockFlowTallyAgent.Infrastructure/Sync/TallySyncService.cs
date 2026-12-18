@@ -219,7 +219,12 @@ public class TallySyncService
             return (false, "Action required", XmlTallyDataSource.ProviderHeldMessage);
         try
         {
-            var status = await backend.PreparedMastersAsync(settings, new { action = "status" }, ct);
+            var status = await backend.PreparedMastersAsync(settings, new
+            {
+                action = "status",
+                enrollment_device = settings.FleetInstallation is null
+                    ? (_settings as SqliteSettingsRepository)?.GetAccountingInstallation() : null
+            }, ct);
             if (status.GetProperty("enabled").GetBoolean() && status.TryGetProperty("initial_automatic", out var automatic)
                 && automatic.ValueKind == JsonValueKind.True)
                 return (true, "Initial synchronization", "The approved import starts automatically. Keep Tally open.");
@@ -259,7 +264,22 @@ public class TallySyncService
         MasterSourceWindow? observed = null;
         try
         {
-            scope = await backend.PreparedMastersAsync(settings, new { action = "claim", manual }, ct);
+            scope = await backend.PreparedMastersAsync(settings, new
+            {
+                action = "claim", manual,
+                enrollment_device = settings.FleetInstallation is null ? journal.GetAccountingInstallation() : (Guid?)null
+            }, ct);
+            if (settings.FleetInstallation is null && scope.TryGetProperty("preparation_installation", out var enrollment))
+            {
+                var installation = enrollment.GetProperty("installation").GetGuid();
+                var secret = enrollment.GetProperty("secret").GetString();
+                if (installation == Guid.Empty || string.IsNullOrWhiteSpace(secret))
+                    throw new InvalidDataException("XL Apparals did not return a scoped preparation installation.");
+                settings.FleetInstallation = installation.ToString("D");
+                settings.FleetSecret = secret;
+                await journal.SaveAsync(settings, CancellationToken.None);
+                scope = await backend.PreparedMastersAsync(settings, new { action = "claim", manual }, ct);
+            }
             if (scope.TryGetProperty("initial_probe", out var probe))
             {
                 var endpoint = ResolveXmlUrl(settings) ?? throw new InvalidDataException("Open the local Tally XML connection.");

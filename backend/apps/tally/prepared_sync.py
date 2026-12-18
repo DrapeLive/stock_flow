@@ -139,6 +139,13 @@ class PreparedMasterConnectorView(APIView):
         action = request.data.get("action")
         from .automatic_onboarding import INSTALLED, advance, initial_request, seal_initial_capture
 
+        if (action in ("status", "claim") and request.data.get("enrollment_device")
+                and not request.headers.get("X-Tally-Installation") and not request.headers.get("X-Tally-Installation-Key")):
+            from .setup_pairing import upgrade_preparation_installation
+
+            upgraded = upgrade_preparation_installation(agent, request.data["enrollment_device"], claim=action == "claim")
+            if upgraded:
+                return Response(upgraded, headers={"Cache-Control": "private, no-store"})
         if action in ("status", "claim"):
             advance(request, agent)
             technical = agent.connection
