@@ -60,10 +60,17 @@ class SyncClient with WidgetsBindingObserver {
   int _attempt = 0;
   String? _workspace;
   int? _company;
+  String? _operatingMode;
   int _generation = 0;
   Future<void>? _workspaceConfirmation;
 
   bool get isRunning => _running;
+  bool get isConnected => _socket != null;
+
+  Iterable<CatalogueSync> get _projections => _operatingMode == 'STANDALONE'
+      ? CatalogueSync.protectedProjections
+          .where((projection) => !CatalogueSync.tallyProjections.contains(projection))
+      : CatalogueSync.protectedProjections;
 
   Future<void> start() async {
     if (!enabled) {
@@ -87,9 +94,7 @@ class SyncClient with WidgetsBindingObserver {
       if (_workspace != null &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
         // Check the projection even when a committed publication hint was lost.
-        for (final projection in CatalogueSync.protectedProjections) {
-          unawaited(projection.refreshIfDue());
-        }
+        _refreshProtectedProjections();
       }
     });
     await _connect();
@@ -105,6 +110,7 @@ class SyncClient with WidgetsBindingObserver {
     _workspaceConfirmation = null;
     _workspace = null;
     _company = null;
+    _operatingMode = null;
     _reconnect?.cancel();
     _fallback?.cancel();
     unawaited(_connectivity?.cancel());
@@ -149,7 +155,7 @@ class SyncClient with WidgetsBindingObserver {
       if (generation != _generation || !_running) return;
       final ticket = (res.data?['ticket'] ?? '').toString();
       if (ticket.isEmpty) throw StateError('missing ticket');
-      await _adoptWorkspace(res.data, renewEntitlement: true);
+      await _adoptWorkspace(res.data);
       if (!_running || generation != _generation) return;
 
       // The ticket already confirmed the workspace. Catch up while the
@@ -163,6 +169,7 @@ class SyncClient with WidgetsBindingObserver {
       }
       _socket = socket;
       _attempt = 0;
+      if (_workspace != null) _refreshProtectedProjections(reconnected: true);
       socket.listen(
         _onMessage,
         onDone: () => _onDisconnect(socket),
@@ -208,9 +215,11 @@ class SyncClient with WidgetsBindingObserver {
     }
   }
 
-  void _refreshProtectedProjections() {
-    for (final projection in CatalogueSync.protectedProjections) {
-      unawaited(projection.refreshDirectory());
+  void _refreshProtectedProjections({bool force = false, bool reconnected = false}) {
+    for (final projection in _projections) {
+      unawaited(force
+          ? projection.refreshDirectory()
+          : projection.refreshIfDue(reconnected: reconnected));
     }
   }
 
@@ -287,8 +296,7 @@ class SyncClient with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _adoptWorkspace(Map<String, dynamic>? data,
-      {bool renewEntitlement = false}) async {
+  Future<void> _adoptWorkspace(Map<String, dynamic>? data) async {
     final workspace = data?['workspace'];
     final company = data?['company_id'];
     if (workspace is! String || company is! num) return;
@@ -300,12 +308,16 @@ class SyncClient with WidgetsBindingObserver {
         _company == company &&
         ApiClient.workspace == key &&
         AppCache.commercialWorkspaceConfirmed;
+    final mode = data?['operating_mode'];
+    if (mode is String || _workspace != workspace || _company != company) {
+      _operatingMode = mode is String ? mode : null;
+    }
     _workspace = workspace;
     _company = company.toInt();
     if (_store.workspace == key && !_store.refreshing) {
       ApiClient.setWorkspace(key);
       AppCache.commercialWorkspaceConfirmed = true;
-      if (!alreadyConfirmed || renewEntitlement) _refreshProtectedProjections();
+      if (!alreadyConfirmed) _refreshProtectedProjections();
       return;
     }
     ApiClient.commercialRefreshPending = true;
@@ -368,7 +380,9 @@ class SyncClient with WidgetsBindingObserver {
       if (generation != _generation) return;
       await _store.setWorkspace(key);
       if (generation == _generation) ApiClient.setWorkspace(key);
-      _refreshProtectedProjections();
+      final mode = state.data?['operating_mode'];
+      _operatingMode = mode is String ? mode : null;
+      _refreshProtectedProjections(force: true);
     } catch (_) {
       // Existing rows stay quarantined until a workspace can be verified.
     }
@@ -730,6 +744,8 @@ class SyncClient with WidgetsBindingObserver {
     _workspace = workspace;
     _company = company;
     final cursor = (state.data?['cursor'] as num?)?.toInt();
+    final mode = state.data?['operating_mode'];
+    _operatingMode = mode is String ? mode : null;
     if (!CatalogueSync.directoryEnabled) {
       await _pullSnapshot('customers', generation, workspace);
     }
@@ -744,7 +760,7 @@ class SyncClient with WidgetsBindingObserver {
     await _store.setWorkspace(key);
     ApiClient.setWorkspace(key);
     ApiClient.commercialRefreshPending = false;
-    _refreshProtectedProjections();
+    _refreshProtectedProjections(force: true);
     await AppCache.invalidate('transports');
     SyncSignals.instance.transports.value++;
     SyncSignals.instance.categories.value++;

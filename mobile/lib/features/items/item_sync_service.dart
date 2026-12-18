@@ -6,6 +6,8 @@ import 'package:flutter/widgets.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/config/app_config.dart';
+import '../../core/sync/sync_client.dart';
+import '../../data/catalogue_database.dart';
 import '../../data/item_store.dart';
 import '../../models/models.dart';
 import 'catalogue_image_cache.dart';
@@ -67,12 +69,12 @@ class ItemSyncService with WidgetsBindingObserver {
       _poll = Timer.periodic(const Duration(seconds: 60), (_) {
         if (WidgetsBinding.instance.lifecycleState ==
             AppLifecycleState.resumed) {
-          trigger();
+          unawaited(refreshIfNeeded());
         }
       });
       _connectivity = Connectivity().onConnectivityChanged.listen((networks) {
         if (networks.any((network) => network != ConnectivityResult.none)) {
-          trigger(force: true);
+          unawaited(refreshIfNeeded(force: true));
         }
       });
     }
@@ -101,10 +103,24 @@ class ItemSyncService with WidgetsBindingObserver {
           projection.directoryRevision.value++;
         }
       }
-      trigger();
+      unawaited(refreshIfNeeded());
     } else {
       unawaited(stopImagePrefetch());
     }
+  }
+
+  Future<void> refreshIfNeeded({bool force = false}) async {
+    if (AppConfig.localCatalogue &&
+        SyncClient.enabled && SyncClient.instance.isConnected) {
+      final owner = CatalogueSync.retainedOwner();
+      if (owner == null) return;
+      final deadline = await CatalogueDatabase.instance.offlineDeadline(owner)
+          .catchError((Object _) => null);
+      final renewBy = DateTime.now().add(const Duration(minutes: 2));
+      if (CatalogueSync.retainedOwner() != owner ||
+          (deadline != null && deadline > renewBy.millisecondsSinceEpoch)) return;
+    }
+    await trigger(force: force);
   }
 
   /// Starts a sync round. Never throws; failures land in [lastError].
@@ -149,10 +165,15 @@ class ItemSyncService with WidgetsBindingObserver {
     if (AppConfig.localCatalogue) {
       final owner = CatalogueSync.retainedOwner();
       if (owner == null) return;
+      var notify = true;
       try {
-        await CatalogueSync.instance
+        final before = await CatalogueDatabase.instance.offlineDeadline(owner);
+        final changed = await CatalogueSync.instance
             .synchronize(owner, (count) => snapshotItems.value = count);
         if (CatalogueSync.retainedOwner() == owner) {
+          final after = await CatalogueDatabase.instance.offlineDeadline(owner);
+          notify = changed || (before == null) != (after == null) ||
+              (before != null && after != null && after < before);
           lastSynced.value = DateTime.now();
           if (_attached &&
               WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
@@ -160,7 +181,7 @@ class ItemSyncService with WidgetsBindingObserver {
           }
         }
       } finally {
-        revision.value++;
+        if (notify) revision.value++;
       }
       return;
     }

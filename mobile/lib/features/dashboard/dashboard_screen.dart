@@ -182,7 +182,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       CatalogueSync.orders.directoryRevision.addListener(_readRetainedOrders);
       CatalogueSync.directory.directoryRevision.addListener(_readLocalDrafts);
       LocalOrderDraft.revision.addListener(_readLocalDrafts);
-      _readRetainedOrders();
       _readLocalDrafts();
     }
   }
@@ -216,7 +215,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       _syncPulse();
       if (ApiClient.hasToken && !ApiClient.commercialRefreshPending) {
         if (CatalogueSync.ordersEnabled) {
-          _readRetainedOrders();
           _readLocalDrafts();
         }
         _loadOrders();
@@ -452,21 +450,27 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final key = query.cacheKey();
     final reading = CatalogueSync.ordersEnabled ? _readRetainedOrders() : Future<void>.value();
     setState(() {
-      _loading = true;
+      _loading = !_hasLiveOrderPage && !_hasRetainedOrderPage;
       _error = null;
     });
     try {
-      if (CatalogueSync.ordersEnabled && ref.read(connectivityProvider).valueOrNull == false) {
+      if (CatalogueSync.ordersEnabled) {
         await reading;
-        if (mounted && gen == _loadOrdersGen) {
+        if (!mounted || gen != _loadOrdersGen ||
+            revision != ApiClient.commercialReadRevision.value) return false;
+        final offline = ref.read(connectivityProvider).valueOrNull == false;
+        final canUseRetained = !_showUnreadOnly && _retainedOrders != null &&
+            _retainedOrderQuery == key;
+        if (offline || (!force && canUseRetained)) {
           setState(() {
             _orders = const [];
             _loadedOrderQuery = null;
             _loading = false;
             _error = _hasRetainedOrderPage ? null : 'Offline order history has not finished syncing.';
           });
+          _syncPulse();
+          return _hasRetainedOrderPage;
         }
-        return _hasRetainedOrderPage;
       }
       final res = await repos.order.getAll(query, forceRefresh: force);
       if (mounted &&

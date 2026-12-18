@@ -225,7 +225,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       _items = ItemStore.instance.entries();
     }
     Perf.end('items', 'TTC');
-    ItemSyncService.instance.trigger();
+    unawaited(ItemSyncService.instance.refreshIfNeeded());
     try {
       final results = await Future.wait([
         repos.order.unpacked(),
@@ -578,8 +578,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
             ),
           ),
           const SizedBox(height: 4),
-          if (_loading && _items.isNotEmpty ||
-              ItemSyncService.instance.syncing.value)
+          if (!_hasRetainedCatalogue &&
+              (_loading && _items.isNotEmpty ||
+                  ItemSyncService.instance.syncing.value))
             const LinearProgressIndicator(minHeight: 2),
           if (ItemSyncService.instance.snapshotItems.value
               case final int staged)

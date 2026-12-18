@@ -372,10 +372,12 @@ class CatalogueSync {
     }
   }
 
-  Future<void> refreshIfDue() async {
+  Future<void> refreshIfDue({bool reconnected = false}) async {
+    if (_directoryRefresh != null) return;
     final last = _lastRefresh;
     final now = DateTime.now();
-    if (last != null && now.difference(last) < const Duration(minutes: 4)) return;
+    if ((!reconnected || _tallyProjection) &&
+        last != null && now.difference(last) < const Duration(minutes: 4)) return;
     if (!_tallyProjection) {
       final deadline = await retainedDeadline().catchError((Object _) => null);
       if (deadline != null && deadline > now.add(const Duration(minutes: 2)).millisecondsSinceEpoch) return;
@@ -398,7 +400,7 @@ class CatalogueSync {
     if (identity == null) return;
     _lastRefresh = DateTime.now();
     final generation = _generation;
-    final work = _refreshAuthorized(identity).then((renewed) {
+    final work = _refreshAuthorized(identity).then((result) {
       if (generation == _generation && identity == _owner()) {
         if (entity == 'customers') _revokingCustomers.clear();
         if (_customerFinance) {
@@ -409,8 +411,10 @@ class CatalogueSync {
           _accountingReadBlocked = false;
           _invalidateView();
         }
-        if (!_accountingList) directoryRevision.value++;
-        if (renewed) onEntitlementRenewed?.call();
+        if (!_accountingList && (result.changed || result.leaseChanged)) {
+          directoryRevision.value++;
+        }
+        if (result.renewed) onEntitlementRenewed?.call();
       }
     }, onError: (Object _) {
       if (generation == _generation) directoryRevision.value++;
@@ -425,10 +429,19 @@ class CatalogueSync {
     await work;
   }
 
-  Future<bool> _refreshAuthorized(String identity) async {
-    final valid = await _store.offlineDeadline(identity);
-    await synchronize(identity, (_) {});
-    return valid == null && await _store.offlineDeadline(identity) != null;
+  Future<({bool changed, bool leaseChanged, bool renewed})> _refreshAuthorized(
+      String identity) async {
+    final before = await _store.offlineDeadline(identity);
+    final changed = await synchronize(identity, (_) {});
+    final after = await _store.offlineDeadline(identity);
+    final renewBy = DateTime.now().add(const Duration(minutes: 2)).millisecondsSinceEpoch;
+    return (
+      changed: changed,
+      leaseChanged: before == null || after == null
+          ? before != after
+          : after < before || (after > before && before <= renewBy),
+      renewed: before == null && after != null,
+    );
   }
 
   Future<RetainedOrderPage?> readOrders({int page = 1, int pageSize = 50,
@@ -540,7 +553,7 @@ class CatalogueSync {
     if (isDirectory) directoryRevision.value++;
   }
 
-  Future<void> synchronize(String identity, void Function(int) progress) async {
+  Future<bool> synchronize(String identity, void Function(int) progress) async {
     final generation = _generation;
     final revision = ApiClient.commercialReadRevision.value;
     bool current() => generation == _generation && _owner() == identity &&
@@ -556,17 +569,17 @@ class CatalogueSync {
             saved['options'] as String,
             current,
             staging: false);
-        if (result) {
+        if (result.applied) {
           if (_customerFinance) await _restoreUnpagedBills(identity, current);
-          return;
+          return result.changed;
         }
-        if (!current()) return;
+        if (!current()) return false;
         if (!_customerFinance || (await _store.state(identity))?['scope'] != '') {
           await _store.clear(identity);
         }
         _invalidateView();
       }
-      if (!current()) return;
+      if (!current()) return false;
       final pending = _resumableSnapshot ? await _store.pendingSnapshot(identity) : null;
       var slot = pending?['slot'] as int? ?? await _store.beginSnapshot(identity);
       var next = pending?['next'] as String?;
@@ -627,11 +640,12 @@ class CatalogueSync {
       final published = await _changes(
           identity, slot, scope, cursor!, options, current,
           staging: true);
-      if (!published) {
+      if (!published.applied) {
         if (_resumableSnapshot && current()) await _store.beginSnapshot(identity);
         throw StateError('Catalogue snapshot expired during synchronization.');
       }
       if (_accountingList && current()) _invalidateView();
+      return current();
     } on DioException catch (error) {
       if (current() && const [401, 403].contains(error.response?.statusCode)) {
         await _store.clear(identity);
@@ -642,8 +656,8 @@ class CatalogueSync {
     }
   }
 
-  Future<bool> _changes(String identity, int slot, String scope, String cursor,
-      String options, bool Function() current,
+  Future<({bool applied, bool changed})> _changes(String identity, int slot,
+      String scope, String cursor, String options, bool Function() current,
       {required bool staging}) async {
     var changed = false;
     for (var pageNumber = 0; pageNumber < 100; pageNumber++) {
@@ -659,7 +673,7 @@ class CatalogueSync {
           _detailRevision++;
           await _store.removeRetainedDetail('customer:$identity');
         }
-        return false;
+        return (applied: false, changed: changed);
       }
       if (page['mode'] != 'delta' || page['scope'] != scope) {
         throw StateError('Catalogue scope changed.');
@@ -696,13 +710,13 @@ class CatalogueSync {
       if (!more) {
         if (!staging && changed && _accountingList && current())
           _invalidateView();
-        return true;
+        return (applied: true, changed: changed);
       }
       cursor = next;
     }
     if (staging) throw StateError('Catalogue catch-up is still in progress.');
     if (changed && _accountingList && current()) _invalidateView();
-    return true;
+    return (applied: true, changed: changed);
   }
 
   static const _billObservation = {

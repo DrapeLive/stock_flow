@@ -133,7 +133,7 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
     if (CatalogueSync.directoryEnabled) {
       ApiClient.commercialReadRevision.addListener(_customerScopeChanged);
       CatalogueSync.directory.directoryRevision.addListener(_onCustomersPublished);
-      CatalogueSync.directory.refreshDirectory();
+      CatalogueSync.directory.refreshIfDue();
     }
     _fetch();
   }
@@ -151,7 +151,7 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
 
   void _onCustomersPublished() {
     _publicationRefresh?.cancel();
-    _publicationRefresh = Timer(const Duration(milliseconds: 200), _fetch);
+    _publicationRefresh = Timer(const Duration(milliseconds: 200), () => _fetch());
   }
 
   void _customerScopeChanged() {
@@ -161,7 +161,7 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
     if (!ApiClient.commercialRefreshPending) _fetch();
   }
 
-  Future<void> _fetch() async {
+  Future<void> _fetch({bool force = false}) async {
     final request = ++_request;
     final scope = ApiClient.commercialReadRevision.value;
     bool current() => mounted && request == _request && scope == ApiClient.commercialReadRevision.value;
@@ -180,6 +180,10 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
           _total = cached.count;
           _loading = false;
         });
+        if (!force) {
+          Perf.end('users:customers', 'TTC');
+          return;
+        }
       }
     }
     try {
@@ -221,7 +225,7 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
     return RefreshIndicator(
       onRefresh: () async {
         setState(() => _loading = true);
-        await _fetch();
+        await _fetch(force: true);
       },
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),

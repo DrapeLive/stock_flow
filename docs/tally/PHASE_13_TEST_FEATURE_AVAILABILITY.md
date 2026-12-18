@@ -12,6 +12,24 @@ The focused Flutter run passed 21 tests across media authentication, offline ent
 
 On 18 December at 21:28 IST, an installed Samsung cold-start test disabled Wi-Fi and mobile data and confirmed Android had no default network. The existing administrator session reopened to cached order rows. The stock view reported items loaded, the customer directory displayed five customer cards, and 178 catalogue image files remained on the device. After restoring both network settings, the existing session reconnected to the authenticated WebSocket at 21:28:57 IST. This run covered retained commercial browsing. Viewing a specific cached photo, editing and recovering a draft, entitlement expiry and company-switching isolation remain unverified on this build. The restored test database still has no financial publication for offline ledger or invoice acceptance.
 
+## Background synchronization follow-up
+
+The Samsung reported slow fetching and reloading despite a working WebSocket. The test API received redundant screen list requests and projection requests with no changed records. The standalone workspace also received repeated financial projection requests that returned 403. The app now serves eligible order and customer lists from authorized local data, keeps catalogue deltas in its existing background worker, and uses the WebSocket cursor to drive incremental catch-up. Unchanged projection data no longer invalidates its view. Routine financial polling waits for a workspace where the server advertises financial operation. Explicit refresh, unretained list and unread-order requests, HTTP recovery, entitlement changes, and workspace checks are still covered by their existing paths.
+
+The existing Samsung fixture was upgraded in place to `0.2.99+110`. Its verified installed APK SHA-256 is `534e95dd8f5fbeeca73d935478200bf235eab40773168d248482d364e30f437e`. Two comparable 41-second runs started with an existing session and retained data, then opened Orders, Customers and Stock in that order.
+
+| Observed test API traffic | `0.2.98+109` | `0.2.99+110` |
+| --- | ---: | ---: |
+| Commercial screen requests, including counts, drafts and unpacked queue | 14 | 10 |
+| Projection delta requests | 12 | 5 |
+| Denied projection requests | 10 | 0 |
+| Full projection snapshot requests | 0 | 0 |
+| Authenticated WebSocket connections | 1 | 1 |
+
+The new build independently passed the same offline cold-start sequence. Android reported no default network with both Wi-Fi and mobile data disabled. Cached order cards, the stock view and customer cards opened, and 420 retained image files remained on the device. The original network settings were restored and the WebSocket reconnected. A read-only-source catalogue notification at test sequence 1768 produced one durable change-feed request followed by one incremental catalogue request. No product fields or accounting records were changed for that check.
+
+The focused Flutter run passed 26 cases with native local storage and realtime flags. Seven legacy widget fixtures failed with those flags on both the previous and changed code. All 18 legacy order-card, filter, tab and stock-screen checks passed in their normal configuration. APK build and identity verification passed. No test database reset, new synchronization mechanism or provider operation was involved.
+
 ## Commercial product
 
 | Feature name | Existing implementation location | Included in current backend | Included in current mobile or web build | Required configuration enabled | Required services operational | Installed verification result | Remaining blocker | Ready for administrator testing |
