@@ -3768,9 +3768,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/MainWindow.xaml.cs": {
-    "mtime": 1797481610.6075003,
-    "seen": 1797481619.822586,
-    "ast_hash": "16622bb02e2a7c09e57187319c52c02d",
+    "mtime": 1797559417.0912125,
+    "seen": 1797559553.5879538,
+    "ast_hash": "9e74ad5fffb30843c0edc581172c3ca6",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/Services/NavigationService.cs": {
@@ -3804,9 +3804,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/Views/DashboardView.xaml.cs": {
-    "mtime": 1797481610.6092155,
-    "seen": 1797481619.822586,
-    "ast_hash": "dc2a43a0bdfd926b79265cf54e09752d",
+    "mtime": 1797559417.0922225,
+    "seen": 1797559553.588954,
+    "ast_hash": "377e1acc4b21df412d8ae0b05d0757a4",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/Views/HistoryView.xaml": {
@@ -4278,9 +4278,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Sync/TallySyncService.cs": {
-    "mtime": 1797182778.2484856,
-    "seen": 1797183814.4431703,
-    "ast_hash": "bc2fa6ff2e87de915100ca4599b3691a",
+    "mtime": 1797559417.0992203,
+    "seen": 1797559553.610954,
+    "ast_hash": "847043ec76de467a1ec378be65f62859",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0003_tallyconnectorapikey.py": {
@@ -4362,9 +4362,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Http/XmlTallyDataSource.cs": {
-    "mtime": 1797429284.5226135,
-    "seen": 1797429327.0809424,
-    "ast_hash": "0b4d7dbb9f17b80ef85e57d0d1cfefeb",
+    "mtime": 1797559417.0972207,
+    "seen": 1797559553.6069546,
+    "ast_hash": "6498dd886576987b5c083c8283d13eda",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.TestTool/Program.cs": {
@@ -5166,9 +5166,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/core/sync/sync_client.dart": {
-    "mtime": 1797536950.5079415,
-    "seen": 1797537118.1750472,
-    "ast_hash": "0f254c7eee762e8012bdf550ba97e5e0",
+    "mtime": 1797559131.8966966,
+    "seen": 1797559553.533245,
+    "ast_hash": "950c1620f0d4e141937048019d06844f",
     "semantic_hash": ""
   },
   "mobile/lib/core/sync/sync_event.dart": {
@@ -5208,9 +5208,9 @@
     "semantic_hash": ""
   },
   "frontend/lib/sync/syncClient.ts": {
-    "mtime": 1797538726.4150753,
-    "seen": 1797539162.790186,
-    "ast_hash": "db31773955121396fe08f0ad7eb32581",
+    "mtime": 1797559131.8926961,
+    "seen": 1797559553.4950767,
+    "ast_hash": "a42ffc0c56fbddf07635032c27687960",
     "semantic_hash": ""
   },
   "frontend/lib/sync/useSyncEvents.ts": {
@@ -5220,9 +5220,9 @@
     "semantic_hash": ""
   },
   "frontend/tests/lib/syncClient.test.ts": {
-    "mtime": 1797339430.144264,
-    "seen": 1797342521.759322,
-    "ast_hash": "9fdcca53806f0427017fe1e404723937",
+    "mtime": 1797559131.8946977,
+    "seen": 1797559553.5206327,
+    "ast_hash": "9c7878a9b4cd6dbe271c6a47682751f7",
     "semantic_hash": ""
   },
   "mobile/integration_test/sync_device_test.dart": {
@@ -7980,9 +7980,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Http/LocalTallyDiscovery.cs": {
-    "mtime": 1797085845.0742667,
-    "seen": 1797086016.282987,
-    "ast_hash": "52dcd53991c834e3d3c1027895ee7c8a",
+    "mtime": 1797559417.0932207,
+    "seen": 1797559553.604954,
+    "ast_hash": "cffb98f214d40143fac1708e2fc9cd66",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Sync/ConnectorSetup.cs": {
@@ -8130,9 +8130,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Http/TallyRuntimeDirectory.cs": {
-    "mtime": 1797157336.2990127,
-    "seen": 1797158031.2555428,
-    "ast_hash": "8b62ded32c5b63f3bc4cae467d890376",
+    "mtime": 1797559417.0942194,
+    "seen": 1797559553.605954,
+    "ast_hash": "043fb8f8184f5c8e22fa1e964afc29bb",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Sync/InstalledOptionalInvoice.cs": {
@@ -9666,9 +9666,9 @@
     "semantic_hash": ""
   },
   "mobile/test/sync_http_fallback_test.dart": {
-    "mtime": 1797469179.8892224,
-    "seen": 1797470501.8452609,
-    "ast_hash": "2f8344fc1230024e6ef68cd2ea35f5b1",
+    "mtime": 1797559131.897697,
+    "seen": 1797559553.57144,
+    "ast_hash": "12d6f3b6cabbe5494fc9f0377b610081",
     "semantic_hash": ""
   },
   "docs/OFFLINE_REALTIME_AUDIT.md": {
@@ -9942,9 +9942,9 @@
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_P09_WEB_FINANCIAL_STORAGE.md": {
-    "mtime": 1797535179.9810088,
-    "seen": 1797535253.1086223,
-    "ast_hash": "d1b921d218f7dd8ff5e517dadad8ff0a",
+    "mtime": 1797558745.0613265,
+    "seen": 1797559553.6539538,
+    "ast_hash": "55ca378df27f995f15f1c1bed9acb987",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_P12_INITIAL_SECURITY_AUDIT.md": {
@@ -10002,9 +10002,9 @@
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_P10_STANDALONE_PWA.md": {
-    "mtime": 1797539118.9751165,
-    "seen": 1797539162.888709,
-    "ast_hash": "61a81789c464a105593e1761b364bddf",
+    "mtime": 1797558909.2578096,
+    "seen": 1797559553.6539538,
+    "ast_hash": "2f1a165a774655570de059f2711dff1c",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_S01_PASSWORD_RESET.md": {
@@ -10068,9 +10068,33 @@
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_S06_NATIVE_PROTECTED_STORAGE.md": {
-    "mtime": 1797539137.0427265,
-    "seen": 1797539162.8897095,
-    "ast_hash": "aea9e57223514844339d77358a479711",
+    "mtime": 1797553451.5797467,
+    "seen": 1797559553.655951,
+    "ast_hash": "f9c0b3a7892cb4d3fcff46610560ae46",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/Http/XmlProviderCompatibility.cs": {
+    "mtime": 1797559417.096219,
+    "seen": 1797559553.6069546,
+    "ast_hash": "fc80a053692b982522b8e5ae8659519e",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/ProviderCompatibilityTests.cs": {
+    "mtime": 1797559417.1002192,
+    "seen": 1797559553.620953,
+    "ast_hash": "a13f5bcb59de13028d24e64e3c2b8105",
+    "semantic_hash": ""
+  },
+  "docs/tally/PHASE_13_P08_RECONNECT_PERFORMANCE.md": {
+    "mtime": 1797559525.0706584,
+    "seen": 1797559553.6539538,
+    "ast_hash": "24f5941a69f392ed2e7f506faae38043",
+    "semantic_hash": ""
+  },
+  "docs/tally/PHASE_13_P14_PROVIDER_COMPATIBILITY.md": {
+    "mtime": 1797559446.580366,
+    "seen": 1797559553.6539538,
+    "ast_hash": "de64e0250e91c9f5b65a7511cb1a5a45",
     "semantic_hash": ""
   }
 }
