@@ -107,7 +107,56 @@ class DurableOnboardingTests(TransactionTestCase):
         }
         return company, connector, manifest, rows
 
+    @override_settings(TALLY_SYNTHETIC_LIFECYCLE_ENABLED=False)
     def test_enrolled_admin_authorizes_first_master_capture(self):
+        self._first_master_capture()
+
+    @override_settings(TALLY_SYNTHETIC_LIFECYCLE_ENABLED=False)
+    def test_first_switch_verifies_and_archives_legacy_records_after_confirmation(self):
+        from apps.business.restored_archive_sql import automatic_archive_install_sql
+        from apps.orders.models import Order
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT quote_literal(current_database()), quote_ident(current_user)")
+            database, login = cursor.fetchone()
+            cursor.execute(automatic_archive_install_sql()
+                .replace(":'archive_database'", database)
+                .replace(':"archive_web_role"', login)
+                .replace("CREATE ROLE stockflow_restore_archive_executor NOLOGIN;", """
+                    DO $$ BEGIN
+                        IF to_regrole('stockflow_restore_archive_executor') IS NULL THEN
+                            CREATE ROLE stockflow_restore_archive_executor NOLOGIN;
+                        END IF;
+                    END $$;
+                """))
+        self.brand = Brand.objects.create(name="Legacy onboarding test tenant")
+        self.admin_user = user(self.brand, "legacy-onboarding-admin", "ADMIN")
+        customer = Customer.objects.create(company=self.brand, name="Existing customer")
+        order = Order.objects.create(customer=customer, status="PENDING")
+        company = self._first_master_capture(legacy=True)
+        switch_url = self.url(company)
+        preview = self.admin.get(switch_url)
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertEqual(preview.data["blockers"], [])
+        self.assertEqual(preview.data["archive"], {"customers": 1, "orders": 1, "open_orders": 1})
+        self.assertTrue(operating_context(self.brand.pk).legacy)
+        self.assertEqual(self.post(self.admin, switch_url, archive_current=True).status_code, 400)
+        changed = Order.objects.create(customer=customer, status="PENDING")
+        self.assertEqual(self.post(self.admin, switch_url, archive_current=True,
+                                  confirmation=preview.data["confirmation"]).status_code, 400)
+        preview = self.admin.get(switch_url)
+        switched = self.post(self.admin, switch_url, archive_current=True, confirmation=preview.data["confirmation"])
+        self.assertEqual(switched.status_code, 200, switched.data)
+        self.assertEqual(operating_context(self.brand.pk).dataset_id, company.dataset_id)
+        customer.refresh_from_db()
+        order.refresh_from_db()
+        changed.refresh_from_db()
+        self.assertEqual(customer.dataset.status, "ARCHIVED")
+        self.assertEqual(order.dataset_id, customer.dataset_id)
+        self.assertEqual(changed.dataset_id, customer.dataset_id)
+        self.assertEqual(order.status, "PENDING")
+
+    def _first_master_capture(self, *, legacy=False):
         from .automatic_onboarding import STATISTICS
         from .master_sync import COMPONENTS
         from .scheduling import configured_intervals, master_diagnostics, synchronization_status
@@ -134,8 +183,7 @@ class DurableOnboardingTests(TransactionTestCase):
                         ("ledgers", ledger, {"name": "Fixture buyer", "group_external_id": group}),
                         ("voucher_types", voucher_type, {"name": "Journal", "guid": voucher_type}),
                     )}
-        self.assertEqual(self.post(connector, self.prepared_url, action="claim").status_code, 403)
-        self.assertEqual(self.post(self.admin, self.url(company, "onboarding/"), action="request").status_code, 204)
+        self.assertTrue(self.admin.get(self.url(company, "onboarding/")).data["requested"])
         challenge = self.post(connector, self.prepared_url, action="claim").data["initial_probe"]["challenge"]
         window = str(uuid4())
         pages = installed["pages"] if installed else [
@@ -168,6 +216,9 @@ class DurableOnboardingTests(TransactionTestCase):
         self.assertEqual(finished.status_code, 200, finished.data)
         state = self.post(connector, self.prepared_url, action="status")
         self.assertEqual(state.status_code, 200, state.data)
+        if legacy:
+            self.assertNotEqual(state.data.get("active"), True)
+            return company
         self.assertTrue(state.data["active"])
         self.assertEqual(TallyMasterCheckpoint.objects.filter(connection=company).count(), 7)
         self.assertTrue(TallySyncRequest.objects.filter(connection=company, status="QUEUED").exists())
@@ -179,6 +230,7 @@ class DurableOnboardingTests(TransactionTestCase):
         additional, _, _, _ = self.enroll("Additional connected books")
         self.assertEqual(operating_context(self.brand.pk).dataset_id, company.dataset_id)
         self.assertEqual(additional.dataset.status, "PREPARING")
+        self.assertTrue(self.admin.get(self.url(additional, "onboarding/")).data["automatic_pending"])
         opened = self.post(connector, self.fleet_url, action="open")
         self.assertEqual(opened.status_code, 200, opened.data)
         window_headers = {"HTTP_X_TALLY_PROVIDER_WINDOW": opened.data["window"]}
@@ -885,6 +937,7 @@ class DurableOnboardingTests(TransactionTestCase):
     def test_shared_guid_source_review_preserves_enrollment_and_authority(self):
         first, _, manifest, _ = self.enroll("Company A")
         url = self.url(first, "onboarding/")
+        was_requested = self.reviewer.get(url).data["requested"]
         nomination = {"action": "request_source_review", "company_guid": manifest["company_guid"],
                       "name": "Company B", "data_directory": r"C:\Isolated\100001",
                       "books_from": "2026-09-01", "purpose": "successor"}
@@ -897,7 +950,7 @@ class DurableOnboardingTests(TransactionTestCase):
                   "note": "Independent split evidence for the fixture."}
         self.assertEqual(self.post(self.admin, url, **review).status_code, 403)
         pending = self.reviewer.get(url).data
-        self.assertFalse(pending["requested"])
+        self.assertEqual(pending["requested"], was_requested)
         self.assertTrue(pending["source_reviews"][0]["can_review"])
         result = self.post(self.reviewer, url, **review)
         self.assertEqual(result.status_code, 204, result.data)

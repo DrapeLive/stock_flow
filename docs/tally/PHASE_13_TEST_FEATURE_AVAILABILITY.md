@@ -94,6 +94,18 @@ The 1.0.27 test MSI passed upgrade identity and Authenticode verification. Its S
 
 Windows recorded successful installation of 1.0.27 and the installed infrastructure assembly matched its signed payload. The installed process reached both HTTPS metadata endpoints. The operator signed in, obtained a new setup invitation and enrolled XL APPARAL - 26-27. The desktop kept the new credential in preparation mode, and the test backend recorded the invitation redemption and connector-verified company identity. Connection 1, dataset 1 and agent 1 are in preparation. The legacy preparation policy still allows only agent 2 from its pre-restore baseline. It rejected `prepared-masters` with HTTP 401, and no sync run started. The deployed test backend also has durable onboarding disabled.
 
+## First switch from the restored workspace
+
+The Samsung safety-check screen and the test API held the first switch on `VERIFIED_LEDGER_SYNC_REQUIRED` and `LEGACY_ARCHIVE_REQUIRED`. The existing StockFlow data covers 1,431 customers and 326 orders, including 12 open orders. The stored archive scope targets destination and connection 2 and has a receipt from the earlier environment. A rolled-back census for the new destination matched all three counts. The old approval remains bound to its reviewed registration.
+
+Windows runtime verification located the open company at `D:\dev-cache\stockflow-development-builds\phase13-tally-testing\100005-restore-verification\100005` on Tally 1.1.7.2. The saved master approval covers `phase13b1\references\100005` on Tally 1.1.7.1. The company names and GUIDs match. The runtime evidence requires a new qualification for the current enrollment before the first ledger import can proceed.
+
+The first company connection now records the administrator's authorization for installed master verification through the existing onboarding path. The connector's normal poll starts the approved import. For legacy accounts, the archive census derives its scope from the same verified installation and sealed activation decision, checks customer and order ownership, and binds the current census to the existing signed switch preview. The actual archive and workspace activation still wait for administrator confirmation. A change to the source records invalidates that preview.
+
+The switch review distinguishes an authorized import from missing preparation configuration. PostgreSQL tests exercised automatic first master authorization, automatic archive verification, rejection of missing and stale confirmations, and confirmed archival with the same order IDs and status. Two preparation regressions and 16 Flutter workspace tests passed. The TypeScript check passed.
+
+The installed test backend still runs with durable onboarding disabled and its legacy allowlist bound to the earlier registration. Shipping this path to that environment requires enabling the existing durable onboarding deployment configuration with its separate authority login and upgrading the existing archive functions. The standard archive installer accepts database and web-role parameters once per deployment. It starts with no tenant-specific approval rows. No live switch or archive was executed by the diagnostics.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

@@ -52,6 +52,7 @@ type SwitchPreview = Workspace & {
   invoice_configuration?: string;
   fleet?: { state: string; guidance: string[] } | null;
   blockers: { code: string; count: number }[];
+  blocker_guidance?: Record<string, string>;
   confirmation?: string;
   pin_required?: boolean;
   can_pause_for_switch?: boolean;
@@ -316,7 +317,9 @@ export default function TallyHealthPage() {
                       status === "REVIEW" ? "Multiple matches" : "Missing in this company"}</li>)}</ul>
                 </div>
               )}
-              {preview.data.blockers.map(({ code }) => <p key={code}>{switchBlockers[code] ?? code.replaceAll("_", " ").toLowerCase()}</p>)}
+              {preview.data.blockers.map(({ code }) => (
+                <p key={code}>{preview.data?.blocker_guidance?.[code] ?? switchBlockers[code] ?? code.replaceAll("_", " ").toLowerCase()}</p>
+              ))}
               {preview.data.can_pause_for_switch && <button type="button" className="rounded border px-3 py-2"
                 disabled={switching} onClick={() => void switchCompany(true)}>Pause connector fleet</button>}
               {preview.data.confirmation && (

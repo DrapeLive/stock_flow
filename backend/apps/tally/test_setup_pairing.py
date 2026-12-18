@@ -21,7 +21,8 @@ from .operating_scope import operational_connections
 
 
 @skipUnless(connection.vendor == "postgresql", "requires the PostgreSQL company binding guards")
-@override_settings(TALLY_DISCOVERY_PAIRING_ENABLED=True, TALLY_SYNTHETIC_FLEET_ENABLED=False, SECURE_SSL_REDIRECT=False)
+@override_settings(TALLY_DISCOVERY_PAIRING_ENABLED=True, TALLY_SYNTHETIC_FLEET_ENABLED=False,
+                   TALLY_DURABLE_ONBOARDING_ENABLED=False, SECURE_SSL_REDIRECT=False)
 class CompanyDiscoveryPairingTests(TransactionTestCase):
     issue_url = "/api/tally/device-pairing/"
     redeem_url = "/api/tally/connector/device-pairing/"
@@ -106,12 +107,26 @@ class CompanyDiscoveryPairingTests(TransactionTestCase):
                  "epoch": str(uuid4()), "endpoint": "http://127.0.0.1:9000", "data_directory": "fixture",
                  "provider_version": "fixture", "components": {key: {"count": len(records), "digest": _hash(records)}
                                                                for key, records in rows.items()}}
+        url = f"/api/tally/workspaces/{technical.dataset_id}/"
+        with override_settings(TALLY_PREPARED_LEDGER_BASELINE={**scope, "agent": technical.agent.pk + 1},
+                               TALLY_READ_ONLY_WORKSPACE_SWITCH_ENABLED=True):
+            stale = self.admin.get(url)
+            self.assertEqual(stale.status_code, 200, stale.data)
+            self.assertNotIn("confirmation", stale.data)
+            self.assertIn("no verified ledger import configured", stale.data["blocker_guidance"]["VERIFIED_LEDGER_SYNC_REQUIRED"])
+            self.assertIn("customers, orders and reservations", stale.data["blocker_guidance"]["LEGACY_ARCHIVE_REQUIRED"])
+            self.assertEqual(connector.post(run_url, {"action": "claim"}, format="json").status_code, 403)
         with override_settings(TALLY_PREPARED_LEDGER_BASELINE=scope):
-            queue = self.admin.post(request_url, {"connection": technical.pk}, format="json", **self.headers)
-            self.assertEqual(queue.status_code, 201, queue.data)
+            with override_settings(TALLY_READ_ONLY_WORKSPACE_SWITCH_ENABLED=True):
+                ready_to_import = self.admin.get(url).data
+                self.assertNotIn("confirmation", ready_to_import)
+                self.assertIn("first authorized ledger sync",
+                              ready_to_import["blocker_guidance"]["VERIFIED_LEDGER_SYNC_REQUIRED"])
             claim = connector.post(run_url, {"action": "claim", "manual": False}, format="json")
             self.assertEqual(claim.status_code, 200, claim.data)
-            self.assertEqual(claim.data["request"], queue.data["id"])
+            queued = self.admin.get(f"{request_url}?connection={technical.pk}").data["results"]
+            self.assertEqual(len(queued), 1)
+            self.assertEqual(claim.data["request"], queued[0]["id"])
             proof = {"request": claim.data["request"], "claim": claim.data["claim"]}
             self.assertIsNone(connector.post(run_url, {"action": "claim", "manual": True}, format="json").data["request"])
             self.assertEqual(connector.post(run_url, {**proof, "action": "finish"}, format="json").status_code, 400)
@@ -125,6 +140,7 @@ class CompanyDiscoveryPairingTests(TransactionTestCase):
             self.assertEqual(finished.status_code, 200, finished.data)
             self.assertEqual(finished.data, {"status": "COMPLETED", "ledgers": 1})
             self.assertEqual(connector.post(run_url, {**proof, "action": "finish"}, format="json").data, finished.data)
+            self.assertIsNone(connector.post(run_url, {"action": "claim", "manual": False}, format="json").data["request"])
             active = self.admin.get(f"/api/tally/ledgers/?connection={technical.pk}").data
             prepared = self.admin.get(f"/api/tally/ledgers/?connection={technical.pk}&prepared=true").data
             self.assertEqual(active["count"], 0)
@@ -135,12 +151,12 @@ class CompanyDiscoveryPairingTests(TransactionTestCase):
         self.assertEqual(self.order.status, "PENDING")
         self.assertTrue(operating_context(self.brand.pk).legacy)
 
-        url = f"/api/tally/workspaces/{technical.dataset_id}/"
         with override_settings(TALLY_PREPARED_LEDGER_BASELINE=scope, TALLY_READ_ONLY_WORKSPACE_SWITCH_ENABLED=True):
             blocked = self.admin.get(url)
             self.assertEqual(blocked.status_code, 200, blocked.data)
             self.assertEqual(blocked.data["archive"]["orders"], 1)
             self.assertEqual(blocked.data["blockers"], [{"code": "LEGACY_ARCHIVE_REQUIRED", "count": 1}])
+            self.assertNotIn("VERIFIED_LEDGER_SYNC_REQUIRED", blocked.data["blocker_guidance"])
             self.assertNotIn("confirmation", blocked.data)
             self.order.delete()
             Customer.objects.get(company=self.brand).delete()

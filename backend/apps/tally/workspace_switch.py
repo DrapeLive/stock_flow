@@ -34,7 +34,7 @@ from .models import (
 )
 from .operating_scope import operational_connections
 from .permissions import IsTallyAdmin
-from .prepared_sync import KIND, approved_baselines, active_test_scope
+from .prepared_sync import KIND, approved_baselines, active_test_scope, prepared_scope
 from .setup_pairing import YEAR_ENROLLED
 from .scheduling import configured_intervals
 from .switching_readiness import _readiness_in_snapshot
@@ -148,7 +148,9 @@ def _financial_coverage(technical, *, approved=None):
 
 
 def _legacy_archive_preview(brand_id, actor_id, destination):
-    if not getattr(settings, "TALLY_RESTORED_LEGACY_ARCHIVE_ENABLED", False):
+    from .company_onboarding import enabled
+
+    if not enabled() and not getattr(settings, "TALLY_RESTORED_LEGACY_ARCHIVE_ENABLED", False):
         return None
     with connection.cursor() as cursor:
         cursor.execute("SELECT to_regprocedure('stockflow_restore_archive.census(bigint,bigint,bigint)')")
@@ -425,6 +427,47 @@ def _preview(context, destination, scopes, actor_id):
     return preview, proof, masters, destination_state
 
 
+def _switch_guidance(context, destination, preview):
+    """Explain which work can be performed before the administrator can switch."""
+    from .company_onboarding import _technical, enabled, installation
+
+    codes = {row["code"] for row in preview["blockers"]}
+    guidance = {}
+    if "LEGACY_ARCHIVE_REQUIRED" in codes:
+        if "VERIFIED_LEDGER_SYNC_REQUIRED" in codes and enabled():
+            guidance["LEGACY_ARCHIVE_REQUIRED"] = (
+                "StockFlow checks which customers, orders and reservations can be archived after the first verified ledger sync."
+            )
+        else:
+            guidance["LEGACY_ARCHIVE_REQUIRED"] = (
+                "The current customers, orders and reservations need a verified archive for this first switch. "
+                "Ask the backend administrator to review the archive for this workspace."
+            )
+    if "VERIFIED_LEDGER_SYNC_REQUIRED" not in codes:
+        return guidance
+
+    technical = _technical(context.brand_id, destination.pk)
+    if technical is None:
+        message = "Connect and verify this exact Tally company in the Windows connector."
+    elif enabled():
+        state, _ = installation(technical)
+        if state is None:
+            message = "This company is connected. Complete authorization for its Windows installation in Company review."
+        elif preview.get("initial_sync"):
+            message = "Keep the Windows connector open until its verified ledger import finishes."
+        else:
+            message = "Open Company details to check authorization and start the first verified sync."
+    elif prepared_scope(context.brand_id, technical.pk):
+        message = "Keep the Windows connector open for the first authorized ledger sync."
+    else:
+        message = (
+            "This company is connected, but this backend has no verified ledger import configured for its current "
+            "enrollment. Ask the backend administrator to enable preparation before retrying."
+        )
+    guidance["VERIFIED_LEDGER_SYNC_REQUIRED"] = message
+    return guidance
+
+
 def _routine_switch(source, destination):
     if (source is None or source.tally_successor_review_id or destination.tally_successor_review_id
             or not source.verified_tally_company_guid or not destination.verified_tally_company_guid
@@ -573,6 +616,8 @@ class WorkspaceSwitchView(APIView):
                 preview["destination_existing_customers"] = Customer.objects.filter(
                     company_id=brand, dataset=destination,
                 ).count()
+            if guidance := _switch_guidance(context, destination, preview):
+                preview["blocker_guidance"] = guidance
             return Response(preview, headers=PRIVATE)
 
     def post(self, request, dataset_id=None):

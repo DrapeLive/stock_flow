@@ -202,5 +202,117 @@ GRANT EXECUTE ON FUNCTION stockflow_restore_archive.census(bigint,bigint,bigint)
 """
 
 
+def archive_functions():
+    """The census and application functions share the same ownership checks."""
+    start = SQL.index("CREATE FUNCTION stockflow_restore_archive.census(")
+    end = SQL.index("ALTER FUNCTION stockflow_restore_archive.census(")
+    return SQL[start:end].replace("CREATE FUNCTION ", "CREATE OR REPLACE FUNCTION ")
+
+
+AUTOMATIC_SCOPE = """
+GRANT SELECT ON public.tally_tallyagent, public.tally_tallymanagementaudit,
+    public.tally_tallysyncrun, public.tally_tallyoutstandingsnapshot
+    TO stockflow_restore_archive_executor;
+CREATE OR REPLACE FUNCTION stockflow_restore_archive.resolve_scope(brand bigint, actor bigint, destination bigint)
+RETURNS SETOF stockflow_restore_archive.scope
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog, public, pg_temp AS $resolve$
+BEGIN
+    RETURN QUERY SELECT s.* FROM stockflow_restore_archive.scope s
+      WHERE s.brand_id=brand AND s.actor_id=actor AND s.destination_id=destination AND s.web_role=session_user;
+    IF FOUND THEN RETURN; END IF;
+    RETURN QUERY
+    SELECT brand, actor, destination, c.id,
+        ARRAY(SELECT a.id FROM public.agents_agent a JOIN public.accounts_user u ON u.id=a.user_id
+              WHERE u.brand_id=brand ORDER BY a.id), session_user::name
+    FROM public.tally_tallycompanyconnection c
+    JOIN public.tally_tallyagent agent ON agent.connection_id=c.id
+    JOIN public.tally_tallyfleetstate f ON f.connection_id=c.id AND f.workspace_revision=0
+    JOIN LATERAL (
+        SELECT p.* FROM public.tally_tallymanagementaudit p
+        WHERE p.company_id=brand AND p.connection_id=c.id AND p.action IN ('YEAR_AUTH_PREPARE','YEAR_AUTH_REVOKE')
+        ORDER BY p.id DESC LIMIT 1
+    ) prepared ON prepared.action='YEAR_AUTH_PREPARE'
+    JOIN LATERAL (
+        SELECT 1 FROM public.tally_tallymanagementaudit approval
+        WHERE approval.company_id=brand AND approval.connection_id=c.id
+          AND approval.action='YEAR_AUTH_ACTIVATE' AND approval.actor_id=actor
+          AND approval.details->>'source_revision'='0' AND approval.details->>'target_revision'='1'
+          AND approval.details->>'preparation'=prepared.id::text
+          AND approval.details->>'request'=prepared.details->>'request'
+        LIMIT 1
+    ) approved ON true
+    WHERE c.company_id=brand AND c.dataset_id=destination
+      AND agent.is_active AND agent.is_preparation_only AND agent.revoked_at IS NULL AND agent.token_hash<>''
+      AND prepared.actor_id=actor AND prepared.details->>'source_revision'='0'
+      AND prepared.details->'scope'->>'automatic_contract'='TALLY_XML_INITIAL_MASTERS_V1'
+      AND prepared.details->'scope'->>'agent'=agent.id::text
+      AND prepared.details->'scope'->>'company_guid'=c.dataset_observed_guid::text
+      AND prepared.details->'scope'->>'credential'=f.scope->>'credential'
+      AND f.pause='{}'::jsonb
+      AND (SELECT count(*) FROM jsonb_object_keys(f.installations)) = 1
+      AND EXISTS (
+          SELECT 1 FROM public.tally_tallysyncrequest job
+          JOIN public.tally_tallysyncrun run ON run.id=job.sync_run_id
+          JOIN public.tally_tallyoutstandingsnapshot snapshot ON snapshot.sync_run_id=run.id
+          WHERE job.company_id=brand AND job.connection_id=c.id AND job.status='COMPLETED'
+            AND run.company_id=brand AND run.connection_id=c.id AND run.agent_id=agent.id
+            AND run.workspace_revision IS NULL AND run.status='COMPLETED'
+            AND snapshot.reconciliation->>'preparation_only'='true'
+            AND snapshot.reconciliation->'master_capture'->>'preparation_decision'=prepared.id::text
+      )
+      AND EXISTS (
+          SELECT 1 FROM jsonb_each(f.installations) e
+          WHERE e.key=prepared.details->'scope'->'manual_customer_refresh'->>'installation'
+            AND NOT coalesce((e.value->>'revoked')::boolean,false)
+            AND e.value->>'window' IS NULL
+      );
+END
+$resolve$;
+REVOKE ALL ON FUNCTION stockflow_restore_archive.resolve_scope(bigint,bigint,bigint) FROM PUBLIC;
+ALTER FUNCTION stockflow_restore_archive.resolve_scope(bigint,bigint,bigint)
+    OWNER TO stockflow_restore_archive_executor;
+"""
+
+
+def automatic_archive_functions():
+    functions = archive_functions()
+    substitutions = {
+        """SELECT * INTO approved FROM stockflow_restore_archive.scope s
+      WHERE s.brand_id=brand AND s.actor_id=actor AND s.destination_id=destination AND s.web_role=session_user;""":
+            "SELECT * INTO approved FROM stockflow_restore_archive.resolve_scope(brand, actor, destination);",
+        """WHERE t.company_id=brand
+    ) OR EXISTS (
+      SELECT 1 FROM public.tally_tallysyncrequest""":
+            """WHERE t.company_id=brand AND (t.id<>approved.connection_id OR NOT EXISTS (
+          SELECT 1 FROM stockflow_restore_archive.resolve_scope(brand, actor, destination) resolved
+          WHERE resolved.connection_id=t.id
+        ) OR EXISTS (
+          SELECT 1 FROM stockflow_restore_archive.scope manual
+          WHERE manual.brand_id=brand AND manual.actor_id=actor AND manual.destination_id=destination
+            AND manual.web_role=session_user
+        ))
+    ) OR EXISTS (
+      SELECT 1 FROM public.tally_tallysyncrequest""",
+        """SELECT s.connection_id INTO STRICT target_connection FROM stockflow_restore_archive.scope s
+      WHERE s.brand_id=brand AND s.actor_id=actor AND s.destination_id=destination;""":
+            """SELECT s.connection_id INTO STRICT target_connection
+      FROM stockflow_restore_archive.resolve_scope(brand, actor, destination) s;""",
+    }
+    for previous, current in substitutions.items():
+        if functions.count(previous) != 1:
+            raise ValueError("The legacy archive SQL no longer matches its upgrade.")
+        functions = functions.replace(previous, current)
+    return AUTOMATIC_SCOPE + functions
+
+
+def automatic_archive_install_sql():
+    """Provision the existing archive capability without granting any tenant-specific scope."""
+    start = SQL.index("INSERT INTO stockflow_restore_archive.scope VALUES")
+    end = SQL.index("GRANT USAGE ON SCHEMA public", start)
+    install = SQL[:start] + SQL[end:]
+    return (install.removesuffix("COMMIT;\n") + "\n".join(relationship_guards()) +
+            automatic_archive_functions() + "\nCOMMIT;\n")
+
+
 def installation_sql():
     return "\n".join([SQL, *relationship_guards(), "COMMIT;"])

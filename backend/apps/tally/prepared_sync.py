@@ -202,6 +202,10 @@ class PreparedMasterConnectorView(APIView):
                     )
                     if not attempts.exclude(status="FAILED", error_message=EXPIRED).exists() and attempts.count() < 2:
                         queue_prepared(technical)
+                elif agent.is_preparation_only and technical.dataset.status == "PREPARING" and not queue.exists():
+                    # A freshly approved legacy preparation uses the same initial queue as manual sync.
+                    # Keep any later attempts explicit so a failed provider read cannot loop.
+                    queue_prepared(technical)
                 job = queue.filter(status="QUEUED").first()
                 if not job:
                     return Response({"request": None})

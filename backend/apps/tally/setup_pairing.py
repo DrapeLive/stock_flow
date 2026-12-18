@@ -2,6 +2,7 @@ from datetime import timedelta
 from secrets import compare_digest, token_urlsafe
 from uuid import uuid4
 
+from django.conf import settings
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
@@ -135,9 +136,15 @@ def redeem_setup_code(data, device, denied):
         bind_verified_connection(tenant=brand, connection_id=technical.pk, dataset_id=dataset.pk, observation=verified)
         TallyManagementAudit.objects.create(company=brand, actor=invitation.actor, connection=technical,
             action=REDEEMED, details={"invitation": invitation.pk, "device": str(device), "challenge": str(challenge.pk)})
-        from .company_onboarding import enabled
+        from .company_onboarding import REQUEST, enabled
 
         installed = _enroll_prepared_year(technical, agent, context, invitation.actor, device) if expected_guid or enabled() else {}
+        if (installed and enabled() and not successor
+                and not getattr(settings, "TALLY_SYNTHETIC_LIFECYCLE_ENABLED", False)):
+            # The administrator's device invitation already covers preparation of this company.
+            # The connector still has to verify the runtime and complete the master census.
+            TallyManagementAudit.objects.get_or_create(company=brand, connection=technical,
+                action=REQUEST, actor=invitation.actor, details={"source_revision": context.revision})
         return Response({"company_guid": identity, "company": name, "business": brand.name,
                          "token": token, "preparation_only": True, "successor": runtime, **installed}, status=201, headers=PRIVATE)
 

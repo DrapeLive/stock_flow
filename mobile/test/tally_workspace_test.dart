@@ -246,8 +246,15 @@ void main() {
       'archive': {'customers': 1431, 'orders': 326, 'open_orders': 12},
       'destination_customers': 1425,
       'blockers': [
-        {'code': 'LEGACY_ARCHIVE_REQUIRED', 'count': 1}
+        {'code': 'LEGACY_ARCHIVE_REQUIRED', 'count': 1},
+        {'code': 'VERIFIED_LEDGER_SYNC_REQUIRED', 'count': 1},
       ],
+      'blocker_guidance': {
+        'LEGACY_ARCHIVE_REQUIRED':
+            'The existing records need a verified archive.',
+        'VERIFIED_LEDGER_SYNC_REQUIRED':
+            'No verified import is configured for this enrollment.',
+      },
     });
     final container = makeTestContainer();
     addTearDown(container.dispose);
@@ -258,9 +265,13 @@ void main() {
     expect(find.text('Customers in current workspace'), findsOneWidget);
     expect(find.text('326'), findsOneWidget);
     await _openChecks(tester);
-    await tester.tap(find.text('Other switching requirements'));
+    await tester.tap(find.text('Archive existing StockFlow data'));
     await tester.pumpAndSettle();
     expect(find.textContaining('need a verified archive'), findsOneWidget);
+    await tester.tap(find.text('Verified ledger sync'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No verified import is configured'),
+        findsOneWidget);
     expect(find.text('Switch not ready'), findsOneWidget);
     expect(find.text('Review and confirm'), findsNothing);
   });

@@ -287,6 +287,7 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
       ..._fleetChecks,
       ..._ledgerChecks,
       ..._identityChecks,
+      'LEGACY_ARCHIVE_REQUIRED',
     });
     final checks = [
       _checkRow('Open orders and drafts', _orderChecks, blockers,
@@ -325,10 +326,15 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
               fleet?['state'] == 'ACTIVE' || fleet?['state'] == 'DRAIN_BLOCKED',
           note: (fleet?['guidance'] as List?)?.whereType<String>().join(' ')),
       _checkRow('Verified ledger sync', _ledgerChecks, blockers,
+          guidance: preview?['blocker_guidance'] as Map?,
           checked: ready || preview?['invoice_configuration'] != null),
       _checkRow(
           'Financial readiness and company identity', _identityChecks, blockers,
           checked: ready || preview?['invoice_configuration'] != null),
+      if (blockers.containsKey('LEGACY_ARCHIVE_REQUIRED'))
+        _checkRow('Archive existing StockFlow data',
+            const {'LEGACY_ARCHIVE_REQUIRED'}, blockers,
+            guidance: preview?['blocker_guidance'] as Map?),
       if (otherCodes.isNotEmpty)
         _checkRow('Other switching requirements', otherCodes, blockers),
     ];
@@ -405,7 +411,8 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
       bool checked = false,
       bool waiting = false,
       bool awaiting = false,
-      String? note}) {
+      String? note,
+      Map? guidance}) {
     final issues = codes.where(blockers.containsKey).toList();
     final state = issues.isNotEmpty
         ? (waiting ? _CheckState.waiting : _CheckState.blocked)
@@ -420,7 +427,8 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
       value: label ?? (value != null ? tallyCount(value) : state.label),
       messages: {
         for (final code in issues)
-          _TallyWorkspaceScreenState._messages[code] ??
+          (guidance?[code] as String?) ??
+              _TallyWorkspaceScreenState._messages[code] ??
               'Resolve this finding in the original workspace: ${code.toLowerCase().replaceAll('_', ' ')}.',
         if (note != null && note.isNotEmpty) note,
       },
