@@ -18,6 +18,7 @@ The retained namespace no longer depends on the access JWT for reads that check 
 
 - Twelve customer-directory tests passed in 28.103 seconds on a separate loopback PostgreSQL 18 cluster with real migrations. Checks cover the genuine rotating JWT, access expiry, rejection of a signed offline payload as API authentication, nonce and actor binding, catalogue and permission limits, existing legacy cap, session revocation, workspace isolation, and an unchanged delta followed by customer reassignment. The renewed cursor remained unchanged and unchanged rows were omitted.
 - Twenty-five focused Flutter cases passed with rotating sessions, realtime and all native projection flags enabled. They covered Android elapsed-time boundaries, exact scope and cursor, issuer pin replacement, authenticated catalogue-anchor integrity, stale authorization, logout, existing protected-storage migration, HTTP fallback and retained financial panels. The elapsed boundary tests accelerate time.
+- The integrated revision `a14088a7` has the same mobile source as the tested entitlement candidate. The integrated PostgreSQL sweep also passed the 12 native customer-directory cases along with the socket authorization and Tally changes.
 - P08's existing ticket-first HTTP recovery remains in use. This batch's controlled tests confirm cursor preservation and correct incremental renewal. Local projections also recheck expiry when the app returns to the foreground, without waiting for network recovery.
 
 ### Physical Samsung accelerated check
@@ -29,7 +30,7 @@ The isolated HTTP fixture uses the production grant signer with synthetic record
 | Phase | In-app elapsed | Local authority and SQLCipher read | Result |
 | --- | ---: | ---: | --- |
 | Initial publication | 3,367 ms | 343.320 ms | Signed snapshot and final delta retained one authorized customer and cursor 890. |
-| Offline cold start after access expiry | 1,711 ms | 909.708 ms | Previously unopened retained customer data remained accessible. The wrong workspace was rejected. |
+| Offline cold start after access expiry | 1,711 ms | 909.708 ms | The retained customer remained accessible after the access credential expired. The wrong workspace was rejected. |
 | Offline cold start after grant expiry | 1,367 ms | 817.749 ms | Customer access closed while cursor 890 and the eligible local draft operation identity remained. |
 | Scoped reconnect | 2,322 ms | 377.191 ms | One unchanged projection delta reopened the same customer and cursor. No snapshot or row download occurred. |
 
