@@ -481,7 +481,7 @@ public partial class SettingsView : UserControl
                 DeviceIdBox.Text = _setup.DeviceId.ToString("D");
         }
         else if (current.PreparationOnly && current.FleetInstallation is null)
-            AccountStatus.Text = $"Device enrolled for {current.CompanyName}. Open Tally Integration to review the read-only import approval.";
+            AccountStatus.Text = $"Device enrolled for {current.CompanyName}. The connector is checking readiness for the initial import.";
         else if (string.IsNullOrEmpty(current.AuthToken))
             AccountStatus.Text = fresh
                 ? "Set your XL Apparals backend in Advanced settings before signing in."
@@ -499,7 +499,7 @@ public partial class SettingsView : UserControl
                     ManagedInvoicePauseBox.Visibility = Visibility.Visible;
                 }
                 AccountStatus.Text = current.PreparationOnly
-                    ? $"Device enrolled for {current.CompanyName}. Open Tally Integration to review the read-only import approval."
+                    ? $"Device connected to {current.CompanyName} for its initial import."
                     : $"Device connected to {current.BusinessName ?? "XL Apparals"}.";
                 if (!current.PreparationOnly) AccountStatus.Tag = "Connected";
             }
@@ -610,7 +610,8 @@ public partial class SettingsView : UserControl
         CompaniesBox.ItemsSource = rows;
         CompaniesBox.SelectedItem = rows.FirstOrDefault(row => previouslySelected is not null && row.Id == previouslySelected.Id
             && string.Equals(row.Name, previouslySelected.Name, StringComparison.OrdinalIgnoreCase)
-            && row.Endpoint == previouslySelected.Endpoint);
+            && row.Endpoint == previouslySelected.Endpoint)
+            ?? rows.FirstOrDefault(row => IsPrepared(row) && row.Endpoint.TrimEnd('/') == _preparation?.TallyXmlUrl?.TrimEnd('/'));
         UpdateCompanySelection();
     }
 
@@ -651,8 +652,11 @@ public partial class SettingsView : UserControl
         }
 
         SelectionStatus.Visibility = Visibility.Visible;
-        if (IsPrepared(company))
-            SelectionStatus.Text = "Authorize this company in Tally Integration. For a custom data location, select its numbered folder here.";
+        if (_preparation is { } preparation && IsPrepared(company))
+            SelectionStatus.Text = _sync.PreparedCompanyFolderProblem(preparation)
+                ?? (preparation.InitialCompanyDirectory is not null
+                    ? "Company folder saved. The connector checks that Tally is using it before importing."
+                    : "The connector checks Tally’s configured data folder automatically. If you opened this company from another location, use Select company data folder.");
         else if (_pairedCompany.HasValue && company.Id != _pairedCompany)
             SelectionStatus.Text = "Use this device’s saved setup or connect this company with admin sign-in.";
         else if (_verifiedWorkspace is null)
@@ -701,7 +705,8 @@ public partial class SettingsView : UserControl
             throw new InvalidOperationException("The selected enrollment changed. Choose the open company and try again.");
         current.InitialCompanyDirectory = directory;
         await _settings.SaveAsync(current);
-        CompanyStatus.Text = "The open company’s folder was verified and saved for the first import.";
+        _preparation = current;
+        CompanyStatus.Text = "Company folder verified and saved. The initial import resumes automatically when ready.";
     });
 
     private async void ConfirmCompany_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>

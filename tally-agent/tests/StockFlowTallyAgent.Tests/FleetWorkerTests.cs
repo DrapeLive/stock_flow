@@ -359,6 +359,76 @@ public class FleetWorkerTests
     }
 
     [Fact]
+    public async Task PreparedSyncWaitsForCompanyFolderAndRetriesImmediatelyAfterItChanges()
+    {
+        var company = Guid.NewGuid();
+        const string companyName = "Fixture";
+        const string endpoint = "http://127.0.0.1:18330";
+        const string selectedFolder = @"D:\Fixture\100000";
+        const string folderProblem = "Select company data folder.";
+        var handler = new InitialFolderTransport(company, companyName);
+        using var fixture = new JournalFixture(handler);
+        var settings = fixture.Settings;
+        settings.PreparationOnly = true;
+        settings.TallyCompanyIdentifier = company.ToString("D");
+        settings.CompanyName = companyName;
+        settings.TallyXmlUrl = endpoint;
+        var checkedFolders = new List<string?>();
+        var sync = new TallySyncService(Mock.Of<ITallyDataSource>(), fixture.Backend, fixture.Journal, Mock.Of<IFileLogger>())
+        {
+            ApprovedXmlClient = _ => new HttpClient(new InitialFolderTransport(company, companyName)),
+            ReadInitialRuntime = (_, number, folder) =>
+            {
+                Assert.Equal("100000", number);
+                checkedFolders.Add(folder);
+                throw new TallyCompanyFolderRequiredException(folderProblem);
+            },
+        };
+
+        await sync.ProcessPreparedMastersAsync(settings, manual: false);
+        Assert.Equal((false, "Company folder required", folderProblem), await sync.ReadPreparedSyncReadinessAsync(settings));
+        await sync.ProcessPreparedMastersAsync(settings, manual: false);
+        Assert.Null(Assert.Single(checkedFolders));
+        Assert.Equal(1, handler.Claims);
+
+        settings.InitialCompanyDirectory = selectedFolder;
+        Assert.Null(sync.PreparedCompanyFolderProblem(settings));
+        await sync.ProcessPreparedMastersAsync(settings, manual: false);
+        var issue = await Assert.ThrowsAsync<TallyCompanyFolderRequiredException>(() => sync.ProcessPreparedMastersAsync(settings, manual: true));
+        Assert.Equal(folderProblem, issue.Message);
+        Assert.Equal(new string?[] { null, selectedFolder, selectedFolder }, checkedFolders);
+        Assert.Equal(3, handler.Claims);
+
+        settings.FleetInstallation = Guid.NewGuid().ToString("D");
+        Assert.Null(sync.PreparedCompanyFolderProblem(settings));
+    }
+
+    private sealed class InitialFolderTransport(Guid company, string name) : HttpMessageHandler
+    {
+        public int Claims { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/tally/connector/prepared-masters/")
+            {
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+                Assert.Equal("claim", body.RootElement.GetProperty("action").GetString());
+                Claims++;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(new { initial_probe = new { company_guid = company, company = name } }),
+                        Encoding.UTF8, "application/json"),
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"<ENVELOPE><COMPANY><NAME>{name}</NAME><GUID>{company:D}</GUID><COMPANYNUMBER>100000</COMPANYNUMBER></COMPANY></ENVELOPE>",
+                    Encoding.UTF8, "text/xml")
+            };
+        }
+    }
+
+    [Fact]
     public async Task SavingAnotherCompanyRetainsThePreviousProtectedSetup()
     {
         using var fixture = new JournalFixture(new PairingTransport());

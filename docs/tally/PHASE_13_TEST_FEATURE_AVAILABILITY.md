@@ -112,7 +112,17 @@ The 1.0.28 test MSI passed upgrade identity and Authenticode verification. Its S
 
 When verified preparation is ready for confirmation, the backend publishes an administrator-only status update in the current workspace. An open Company Review screen can refresh its readiness through the existing change feed after the original polling window ends. The PostgreSQL rehearsal verified that the event uses the outgoing legacy workspace and that neither a missing nor a stale confirmation can activate the company.
 
-The test API and worker were upgraded in place through backend build `d5b416d5`. The final public HTTPS health check returned HTTP 200 and anonymous preparation still returned HTTP 401. The Windows process still matched 1.0.27 at the last check, with zero preparation installations and no synchronization request for this company. Installed verification of the automatic continuation starts when the operator opens the signed 1.0.28 upgrade.
+The test API and worker were upgraded in place through backend build `d5b416d5`. The final public HTTPS health check returned HTTP 200 and anonymous preparation still returned HTTP 401.
+
+### Installed preparation and company folder selection
+
+After the operator upgraded to 1.0.28, the connector reused the existing enrollment and obtained a preparation installation. Selecting the open company in Setup confirmed its name and GUID. The restored copy was open from a numbered folder outside the path configured in `Tally.ini`. The provider reported its company number without a filesystem path. Windows could not associate the configured path with the live Tally process. The automatic poll repeated this failed folder check and the manual action showed a generic `InvalidOperationException`.
+
+The operator selected the numbered folder in Setup. The installed connector verified local ownership and automatically captured all seven master components in 4,360 ms. The backend recorded one completed preparation sync request and one activation decision. The verified master publication included 58 ledger groups and 2,122 ledgers. Company Review returned zero blockers and a confirmation for the administrator to use.
+
+The connector uses automatic folder verification for the configured Tally path and retains the existing one-time folder picker for restores and other custom locations. Setup identifies the existing enrollment and explains the folder requirement. When Windows cannot verify the open folder, the Dashboard directs the user to Setup and background retries slow to once a minute. Saving a different folder makes it eligible for the next poll. The same checks for the exact company and live file ownership apply to both paths. Focused connector regressions passed 40 tests. The opt-in disposable Django fleet test was skipped.
+
+The signed 1.0.29 test MSI is staged at `%LOCALAPPDATA%\StockFlow\qualification-builds\onboarding-continuation\signed-test-1.0.29\XL-Apparals-Tally-Connector-Test-Setup.msi`. Package identity and the test publisher signature passed verification. SHA-256 `AB137812758EBB58C6FBC5CB3CF9D387E02C148A3BFAC03DB9FFBC941FD51B6D`. The source fix has focused regression and package-build evidence. Installed preparation evidence remains from 1.0.28 after folder selection.
 
 ## Configuration decisions pending
 

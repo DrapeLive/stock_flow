@@ -178,6 +178,13 @@ public partial class DashboardView : UserControl
             FinishProgress("Sync cancelled");
             SetState("Cancelled");
         }
+        catch (TallyCompanyFolderRequiredException ex)
+        {
+            StatusText.Text = string.Empty;
+            SyncReadinessText.Text = ex.Message;
+            FinishProgress("Waiting for company folder");
+            SetState("Company folder required");
+        }
         catch (Exception ex)
         {
 #if !STOCKFLOW_ACTUAL_MASTER_BUILD

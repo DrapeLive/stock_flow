@@ -19,9 +19,14 @@ public class TallySyncService
     private readonly IFileLogger _logger;
     private readonly XmlTallyDataSource? _xmlDataSource;
     private readonly bool _actualMasterQualification;
+    private sealed record PreparationFolder(string Backend, string? Enrollment, string? Company, string? Endpoint, string? Directory);
+    private sealed record PreparationFolderHold(PreparationFolder Folder, string Message, DateTimeOffset RetryAfter);
+    private PreparationFolderHold? _preparationFolderHold;
     private (string Scope, VoucherBrowseCache Cache)? _voucherBrowseCache;
     private readonly HashSet<(string Origin, string Workspace, Guid Company, Guid Epoch)> _deferredFinance = new();
     internal Func<string, HttpClient> ApprovedXmlClient { get; init; } = XmlTallyDataSource.LocalReadOnlyClient;
+    internal Func<Uri, string?, string?, CustomerRefreshRuntime> ReadInitialRuntime { get; init; } =
+        TallyRuntimeDirectory.ReadConfiguredCompany;
     public bool UsesSyntheticMasterSource => _dataSource is ISyntheticMasterSource;
     public bool UsesSyntheticAccountingSource => _dataSource is ISyntheticAccountingSource;
     public bool UsesApprovedXmlMaster(ConnectionSettings settings) => _actualMasterQualification || settings.ApprovedXmlMaster;
@@ -208,7 +213,18 @@ public class TallySyncService
             ?? "No refresh is queued. Request a sync in the XL Apparals app.";
     }
 
-    private const string ReviewPreparedCompany = "Open Tally Integration and authorize the connected company to start its first master synchronization.";
+    private const string ReviewPreparedCompany = "Waiting for initial import authorization. If this persists, check the device enrollment in Tally Integration.";
+
+    private static PreparationFolder PreparedFolder(ConnectionSettings settings) =>
+        new(settings.BackendUrl, settings.FleetInstallation, settings.PairedCompanyIdentifier ?? settings.TallyCompanyIdentifier,
+            settings.TallyXmlUrl, settings.InitialCompanyDirectory);
+
+    public string? PreparedCompanyFolderProblem(ConnectionSettings settings) =>
+        _preparationFolderHold is { } hold && hold.Folder == PreparedFolder(settings)
+            ? hold.Message : null;
+
+    private bool WaitForFolderRetry(ConnectionSettings settings) =>
+        _preparationFolderHold is { } hold && hold.RetryAfter > DateTimeOffset.UtcNow && hold.Folder == PreparedFolder(settings);
 
     public async Task<(bool CanSync, string State, string Message)> ReadPreparedSyncReadinessAsync(
         ConnectionSettings settings, CancellationToken ct = default)
@@ -217,6 +233,8 @@ public class TallySyncService
             return (false, "Setup needed", "Open Setup to check the connected company.");
         if (IsProviderHeld(settings))
             return (false, "Action required", XmlTallyDataSource.ProviderHeldMessage);
+        if (WaitForFolderRetry(settings) && PreparedCompanyFolderProblem(settings) is { } folderMessage)
+            return (false, "Company folder required", folderMessage);
         try
         {
             var status = await backend.PreparedMastersAsync(settings, new
@@ -227,7 +245,7 @@ public class TallySyncService
             }, ct);
             if (status.GetProperty("enabled").GetBoolean() && status.TryGetProperty("initial_automatic", out var automatic)
                 && automatic.ValueKind == JsonValueKind.True)
-                return (true, "Initial synchronization", "The approved import starts automatically. Keep Tally open.");
+                return (true, "Initial synchronization", "The connector checks the open company folder and starts the import automatically.");
             return status.GetProperty("enabled").GetBoolean()
                 ? (true, "Initial synchronization required", "The read-only ledger import is approved. Choose Sync now to start.")
                 : (false, "Verification pending", ReviewPreparedCompany);
@@ -258,6 +276,8 @@ public class TallySyncService
             return null;
         if (IsProviderHeld(settings))
             return manual ? XmlTallyDataSource.ProviderHeldMessage : null;
+        if (!manual && WaitForFolderRetry(settings))
+            return null;
         using var held = journal.TryEnterFleetWorker();
         if (held is null) return null;
         JsonElement scope;
@@ -292,8 +312,9 @@ public class TallySyncService
                 var identity = await source.ObserveInitialMasterCompanyAsync(endpoint, name, ct);
                 if (identity.Guid != company)
                     throw new InvalidDataException("Tally returned a different company.");
-                var runtime = TallyRuntimeDirectory.ReadConfiguredCompany(new Uri(endpoint), identity.CompanyNumber,
+                var runtime = ReadInitialRuntime(new Uri(endpoint), identity.CompanyNumber,
                     settings.InitialCompanyDirectory);
+                _preparationFolderHold = null;
                 var (capture, evidence) = await source.ReadInitialMastersAsync(endpoint, name, company,
                     probe.GetProperty("epoch").GetGuid(), runtime, ct, progress);
                 await backend.PreparedMastersAsync(settings, new
@@ -308,6 +329,13 @@ public class TallySyncService
             }
         }
         catch (PreparedMasterVerificationPendingException) { return manual ? ReviewPreparedCompany : null; }
+        catch (TallyCompanyFolderRequiredException error)
+        {
+            _preparationFolderHold = new(PreparedFolder(settings), error.Message, DateTimeOffset.UtcNow.AddMinutes(1));
+            _logger.Info($"Initial master verification stopped: {error.Message}");
+            if (manual) throw;
+            return null;
+        }
         catch (Exception error) when (!manual && !ct.IsCancellationRequested &&
             error is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {

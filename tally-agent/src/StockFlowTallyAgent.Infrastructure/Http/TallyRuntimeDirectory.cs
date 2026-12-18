@@ -7,8 +7,14 @@ using StockFlowTallyAgent.Core.Models;
 
 namespace StockFlowTallyAgent.Infrastructure.Http;
 
+public sealed class TallyCompanyFolderRequiredException(string message, Exception? inner = null)
+    : InvalidOperationException(message, inner)
+{ }
+
 internal static class TallyRuntimeDirectory
 {
+    private const string SelectFolder = "In Setup, choose Select company data folder and select the numbered folder for the open Tally company.";
+
     internal static CustomerRefreshRuntime ReadConfiguredCompany(Uri endpoint, string? companyNumber, string? selectedDirectory = null)
     {
         if (!OperatingSystem.IsWindows() || companyNumber is not { Length: >= 1 and <= 12 } || !companyNumber.All(char.IsAsciiDigit))
@@ -24,7 +30,7 @@ internal static class TallyRuntimeDirectory
             var selected = Path.TrimEndingDirectorySeparator(Path.GetFullPath(selectedDirectory));
             if (!string.Equals(Path.GetFileName(selected), companyNumber, StringComparison.Ordinal))
                 throw new InvalidOperationException($"Select the numbered folder {companyNumber} for this open company.");
-            Verify(endpoint, selected, version);
+            MatchOpenDirectory(endpoint, selected, version);
             return new(selected, version);
         }
         var install = Path.GetDirectoryName(executable)!;
@@ -34,16 +40,20 @@ internal static class TallyRuntimeDirectory
             .Where(pair => pair.Length == 2 && pair[0].Equals("Data", StringComparison.OrdinalIgnoreCase))
             .Select(pair => pair[1].Trim('"')).Where(value => value.Length != 0).Distinct().ToArray() : [];
         if (roots.Length > 1)
-            throw new InvalidDataException("Tally has multiple configured data locations.");
+            throw new TallyCompanyFolderRequiredException($"Tally has multiple configured data locations. {SelectFolder}");
         var data = roots.SingleOrDefault() ?? "Data";
         var directory = Path.GetFullPath(Path.Combine(install, data, companyNumber));
-        try { Verify(endpoint, directory, version); }
-        catch (InvalidOperationException error)
-        {
-            throw new InvalidOperationException(
-                "The open company could not be verified in Tally’s configured data location. In Setup, choose Select company data folder.", error);
-        }
+        MatchOpenDirectory(endpoint, directory, version);
         return new(directory, version);
+    }
+
+    private static void MatchOpenDirectory(Uri endpoint, string directory, string version)
+    {
+        try { Verify(endpoint, directory, version); }
+        catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            throw new TallyCompanyFolderRequiredException($"Tally’s open company folder could not be verified. {SelectFolder}", error);
+        }
     }
 
     internal sealed record Listener(int ProcessId, DateTime StartedAtUtc, string Executable, string Version,
