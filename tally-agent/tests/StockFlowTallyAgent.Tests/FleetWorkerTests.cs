@@ -262,6 +262,50 @@ public class FleetWorkerTests
     }
 
     [Fact]
+    public async Task UnusedRevokedEnrollmentRequiresCompanySelectionAndFreshSetupAuthorization()
+    {
+        const string origin = "https://fixture.invalid:8014";
+        const string email = "admin@example.invalid";
+        const string password = "fixture-password";
+        var handler = new PairingTransport();
+        using var fixture = new JournalFixture(handler);
+        var setup = new ConnectorSetup(fixture.Journal, fixture.Backend);
+        var original = await setup.SignInAsync(origin, email, password, default);
+        await fixture.Journal.SignOutAsync();
+        using (var legacy = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(fixture.Root, "settings.db")}"))
+        {
+            legacy.Open();
+            using var command = legacy.CreateCommand();
+            // Older installations parked their only company without a separate profile.
+            command.CommandText = "DELETE FROM settings WHERE key GLOB 'company:*';";
+            command.ExecuteNonQuery();
+        }
+        handler.RevokeFirstToken = true;
+
+        var missingSelection = await Assert.ThrowsAsync<ConnectorEnrollmentException>(() =>
+            setup.SignInAsync(origin, email, password, default));
+        Assert.Equal(ConnectorSetup.ReenrollmentSelectionRequired, missingSelection.Stage);
+        var differentCompany = new LocalTallyCompany("Other company", Guid.NewGuid(), "http://127.0.0.1:1");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            setup.SignInAsync(origin, email, password, default, differentCompany));
+        Assert.Single(handler.AdminRequests.Where(path => path == "/api/tally/device-pairing/"));
+
+        var selected = new LocalTallyCompany(original.CompanyName!, handler.Company, "http://127.0.0.1:1");
+        var activeCompany = await Assert.ThrowsAsync<ConnectorEnrollmentException>(() =>
+            setup.SignInAsync(origin, email, password, default, selected));
+        Assert.Contains("fresh company setup", activeCompany.Message);
+        Assert.True((await fixture.Journal.GetAsync()).SignedOut);
+        Assert.Equal(original.AuthToken, (await fixture.Journal.ReadParkedEnrollmentAsync(default)).AuthToken);
+
+        fixture.Journal.WriteInitialFinancePage("verified-page", "saved progress");
+        var hasHistory = await Assert.ThrowsAsync<ConnectorEnrollmentException>(() =>
+            setup.SignInAsync(origin, email, password, default, selected));
+        Assert.Contains("preserve its history", hasHistory.Message);
+        Assert.Equal("saved progress", fixture.Journal.ReadInitialFinancePage<string>("verified-page"));
+        Assert.Equal(2, handler.AdminRequests.Count(path => path == "/api/tally/device-pairing/"));
+    }
+
+    [Fact]
     public async Task EnrollmentRefusalAfterSignInIdentifiesTheFailingStep()
     {
         const string origin = "https://fixture.invalid:8014";

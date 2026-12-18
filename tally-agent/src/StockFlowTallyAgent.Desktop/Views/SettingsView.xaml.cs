@@ -22,6 +22,7 @@ public partial class SettingsView : UserControl
     private readonly TallySyncService _sync;
     private readonly ConnectorSetup _setup;
     private bool _setupBusy;
+    private bool _selectingCompanyForReenrollment;
     private ConnectionSettings? _verifiedWorkspace;
     private string? _heldDiscoveryEndpoint;
     private Guid? _pairedCompany;
@@ -176,12 +177,25 @@ public partial class SettingsView : UserControl
         AdminPasswordBox.Clear();
         ShowPairingFeedback("Signing in to XL Apparals…");
         var wasSignedOut = (await _settings.GetAsync()).SignedOut;
-        var paired = _additionalCompany is { } selected
-            ? await _setup.AddCompanyAsync(origin, email, password, selected, CancellationToken.None)
-            : await _setup.SignInAsync(origin, email, password, CancellationToken.None,
-                CompaniesBox.SelectedItem as LocalTallyCompany);
+        ConnectionSettings paired;
+        try
+        {
+            paired = _additionalCompany is { } selected
+                ? await _setup.AddCompanyAsync(origin, email, password, selected, CancellationToken.None)
+                : await _setup.SignInAsync(origin, email, password, CancellationToken.None,
+                    CompaniesBox.SelectedItem as LocalTallyCompany);
+        }
+        catch (ConnectorEnrollmentException ex) when (ex.Stage == ConnectorSetup.ReenrollmentSelectionRequired)
+        {
+            _selectingCompanyForReenrollment = true;
+            ShowSignedOut();
+            ShowPairingFeedback(ex.Message);
+            return;
+        }
+        _selectingCompanyForReenrollment = false;
         AdminEmailBox.Clear();
-        await CompletePairingAsync(paired, resume: wasSignedOut && paired.TallyCompanyIdentifier is not null);
+        await CompletePairingAsync(paired, resume: wasSignedOut && !paired.PreparationOnly
+            && paired.TallyCompanyIdentifier is not null);
     }, pairing: true);
 
     private async void Pair_Click(object sender, RoutedEventArgs e) => await WithSetupAsync(async () =>
@@ -332,8 +346,9 @@ public partial class SettingsView : UserControl
             {
                 HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError }
                     => "The server’s HTTPS certificate could not be verified. The current backend is unchanged.",
-                HttpRequestException or OperationCanceledException
-                    => "The backend could not be reached or returned an invalid response. Check the URL and try again.",
+                OperationCanceledException => "The backend took too long to respond. Try Test connection again.",
+                HttpRequestException => "The backend could not be reached. Check your internet connection and the backend URL.",
+                System.Text.Json.JsonException => "The backend returned invalid connector setup information.",
                 InvalidOperationException => "The backend could not be verified or opened. Check its connector setup.",
                 _ => "The backend change could not be saved. Check the connector profile and retry."
             };
@@ -373,6 +388,7 @@ public partial class SettingsView : UserControl
 
     internal void ClearSessionAndShowSignIn()
     {
+        _selectingCompanyForReenrollment = false;
         _verifiedWorkspace = _preparation = null;
         _pairedCompany = null;
         _additionalCompany = null;
@@ -409,12 +425,16 @@ public partial class SettingsView : UserControl
     private void ShowSignedOut()
     {
         AccountStatus.Tag = null;
-        CompanySelectionCard.Visibility = StartupSyncCard.Visibility = Visibility.Collapsed;
+        CompanySelectionCard.Visibility = _selectingCompanyForReenrollment ? Visibility.Visible : Visibility.Collapsed;
+        StartupSyncCard.Visibility = Visibility.Collapsed;
         AccountStep.Visibility = Visibility.Collapsed;
         AccountHeading.Text = "Administrator sign-in";
         AdminSignInButton.Content = "Sign in";
-        AccountStatus.Text = "Signed out. Sign in as an administrator to resume synchronization.";
-        CompanyStatus.Text = "Sign in to access the saved company.";
+        AccountStatus.Text = _selectingCompanyForReenrollment ? "The saved device enrollment was declined."
+            : "Signed out. Sign in as an administrator to resume synchronization.";
+        CompanyStatus.Text = _selectingCompanyForReenrollment
+            ? "Open the saved company in TallyPrime, then choose Find companies."
+            : "Sign in to access the saved company.";
         PairingForm.Visibility = App.BackendOrigin is null ? Visibility.Collapsed : Visibility.Visible;
         ManualPairing.Visibility = ManagedInvoicePauseBox.Visibility = ResumeDiscoveryButton.Visibility
             = RefreshCompanyButton.Visibility = Visibility.Collapsed;
@@ -437,6 +457,8 @@ public partial class SettingsView : UserControl
         if (current.SignedOut)
         {
             ShowSignedOut();
+            if (_selectingCompanyForReenrollment && scanUnpaired)
+                await ScanCompaniesAsync(current, previouslySelected, scanUnpaired);
             return;
         }
         CompanySelectionCard.Visibility = StartupSyncCard.Visibility = Visibility.Visible;
@@ -502,6 +524,11 @@ public partial class SettingsView : UserControl
             return;
         }
 
+        await ScanCompaniesAsync(current, previouslySelected, scanUnpaired);
+    }
+
+    private async Task ScanCompaniesAsync(ConnectionSettings current, LocalTallyCompany? previouslySelected, bool scanUnpaired)
+    {
         CompanyStatus.Text = "Looking for open companies in TallyPrime…";
         Guid? company = Guid.TryParse(current.PairedCompanyIdentifier ?? current.TallyCompanyIdentifier, out var id) ? id : null;
         var result = await LocalTallyDiscovery.ScanAsync(current.TallyXmlUrl, company, current.CompanyName,

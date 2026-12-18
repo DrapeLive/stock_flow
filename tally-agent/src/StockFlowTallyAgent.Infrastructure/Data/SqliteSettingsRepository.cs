@@ -229,6 +229,20 @@ public partial class SqliteSettingsRepository : ISettingsRepository
         return saved;
     }
 
+    internal async Task<bool> HasRetainedEnrollmentHistoryAsync(CancellationToken ct)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT 1 FROM ledger_execution
+            UNION ALL SELECT 1 FROM ledger_verification_progress
+            UNION ALL SELECT 1 FROM sync_logs
+            UNION ALL SELECT 1 FROM settings WHERE key GLOB 'company:*' OR key GLOB 'initial-finance:*'
+            LIMIT 1;
+            """;
+        return await command.ExecuteScalarAsync(ct) is not null;
+    }
+
     internal async Task<ConnectionSettings> ReadCompanyAsync(Guid company, CancellationToken ct)
     {
         using var conn = Open();

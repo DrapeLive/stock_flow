@@ -252,15 +252,21 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         {
             if (existing is not null && (await PinWorkspaceAsync(existing, ct)).CommercialWorkspace != admin.CommercialWorkspace)
                 throw new InvalidOperationException("Use an administrator account from this device's existing business.");
-            object request = prepareCompany is { } selected
-                ? new { device, action = "prepare_company", company_guid = selected.Id, company_name = selected.Name }
-                : new { device };
-            using var issued = await EnrollmentRequestAsync("Device enrollment invitation",
-                () => PostJsonAsync(admin, Url(admin, "/api/tally/device-pairing/"), request, ct, preferAgent: true), ct);
-            var result = await issued.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
-            return result.GetProperty("code").GetString()
-                ?? throw new InvalidDataException("The backend did not authorize this device.");
+            return await IssueDeviceCodeAsync(admin, device, ct, prepareCompany);
         });
+
+    internal async Task<string> IssueDeviceCodeAsync(ConnectionSettings admin, Guid device, CancellationToken ct,
+        LocalTallyCompany? prepareCompany = null)
+    {
+        object request = prepareCompany is { } selected
+            ? new { device, action = "prepare_company", company_guid = selected.Id, company_name = selected.Name }
+            : new { device };
+        using var issued = await EnrollmentRequestAsync("Device enrollment invitation",
+            () => PostJsonAsync(admin, Url(admin, "/api/tally/device-pairing/"), request, ct, preferAgent: true), ct);
+        var result = await issued.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
+        return result.GetProperty("code").GetString()
+            ?? throw new InvalidDataException("The backend did not authorize this device.");
+    }
 
     internal async Task<T> WithAdminWorkspaceAsync<T>(string origin, string email, string password,
         CancellationToken ct, Func<ConnectionSettings, Task<T>> action)

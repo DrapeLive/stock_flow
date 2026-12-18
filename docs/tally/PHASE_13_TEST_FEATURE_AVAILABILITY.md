@@ -82,6 +82,16 @@ The focused Flutter run passed 26 cases with native local storage and realtime f
 | Shared products/stock, company-specific commercial and financial histories, reservations and pending invoices | `backend/apps/business/datasets.py`, `orders`, customer and financial scopes | Yes | Samsung yes, web pending | Standalone guards active. No test Tally workspace pair | API and DB | IMPLEMENTED BUT BLOCKED for company switching | Qualified multi-company data and installed session transition | Standalone commercial reads available |
 | Archived access and financial-year transition | `backend/apps/tally/source_reviews.py`, lifecycle and authorized history views | Yes | Samsung yes, web pending | No lineage or archived company in the restored test database | API ready, connector held | IMPLEMENTED BUT BLOCKED | Independently reviewed fiscal successor and reconciled source balances/bills | No |
 
+## Windows connector sign-in after the test database restore
+
+The 1.0.25 connector reached the test backend and received HTTP 200 on administrator login twice. The following workspace requests returned HTTP 401 for its saved device credential. The local profile was signed out and held a single legacy enrollment with no accounting execution journal, ledger verification progress, first-import pages, sync logs or other saved company profiles. The restored test tenant had no corresponding enrolled Tally workspace.
+
+Setup now offers company selection after valid administrator authentication and an explicit rejection of an unused legacy enrollment. It requires the same saved company identity and a fresh setup invitation from the server. The normal company observation and enrollment checks still apply. An enrollment with retained history continues to require approved recovery.
+
+The backend connection test also timed out independently. The resolver returned two IPv4 and two IPv6 routes. The first IPv4 route and IPv6 timed out on this laptop. The other IPv4 route served the public HTTPS endpoint. The connector now staggers attempts to individual resolved addresses, including addresses in the same family, and cancels unused sockets. The previous connector transport hit the eight-second timeout three times. The updated Windows transport verified both live connector metadata endpoints in 3.598, 2.944 and 3.207 seconds with normal TLS verification. Operator sign-in and company enrollment with the updated MSI are separate installed checks.
+
+The 1.0.27 test MSI passed upgrade identity and Authenticode verification. Its SHA-256 is `ACF44F6E58122DD5DF882322720D31607A5E295AB37D15CDA9065657B23B6FD8`. The focused connector suite passed 52 cases and skipped the opt-in disposable Django fleet test.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

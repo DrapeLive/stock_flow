@@ -32,6 +32,7 @@ public sealed class ConnectorEnrollmentException(string stage, string message, E
 public sealed class ConnectorSetup(ISettingsRepository settings, TallyBackendClient backend)
 {
     public const string SourceReviewRequired = "This copy shares a registered Tally company ID. Request source review in Tally Integration.";
+    public const string ReenrollmentSelectionRequired = "Company selection for device enrollment";
     private SqliteSettingsRepository Journal => (SqliteSettingsRepository)settings;
     public Guid DeviceId => Journal.GetAccountingInstallation();
 
@@ -54,6 +55,7 @@ public sealed class ConnectorSetup(ISettingsRepository settings, TallyBackendCli
         using var held = Journal.TryEnterFleetWorker()
             ?? throw new InvalidOperationException("Wait for the current connector operation to finish.");
         var current = await settings.GetAsync(ct);
+        string? firstSetupCode = null;
         if (current.SignedOut)
         {
             if (adminEmail is null || password is null || addingCompany)
@@ -63,16 +65,37 @@ public sealed class ConnectorSetup(ISettingsRepository settings, TallyBackendCli
             {
                 if (parked.BackendUrl.TrimEnd('/') != origin)
                     throw new InvalidOperationException("Use the backend that authorized this saved enrollment.");
-                var verified = await backend.WithAdminWorkspaceAsync(origin, adminEmail, password, ct, async admin =>
+                var verified = await backend.WithAdminWorkspaceAsync<ConnectionSettings?>(origin, adminEmail, password, ct, async admin =>
                 {
-                    var enrolled = await backend.PinWorkspaceAsync(parked, ct);
+                    ConnectionSettings enrolled;
+                    try { enrolled = await backend.PinWorkspaceAsync(parked, ct); }
+                    catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
+                    {
+                        if (parked.LastSyncAt is not null || parked.SuccessorRuntime is not null
+                            || parked.InitialCompanyDirectory is not null
+                            || await Journal.HasRetainedEnrollmentHistoryAsync(ct))
+                            throw new ConnectorEnrollmentException("Saved device enrollment",
+                                "Administrator sign-in succeeded. The server declined the saved enrollment. Use approved recovery to preserve its history.", ex);
+                        if (selected is null)
+                            throw new ConnectorEnrollmentException(ReenrollmentSelectionRequired,
+                                "Administrator sign-in succeeded. Find and select the saved Tally company, then sign in to connect it again.", ex);
+                        RequireApprovedSelection(parked, selected);
+                        firstSetupCode = await backend.IssueDeviceCodeAsync(admin, DeviceId, ct);
+                        if (!firstSetupCode.StartsWith("sfp2.", StringComparison.Ordinal))
+                            throw new ConnectorEnrollmentException("Saved device enrollment",
+                                "The server did not authorize a fresh company setup. Use its approved device recovery.", ex);
+                        return null;
+                    }
                     if (!enrolled.ManagedFleet || enrolled.CommercialWorkspace != admin.CommercialWorkspace)
                         throw new InvalidOperationException("This administrator does not have access to the saved company workspace.");
                     return enrolled;
                 });
-                verified.AdministratorEmail = adminEmail;
-                await Journal.ActivateEnrollmentAsync(verified, CancellationToken.None);
-                return verified;
+                if (verified is not null)
+                {
+                    verified.AdministratorEmail = adminEmail;
+                    await Journal.ActivateEnrollmentAsync(verified, CancellationToken.None);
+                    return verified;
+                }
             }
             current = new ConnectionSettings();
         }
@@ -106,7 +129,7 @@ public sealed class ConnectorSetup(ISettingsRepository settings, TallyBackendCli
                 reconnecting = true;
             }
         }
-        var code = await authorizeDevice(existingCompany);
+        var code = firstSetupCode ?? await authorizeDevice(existingCompany);
         if (reconnecting && !code.StartsWith("sfp1.", StringComparison.Ordinal))
             throw new InvalidOperationException("Connect this device from an active Tally workspace.");
         if (addingCompany && !code.StartsWith("sfp2.", StringComparison.Ordinal))

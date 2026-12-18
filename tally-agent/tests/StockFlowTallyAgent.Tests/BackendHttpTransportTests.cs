@@ -54,6 +54,27 @@ public class BackendHttpTransportTests
     }
 
     [Fact]
+    public async Task TriesTheNextAddressWhenTheFirstAddressOfTheSameFamilyStalls()
+    {
+        var unreachable = IPAddress.Parse("192.0.2.1");
+        var reachable = IPAddress.Parse("192.0.2.2");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var expected = new MemoryStream();
+        var stalledAttemptCancelled = false;
+        using var actual = await BackendHttpTransport.ConnectAddressesAsync(
+            new[] { unreachable, reachable }, async (address, token) =>
+            {
+                if (address.Equals(reachable)) return expected;
+                Assert.Equal(unreachable, address);
+                using var observation = token.Register(() => stalledAttemptCancelled = true);
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                throw new InvalidOperationException("The unreachable address should be cancelled.");
+            }, TimeSpan.Zero, deadline.Token);
+        Assert.Same(expected, actual);
+        Assert.True(stalledAttemptCancelled);
+    }
+
+    [Fact]
     public async Task TriesAlternateImmediatelyAfterSocketFailure()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));

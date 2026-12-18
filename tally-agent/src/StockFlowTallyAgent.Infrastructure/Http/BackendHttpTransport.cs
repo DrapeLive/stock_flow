@@ -22,15 +22,16 @@ public static class BackendHttpTransport
         if (addresses.Length == 0)
             throw new SocketException((int)SocketError.HostNotFound);
 
-        // Keep the resolver's preferred family and order. Give the other family
-        // a chance before one unreachable route consumes the HTTP deadline.
+        // Keep resolver preference and stagger attempts both across and within families.
         var (preferred, alternate) = SplitAddresses(addresses);
+        Task<Stream> ConnectFamily(IPAddress[] family, CancellationToken token) => ConnectAddressesAsync(family,
+            (address, attempt) => ConnectAddressAsync(address, endpoint.Port, attempt), ConnectionAttemptDelay, token);
         if (alternate.Length == 0)
-            return await ConnectFamilyAsync(preferred, endpoint.Port, ct).ConfigureAwait(false);
+            return await ConnectFamily(preferred, ct).ConfigureAwait(false);
 
         return await ConnectWithFallbackAsync(
-            token => ConnectFamilyAsync(preferred, endpoint.Port, token),
-            token => ConnectFamilyAsync(alternate, endpoint.Port, token),
+            token => ConnectFamily(preferred, token),
+            token => ConnectFamily(alternate, token),
             ConnectionAttemptDelay, ct).ConfigureAwait(false);
     }
 
@@ -41,12 +42,21 @@ public static class BackendHttpTransport
             addresses.Where(address => address.AddressFamily != family).ToArray());
     }
 
-    private static async Task<Stream> ConnectFamilyAsync(IPAddress[] addresses, int port, CancellationToken ct)
+    internal static Task<Stream> ConnectAddressesAsync(ReadOnlyMemory<IPAddress> addresses,
+        Func<IPAddress, CancellationToken, Task<Stream>> connect, TimeSpan delay, CancellationToken ct)
     {
-        var socket = new Socket(addresses[0].AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        var first = addresses.Span[0];
+        return addresses.Length == 1 ? connect(first, ct) : ConnectWithFallbackAsync(
+            token => connect(first, token),
+            token => ConnectAddressesAsync(addresses[1..], connect, delay, token), delay, ct);
+    }
+
+    private static async Task<Stream> ConnectAddressAsync(IPAddress address, int port, CancellationToken ct)
+    {
+        var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try
         {
-            await socket.ConnectAsync(addresses, port, ct).ConfigureAwait(false);
+            await socket.ConnectAsync(address, port, ct).ConfigureAwait(false);
             return new NetworkStream(socket, ownsSocket: true);
         }
         catch
