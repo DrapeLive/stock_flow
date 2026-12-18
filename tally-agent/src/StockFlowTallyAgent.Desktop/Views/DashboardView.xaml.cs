@@ -231,6 +231,7 @@ public partial class DashboardView : UserControl
             EvidenceText.Text = "Current synchronization evidence unavailable.";
             OptionalSalesButton.Visibility = Visibility.Collapsed;
             var settings = await _settings.GetAsync();
+            TallySyncService.ProviderCompatibilityStatus? compatibility = null;
             var scope = (settings.BackendUrl, settings.PairedCompanyIdentifier ?? settings.TallyCompanyIdentifier,
                 settings.SuccessorRuntime?.Epoch);
             if (!_syncRunning && _displayedScope is { } previous && previous != scope)
@@ -283,7 +284,8 @@ public partial class DashboardView : UserControl
                 OptionalSalesButton.Content = _verifyExistingInvoice ? "Verify existing invoice" : "Send approved Optional Sales";
                 OptionalSalesButton.IsEnabled = !_syncRunning;
                 DsnText.Text = "Checking the approved Tally company…";
-                var verified = _syncRunning || TallySyncService.IsProviderHeld(pinned)
+                compatibility = _syncRunning ? null : await _sync.CheckProviderCompatibilityAsync(pinned);
+                var verified = _syncRunning || compatibility is not null || TallySyncService.IsProviderHeld(pinned)
                     ? null : await _setup.ReconnectAsync(pinned, CancellationToken.None);
                 DsnText.Text = verified is not null ? (pinned.InstalledOptionalSales ? "Tally available" : "Tally available · Read-only")
                     : pinned.TallyCompanyIdentifier is null ? "Confirm your Tally company in Setup."
@@ -293,6 +295,12 @@ public partial class DashboardView : UserControl
                     ? "Open Tally Integration to review the active company."
                     : SyncNowButton.IsEnabled || _syncRunning ? string.Empty : DsnText.Text;
                 CompanyText.Text = verified?.Name ?? pinned.RegisteredCompanyName ?? CompanyText.Text;
+                if (compatibility is not null)
+                {
+                    DsnText.Text = compatibility.Message;
+                    SyncReadinessText.Text = compatibility.Message;
+                    OptionalSalesButton.IsEnabled = false;
+                }
             }
 #if STOCKFLOW_ACTUAL_MASTER_BUILD
             else
@@ -362,6 +370,8 @@ public partial class DashboardView : UserControl
                     SetState(string.IsNullOrEmpty(settings.AuthToken) ? "Setup needed" : "Ready");
                 else
                     SetState(lastSync.Success ? "Completed" : "Failed");
+                if (compatibility is not null && settings.FleetPause is null)
+                    SetState(compatibility.State);
                 if (TallySyncService.IsProviderHeld(settings))
                 {
                     SetState("Provider busy or unverified");

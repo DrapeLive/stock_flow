@@ -49,6 +49,96 @@ public class TallySyncService
         }
     }
 
+    private sealed record CompatibilityScope(string Origin, string Workspace, string Installation,
+        Guid Company, string Name, Uri Endpoint, CustomerRefreshRuntime Approved, TallySuccessorRuntime? Successor);
+    public sealed record ProviderCompatibilityStatus(string State, string Message);
+
+    private sealed record CompatibilityResult(CompatibilityScope Scope, TallyRuntimeDirectory.Listener Listener,
+        DateTimeOffset RetryAfter, ProviderCompatibilityStatus Status);
+
+    private CompatibilityResult? _compatibility;
+
+    // Called on the existing desktop poll and dashboard refresh. It uses the
+    // existing protected provider lock and never enters an admitted work window.
+    public async Task<ProviderCompatibilityStatus?> CheckProviderCompatibilityAsync(ConnectionSettings settings, CancellationToken ct = default)
+    {
+        if (!OperatingSystem.IsWindows() || !settings.OperationalCompany || settings.PreparationOnly
+            || settings.FleetPause is not null || settings.CommercialWorkspace is not { } workspace
+            || settings.FleetInstallation is not { } installation || settings.ManualDesktopRefresh is not { } approved
+            || !ConnectorSetup.HasConfirmedPairedCompany(settings)
+            || !Guid.TryParse(settings.TallyCompanyIdentifier, out var company)
+            || settings.CompanyName is not { Length: > 0 } name || settings.RegisteredCompanyName != name
+            || !Uri.TryCreate(ResolveXmlUrl(settings), UriKind.Absolute, out var endpoint)
+            || _settings is not SqliteSettingsRepository journal)
+            return null;
+        if (IsProviderHeld(settings))
+            return new("Action required", XmlTallyDataSource.ProviderHeldMessage);
+
+        var scope = new CompatibilityScope(settings.BackendUrl, workspace, installation, company, name, endpoint,
+            approved, settings.SuccessorRuntime);
+        TallyRuntimeDirectory.Listener listener;
+        try { listener = await Task.Run(() => TallyRuntimeDirectory.ReadListener(endpoint), ct); }
+        catch (Exception error) when (CompatibilityUnavailable(error, ct))
+        {
+            _compatibility = null;
+            return new("Action required", "Open the enrolled Tally company and verify its local XML listener.");
+        }
+
+        // Historical enrollment records still pin version-specific capabilities.
+        // Keep all existing execution and publication fences authoritative.
+        if (listener.Version == approved.ProviderVersion)
+        {
+            _compatibility = null;
+            return null;
+        }
+        if (_compatibility is { } cached && cached.Scope == scope && cached.Listener == listener
+            && cached.RetryAfter > DateTimeOffset.UtcNow)
+            return cached.Status;
+
+        using var providerLock = journal.TryEnterFleetWorker();
+        if (providerLock is null)
+            return new("Verifying", $"TallyPrime {listener.Version} · Compatibility checks are waiting for the current provider work.");
+        if (journal.OpenLedgerAttempt(SqliteSettingsRepository.LedgerScope(settings)) is not null
+            || journal.OpenLedgerAttempt(SqliteSettingsRepository.InvoiceScope(settings)) is not null)
+            return new("Action required", $"TallyPrime {listener.Version} · Resolve the existing Tally transaction before rechecking compatibility.");
+
+        ProviderCompatibilityStatus status;
+        var retryAfter = DateTimeOffset.MaxValue;
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(18));
+            using var client = XmlTallyDataSource.LocalReadOnlyClient(endpoint.AbsoluteUri);
+            var evidence = await new XmlTallyDataSource(client).ObserveProviderCompatibilityAsync(endpoint.AbsoluteUri,
+                name, company, approved.DataDirectory, scope.Successor?.BooksFrom, scope.Successor?.StartingFrom,
+                () => TallyRuntimeDirectory.Verify(endpoint, approved.DataDirectory, listener), deadline.Token);
+            status = new("Partially ready", $"TallyPrime {listener.Version} · Last compatibility check verified company identity, "
+                + $"HTTP XML and ledger statistics. Synchronization and invoice execution still require their enrolled provider evidence ({approved.ProviderVersion}).");
+            _logger.Info($"Tally compatibility observation: release={listener.Version} listener={listener.ProcessId} "
+                + $"company={company:D} installation={installation} workspace={workspace} "
+                + $"books={evidence.Company.BooksFrom:yyyy-MM-dd} "
+                + $"fiscal={evidence.Company.StartingFrom:yyyy-MM-dd} currency={evidence.Company.CurrencyCode} "
+                + $"groups={evidence.Groups} ledgers={evidence.Ledgers} voucherTypes={evidence.VoucherTypes} "
+                + $"elapsedMs={evidence.ElapsedMilliseconds}");
+        }
+        catch (Exception error) when (CompatibilityUnavailable(error, ct))
+        {
+            retryAfter = DateTimeOffset.UtcNow.AddMinutes(5);
+            status = new("Action required", $"TallyPrime {listener.Version} · The local read checks could not verify the approved company. "
+                + "Keep only that company open in Tally and check the connector history.");
+            _logger.Info($"Tally compatibility verification stopped ({error.GetType().Name}): {error.Message}");
+        }
+        _compatibility = new CompatibilityResult(scope, listener, retryAfter, status);
+        if (IsProviderHeld(settings))
+            return new("Action required", XmlTallyDataSource.ProviderHeldMessage);
+        return status;
+    }
+
+    private static bool CompatibilityUnavailable(Exception error, CancellationToken caller) =>
+        !caller.IsCancellationRequested && error is (InvalidDataException or InvalidOperationException or IOException
+            or UnauthorizedAccessException or HttpRequestException or OperationCanceledException
+            or System.ComponentModel.Win32Exception or ArgumentException or CompanyMismatchException or CompanyNotFoundException);
+
     public TallySyncService(
         ITallyDataSource dataSource,
         ITallySyncClient client,

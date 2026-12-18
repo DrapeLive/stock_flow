@@ -45,14 +45,50 @@ internal static class TallyRuntimeDirectory
         return new(directory, version);
     }
 
+    internal sealed record Listener(int ProcessId, DateTime StartedAtUtc, string Executable, string Version,
+        long ExecutableLength, DateTime ExecutableWrittenAtUtc);
+
+    internal static Listener ReadListener(Uri endpoint)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new InvalidOperationException("A local Windows Tally listener is required.");
+        var pid = LocalTallyDiscovery.RequireProviderOwner(endpoint);
+        using var process = Process.GetProcessById(pid);
+        var executable = LocalTallyDiscovery.ReadExecutablePath(pid)
+            ?? throw new InvalidOperationException("Windows could not identify the listening Tally installation.");
+        var file = new FileInfo(executable);
+        var version = FileVersionInfo.GetVersionInfo(executable).FileVersion;
+        if (string.IsNullOrWhiteSpace(version))
+            throw new InvalidOperationException("Windows could not identify the Tally release.");
+        return new Listener(pid, process.StartTime.ToUniversalTime(), file.FullName, version,
+            file.Length, file.LastWriteTimeUtc);
+    }
+
     internal static void Verify(Uri endpoint, string directory, string version)
     {
+        // Keep the existing inexpensive fence for publication, execution and readback.
         if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(directory))
             throw new InvalidOperationException("An exact local Windows Tally company directory is required.");
         var listener = LocalTallyDiscovery.RequireProviderOwner(endpoint);
         var executable = LocalTallyDiscovery.ReadExecutablePath(listener);
         if (executable is null || FileVersionInfo.GetVersionInfo(executable).FileVersion != version)
             throw new InvalidOperationException("The installed Tally release differs from the approved release.");
+        VerifyDirectory(directory, listener);
+    }
+
+    internal static void Verify(Uri endpoint, string directory, Listener expected)
+    {
+        if (ReadListener(endpoint) != expected)
+            throw new InvalidOperationException("The local Tally runtime changed during verification.");
+        VerifyDirectory(directory, expected.ProcessId);
+        if (ReadListener(endpoint) != expected)
+            throw new InvalidOperationException("The local Tally runtime changed during verification.");
+    }
+
+    private static void VerifyDirectory(string directory, int listener)
+    {
+        if (!Path.IsPathFullyQualified(directory))
+            throw new InvalidOperationException("An exact local Windows Tally company directory is required.");
         var root = new DirectoryInfo(Path.GetFullPath(directory));
         if (new Uri(root.FullName).IsUnc)
             throw new InvalidOperationException("The approved Tally directory must be local.");

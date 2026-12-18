@@ -165,7 +165,8 @@ public static class LocalTallyDiscovery
                     owners.Add(process.Id);
                     var path = ReadExecutablePath(process.Id);
                     if (path is not null) installations.Add(path);
-                    processes.Add($"{name} ({ExecutableArchitecture(path)})");
+                    var release = path is not null ? ReadRelease(path) : null;
+                    processes.Add($"{name} {release ?? "release unavailable"} · PID {process.Id} ({ExecutableArchitecture(path)})");
                 }
             }
         }
@@ -196,6 +197,13 @@ public static class LocalTallyDiscovery
             ReadListeners(2, 24, 8, 20).Concat(ReadListeners(23, 56, 20, 52))
                 .Where(row => owners.Contains(row.Pid)).Select(row => row.Endpoint).Distinct().ToArray(),
             drivers.ToArray(), CompatibleSources(dataSources, drivers.ToArray()));
+    }
+
+    private static string? ReadRelease(string path)
+    {
+        try { return FileVersionInfo.GetVersionInfo(path).FileVersion; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
+            or System.ComponentModel.Win32Exception) { return null; }
     }
 
     private static string ExecutableArchitecture(string? path)

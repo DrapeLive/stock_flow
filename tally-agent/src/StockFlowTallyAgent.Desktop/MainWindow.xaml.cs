@@ -1,4 +1,4 @@
-﻿using StockFlowTallyAgent.Desktop.Services;
+using StockFlowTallyAgent.Desktop.Services;
 using StockFlowTallyAgent.Desktop.Views;
 using StockFlowTallyAgent.Core.Interfaces;
 using StockFlowTallyAgent.Core.Models;
@@ -196,6 +196,7 @@ public partial class MainWindow : Window
             if (paired)
             {
                 schedule.SelectWorkspace(settings.CommercialWorkspace, preserveMasterCheck: true);
+
                 if (!await _sync.RecoverInterruptedRegularizationAsync(settings))
                 {
                     if (TallySyncService.IsProviderHeld(settings))
@@ -203,6 +204,12 @@ public partial class MainWindow : Window
                     return;
                 }
                 if (_transitioning) return;
+                if (requiredBrand is null && !_invoiceSync.HasPendingInstalledInvoiceReport(settings)
+                    && await _sync.CheckProviderCompatibilityAsync(settings) is { } compatibility)
+                {
+                    _dash.DisplayFleetStatus(compatibility.Message);
+                    return;
+                }
                 var routineTurn = schedule.RoutineSyncHasTurn && settings.ScheduledMasterRefreshDue
                     && settings.FleetPause is null && !_invoiceSync.HasPendingInstalledInvoiceReport(settings)
                     && TallySyncService.CanReadScheduledMasters(settings);

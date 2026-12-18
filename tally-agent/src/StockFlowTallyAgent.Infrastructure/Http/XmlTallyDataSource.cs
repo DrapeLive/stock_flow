@@ -842,6 +842,12 @@ public partial class XmlTallyDataSource : ITallyDataSource
         var row = await ObserveCompanyCoreAsync(url, name, ct, includeBooksFrom: true, includeFiscal: true, includeCurrency: true);
         if (row.Guid != company || row.Company != name || row.BooksFrom is null || row.BooksFrom != row.StartingFrom)
             throw new InvalidDataException("Tally did not verify the company's exact books opening.");
+        return await VerifyCompanyCurrencyAsync(url, name, row, ct);
+    }
+
+    private async Task<CompanyXmlObservation> VerifyCompanyCurrencyAsync(string url, string name,
+        CompanyXmlObservation row, CancellationToken ct)
+    {
         if (row.CurrencyCode is not null)
             return row;
         if (string.IsNullOrWhiteSpace(row.CurrencyFormalName) || string.IsNullOrWhiteSpace(row.CurrencySymbol))
