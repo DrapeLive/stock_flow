@@ -272,7 +272,7 @@ public partial class SettingsView : UserControl
     {
         _editingBackend = false;
         BackendUrlBox.Text = _savedBackend;
-        BackendStatus.Text = !App.CanChangeBackend ? "This isolated build uses its configured local backend."
+        BackendStatus.Text = !App.CanChangeBackend ? "This test build uses its configured backend."
             : _savedBackend.Length == 0 ? "Enter your StockFlow HTTPS backend to connect this device."
             : "Use Test connection to check the configured backend.";
         SetBackendButtons();

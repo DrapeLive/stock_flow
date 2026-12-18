@@ -6,6 +6,7 @@ param(
     [ValidatePattern('^(\d{1,3}\.){2}\d{1,5}$')][string] $Version = '1.0.2',
     [ValidatePattern('^[A-Fa-f0-9]{64}$')][string] $IsolatedTlsPin,
     [switch] $IsolatedProfile,
+    [switch] $TestSigning,
     [ValidatePattern('^[A-Fa-f0-9]{40}$')][string] $PublisherThumbprint,
     [uri] $TimestampUrl,
     [string] $SignTool = 'signtool.exe'
@@ -16,33 +17,45 @@ if (!$BackendOrigin.IsAbsoluteUri -or $BackendOrigin.Scheme -ne 'https' -or $Bac
     $BackendOrigin.UserInfo -or $BackendOrigin.Query -or $BackendOrigin.Fragment) {
     throw 'Choose the exact HTTPS connector backend.'
 }
+$origin = $BackendOrigin.GetLeftPart([UriPartial]::Authority)
 if (($IsolatedProfile -and (!$BackendOrigin.IsLoopback -or !$IsolatedTlsPin)) -or ($IsolatedTlsPin -and !$IsolatedProfile)) {
     throw 'An isolated installer requires an HTTPS localhost backend and a SHA-256 certificate pin.'
+}
+if ($TestSigning -and ($IsolatedProfile -or $origin -ne 'https://backendtest.xlapparals.in')) {
+    throw 'Test signing is scoped to the permanent StockFlow test backend.'
 }
 if ($IsolatedProfile) {
     if ($PublisherThumbprint -or $TimestampUrl) {
         throw 'Publisher signing is only available for the non-fixture connector release.'
     }
 } else {
-    if (!$PublisherThumbprint -or !$TimestampUrl -or !$TimestampUrl.IsAbsoluteUri -or
-        $TimestampUrl.Scheme -ne 'https' -or $TimestampUrl.UserInfo -or $TimestampUrl.Fragment) {
+    if (!$PublisherThumbprint -or (!$TestSigning -and !$TimestampUrl) -or
+        ($TimestampUrl -and (!$TimestampUrl.IsAbsoluteUri -or $TimestampUrl.Scheme -ne 'https' -or
+            $TimestampUrl.UserInfo -or $TimestampUrl.Fragment))) {
         throw 'A connector release requires the approved publisher thumbprint and an HTTPS timestamp service.'
     }
     $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$PublisherThumbprint" -ErrorAction SilentlyContinue
     if (!$certificate -or !$certificate.HasPrivateKey) {
         throw 'The approved connector publisher certificate and private key are unavailable.'
     }
+    $selfIssued = $certificate.Subject -eq $certificate.Issuer
+    if ($selfIssued -ne [bool]$TestSigning) {
+        throw 'Self-issued signing certificates require explicit test signing. Customer packages require a trusted publisher.'
+    }
     $signToolPath = (Get-Command $SignTool -CommandType Application).Source
 }
 
 function Protect-ReleaseFile([string] $Path) {
-    & $signToolPath sign /sha1 $PublisherThumbprint /s My /fd SHA256 /tr $TimestampUrl.AbsoluteUri /td SHA256 $Path
+    $timestamp = @(if ($TimestampUrl) { '/tr', $TimestampUrl.AbsoluteUri, '/td', 'SHA256' })
+    & $signToolPath sign /sha1 $PublisherThumbprint /s My /fd SHA256 @timestamp $Path
     if ($LASTEXITCODE -ne 0) { throw 'Connector publisher signing failed.' }
-    & $signToolPath verify /pa /all /tw $Path
+    $timestampCheck = @(if ($TimestampUrl) { '/tw' })
+    & $signToolPath verify /pa /all @timestampCheck $Path
     if ($LASTEXITCODE -ne 0) { throw 'Connector Authenticode verification failed.' }
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
     if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode' -or
-        $signature.SignerCertificate.Thumbprint -ne $PublisherThumbprint -or !$signature.TimeStamperCertificate) {
+        $signature.SignerCertificate.Thumbprint -ne $PublisherThumbprint -or
+        ($TimestampUrl -and !$signature.TimeStamperCertificate)) {
         throw 'The connector signature does not match the approved publisher and trusted timestamp.'
     }
 }
@@ -76,7 +89,6 @@ function Confirm-InstallerIdentity([string] $Path, [version] $ExpectedVersion) {
     }
 }
 
-$origin = $BackendOrigin.GetLeftPart([UriPartial]::Authority)
 $source = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
 $outputDirectory = [IO.Path]::GetFullPath($Output)
 $payload = Join-Path $outputDirectory ('payload-' + [guid]::NewGuid().ToString('N'))
@@ -85,6 +97,9 @@ $scopeFlags = @("-p:StockFlowBackendOrigin=$origin")
 if ($IsolatedProfile) {
     $scopeFlags += '-p:StockFlowIsolatedBackendProfile=true'
     $scopeFlags += "-p:StockFlowIsolatedTlsSha256=$IsolatedTlsPin"
+}
+if ($TestSigning) {
+    $scopeFlags += '-p:StockFlowTestPublisherBuild=true'
 }
 $publish = @('-c','Release','-r','win-x64','--self-contained','true','-p:DebugType=None',
     '--artifacts-path', (Join-Path $outputDirectory 'dotnet-artifacts'))
@@ -100,13 +115,13 @@ $verifier = Join-Path $verifierDirectory 'tally-agent.TestTool.exe'
 if (!(Test-Path -LiteralPath $verifier -PathType Leaf)) { throw 'Protected financial verifier executable is missing.' }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-FinancialVerifier.ps1') -Destination $payload
 $profile = 'StockFlowTallyAgent\agent.db'
-if ($IsolatedProfile) {
+if ($IsolatedProfile -or $TestSigning) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($origin))).Replace('-', '') }
     finally { $sha.Dispose() }
     $profile = "StockFlowTallyAgent\profiles\$key\agent.db"
 }
-@{ origin = $origin; pin = $IsolatedTlsPin; profile = $profile } | ConvertTo-Json |
+@{ origin = $origin; pin = $IsolatedTlsPin; profile = $profile; testSigning = [bool]$TestSigning } | ConvertTo-Json |
     Set-Content -LiteralPath (Join-Path $payload 'verifier-release.json') -Encoding utf8
 $ownedBinaries = @(Get-ChildItem -LiteralPath $payload -File | Where-Object {
     $_.Name -like 'StockFlowTallyAgent.*' -and $_.Extension -in '.exe', '.dll'
@@ -117,7 +132,7 @@ if (!$IsolatedProfile) {
     foreach ($binary in $ownedBinaries) { Protect-ReleaseFile $binary.FullName }
 }
 
-$installerName = 'XL-Apparals-Tally-Connector-Setup.msi'
+$installerName = if ($TestSigning) { 'XL-Apparals-Tally-Connector-Test-Setup.msi' } else { 'XL-Apparals-Tally-Connector-Setup.msi' }
 $installer = Join-Path $outputDirectory $installerName
 $intermediate = Join-Path $outputDirectory ('wix-work-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $intermediate

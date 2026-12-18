@@ -40,6 +40,9 @@
   <PropertyGroup Condition="'$(StockFlowIsolatedBackendProfile)' == 'true'">
     <DefineConstants>$(DefineConstants);STOCKFLOW_ISOLATED_BACKEND_PROFILE</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(StockFlowTestPublisherBuild)' == 'true'">
+    <DefineConstants>$(DefineConstants);STOCKFLOW_TEST_PUBLISHER_BUILD</DefineConstants>
+  </PropertyGroup>
   <ItemGroup Condition="'$(StockFlowIsolatedBackendProfile)' == 'true' And '$(StockFlowIsolatedTlsSha256)' != ''">
     <AssemblyMetadata Include="StockFlowIsolatedTlsSha256" Value="$(StockFlowIsolatedTlsSha256)" />
   </ItemGroup>
@@ -49,6 +52,10 @@
            Text="An isolated connector build requires an explicit HTTPS localhost backend origin." />
     <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(StockFlowIsolatedTlsSha256)', '^[0-9a-fA-F]{64}$'))"
            Text="An isolated connector build requires an explicit SHA-256 TLS certificate pin." />
+  </Target>
+  <Target Name="RequireTestPublisherOrigin" BeforeTargets="PrepareForBuild" Condition="'$(StockFlowTestPublisherBuild)' == 'true'">
+    <Error Condition="'$(StockFlowBackendOrigin)' != 'https://backendtest.xlapparals.in' Or '$(StockFlowIsolatedBackendProfile)' == 'true' Or '$(StockFlowTestBuild)' == 'true' Or '$(StockFlowActualMasterBuild)' == 'true'"
+           Text="The test-signed connector must use the permanent StockFlow test backend." />
   </Target>
 
 </Project>

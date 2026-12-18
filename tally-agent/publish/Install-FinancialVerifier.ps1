@@ -107,6 +107,11 @@ if ($Mode -eq 'Inspect') {
 }
 $release = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'verifier-release.json') -Raw | ConvertFrom-Json
 $origin = [uri] (Get-HttpsOrigin $release.origin)
+if ($release.testSigning -eq $true -and
+    ($origin.GetLeftPart([UriPartial]::Authority) -ne 'https://backendtest.xlapparals.in' -or $release.pin -or
+        ($Mode -eq 'ChangeBackend' -and (Get-HttpsOrigin $BackendOrigin) -ne $origin.GetLeftPart([UriPartial]::Authority)))) {
+    throw 'The test-signed verifier can only bind to the permanent StockFlow test backend.'
+}
 if (($release.pin -and (!$origin.IsLoopback -or $release.pin -notmatch '^[a-fA-F0-9]{64}$')) -or
     $release.profile -notmatch '^StockFlowTallyAgent\\(profiles\\[A-F0-9]{64}\\)?agent\.db$') {
     throw 'The connector package does not contain a valid HTTPS deployment scope.'
@@ -132,6 +137,10 @@ try {
     if ($previousConfig) {
         $previous = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
         if ($previous.Sid -and $previous.Sid -ne $sid.Value) { throw 'Use the original protected verifier Windows account.' }
+        if ($release.testSigning -eq $true -and $Mode -eq 'Install' -and
+            (Get-HttpsOrigin $previous.Origin) -ne $origin.GetLeftPart([UriPartial]::Authority)) {
+            throw 'Use ChangeBackend to preserve the existing verifier authority while moving to the test backend.'
+        }
     }
     $previousRunner = if (Test-Path -LiteralPath $runner) {
         Assert-Protected $runner

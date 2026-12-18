@@ -34,6 +34,9 @@ public partial class App : Application
 #if STOCKFLOW_ISOLATED_BACKEND_PROFILE
     internal static string? BackendOrigin { get; } = ReadApprovedOrigin()
         ?? throw new InvalidOperationException("An isolated connector requires its configured localhost backend.");
+#elif STOCKFLOW_TEST_PUBLISHER_BUILD
+    internal static string? BackendOrigin { get; } = ReadApprovedOrigin()
+        ?? throw new InvalidOperationException("A test-signed connector requires the permanent test backend.");
 #elif STOCKFLOW_ACTUAL_MASTER_BUILD
     internal static string? BackendOrigin { get; } = ReadApprovedOrigin() ?? "http://127.0.0.1:8014";
 #elif STOCKFLOW_TEST_BUILD
@@ -50,7 +53,7 @@ public partial class App : Application
     {
         get
         {
-#if STOCKFLOW_TEST_BUILD || STOCKFLOW_ISOLATED_BACKEND_PROFILE
+#if STOCKFLOW_TEST_BUILD || STOCKFLOW_ISOLATED_BACKEND_PROFILE || STOCKFLOW_TEST_PUBLISHER_BUILD
             return false;
 #else
             return true;
@@ -61,7 +64,7 @@ public partial class App : Application
     internal static async Task VerifyBackendAsync(string origin)
     {
         if (!CanChangeBackend && origin != BackendOrigin)
-            throw new InvalidOperationException("This isolated build uses its configured localhost backend.");
+            throw new InvalidOperationException("This test build uses its configured backend.");
         using var client = new HttpClient(new PinnedBackendHandler(origin)) { Timeout = TimeSpan.FromSeconds(8) };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         await ConnectorBackendOrigin.VerifyAsync(client, origin, timeout.Token);
@@ -122,7 +125,7 @@ public partial class App : Application
         var dataDir = Path.Combine(AppContext.BaseDirectory, "test-profile");
 #else
         var dataDir = ProfileRoot;
-#if STOCKFLOW_ISOLATED_BACKEND_PROFILE
+#if STOCKFLOW_ISOLATED_BACKEND_PROFILE || STOCKFLOW_TEST_PUBLISHER_BUILD
         // The protected credentials and recovery journal belong to one backend origin.
         var originHash = SHA256.HashData(Encoding.UTF8.GetBytes(BackendOrigin!));
         dataDir = Path.Combine(dataDir, "profiles", Convert.ToHexString(originHash));
