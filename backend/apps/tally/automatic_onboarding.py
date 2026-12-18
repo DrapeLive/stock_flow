@@ -16,9 +16,9 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from apps.business.datasets import commercial_operation, operating_context
 from apps.sync.events import record_change
 
-from . import company_onboarding as authority
+from . import company_onboarding as authority, fleet
 from .master_sync import ACTUAL_CUSTOMERS, ACTUAL_SETUP, COMPONENTS, _hash
-from .models import TallySyncRequest
+from .models import TallyManagementAudit, TallySyncRequest, TallySyncRun
 
 
 CONTRACT = "SYNTHETIC_XML_CUSTOMER_ONBOARDING_V1"
@@ -43,15 +43,39 @@ def initial_request(technical, request, context):
         if not successor:
             return None
     state, key = authority.installation(technical)
-    if not state or state.workspace_revision != context.revision or state.pause or state.installations[key].get("window"):
+    if not state or state.pause or state.installations[key].get("window"):
         return None
-    enrollment = authority._events(technical).filter(action="SETUP_PAIRING_REDEEMED").order_by("-pk").first()
-    approval = authority._events(technical).filter(action=authority.REQUEST, details__source_revision=context.revision,
-                                                    actor_id=enrollment.actor_id).last() if enrollment else None
+    from .setup_pairing import ISSUED, REDEEMED
+
+    events = authority._events(technical)
+    enrollment = events.filter(action=REDEEMED).order_by("-pk").first()
+    approval = events.filter(action=authority.REQUEST, details__source_revision=state.workspace_revision,
+                             actor_id=enrollment.actor_id).last() if enrollment else None
     if not approval or not get_user_model().objects.filter(pk=approval.actor_id, brand_id=context.brand_id,
             role="ADMIN", is_active=True).exists():
         return None
     PreparedMasterConnectorView.require_installation(technical, request, owner=key)
+    if state.workspace_revision != context.revision:
+        # Only roll forward the same explicitly authorized, unused installation.
+        # Old challenges, completed captures and reviewed fiscal sources remain revision-bound.
+        if (technical.successor_review_id or state.workspace_revision >= context.revision
+                or request.data.get("action") not in ("status", "claim")
+                or len(state.installations) != 1 or state.installations[key].get("last_window")
+                or state.installations[key].get("installation") != enrollment.details.get("device")
+                or not TallyManagementAudit.objects.filter(
+                    pk=enrollment.details.get("invitation"), company_id=context.brand_id,
+                    actor_id=enrollment.actor_id, action=ISSUED,
+                    details__device=enrollment.details["device"],
+                    details__company_guid=str(technical.dataset_observed_guid)).exists()
+                or events.filter(action=authority.ACTIVATE).exists()
+                or TallySyncRequest.objects.filter(connection=technical).exists()
+                or TallySyncRun.objects.filter(connection=technical).exists()):
+            return None
+        state.scope = fleet.scope_for(technical, technical.agent, revision=context.revision)
+        state.workspace_revision = context.revision
+        state.save(update_fields=["scope", "workspace_revision"])
+        approval, _ = events.get_or_create(company_id=context.brand_id, connection=technical, actor_id=enrollment.actor_id,
+            action=authority.REQUEST, details={"source_revision": context.revision})
     epoch = successor["epoch"] if successor else uuid5(
         NAMESPACE_URL, f"stockflow:initial-master:{technical.pk}:{key}:{state.scope['credential']}")
     return state, key, approval, {"company_guid": str(technical.dataset_observed_guid), "company": technical.name,
