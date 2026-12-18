@@ -2025,9 +2025,9 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
         if needs_inventory_capability and voucher.is_inventory_voucher is None and not (pilot or setup_reference):
             add(
                 "voucher_inventory_capability_unverified",
-                f"Tally did not report whether voucher type '{voucher_type}' is an inventory voucher.",
+                f"Tally did not verify Item Invoice capability for '{voucher.name}'.",
                 severity="error",
-                action="Confirm the voucher type is inventory-capable in Tally.",
+                action="Verify the selected voucher type and class against an Item Invoice layout in Tally. A class name alone does not establish stock behaviour.",
                 invoice_blocking=True,
             )
         elif needs_inventory_capability and voucher.is_inventory_voucher is False:
@@ -2285,12 +2285,19 @@ def accounting_config_readiness(connection, config, *, for_setup=False):
                 action="Sync stock items and stock groups from Tally so GST rates are extracted, or configure a GST rate in accounting configuration or stock master mapping. Do not assume a GST rate.",
                 invoice_blocking=True,
             )
-        elif first_gst_rate_conflict(gst_rate_rows):
+        elif conflict := first_gst_rate_conflict(gst_rate_rows.order_by("stock_master_id", "stock_group_id",
+                                                                        "component", "effective_from", "pk")):
+            earlier, later = conflict
+            source = earlier.stock_master or earlier.stock_group
+            scope = f" for '{source.name}'" if source else ""
+            earlier_end = earlier.effective_to or "open"
+            later_end = later.effective_to or "open"
             add(
                 "gst_rate_conflict",
-                "Conflicting GST rates exist for the same tax component with overlapping effective-date intervals. Rates must be reconciled before GST can be determined.",
+                f"{earlier.component} rates{scope} overlap: {earlier.rate}% ({earlier.effective_from} to {earlier_end}) "
+                f"and {later.rate}% ({later.effective_from} to {later_end}).",
                 severity="error",
-                action="Review and resolve conflicting GST rates in Tally or accounting configuration.",
+                action="Refresh the verified GST rate history from Tally. If the overlap remains, review the source, dates and applicability of these rates in Tally before preparing invoices.",
                 invoice_blocking=True,
             )
 
@@ -3658,6 +3665,10 @@ def upsert_stock_masters(run, stock_masters, *, staged_master=False):
         )))
         if staged_master and "parent_group" in item:
             updates["parent_group"] = item["parent_group"]
+        if staged_master and "raw_xml" in item:
+            # This is evidence for the newly published rate projection.
+            # An unqualified replacement must not retain the earlier proof.
+            updates["raw_xml"] = item["raw_xml"]
         if not str(item.get("hsn") or "").strip() and obj:
             if obj.hsn or (
                 obj.hsn_source not in ("", "UNKNOWN")

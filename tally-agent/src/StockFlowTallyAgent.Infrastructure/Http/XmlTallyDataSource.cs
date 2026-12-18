@@ -1668,6 +1668,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
                 hsnSource = string.IsNullOrWhiteSpace(hsn) ? "NONE" : "STOCK_GROUP";
             }
             var gstRates = ReadGstRates(node, stockGroups ?? Array.Empty<StockGroup>(), parentGroup, "StockItem");
+            var gstHistoryEvidence = NormalizeGstHistory(node, gstRates);
             var (openingQty, openingUnit) = ParseQuantityParts(FirstValue(node, "OPENINGBALANCE"));
             var (closingQty, closingUnit) = ParseQuantityParts(FirstValue(node, "CLOSINGBALANCE"));
             masters.Add(new StockMaster
@@ -1686,6 +1687,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
                 ClosingBalance = closingQty,
                 ClosingBalanceUnit = closingUnit,
                 GstRates = gstRates,
+                GstHistoryEvidence = gstHistoryEvidence,
                 RawXml = node.ToString(SaveOptions.DisableFormatting),
             });
         }
@@ -2238,7 +2240,8 @@ public partial class XmlTallyDataSource : ITallyDataSource
             // treats the numbering as unverified and blocks import readiness.
             if (string.IsNullOrWhiteSpace(numberingMethod))
                 numberingMethod = "UNKNOWN";
-            var isInventory = FirstValue(node, "ISINVENTORYVOUCHER");
+            var inventoryFlags = node.Elements("ISINVENTORYVOUCHER").Take(2)
+                .Select(field => NormalizeTallyValue(field.Value).ToUpperInvariant()).ToArray();
             types.Add(new VoucherType
             {
                 ExternalId = string.IsNullOrWhiteSpace(guid) ? name : guid,
@@ -2250,11 +2253,14 @@ public partial class XmlTallyDataSource : ITallyDataSource
                 StartNumber = int.TryParse(FirstValue(node, "STARTINGNUMBER"), out var sn) ? sn : 0,
                 Width = int.TryParse(FirstValue(node, "WIDTHOFNUMBER"), out var w) ? w : 0,
                 PreventDuplicates = FirstValue(node, "PREVENTDUPLICATES").Equals("Yes", StringComparison.OrdinalIgnoreCase),
-                // Tally omits ISINVENTORYVOUCHER for standard voucher types; keep
-                // "unknown" as null instead of claiming it is non-inventory.
-                IsInventoryVoucher = string.IsNullOrWhiteSpace(isInventory)
-                    ? null
-                    : isInventory.Equals("Yes", StringComparison.OrdinalIgnoreCase),
+                // A class can allocate inventory without establishing type
+                // capability. Only the explicit type field supplies this fact.
+                IsInventoryVoucher = inventoryFlags switch
+                {
+                    ["YES"] => true,
+                    ["NO"] => false,
+                    _ => null,
+                },
                 Guid = guid,
                 RawXml = node.ToString(SaveOptions.DisableFormatting),
             });

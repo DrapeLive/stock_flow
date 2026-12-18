@@ -16,6 +16,7 @@ from apps.tally.models import (
     TallyStockMaster,
     TallyStockMasterConfiguration,
     TallyUnitOfMeasure,
+    TallySyncRun,
 )
 from apps.tally.services import (
     accounting_config_readiness,
@@ -23,6 +24,7 @@ from apps.tally.services import (
     invoice_readiness,
     resolve_gst_rate_for_invoice,
     resolve_invoice_stock_mappings,
+    upsert_stock_masters,
 )
 from apps.tally.tests import TallyTestBase
 
@@ -1104,6 +1106,47 @@ class EndToEndInvoiceIntegrityTests(TallyTestBase):
         issues_by_code = {i["code"]: i for i in result["issues"]}
         self.assertIn("gst_rate_conflict", issues_by_code)
         self.assertTrue(issues_by_code["gst_rate_conflict"]["invoice_blocking"])
+        self.assertIn("2026-06-01", issues_by_code["gst_rate_conflict"]["message"])
+        self.assertIn(self.stock_master.name, issues_by_code["gst_rate_conflict"]["message"])
+
+    def test_effective_gst_intervals_survive_repeated_master_publication(self):
+        run = TallySyncRun(company=self.company, connection=self.connection)
+        rows = [
+            {"component": component, "rate": rate, "effective_from": start, "effective_to": end,
+             "source": "STOCK_ITEM", "source_priority": 10}
+            for component, rates in [
+                ("CGST", ("2.50", "6.00", "2.50")),
+                ("SGST", ("2.50", "6.00", "2.50")),
+                ("IGST", ("5.00", "12.00", "5.00")),
+            ]
+            for rate, (start, end) in zip(rates, [
+                ("2017-07-01", "2017-12-14"),
+                ("2017-12-15", "2025-09-21"),
+                ("2025-09-22", None),
+            ], strict=True)
+        ]
+        source = "<STOCKITEM><GSTDETAILS.LIST><APPLICABLEFROM>20170701</APPLICABLEFROM></GSTDETAILS.LIST></STOCKITEM>"
+        item = {"external_id": self.stock_master.external_id, "name": self.stock_master.name,
+                "unit": self.stock_master.unit, "gst_rates": rows, "raw_xml": source}
+        for _ in range(2):
+            upsert_stock_masters(run, [item], staged_master=True)
+            self.assertEqual(self.stock_master.gst_rates.count(), 9)
+            self.stock_master.refresh_from_db()
+            self.assertEqual(self.stock_master.raw_xml, source)
+            for day, interstate in (
+                ("2017-06-30", None), ("2017-07-01", "5.00"), ("2017-12-14", "5.00"),
+                ("2017-12-15", "12.00"), ("2025-09-21", "12.00"), ("2025-09-22", "5.00"),
+            ):
+                expected = None if interstate is None else Decimal(interstate)
+                self.assertEqual(resolve_gst_rate_for_invoice(self.connection, self.stock_master, day, "IGST"),
+                                 (expected, []))
+                for kind in ("CGST", "SGST"):
+                    self.assertEqual(resolve_gst_rate_for_invoice(self.connection, self.stock_master, day, kind),
+                                     (None if expected is None else expected / 2, []))
+        upsert_stock_masters(run, [{**item, "gst_rates": [], "raw_xml": ""}], staged_master=True)
+        self.stock_master.refresh_from_db()
+        self.assertEqual(self.stock_master.raw_xml, "")
+        self.assertFalse(self.stock_master.gst_rates.exists())
 
     def test_end_to_end_no_assumed_gst_rate(self):
         """No GST rate is assumed when TallyGstRate is missing."""

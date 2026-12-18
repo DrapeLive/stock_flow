@@ -17,6 +17,7 @@ public sealed class StockMaster
     public decimal? ClosingBalance { get; set; }
     public string ClosingBalanceUnit { get; set; } = string.Empty;
     public IReadOnlyList<GstRateInfo> GstRates { get; set; } = Array.Empty<GstRateInfo>();
+    public string GstHistoryEvidence { get; set; } = string.Empty;
     public string RawXml { get; set; } = string.Empty;
 }
 

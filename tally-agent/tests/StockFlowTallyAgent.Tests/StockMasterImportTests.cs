@@ -245,6 +245,23 @@ public class StockMasterImportTests
         Assert.Equal("Manual", manual.NumberingMethod);
     }
 
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("<ISINVENTORYVOUCHER>Unknown</ISINVENTORYVOUCHER>", null)]
+    [InlineData("<ISINVENTORYVOUCHER>Yes</ISINVENTORYVOUCHER><ISINVENTORYVOUCHER>No</ISINVENTORYVOUCHER>", null)]
+    [InlineData("<ISINVENTORYVOUCHER>No</ISINVENTORYVOUCHER>", false)]
+    [InlineData("<ISINVENTORYVOUCHER>Yes</ISINVENTORYVOUCHER>", true)]
+    public async Task VoucherInventoryCapabilityRequiresOneExplicitTypeFlag(string typeFlag, bool? expected)
+    {
+        SetupResponses($"""
+            <ENVELOPE><BODY><DATA><COLLECTION><VOUCHERTYPE><NAME>Fixture Sales</NAME>{typeFlag}
+            <VOUCHERCLASSLIST.LIST><ISINVENTORYVOUCHER>Yes</ISINVENTORYVOUCHER></VOUCHERCLASSLIST.LIST>
+            <AFFECTSSTOCK>No</AFFECTSSTOCK></VOUCHERTYPE></COLLECTION></DATA></BODY></ENVELOPE>
+            """);
+        var result = await _dataSource.GetVoucherTypesAsync("http://localhost:9000");
+        Assert.Equal(expected, Assert.Single(result).IsInventoryVoucher);
+    }
+
     [Fact]
     public async Task StockExport_HsnDetailsAtStockItemLevel_LiveStructure_ExtractsHsn()
     {
@@ -353,6 +370,104 @@ public class StockMasterImportTests
         Assert.Contains(item.GstRates, rate =>
             rate.Component == "IGST" && rate.Rate == 5m && rate.EffectiveFrom == "20260401");
     }
+
+    [Fact]
+    public void FixedNativeGstHistoryClosesOnlySupersededIntervalsAndRetainsOriginalEvidence()
+    {
+        var item = ReadGstHistory(
+            GstRevision("20250922", "2.50", "5", calculation: ""),
+            GstRevision("20170701", "2.50", "5"),
+            GstRevision("20171215", "6", "12"));
+        var rates = item.GstRates.Where(rate => rate.Component == "IGST")
+            .OrderBy(rate => rate.EffectiveFrom).ToArray();
+
+        Assert.Collection(rates,
+            row => Assert.Equal(("20170701", "20171214", 5m), (row.EffectiveFrom, row.EffectiveTo, row.Rate)),
+            row => Assert.Equal(("20171215", "20250921", 12m), (row.EffectiveFrom, row.EffectiveTo, row.Rate)),
+            row => Assert.Equal(("20250922", "", 5m), (row.EffectiveFrom, row.EffectiveTo, row.Rate)));
+        Assert.Equal(9, item.GstRates.Count);
+        Assert.DoesNotContain("EFFECTIVETO", item.GstHistoryEvidence);
+        Assert.Contains("HSNDETAILS.LIST", item.GstHistoryEvidence);
+        Assert.Contains("STATEWISEDETAILS.LIST", item.GstHistoryEvidence);
+        Assert.Contains("Not Applicable", item.GstHistoryEvidence);
+    }
+
+    [Fact]
+    public void RetainedTaxEvidenceKeepsMasterPagesBoundedAndOrdered()
+    {
+        var proof = new string('x', 32768);
+        var entries = Enumerable.Range(0, 550).Select(index =>
+            System.Text.Json.JsonSerializer.SerializeToElement(new { index, raw_xml = proof })).ToArray();
+
+        var pages = XmlTallyDataSource.StockMasterPages(entries);
+
+        Assert.True(pages.Count > 2);
+        Assert.All(pages, page => Assert.True(page.Length <= 500
+            && page.Sum(entry => Encoding.UTF8.GetByteCount(entry.GetRawText()) + 2) <= 4 * 1024 * 1024));
+        Assert.Equal(Enumerable.Range(0, entries.Length),
+            pages.SelectMany(page => page).Select(entry => entry.GetProperty("index").GetInt32()));
+    }
+
+    [Theory]
+    [InlineData("<GSTSLABRATES.LIST><STARTINGVALUE>100</STARTINGVALUE></GSTSLABRATES.LIST>")]
+    [InlineData("<GSTREGISTRATION>Some registration</GSTREGISTRATION>")]
+    [InlineData("<GSTCALCSLABONMRP>Yes</GSTCALCSLABONMRP>")]
+    [InlineData("<SUPPLYCLASSIFICATION>INTER_STATE</SUPPLYCLASSIFICATION>")]
+    [InlineData("<EFFECTIVETO>20250922</EFFECTIVETO>")]
+    public void DoesNotShortenHistoryWithUnverifiedApplicableScope(string extra)
+    {
+        var item = ReadGstHistory(GstRevision("20170701", "2.50", "5", extra: extra),
+            GstRevision("20250922", "6", "12"));
+        Assert.Empty(item.GstHistoryEvidence);
+        Assert.Equal(6, item.GstRates.Count);
+        Assert.All(item.GstRates.Where(rate => rate.EffectiveFrom == "20250922"),
+            rate => Assert.Equal("", rate.EffectiveTo));
+        if (!extra.Contains("EFFECTIVETO"))
+            Assert.All(item.GstRates, rate => Assert.Equal("", rate.EffectiveTo));
+    }
+
+    [Theory]
+    [InlineData("20170701", "Specify Details Here", "Any", "0")]
+    [InlineData("20250922", "As per Company/Stock Group", "Any", "0")]
+    [InlineData("20250922", "Specify Details Here", "Kerala", "0")]
+    [InlineData("20250922", "Specify Details Here", "Any", "2")]
+    public void DuplicateDateInheritanceRegionalAndQuantityRulesAreNotCombined(
+        string from, string scope, string state, string perUnit)
+    {
+        var item = ReadGstHistory(GstRevision("20170701", "2.50", "5"),
+            GstRevision(from, "6", "12", scope: scope, state: state, perUnit: perUnit));
+        Assert.Empty(item.GstHistoryEvidence);
+        Assert.All(item.GstRates, rate => Assert.Equal("", rate.EffectiveTo));
+    }
+
+    private static StockFlowTallyAgent.Core.Models.StockMaster ReadGstHistory(params string[] revisions) =>
+        Assert.Single(XmlTallyDataSource.ParseStockMasters(System.Xml.Linq.XDocument.Parse(
+            $"""
+             <RESPONSE><STOCKITEM NAME="Fixture item">
+             <GUID>0d8bda67-9326-4c3a-8ce4-8c60862bbd4a-000000f7</GUID>
+             <HSNDETAILS.LIST><APPLICABLEFROM>20170701</APPLICABLEFROM><HSNCODE>62052000</HSNCODE></HSNDETAILS.LIST>
+             {string.Concat(revisions)}
+             </STOCKITEM></RESPONSE>
+             """)));
+
+    private static string GstRevision(string from, string half, string total, string calculation = "On Value",
+        string scope = "Specify Details Here", string state = "Any", string perUnit = "0", string extra = "") =>
+        $"""
+         <GSTDETAILS.LIST><APPLICABLEFROM>{from}</APPLICABLEFROM><SRCOFGSTDETAILS>{scope}</SRCOFGSTDETAILS>
+         <CALCULATIONTYPE>{calculation}</CALCULATIONTYPE><TAXABILITY>Taxable</TAXABILITY>{extra}
+         <STATEWISEDETAILS.LIST><STATENAME>{state}</STATENAME>
+         {Rate("CGST", half, perUnit)}{Rate("SGST/UTGST", half, "0")}{Rate("IGST", total, "0")}
+         <RATEDETAILS.LIST><GSTRATEDUTYHEAD>Cess</GSTRATEDUTYHEAD>
+         <GSTRATEVALUATIONTYPE>Not Applicable</GSTRATEVALUATIONTYPE></RATEDETAILS.LIST>
+         </STATEWISEDETAILS.LIST></GSTDETAILS.LIST>
+         """;
+
+    private static string Rate(string head, string value, string perUnit) =>
+        $"""
+         <RATEDETAILS.LIST><GSTRATEDUTYHEAD>{head}</GSTRATEDUTYHEAD>
+         <GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>{value}</GSTRATE>
+         <GSTRATEPERUNIT>{perUnit}</GSTRATEPERUNIT></RATEDETAILS.LIST>
+         """;
 
     private List<string> SetupResponses(params string[] contents)
     {

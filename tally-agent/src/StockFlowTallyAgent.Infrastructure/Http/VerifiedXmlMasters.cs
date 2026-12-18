@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
@@ -671,8 +672,10 @@ public partial class XmlTallyDataSource
             {
                 external_id = row.ExternalId, guid = row.Guid, name = row.Name,
                 parent_group = row.ParentGroup, unit = row.Unit,
-            } : TallyBackendClient.StockMasterFields(row), (data, _) =>
+            } : TallyBackendClient.StockMasterFields(row), (data, item) =>
             {
+                if (!catalog && item.GstHistoryEvidence.Length > 0)
+                    data["raw_xml"] = item.GstHistoryEvidence;
                 if (!company.HasValue)
                     return;
                 foreach (var field in new[] { "opening_balance", "closing_balance", "opening_unit", "closing_unit", "alter_id" })
@@ -742,9 +745,9 @@ public partial class XmlTallyDataSource
                     data["external_id"] = pair.Key;
                     if (data.ContainsKey("guid"))
                         data["guid"] = pair.Key;
-                    adjust?.Invoke(data, pair.Value);
                     data.Remove("raw_xml");
                     data.Remove("raw_json");
+                    adjust?.Invoke(data, pair.Value);
                     foreach (var field in new[] { "parent_external_id", "group_external_id" })
                         if (data[field]?.GetValue<string>() is { Length: > 0 } parent)
                             data[field] = MasterCaptureSync.RecordIdentity(parent, company);
@@ -757,7 +760,9 @@ public partial class XmlTallyDataSource
                     return JsonSerializer.SerializeToElement(new { identity = pair.Key, marker = 0, operation = "UPSERT", data });
                 }).ToArray();
                 var digest = MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(entries));
-                var batches = entries.Chunk(500).ToList();
+                var batches = component == "stock_masters"
+                    ? StockMasterPages(entries)
+                    : entries.Chunk(500).ToList();
                 if (batches.Count == 0)
                     batches.Add([]);
                 var proof = new MasterSourceComponent("FULL", 0, 0, entries.Length, digest,
@@ -800,6 +805,30 @@ public partial class XmlTallyDataSource
         if (registrations.Count == 0 && !allowEmpty)
             throw new InvalidDataException("The invoice setup profile contains no explicit GST registrations.");
         return registrations.ToArray();
+    }
+
+    internal static List<JsonElement[]> StockMasterPages(JsonElement[] entries)
+    {
+        // The server permits 500 rows and 8 MiB per page. Leave room for its
+        // envelope and for different JSON escaping when retaining source XML.
+        int pageBytes = 0;
+        var pages = new List<JsonElement[]>();
+        var page = new List<JsonElement>();
+        foreach (var entry in entries)
+        {
+            var bytes = Encoding.UTF8.GetByteCount(entry.GetRawText()) + 2;
+            if (page.Count == 500 || page.Count > 0 && pageBytes + bytes > 4 * 1024 * 1024)
+            {
+                pages.Add(page.ToArray());
+                page.Clear();
+                pageBytes = 0;
+            }
+            page.Add(entry);
+            pageBytes += bytes;
+        }
+        if (page.Count > 0)
+            pages.Add(page.ToArray());
+        return pages;
     }
 
     private static string NativeIdentity(XElement node, Guid? company) =>
