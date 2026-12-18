@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isAxiosError } from "axios";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api/axios";
@@ -47,7 +48,7 @@ type Invoice = {
 export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number }) {
   const { user, accessToken } = useAuth();
   const connection = useFinancialConnection();
-  const [result, setResult] = useState<{ scope: string; data?: Invoice }>();
+  const [result, setResult] = useState<{ scope: string; data?: Invoice; pending: boolean }>();
   const [busy, setBusy] = useState(false);
   const [workspaceChanged, setWorkspaceChanged] = useState(false);
   const latestRefresh = useRef(0);
@@ -72,9 +73,16 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
     const valid = () => current === latestRefresh.current && !signal?.aborted && authorized();
     try {
       const { data } = await api.get<Invoice>(endpoint, { ...commercialRequest(workspace), signal });
-      if (valid()) setResult({ scope, data });
-    } catch {
-      if (valid()) setResult({ scope });
+      const mapping = data.tally_mapping;
+      const pending = !!mapping && (mapping.optional_execution_approved === true ||
+        ["WAITING_COMPANY_SETUP", "CHECKING_INVOICE", "QUEUED", "CLAIMED", "PROCESSING"].includes(mapping.status));
+      if (valid()) setResult({ scope, data, pending });
+    } catch (error) {
+      if (!valid()) return;
+      const httpError = isAxiosError(error) ? error : null;
+      const status = httpError?.response?.status ?? httpError?.status;
+      const transient = httpError !== null && (status === undefined || status >= 500);
+      setResult(previous => ({ scope, pending: transient && previous?.scope === scope && previous.pending }));
     }
   }, [authorized, endpoint, scope]);
 
@@ -97,8 +105,7 @@ export default function TallyInvoiceReview({ invoiceId }: { invoiceId: number })
   }, [invoiceId, refresh, workspace]);
 
   const mapping = invoice?.tally_mapping;
-  const active = !!mapping && (mapping.optional_execution_approved ||
-    ["WAITING_COMPANY_SETUP", "CHECKING_INVOICE", "QUEUED", "CLAIMED", "PROCESSING"].includes(mapping.status));
+  const active = view?.pending === true;
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();

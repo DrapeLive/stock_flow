@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AxiosError } from "axios";
 import { afterEach, expect, test, vi } from "vitest";
 import TallyInvoiceReview from "@/components/pages/admin/order-item/TallyInvoiceReview";
 import TallyInvoicePreparation from "@/components/pages/admin/order-item/TallyInvoicePreparation";
@@ -144,6 +145,42 @@ test("refreshes a checking invoice from its own durable job event", async () => 
   expect(await screen.findByText("Optional Sales verified in Tally · FY26TEST019")).toBeTruthy();
   view.unmount();
   expect(unsubscribe).toHaveBeenCalled();
+});
+
+test.each([503, 403])("handles a pending invoice status response of %i without exposing the previous payload", async (status) => {
+  const pending = {
+    invoice_number: "INV-30-01", customer_name: "Fixture Buyer", review_status: "APPROVED", operating_mode: "TALLY",
+    tax: "30.00", total: "630.00", grouped_lines: [],
+    tally_mapping: { ledger_name: "Fixture Buyer", prepared: true, status: "PROCESSING" },
+  };
+  const failure = new AxiosError("Status unavailable");
+  failure.status = status;
+  get.mockResolvedValueOnce({ data: pending }).mockRejectedValueOnce(failure)
+    .mockResolvedValueOnce({ data: { ...pending, tally_mapping: {
+      ...pending.tally_mapping, status: "OPTIONAL_PENDING", optional_verified: true, tally_voucher_number: "FY26TEST019",
+    } } });
+
+  vi.useFakeTimers();
+  try {
+    render(<TallyInvoiceReview invoiceId={21} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByText("Sending and verifying this invoice in Tally.")).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(screen.queryByText("630.00")).toBeNull();
+    expect(screen.getByRole("button", { name: "Reload dispatch invoice" })).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+
+    if (status === 503) {
+      expect(get).toHaveBeenCalledTimes(3);
+      expect(screen.getByText("Optional Sales verified in Tally · FY26TEST019")).toBeTruthy();
+    } else {
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText("630.00")).toBeNull();
+    }
+    expect(post).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("an invoice action cannot refresh a replaced session's view", async () => {
