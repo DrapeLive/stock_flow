@@ -84,6 +84,8 @@ class HostedCustomerQualificationTests(SimpleTestCase):
                 self.assertEqual(gate(factory.post(route, **headers)).status_code, 200)
             self.assertEqual(gate(factory.post("/api/tally/assignments/", **headers)).status_code, 200)
             self.assertEqual(gate(factory.delete("/api/tally/assignments/1/", **headers)).status_code, 200)
+            self.assertEqual(gate(factory.put("/api/tally/assignments/1/", **headers)).status_code, 403)
+            self.assertEqual(gate(factory.delete("/api/tally/assignments/bulk/", **headers)).status_code, 403)
             self.assertEqual(gate(factory.patch("/api/orders/order-items/3/", {}, **headers)).status_code, 200)
             self.assertEqual(gate(factory.post("/api/auth/login/", **headers)).content, b"7")
             for route in ("/api/docs/", "/api/tally/connector/invoice-sync/", "/api/tally/connector/ledger-sync/",

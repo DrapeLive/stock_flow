@@ -42,6 +42,12 @@ _COMMERCIAL_POSTS = {"/api/auth/verify-pin/", "/api/sync/ws-ticket/", "/api/noti
                      "/api/notification/unregister-token/"}
 
 
+def agent_assignment_write(request):
+    return ((request.method == "POST" and request.path == "/api/tally/assignments/")
+            or (request.method == "DELETE"
+                and fullmatch(r"/api/tally/assignments/[1-9][0-9]*/", request.path) is not None))
+
+
 def _commercial_route(request, baseline):
     path, method = request.path, request.method
     if fullmatch(_INVOICE, path):
@@ -162,8 +168,7 @@ def local_qualification_only(get_response):
             if request.method == "POST" and request.path == login:
                 request.tally_commercial_testing_brand = commercial_brand
                 return get_response(request)
-            if ((request.method == "POST" and request.path == "/api/tally/assignments/")
-                    or (request.method == "DELETE" and fullmatch(r"/api/tally/assignments/[1-9][0-9]*/", request.path))):
+            if agent_assignment_write(request):
                 denied = _commercial_actor(request, commercial_brand, roles=("ADMIN",))
                 return denied if denied is not None else get_response(request)
             if _commercial_route(request, baseline):
