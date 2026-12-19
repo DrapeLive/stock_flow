@@ -83,10 +83,21 @@ class InvoiceSetupEvidenceTests(TestCase):
             <APPLICABLEFROM>20260401</APPLICABLEFROM><GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>
             <GSTIN>32ABCDE1234F1Z5</GSTIN><STATE>Kerala</STATE></LEDGSTREGDETAILS.LIST></LEDGER>""")
         args = (party, "32ABCDE1234F1Z5", "Kerala", date(2026, 12, 12))
-        _verify_domestic_party_registration(*args)
+        self.assertEqual(_verify_domestic_party_registration(*args), {"country": "India", "state": "Kerala"})
         party.find("LEDGSTREGDETAILS.LIST/STATE").text = ""
         with self.assertRaises(CustomerLedgerConflict):
             _verify_domestic_party_registration(*args)
+
+    def test_invoice_party_state_does_not_default_to_place_of_supply(self):
+        party = fromstring("""<LEDGER><COUNTRYNAME>India</COUNTRYNAME><LEDSTATENAME>Tamil Nadu</LEDSTATENAME>
+            <LEDGSTREGDETAILS.LIST><APPLICABLEFROM>20260401</APPLICABLEFROM>
+            <GSTREGISTRATIONTYPE>Consumer</GSTREGISTRATIONTYPE><PLACEOFSUPPLY>Kerala</PLACEOFSUPPLY>
+            </LEDGSTREGDETAILS.LIST></LEDGER>""")
+        args = (party, "", "Kerala", date(2026, 12, 12))
+        self.assertEqual(_verify_domestic_party_registration(*args, registration_type="Consumer"),
+                         {"country": "India", "state": "Tamil Nadu"})
+        party.remove(party.find("LEDSTATENAME"))
+        self.assertIsNone(_verify_domestic_party_registration(*args, registration_type="Consumer"))
 
     def test_receipt_recovery_requires_the_qualified_inventory_profile_and_original_provider(self):
         original = {"installation": "device", "data_directory": "copy", "provider_version": "1", "window": "first"}

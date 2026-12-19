@@ -765,7 +765,8 @@ def queue(order, context, actor, sales_id, voucher_id, class_name, *, legacy=Fal
         cached = read(order, context, recent.pk)
         execution_evidence = cached.get("item_invoice_layout") or cached.get("accounting_invoice_verified")
         if cached["status"] == "VERIFIED" and (not for_execution or (
-            execution_evidence and (not class_name or "class_calculation" in cached)
+            execution_evidence and "party_location" in cached
+            and (not class_name or "class_calculation" in cached)
         )):
             return cached
     work = fleet.audit(state, REQUEST, actor, expected=expected, installation=owner)
@@ -1354,6 +1355,11 @@ def _verify_domestic_party_registration(party, gstin, place, until, *, registrat
     state = _value(registration, "STATE")
     if (_value(registration, "PLACEOFSUPPLY") or state) != place or state not in ("", place):
         raise CustomerLedgerConflict("The customer ledger’s GST state or place of supply differs from the invoice. Review the place of supply for this shipment.")
+    if not state:
+        ledger_states = {_value(party, "LEDSTATENAME"), _value(party, "STATENAME")} - {"", "Not Applicable"}
+        if len(ledger_states) == 1:
+            state = ledger_states.pop()
+    return {"country": next(iter(countries)), "state": state} if state else None
 
 
 def verify_invoice_party(expected, evidence, until):
@@ -1364,10 +1370,11 @@ def verify_invoice_party(expected, evidence, until):
         raise CustomerLedgerConflict("Tally did not confirm whether this customer’s ledger tracks bills individually.")
     if _value(party, "PARENT") != expected["party"]["parent"]:
         raise CustomerLedgerConflict("The customer ledger’s parent group changed in Tally. Refresh the imported ledgers.")
-    _verify_domestic_party_registration(party, expected["party"]["gstin"], expected["party"]["state"], until,
-                                        registration_type=expected["party"].get("registration_type", "Regular"))
+    location = _verify_domestic_party_registration(party, expected["party"]["gstin"], expected["party"]["state"], until,
+                                                   registration_type=expected["party"].get("registration_type", "Regular"))
     period = _value(party, "BILLCREDITPERIOD") if bill_wise == "Yes" else ""
-    return {"bill_wise": bill_wise == "Yes", **({"bill_credit_period": period} if period else {})}
+    return {"bill_wise": bill_wise == "Yes", "party_location": location,
+            **({"bill_credit_period": period} if period else {})}
 
 
 def _verify_reusable_dependencies(expected, evidence, until):

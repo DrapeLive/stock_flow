@@ -120,6 +120,11 @@ public sealed class TallySalesVoucherXmlBuilder
             if (includeGstDetails && !string.IsNullOrWhiteSpace(invoice.CustomerGstin)) writer.WriteElementString("PARTYGSTIN", invoice.CustomerGstin);
             if (includeGstDetails && !string.IsNullOrWhiteSpace(invoice.PlaceOfSupply)) writer.WriteElementString("PLACEOFSUPPLY", invoice.PlaceOfSupply);
             if (includeGstDetails && !string.IsNullOrWhiteSpace(invoice.GstRegistrationType)) writer.WriteElementString("GSTREGISTRATIONTYPE", invoice.GstRegistrationType);
+            if (includeGstDetails && invoice.PartyLocation is { } location)
+            {
+                writer.WriteElementString("COUNTRYOFRESIDENCE", location.Country);
+                writer.WriteElementString("STATENAME", location.State);
+            }
             if (includeGstDetails && !string.IsNullOrWhiteSpace(invoice.SupplyClassification) && !string.IsNullOrWhiteSpace(invoice.CustomerGstin))
             {
                 writer.WriteStartElement("GSTDETAILS.LIST");

@@ -88,6 +88,29 @@ public class InvoiceSafetyTests
     }
 
     [Theory]
+    [InlineData("INVENTORY", "TAXABLE", true)]
+    [InlineData("ACCOUNTING", "TAXABLE", true)]
+    [InlineData("INVENTORY", "NON_GST", false)]
+    public void VoucherUsesVerifiedBuyerLocationSeparatelyFromPlaceOfSupply(string representation, string treatment,
+        bool includeGst)
+    {
+        var invoice = Invoice(taxed: includeGst);
+        invoice.SyncIntent = "OPTIONAL";
+        invoice.InvoiceRepresentation = representation;
+        invoice.AccountingVoucherVerified = true;
+        invoice.TallyStockDeductionAllowed = true;
+        invoice.GstTreatment = treatment;
+        invoice.PlaceOfSupply = "Karnataka";
+        invoice.PartyLocation = new("India", "Maharashtra");
+        var builder = new TallySalesVoucherXmlBuilder();
+        var voucher = XDocument.Parse(builder.BuildOptionalCreate(invoice, "Tally-A")).Descendants("VOUCHER").Single();
+        Assert.Equal(includeGst ? "India" : null, voucher.Element("COUNTRYOFRESIDENCE")?.Value);
+        Assert.Equal(includeGst ? "Maharashtra" : null, voucher.Element("STATENAME")?.Value);
+        Assert.Equal(includeGst ? "Karnataka" : null, voucher.Element("PLACEOFSUPPLY")?.Value);
+        Assert.Equal("Yes", voucher.Element("ISOPTIONAL")?.Value);
+    }
+
+    [Theory]
     [InlineData(2.34, -0.34)]
     [InlineData(2.50, 0.50)]
     [InlineData(2.00, 0.00)]

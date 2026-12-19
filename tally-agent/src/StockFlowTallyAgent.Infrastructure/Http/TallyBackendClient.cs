@@ -619,11 +619,22 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
                 throw new InvalidOperationException("The approved invoice has an invalid round-off allocation.");
             invoice.RoundOff = new OutboundRoundOff(ledger.GetString()!, value);
         }
-        if (snapshot.TryGetProperty("class_calculation", out var calculation))
+        var hasCalculation = snapshot.TryGetProperty("class_calculation", out var calculation);
+        var hasPartyLocation = snapshot.TryGetProperty("party_location", out var partyLocation);
+        if ((hasCalculation || hasPartyLocation) &&
+            (!snapshot.TryGetProperty("execution_setup_check", out var check) || !check.TryGetInt64(out var request)
+                || request <= 0 || snapshot.TryGetProperty("wire_sha256", out _)))
+            throw new InvalidOperationException("Native GST details require verified setup on the current Optional invoice.");
+        if (hasPartyLocation)
         {
-            if (!snapshot.TryGetProperty("execution_setup_check", out var check) || !check.TryGetInt64(out var request)
-                || request <= 0 || snapshot.TryGetProperty("wire_sha256", out _))
-                throw new InvalidOperationException("Native invoice calculation requires a verified class on the current Optional invoice.");
+            var country = partyLocation.GetProperty("country").GetString();
+            var state = partyLocation.GetProperty("state").GetString();
+            if (string.IsNullOrWhiteSpace(country) || string.IsNullOrWhiteSpace(state))
+                throw new InvalidOperationException("The approved GST buyer location is incomplete.");
+            invoice.PartyLocation = new(country, state);
+        }
+        if (hasCalculation)
+        {
             var gst = calculation.GetProperty("gst_ledgers").EnumerateArray().ToDictionary(
                 row => row.GetProperty("ledger").GetString()!, row => row.GetProperty("remove_zero").GetBoolean(),
                 StringComparer.Ordinal);
@@ -1459,7 +1470,7 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         {
             request.Headers.Add("X-Tally-Installation", installation);
             request.Headers.Add("X-Tally-Installation-Key", fleetSecret);
-            request.Headers.Add("X-Tally-Optional-Contract", "6");
+            request.Headers.Add("X-Tally-Optional-Contract", "7");
         }
         if (settings?.ProviderWindow is { } window)
             request.Headers.Add("X-Tally-Provider-Window", window);

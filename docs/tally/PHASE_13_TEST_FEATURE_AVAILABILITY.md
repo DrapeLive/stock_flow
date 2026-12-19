@@ -232,6 +232,14 @@ The existing live Sales Rule check now carries the verified class calculation in
 
 Connector 1.0.37 was test-signed with installer SHA-256 `a1f3f8a4c1329a1096e50f6075fbf4f704a850a7a7edbb5e4c405ca71bb24b61`. The operator authorized one new Optional voucher and subsequent edits in the isolated company. Order `903` has two uninvoiced dispatched pieces for this control.
 
+The test API and worker run `b03dc635` on the existing test database. All 108 focused PostgreSQL regressions and 304 connector tests passed. Windows Installer rolled back with error 1307 because the system drive ran out of space. The signed 1.0.37 desktop executable was launched from its staged MSI payload using the same test enrollment, registered verifier and journal.
+
+Samsung `0.2.100+125` created `INV-903-02` through Prepare Invoice and Sync to Tally. The verified class carried the two GST ledgers and the configured ₹1 rounding increment. Tally assigned Optional voucher `FY2627KER123`, MasterID `34344`. Job `6` verified the original ₹720.00 taxable amount, ₹18.00 CGST, ₹18.00 SGST and ₹756.00 total. The phone displayed Optional Voucher Pending Finalization automatically. Import and receipt took 1.23 seconds, and installed exact readback and impact checks took 1.09 seconds. There is one outbound job for this invoice.
+
+The physical Tally alteration first retained the original ₹18.00 tax amounts on a ₹687.60 taxable subtotal despite the verified class fields. Tally’s GST Tax Analysis showed the buyer state as Not Applicable and reported an unspecified buyer jurisdiction. The full persisted XML at AlterID `81673` had Kerala as the place of supply and empty `STATENAME` and `COUNTRYOFRESIDENCE`. The operator set the buyer state and country to the exact linked ledger values on the authorized voucher. Tally then calculated both GST amounts itself. Read-only XML at AlterID `81676` confirmed the same Optional MasterID and the two lines at ₹327.60 after a 10% discount and ₹360.00, GST of ₹17.19 each, and a ₹721.98 total. The saved voucher contains both item lines and no Round Off line. It does not qualify the automatic insertion of a rounding line after an initially exact total.
+
+The follow-up uses live verified buyer location for new GST invoices, writes the buyer country and state separately from the place of supply, and checks those values on exact readback. The new execution contract protects earlier approvals and queued jobs. All 109 focused PostgreSQL tests and 307 connector tests passed. A corrected new import and the incremental return of the edited Optional voucher are separate acceptance checks.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

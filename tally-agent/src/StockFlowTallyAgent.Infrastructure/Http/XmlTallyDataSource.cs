@@ -1083,6 +1083,8 @@ public partial class XmlTallyDataSource : ITallyDataSource
             methods = [..methods, "IsDeleted", "PartyLedgerGUID", "VoucherTypeGUID", "VchEntryMode", "PersistedView", "IsInvoice",
                 "ClassName", "InventoryEntriesIn", "InventoryEntriesOut", "PartyMailingName", "PartyGSTIN", "Address", "BasicBuyerAddress",
                 "IRN", "IRNAckNo", "IRNAckDate"];
+        if (observation && masterId is not null)
+            methods = [..methods, "CountryOfResidence", "StateName", "PlaceOfSupply"];
         var request = BuildCollectionRequest(
             "StockFlowVouchers",
             "Voucher",

@@ -690,6 +690,10 @@ public partial class XmlTallyDataSource
         foreach (var field in new[] { "DATE", "VOUCHERTYPENAME", "REFERENCE", "PARTYLEDGERNAME" })
             if (UniqueField(voucher, field) != UniqueField(expected, field))
                 throw new InvalidOperationException("Readback voucher identity or accounting representation differs.");
+        if (expected.Element("COUNTRYOFRESIDENCE") is not null &&
+            new[] { "COUNTRYOFRESIDENCE", "STATENAME", "PLACEOFSUPPLY" }.Any(field =>
+                UniqueField(voucher, field) != UniqueField(expected, field)))
+            throw new InvalidOperationException("Tally did not retain the approved GST buyer location and place of supply.");
         if (!MatchesInvoiceClass(voucher, invoice.VoucherClass))
             throw new InvalidOperationException("Readback does not prove the approved voucher class.");
         var mode = ObservationField(voucher, "VCHENTRYMODE");

@@ -25,6 +25,7 @@ public sealed class OutboundInvoice
     public string Hsn { get; set; } = string.Empty;
     public string CustomerGstin { get; set; } = string.Empty;
     public string PlaceOfSupply { get; set; } = string.Empty;
+    public OutboundPartyLocation? PartyLocation { get; set; }
     public string SupplyClassification { get; set; } = string.Empty;
     public string GstRegistrationType { get; set; } = string.Empty;
     public bool IntraState { get; set; }
@@ -41,6 +42,8 @@ public sealed class OutboundInvoice
 }
 
 public sealed record OutboundRoundOff(string Ledger, decimal Amount);
+
+public sealed record OutboundPartyLocation(string Country, string State);
 
 public sealed record OutboundClassRounding(string Ledger, decimal Increment);
 
