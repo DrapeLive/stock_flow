@@ -172,6 +172,14 @@ On December 19 the installed mobile app loaded agents and groups, then received 
 
 Ten focused PostgreSQL regressions passed. The deployed routing policy was exercised with the legacy baseline empty. The administrator could assign and remove a fixture group, and unauthorized users and a foreign agent were rejected. On the restored test service, HTTPS health returned 200 and an unauthenticated assignment request returned 401. The route fix required no mobile upgrade or Tally action.
 
+### Mobile Invoice Setup and Sync to Tally
+
+On December 19 mobile Sales Rule saves received HTTP 403 because the restored test deployment still required a legacy invoice-preview baseline. Revision `69edfd25` connects Invoice Setup, Sales Rules and the standard invoice request to the existing administered product workflow. Saving the first invoice setup in an enrolled company with a qualified runtime initializes Manual Optional defaults. Existing policy choices, the stock authorization boundary and every per-invoice sending check remain in force. The development, test and production application views use the same setup and request logic.
+
+The test API and worker were updated in place. The live health endpoint returned 200 and the Sales Rules and invoice request routes returned 401 without authentication. The mobile app subsequently saved its Sales Rule with HTTP 201. Twenty-five focused PostgreSQL regressions passed, including setup, authorization, post-dispatch preparation, explicit approval, and one-time connector claim in a mocked installed send scenario.
+
+The first saved rule was a taxable Item Invoice using imported GST ledgers. Preparation still reported an unsupported verification contract because the company had no explicit tax-mode field. Revision `d34b231d` uses Normal GST as the default when evaluating saved Sales Rules and preserves explicit settings. It also reports a missing stock selection directly. Twenty-nine additional PostgreSQL regressions passed for Sales Rules, invoice evidence, and GST readiness. The read-only preview returned HTTP 200 on the updated test backend and reported the remaining stock selection. None of the shipped products had a verified stock mapping or an exact imported stock-name match, and the company had no default invoice stock item. The existing app can take that selection from the verified Tally catalog and start the connector's checks automatically. No invoice was prepared or sent on the user's behalf. A live Optional send and readback remain unverified.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
