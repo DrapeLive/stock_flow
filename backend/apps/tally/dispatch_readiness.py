@@ -20,7 +20,7 @@ from .company_observations import credential_fingerprint
 from .connection_lifecycle import guid, master_record_id, normalized_guid
 from .customer_workflow import company_customers, has_verified_ledger_association, ledger_accounting_conflicts
 from .diagnostics import diagnostic
-from .gst import SUPPLY_DOMESTIC, TREATMENT_EXEMPT, TREATMENT_NIL, tally_gst_registration_type, validate_customer_gst
+from .gst import SUPPLY_DOMESTIC, ZERO_TAX_TREATMENTS, tally_gst_registration_type, validate_customer_gst
 from .invoicing import applicable_tax_ledgers
 from .master_sync import ADMISSION, PARTIAL_ACTUAL, _rows
 from .models import (
@@ -275,8 +275,12 @@ def dispatch_sales_ledger_options(context, customer_id, *, rule_id=None):
                 choices[candidate["id"]].update(selectable=True, sales_ledger=candidate_config["sales_ledger"],
                     voucher_type=candidate_config["voucher_type"], tax_ledgers=candidate_config["tax_ledgers"],
                     invoice_representation=candidate_config.get("invoice_representation"))
-            rule = resolve_sales_rule(connection, party, day,
-                                      rule_id=rule_id or result["preferred_sales_rule_id"], eligible=candidates)
+            selectable = [rule for rule in candidates if rule["id"] in options]
+            if result["preferred_sales_rule_id"] not in options:
+                result["preferred_sales_rule_id"] = None
+            if not selectable and rule_id is None:
+                raise ValidationError("No eligible Sales rule has an available voucher and ledger mapping. Check Invoice Setup.")
+            rule = resolve_sales_rule(connection, party, day, context=context, rule_id=rule_id, eligible=selectable)
             selected = options.get(rule["id"])
             if not selected:
                 raise ValidationError("The selected Sales rule’s voucher or ledger mapping is unavailable. Check Invoice Setup or select another rule.")
@@ -729,7 +733,7 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         except ValidationError as error:
             block("sales_rule_required", str(error.detail[0]))
             return result
-    zero_tax_rule = sales_rule is not None and sales_rule["treatment"] in {TREATMENT_EXEMPT, TREATMENT_NIL}
+    zero_tax_rule = sales_rule is not None and sales_rule["treatment"] in ZERO_TAX_TREATMENTS
     needs_independent_proof = sales_rule is not None and (zero_tax_rule or not customer.gst)
     pilot = None if needs_independent_proof else installed_gst_item_pilot(connection, base_config)
     if not needs_independent_proof and (not pilot or pilot.get("recurring_opt_in")):
@@ -1004,7 +1008,7 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
         if "utgst" in components:
             components.setdefault("sgst", components["utgst"])
         tax_rate = sum((Decimal(tax["rate"]) for tax in readiness["tax_allocations"]), Decimal(0))
-        exempt = invoice.gst_treatment in {TREATMENT_EXEMPT, TREATMENT_NIL}
+        exempt = invoice.gst_treatment in ZERO_TAX_TREATMENTS
         if any(
             (not exempt and (line["gst_rate"] is None or line["cess_rate"] is None))
             or Decimal(line["gst_rate"] or 0) != tax_rate or Decimal(line["cess_rate"] or 0) != 0
@@ -1041,6 +1045,15 @@ def _approval_facts(connection, ledger, snapshot, config, *, stock_effect=None):
     ledger_ids = {ledger.pk, config["sales_ledger_id"]}
     ledger_ids.update(tax["ledger_id"] for tax in snapshot["accounting_config"]["tax_ledgers"])
     ledger_ids.update(item["sales_ledger_id"] for item in snapshot["items"] if item.get("sales_ledger_id"))
+    if round_off := snapshot.get("round_off"):
+        rounding = list(TallyLedger.objects.filter(company=connection.company, connection=connection,
+            name__iexact=round_off["ledger"]).select_related("parent_group")[:2])
+        if (len(rounding) != 1 or rounding[0].name != round_off["ledger"] or rounding[0].pk in ledger_ids
+                or not rounding[0].external_id or not rounding[0].parent_group_id
+                or not rounding[0].parent_group.external_id or rounding[0].party_type != "OTHER"
+                or rounding[0].is_customer or rounding[0].customer_id):
+            raise ValidationError("Synchronize the distinct rounding ledger configured in the Tally voucher class.")
+        ledger_ids.add(rounding[0].pk)
     ledger_facts = [
         {"id": row.pk, "guid": row.external_id, "name": row.name,
          "group_guid": row.parent_group.external_id, "group_path": row.group_path}

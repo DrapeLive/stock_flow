@@ -2178,11 +2178,12 @@ public partial class XmlTallyDataSource : ITallyDataSource
         return System.Security.SecurityElement.Escape(value) ?? value;
     }
 
-    private static string BuildVoucherTypeCollectionRequest(string? companyName, bool includeClasses = false)
+    private static string BuildVoucherTypeCollectionRequest(string? companyName, bool includeClasses = false, bool includeStockEffect = false)
     {
         string[] fields = ["Name", "GUID", "Parent", "NUMBERINGMETHOD", "PREFIX", "SUFFIX", "STARTINGNUMBER",
             "WIDTHOFNUMBER", "PREVENTDUPLICATES", "ISINVENTORYVOUCHER"];
         if (includeClasses) fields = [..fields, "VoucherClassList"];
+        if (includeStockEffect) fields = [..fields, "AffectsStock"];
         return BuildCollectionRequest(
             "StockFlowVoucherTypes",
             "Voucher Type",

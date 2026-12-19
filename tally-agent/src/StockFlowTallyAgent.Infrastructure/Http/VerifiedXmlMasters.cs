@@ -314,7 +314,7 @@ public partial class XmlTallyDataSource
             if (sales is not [var allocation] || ObservationField(allocation, "NAME") is not { Length: > 0 and <= 255 } ledger
                 || !decimal.TryParse(ObservationField(allocation, "CLASSRATE"), NumberStyles.Number,
                     CultureInfo.InvariantCulture, out var rate) || rate != 100m
-                || taxes.Length == 0 || taxes.Any(name => name is not { Length: > 0 and <= 255 })
+                || taxes.Any(name => name is not { Length: > 0 and <= 255 })
                 || taxes.Contains(ledger, StringComparer.OrdinalIgnoreCase)
                 || taxes.Distinct(StringComparer.OrdinalIgnoreCase).Count() != taxes.Length)
                 return null;
@@ -448,8 +448,8 @@ public partial class XmlTallyDataSource
     }
 
     internal async Task<Dictionary<string, XDocument>> CaptureInvoiceSetupEvidenceAsync(string endpoint,
-        CompanyXmlObservation approved, string stockIdentity, string voucherIdentity, CancellationToken ct,
-        bool includeVoucherClasses = false, bool includeGstHistory = false)
+        CompanyXmlObservation approved, string? stockIdentity, string voucherIdentity, CancellationToken ct,
+        bool includeVoucherClasses = false, bool includeGstHistory = false, bool includeNonGstTreatment = false)
     {
         var captures = new Dictionary<string, XDocument>();
         await RequireExactCompanyAsync(endpoint, approved.Company, approved.Guid, ct);
@@ -460,11 +460,14 @@ public partial class XmlTallyDataSource
                 new[] { "Name", "GUID", "Parent", "NumberingMethod", "IsInventoryVoucher", "AffectsStock", "IsOptional", "IsTaxInvoice" }),
         })
         {
+            if (identity is null) continue;
             string[] requestedFields = includeVoucherClasses && element == "VOUCHERTYPE" ? [..fields, "VoucherClassList"] : fields;
             if (includeGstHistory && element == "STOCKITEM")
                 requestedFields = ["Name", "GUID", "BaseUnits", "HSNDetails.LIST", "GSTDetails",
                     "GSTDetails.StatewiseDetails.RateDetails.GSTRate", "GSTDetails.StatewiseDetails.RateDetails.GSTRatePerUnit",
                     "IsBatchWiseOn"];
+            if (includeNonGstTreatment && element == "STOCKITEM")
+                requestedFields = [..requestedFields, "GSTApplicable", "IsNonGSTGoods"];
             var target = MasterCaptureSync.RecordIdentity(identity, approved.Guid);
             var request = BuildCollectionRequest("StockFlowInvoiceSetupEvidence", type, approved.Company, requestedFields);
             var document = await PostXmlAsync(endpoint, WithVoucherFilter(request, $"$GUID = \"{target}\""), ct);
@@ -478,7 +481,8 @@ public partial class XmlTallyDataSource
     }
 
     internal async Task<XDocument> CaptureInvoiceLedgersAsync(string endpoint, CompanyXmlObservation company,
-        IReadOnlyList<string> identities, CancellationToken ct, bool setupCheckOnly = false, bool companyAlreadyVerified = false)
+        IReadOnlyList<string> identities, CancellationToken ct, bool setupCheckOnly = false, bool companyAlreadyVerified = false,
+        bool includeGstDuty = false)
     {
         var targets = identities.Select(identity => MasterCaptureSync.RecordIdentity(identity, company.Guid)).ToHashSet();
         if (targets.Count != identities.Count || targets.Count is < 1 or > 8)
@@ -487,6 +491,7 @@ public partial class XmlTallyDataSource
         string[] fields = setupCheckOnly ? ["Name", "GUID", "Parent"] :
             ["Name", "GUID", "Parent", "GSTRegistrationType", "PartyGSTIN", "LedGSTRegDetails", "StateName",
                 "CountryName", "CountryOfResidence", "IsBillWiseOn", "BillCreditPeriod"];
+        if (includeGstDuty) fields = [..fields, "GSTDutyHead", "TaxType"];
         var request = BuildCollectionRequest("StockFlowInvoiceLedgers", "Ledger", company.Company, fields);
         if (!companyAlreadyVerified)
             await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);

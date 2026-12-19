@@ -119,7 +119,7 @@ public sealed partial class TallyInvoiceSyncService
                     && pending.InvoiceStockBefore is { Length: > 0 };
                 readback = await XmlTallyDataSource.ReadRehearsedOptionalInvoiceAsync(invoice, approved,
                     xml, company, receipt.MasterId, Exchange, ct, native: true, verifyIdentitiesWithImpact: verifiedImpact);
-                if (invoice.InvoiceRepresentation == "INVENTORY")
+                if (invoice.InvoiceRepresentation == "INVENTORY" || XmlTallyDataSource.UsesVerifiedAccountingProfile(approved, native: true))
                 {
                     if (pending.InvoiceStockBefore is not { Length: > 0 } originalStock)
                         throw new InvalidOperationException("The original attempt has no stock baseline. Review the voucher and stock balance in Tally.");

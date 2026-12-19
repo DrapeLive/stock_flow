@@ -3,6 +3,8 @@ from copy import deepcopy
 from decimal import Decimal, ROUND_HALF_UP
 import json
 
+from .gst import ZERO_TAX_TREATMENTS
+
 CENT = Decimal("0.01")
 
 
@@ -85,7 +87,7 @@ def group_invoice_items(items):
 
 def applicable_tax_ledgers(config, supplier_code, customer_code, treatment):
     """Select the configured local or interstate ledgers; never invent a rate."""
-    if str(treatment).upper() in {"EXEMPT", "NIL"}:
+    if str(treatment).upper() in ZERO_TAX_TREATMENTS:
         return []
     intra = str(supplier_code).zfill(2) == str(customer_code).zfill(2)
     selected = []

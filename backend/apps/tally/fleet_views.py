@@ -216,13 +216,16 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
                 claim_installed_optional_readback, claim_optional_invoice, recheck_optional_invoice, report_optional_invoice,
             )
             from .master_sync import require_actual
+            from .optional_execution_authority import (
+                EXTENDED_OPTIONAL_CONTRACT, INSTALLED_OPTIONAL_CONTRACTS, ROUTINE_OPTIONAL_CONTRACTS, extended_invoice_scope,
+            )
             from .scheduling import claimed_work
             from .services import installed_optional_profile, installed_optional_requests, installed_optional_runtime
 
             profile = installed_optional_profile(connection)
             runtime = installed_optional_runtime(connection)
             contract = request.headers.get("X-Tally-Optional-Contract")
-            if runtime and runtime.get("controlled_review") and contract not in {"1", "2", "3"}:
+            if runtime and runtime.get("controlled_review") and contract not in INSTALLED_OPTIONAL_CONTRACTS:
                 raise PermissionDenied("Update the Windows connector to use the reviewed Optional invoice contract.")
             target = runtime or profile or {}
             job_id = profile.get("job_id") if profile else None
@@ -243,6 +246,12 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
                 recovery_job = request.data.get("job")
                 if type(recovery_job) is not int or not 0 < recovery_job < 2**63 or (not runtime and recovery_job != job_id):
                     raise ValidationError("Choose the original held Optional invoice.")
+                if contract != EXTENDED_OPTIONAL_CONTRACT:
+                    from .models import TallyInvoiceSyncJob
+
+                    if TallyInvoiceSyncJob.objects.filter(extended_invoice_scope("invoice_snapshot"),
+                            pk=recovery_job, connection=connection).exists():
+                        raise PermissionDenied("Update the Windows connector to verify this Optional invoice.")
                 if proof is not None:
                     if not isinstance(proof, dict) or not window.get("readback_only") or window.get("optional_invoice") != recovery_job:
                         raise PermissionDenied("This window did not admit the original invoice readback.")
@@ -264,8 +273,10 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
                 if job_id is None and action == "claim_optional_invoice":
                     jobs = installed_optional_requests(connection, state.workspace_revision, contract=contract).filter(
                         status="QUEUED", attempt_count=0)
+                    if runtime.get("controlled_review"):
+                        jobs = jobs.filter(invoice_snapshot__bill_allocation_policy="TALLY", invoice_snapshot__bill_allocations=[])
                     job_id = jobs.order_by("test_import_confirmed_at", "pk").values_list("pk", flat=True).first()
-                    if (job_id is None and contract in {"2", "3"} and not window.get(SLOT) and not claimed_work(connection)
+                    if (job_id is None and contract in ROUTINE_OPTIONAL_CONTRACTS and not window.get(SLOT) and not claimed_work(connection)
                             and not any(item.get("window") for key, item in state.installations.items() if key != owner)):
                         from .optional_execution_authority import release_send_request
 
@@ -286,8 +297,14 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
                 expected_status, expected_attempts = ("CLAIMED", 1) if original_window else (
                     "QUEUED" if runtime else "VALIDATION_ONLY", 0,
                 )
-                if not TallyInvoiceSyncJob.objects.filter(pk=job_id, connection=connection,
-                        status=expected_status, attempt_count=expected_attempts).exists():
+                proposed = TallyInvoiceSyncJob.objects.filter(pk=job_id, connection=connection,
+                    status=expected_status, attempt_count=expected_attempts)
+                if contract != EXTENDED_OPTIONAL_CONTRACT:
+                    proposed = proposed.exclude(extended_invoice_scope("invoice_snapshot"))
+                if not original_window and runtime and runtime.get("controlled_review"):
+                    proposed = proposed.filter(invoice_snapshot__bill_allocation_policy="TALLY",
+                                               invoice_snapshot__bill_allocations=[])
+                if not proposed.exists():
                     if original_window and TallyInvoiceSyncJob.objects.filter(
                             pk=job_id, connection=connection, status__in=("PROCESSING", "NEEDS_REVIEW")).exists():
                         raise WorkBlocked("The original invoice attempt requires recovery.")

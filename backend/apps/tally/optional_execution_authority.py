@@ -13,6 +13,7 @@ from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from . import company_onboarding, fleet, invoice_stock_allocation
+from .gst import ZERO_TAX_TREATMENTS
 from .invoice_setup_verification import (
     PREPARED, RESULT, SLOT, _current_party, _expectations, _latest_result, _preparation_only, _value, _xml, new_bill_allocations,
     review_config_matches as _business_config_matches,
@@ -28,11 +29,31 @@ LIVE_SETUP = "OPTIONAL_LIVE_SETUP"
 BUSINESS_APPROVED = "INVOICE_BUSINESS_APPROVED"
 SEND_REQUESTED = "INVOICE_OPTIONAL_SEND_REQUESTED"
 SEND_ATTENTION = "INVOICE_OPTIONAL_SEND_ATTENTION"
+EXTENDED_OPTIONAL_CONTRACT = "4"
+INSTALLED_OPTIONAL_CONTRACTS = {"1", "2", "3", EXTENDED_OPTIONAL_CONTRACT}
+ROUTINE_OPTIONAL_CONTRACTS = INSTALLED_OPTIONAL_CONTRACTS - {"1"}
+TALLY_BILL_OPTIONAL_CONTRACTS = {"3", EXTENDED_OPTIONAL_CONTRACT}
 LAYOUT_UNAVAILABLE = (
     "Tally could not confirm an Item Invoice for this stock item and voucher class. "
     "Check the stock item and the Sales rule’s voucher type and class in Invoice Setup."
 )
 ACTIONS = {"claim_optional_invoice", "recheck_optional_invoice", "report_optional_invoice", "recover_optional_readback"}
+
+
+def extended_invoice_scope(snapshot_field):
+    return (Q(**{f"{snapshot_field}__has_key": "round_off"})
+            | Q(**{f"{snapshot_field}__invoice_representation__isnull": False,
+                   f"{snapshot_field}__invoice_representation": "ACCOUNTING",
+                   f"{snapshot_field}__invoice_tax_mode__isnull": False,
+                   f"{snapshot_field}__invoice_tax_mode": "NORMAL_GST",
+                   f"{snapshot_field}__sales_rule__treatment__isnull": False})
+            | Q(**{f"{snapshot_field}__sales_rule__treatment__isnull": False,
+                   f"{snapshot_field}__sales_rule__treatment__in": ZERO_TAX_TREATMENTS}))
+
+
+def requires_live_invoice_check(draft):
+    return (bool(draft.get("round_off")) or draft.get("invoice_representation") == "ACCOUNTING"
+            or (draft.get("sales_rule") or {}).get("treatment") in ZERO_TAX_TREATMENTS)
 
 
 def _reviews(connection):
@@ -156,7 +177,6 @@ def record_business_approval(invoice, connection, actor, row):
 def hold_send_request(invoice, context, actor, digest):
     """Retain the administrator's exact intent while execution authority is unavailable."""
     from apps.orders.models import DispatchInvoiceAudit
-    from .invoice_setup_verification import shipment_execution_message
 
     row = _draft(invoice)
     connection = operational_connections(context.brand_id, context=context).filter(
@@ -166,8 +186,8 @@ def hold_send_request(invoice, context, actor, digest):
         raise ValidationError("This invoice changed. Refresh it and review the amounts before syncing to Tally.")
     if not connection or not active_request_administrator(actor.pk, context.brand_id):
         raise PermissionDenied("An active administrator of this Tally workspace is required.")
-    if row["snapshot"].get("round_off"):
-        raise ValidationError(shipment_execution_message(row["snapshot"]))
+    if row["snapshot"].get("bill_allocation_policy") != "TALLY" or row["snapshot"].get("bill_allocations") != []:
+        raise ValidationError("Review the invoice with Tally-managed bill references before sending.")
     business_review_draft(invoice, connection, context)
     automatic = bool(row["snapshot"].get("sales_rule") and runtime(connection))
     verification_details = {}
@@ -216,10 +236,12 @@ def releasable_send_requests(connection, context, *, contract):
     ).filter(Q(details__profile__in=routine.values("details__profile"), details__setup_check__isnull=True,
                details__awaiting_setup_slot__isnull=True)
              | Exists(finished) | deferred).exclude(Exists(superseded))
-    if contract != "3":
-        tally_owned = DispatchInvoiceAudit.objects.filter(invoice_id=OuterRef("invoice_id"), action=PREPARED,
-            details__sha256=OuterRef("details__candidate_sha256"), details__snapshot__bill_allocation_policy="TALLY")
-        requests = requests.exclude(Exists(tally_owned))
+    prepared = DispatchInvoiceAudit.objects.filter(invoice_id=OuterRef("invoice_id"), action=PREPARED,
+        details__sha256=OuterRef("details__candidate_sha256"))
+    if contract not in TALLY_BILL_OPTIONAL_CONTRACTS:
+        requests = requests.exclude(Exists(prepared.filter(details__snapshot__bill_allocation_policy="TALLY")))
+    if contract != EXTENDED_OPTIONAL_CONTRACT:
+        requests = requests.exclude(Exists(prepared.filter(extended_invoice_scope("details__snapshot"))))
     return requests
 
 
@@ -315,7 +337,7 @@ def _current_sales_rule(invoice, connection, context, draft):
         day = date.fromisoformat(draft["invoice_date"])
     except (KeyError, ValueError, TypeError):
         raise ValidationError("The approved voucher date is invalid.") from None
-    selected = resolve(connection, invoice.customer, day, context=context, rule_id=stored["id"])
+    selected = resolve(connection, invoice.customer, day, context=context, rule_id=stored["id"], pending_item_rates=True)
     # Date changes are allowed while the same accounting rule still applies on the voucher date.
     if not selected or any(selected.get(key) != stored.get(key)
                            for key in selected.keys() | stored.keys() if key not in {"starts_on", "ends_on"}):
@@ -350,10 +372,18 @@ def live_setup(invoice, connection, context, row, *, lock=False, for_display=Fal
     installation = draft["installation"]
     result = _latest_result(invoice.dispatch_order, context, state, installation, expected, lock=lock,
                             for_preparation=for_display)
-    if not result or result["status"] != "VERIFIED" or not (layout := result.get("item_invoice_layout")):
+    if not result or result["status"] != "VERIFIED":
+        return None
+    accounting = draft["invoice_representation"] == "ACCOUNTING"
+    if accounting:
+        if result.get("accounting_invoice_verified") is not True:
+            return None
+        layout = {"allocation": {}, "reference": {}}
+    elif not (layout := result.get("item_invoice_layout")):
         return None
     submitted = row["evidence"]
-    observed_masters = {"customer": expected["party"]["id"], "stock": expected["stock"]["id"],
+    observed_masters = {"customer": expected["party"]["id"],
+                        **({"stock": expected["stock"]["id"]} if "stock" in expected else {}),
                         "sales": expected["sales"]["id"], "voucher_type": expected["voucher"]["id"],
                         "registration": expected["supplier"]["id"],
                         "tax_ledgers": {tax["kind"]: tax["ledger"] for tax in expected["taxes"]}}
@@ -364,7 +394,7 @@ def live_setup(invoice, connection, context, row, *, lock=False, for_display=Fal
                 (draft["bill_wise"] is not None and bill_wise is not draft["bill_wise"]) or result.get("bill_credit_period"))
             or any(result.get(field) != submitted["verified"].get(field) for field in (
                 "date", "item", "unit", "hsn", "gst_rate", "cgst_rate", "sgst_rate", "igst_rate",
-                "cess_rate", "state_cess_rate", "tax_ledgers", "adjustments",
+                "cess_rate", "state_cess_rate", "tax_ledgers", "adjustments", "accounting_invoice_verified",
             ))):
         raise ValidationError("Tally accounting details changed. Review the invoice before sending.")
     event = TallyManagementAudit(pk=result["request"], action=LIVE_SETUP, details={**layout, "bill_wise": bill_wise})
@@ -376,13 +406,12 @@ def _check(invoice, connection, context, row, *, fresh, lock=False, profile=None
     from .services import invoice_validation_errors
 
     draft = row["snapshot"]
-    if draft.get("round_off"):
-        from .invoice_setup_verification import shipment_execution_message
-
-        raise ValidationError(shipment_execution_message(draft))
     automatic = profile and profile.action == LIVE_SETUP
+    accounting = draft.get("invoice_representation") == "ACCOUNTING"
     recorded_bill_wise = row["evidence"]["verified"].get("bill_wise", False)
     tally_owned = draft.get("bill_allocation_policy") == "TALLY"
+    if requires_live_invoice_check(draft) and not (automatic and tally_owned):
+        raise ValidationError("This invoice requires current connector verification and Tally-managed bill references.")
     if automatic and not tally_owned and draft.get("bill_wise") is None and recorded_bill_wise is None:
         draft = {**draft, "bill_wise": profile.details["bill_wise"]}
         draft["bill_allocations"] = new_bill_allocations(draft)
@@ -403,7 +432,7 @@ def _check(invoice, connection, context, row, *, fresh, lock=False, profile=None
             or draft.get("installation") != scope["manual_customer_refresh"]["installation"]
             or voucher_date > timezone.localdate() or (not profile and voucher_date != timezone.localdate())
             or invoice.dispatch_order.status != "DISPATCHED"
-            or not draft.get("preparation_only") or draft.get("invoice_representation") != "INVENTORY"
+            or not draft.get("preparation_only") or draft.get("invoice_representation") not in {"INVENTORY", "ACCOUNTING"}
             or draft.get("invoice_tax_mode") != "NORMAL_GST" or draft.get("sync_intent") != "OPTIONAL"
             or not tally_owned and (type(draft.get("bill_wise")) is not bool
                 or (recorded_bill_wise is not None and draft["bill_wise"] != recorded_bill_wise))
@@ -420,7 +449,7 @@ def _check(invoice, connection, context, row, *, fresh, lock=False, profile=None
     allocation = None if automatic else invoice_stock_allocation.current(
         connection, scope, draft["master_identities"], draft["accounting_config"]["voucher_class"],
     )
-    if automatic:
+    if automatic and not accounting:
         layout = profile.details["allocation"]
         if (layout["stock_identity"] != draft["master_identities"]["stock"]
                 or draft.get("stock_allocation") and any(
@@ -708,7 +737,7 @@ def decision(invoice, connection, context, *, fresh=False, lock=False, reviewed_
     if not exact.exists() and not routine.exists() and not tests.exists():
         return None
     row = _draft(invoice)
-    if row["evidence"]["verified"].get("saved_setup"):
+    if row["evidence"]["verified"].get("saved_setup") or requires_live_invoice_check(row["snapshot"]):
         return None
     key = _profile_key(row["snapshot"])
     if profile := routine.filter(details__profile=key).order_by("-pk").first():
@@ -803,17 +832,20 @@ def authorize_business_approval(invoice, context, actor, source):
         raise ValidationError("An invoice with accountant-managed bills cannot include a bill allocation.")
     profile = {**draft["stock_allocation"], **reference,
         "recurring_opt_in": True, "source_epoch": draft["source_epoch"], "bill_wise": draft["bill_wise"]}
+    accounting = draft["invoice_representation"] == "ACCOUNTING"
+    profile_key = "installed_gst_accounting_invoice" if accounting else "installed_gst_item_invoice"
     ledger = invoice.customer.tally_ledger
-    facts = _approval_facts(connection, ledger, draft, config, stock_effect={
+    facts = _approval_facts(connection, ledger, draft, config, stock_effect=None if accounting else {
         "id": reviewed.pk, "authority": reviewed.action,
         **({"risk_acknowledged": True} if reviewed.action != LIVE_SETUP else {}),
     })
-    facts.update(voucher_class={"name": config["voucher_class"], "sales_ledger": config["sales_ledger"],
-                               "tax_ledgers": sorted(tax["ledger"] for tax in draft["tax_allocations"])},
-                 installed_gst_item_invoice=profile)
+    if not accounting:
+        facts["voucher_class"] = {"name": config["voucher_class"], "sales_ledger": config["sales_ledger"],
+                                  "tax_ledgers": sorted(tax["ledger"] for tax in draft["tax_allocations"])}
+    facts[profile_key] = profile
     authority = "execution_setup_check" if reviewed.action == LIVE_SETUP else "controlled_execution_review"
     draft = {**draft, "preparation_only": False, "expected_stock_effect": "NONE", authority: reviewed.pk,
-             "installed_gst_item_invoice": profile, "approval_facts": facts, "approval_source": source,
+             profile_key: profile, "approval_facts": facts, "approval_source": source,
              "approval_policy": "MANUAL", "import_policy": "AUTO" if connection.auto_invoice_sync_enabled else "MANUAL",
              "voucher_state": "OPTIONAL_PENDING",
              "optional_voucher": config["voucher_type"], "approval_id": actor.pk,
@@ -831,15 +863,17 @@ def approved_job(job, connection):
     if check := job.invoice_snapshot.get("execution_setup_check"):
         from .invoice_setup_verification import REQUEST
 
+        layout = (Q(details__result__accounting_invoice_verified=True)
+                  if job.invoice_snapshot.get("invoice_representation") == "ACCOUNTING"
+                  else Q(details__result__item_invoice_layout__allocation=job.invoice_snapshot["stock_allocation"]))
         return (job.invoice_snapshot.get("operation_profile") == check
                 and TallyManagementAudit.objects.filter(pk=check, company_id=job.company_id, connection=connection,
                     action=REQUEST, details__expected__order=job.order_id,
                     details__expected__revision=job.workspace_revision, details__expected__epoch=job.invoice_snapshot["source_epoch"],
                     details__installation=job.invoice_snapshot["installation"]).exists()
-                and TallyManagementAudit.objects.filter(company_id=job.company_id, connection=connection, action=RESULT,
+                and TallyManagementAudit.objects.filter(layout, company_id=job.company_id, connection=connection, action=RESULT,
                     details__request=check, details__result__status="VERIFIED",
-                    details__result__bill_wise=job.invoice_snapshot["bill_wise"],
-                    details__result__item_invoice_layout__allocation=job.invoice_snapshot["stock_allocation"]).exists()
+                    details__result__bill_wise=job.invoice_snapshot["bill_wise"]).exists()
                 and job.invoice.audit_events.filter(action=PREPARED,
                     details__sha256=job.invoice_snapshot.get("candidate_sha256")).exists())
     reviewed = job.invoice_snapshot.get("controlled_execution_review")

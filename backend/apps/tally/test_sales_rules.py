@@ -90,8 +90,9 @@ class SalesRulesTests(SimpleTestCase):
             self.assertEqual(resolve(self.connection, self.customer, DAY, context=object(), rule_id="local"), self.local)
             self.assertEqual(resolve(self.connection, self.customer, DAY, context=object(), rule_id="local")["sales_ledger_id"], 11)
             other["enabled"] = False
+            self.assertEqual(resolve(self.connection, self.customer, DAY, context=object()), self.local)
             with self.assertRaisesMessage(ValidationError, "disabled, unavailable or incompatible"):
-                resolve(self.connection, self.customer, DAY, context=object())
+                resolve(self.connection, self.customer, DAY, context=object(), rule_id="other")
         with self.assertRaisesMessage(ValidationError, "disabled, unavailable or incompatible"):
             resolve(self.connection, self.customer, DAY, rule_id="interstate")
 
@@ -104,6 +105,67 @@ class SalesRulesTests(SimpleTestCase):
             resolve(self.connection, self.customer, DAY, rule_id="zero", rates={Decimal(5)})
         with self.assertRaises(ValidationError):
             resolve(self.connection, self.customer, DAY, rule_id="zero")
+
+    def test_transaction_treatment_is_selected_for_registered_and_unregistered_buyers(self):
+        from decimal import Decimal
+
+        choices = [rule(treatment, "INTRASTATE", treatment=treatment, rate="0", taxes=[])
+                   for treatment in ("NIL", "EXEMPT", "NON_GST")]
+        self.connection.sales_rules.extend(choices)
+        for registration, gstin, treatment in (("REGULAR", "32AAAAA0000A1ZB", "TAXABLE"),
+                                                ("CONSUMER", "", "TAXABLE"),
+                                                ("UNREGISTERED", "", "UNREGISTERED")):
+            self.customer.gst_registration_type = registration
+            self.customer.gst = gstin
+            self.gst.return_value = ("Kerala", "32", "DOMESTIC", treatment, [])
+            for choice in choices:
+                with self.subTest(registration=registration, treatment=choice["treatment"]):
+                    self.assertEqual(resolve(self.connection, self.customer, DAY, rule_id=choice["id"],
+                                             rates={Decimal(0)}), choice)
+                    self.assertEqual(resolve(self.connection, self.customer, DAY, rule_id=choice["id"],
+                                             pending_item_rates=True), choice)
+                    with self.assertRaisesMessage(ValidationError, "incompatible"):
+                        resolve(self.connection, self.customer, DAY, rule_id=choice["id"], rates={Decimal(5)})
+            self.assertEqual(resolve(self.connection, self.customer, DAY, rule_id="local", rates={Decimal(5)}), self.local)
+
+    def test_non_gst_rule_cannot_carry_gst_ledgers_or_a_positive_rate(self):
+        payload = {**self.interstate, "treatment": "NON_GST", "rate": "0", "taxes": []}
+        self.assertTrue(RuleInput(data=payload).is_valid())
+        payload["taxes"] = [{"ledger_id": 31, "kind": "IGST", "rate": "5"}]
+        self.assertFalse(RuleInput(data=payload).is_valid())
+        self.assertFalse(RuleInput(data={**payload, "rate": "5"}).is_valid())
+
+    def test_observed_class_can_be_selected_for_live_zero_tax_verification(self):
+        from .master_sync import validate_voucher_class_page
+        from .sales_rules import scoped_config
+
+        self.connection.company_id = 5
+        self.connection.accounting_config = {"invoice_representation": "INVENTORY"}
+        choice = rule("zero", "INTRASTATE", treatment="NON_GST", rate="0", taxes=[])
+        catalog = {"voucher_types": [{"id": 7, "classes": [
+            {"name": "class", "sales_ledger": "", "tax_ledgers": []},
+        ]}]}
+        with (patch("apps.tally.sales_rules.TallyLedger.objects.filter") as ledgers,
+              patch("apps.tally.sales_rules.TallyVoucherType.objects.filter") as vouchers,
+              patch("apps.tally.services.sales_ledger_classification", return_value="eligible")):
+            ledgers.return_value.select_related.return_value.in_bulk.return_value = {11: SimpleNamespace(pk=11, name="Sales")}
+            vouchers.return_value.first.return_value = SimpleNamespace(pk=7, name="Sales Invoice", is_inventory_voucher=True)
+            self.assertEqual(scoped_config(self.connection, choice, catalog=catalog)["tax_ledgers"], [])
+            catalog["voucher_types"][0]["classes"] = []
+            with self.assertRaisesMessage(ValidationError, "imported voucher class"):
+                scoped_config(self.connection, choice, catalog=catalog)
+        validate_voucher_class_page({"component": "voucher_types", "records": [{"identity": "voucher-guid"}],
+            "voucher_classes": {"voucher-guid": {"class": {"sales_ledger": "Sales", "tax_ledgers": []}}}}, allowed=True)
+
+    def test_conflicting_inventory_rates_do_not_hide_the_accounting_rule(self):
+        self.connection.accounting_config.update(invoice_representation="INVENTORY", invoice_stock_master_id=25)
+        accounting = rule("accounting", "INTRASTATE", invoice_representation="ACCOUNTING", voucher_class="")
+        self.connection.sales_rules.append(accounting)
+        with (patch("apps.tally.models.TallyStockMaster.objects.filter"),
+              patch("apps.tally.services.resolve_gst_rate_for_invoice", return_value=(None, True))):
+            self.assertEqual(resolve(self.connection, self.customer, DAY), accounting)
+            with self.assertRaisesMessage(ValidationError, "incompatible"):
+                resolve(self.connection, self.customer, DAY, rule_id="local")
 
     def test_taxable_sales_rule_uses_normal_gst_before_company_invoice_setup(self):
         from .sales_rules import scoped_config

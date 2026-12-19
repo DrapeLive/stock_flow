@@ -15,15 +15,14 @@ from rest_framework.views import APIView
 from apps.business.commercial_views import check_workspace
 from apps.business.datasets import operating_context
 
-from .gst import validate_customer_gst
+from .gst import ZERO_TAX_TREATMENTS, validate_customer_gst
 from .models import TallyCustomerSalesRule, TallyGstRegistration, TallyLedger, TallyManagementAudit, TallyVoucherType
 from .operating_scope import AccountingAdminWriteMixin, operational_connections
 from .permissions import IsTallyAdmin, admin_company
 
 
 TAX_KINDS = {"INTRASTATE": {"CGST", "SGST"}, "INTERSTATE": {"IGST"}}
-TREATMENTS = ("TAXABLE", "UNREGISTERED", "COMPOSITION", "EXEMPT", "NIL")
-ZERO_TAX_TREATMENTS = {"EXEMPT", "NIL"}
+TREATMENTS = ("TAXABLE", "UNREGISTERED", "COMPOSITION", "EXEMPT", "NIL", "NON_GST")
 
 
 class TaxInput(serializers.Serializer):
@@ -57,8 +56,7 @@ class RuleInput(serializers.Serializer):
                 or kinds != (TAX_KINDS[values["supply"]] if values["rate"] else set())
                 or sum(row["rate"] for row in taxes) != values["rate"]
                 or (len(taxes) == 2 and taxes[0]["rate"] != taxes[1]["rate"])
-                or values["treatment"] in {"EXEMPT", "NIL"} and values["rate"]
-                or values["treatment"] not in {"EXEMPT", "NIL"} and not values["rate"]):
+                or bool(values["rate"]) == (values["treatment"] in ZERO_TAX_TREATMENTS)):
             raise ValidationError("The GST ledgers and rates must match the supply type, treatment and total GST rate.")
         return values
 
@@ -84,8 +82,8 @@ def _catalog(connection, context):
         "sales_ledgers": [{"id": row.pk, "name": row.name} for row in ledgers if sales_ledger_classification(row) == "eligible"],
         "tax_ledgers": [{"id": row.pk, "name": row.name} for row in ledgers if tax_ledger_classification(row)],
         "voucher_types": [{"id": row.pk, "name": row.name, "item_invoice": row.is_inventory_voucher,
-            "classes": [{"name": name, **allocation} for name, allocation in
-                        allocations.get(row.external_id, {}).get("allocations", {}).items() if allocation is not None]}
+            "classes": [{"name": name, **(allocation or {"sales_ledger": "", "tax_ledgers": []})}
+                        for name, allocation in allocations.get(row.external_id, {}).get("allocations", {}).items()]}
             for row in vouchers if row.external_id in allocations or row.pk == connection.accounting_config.get("voucher_type_id")],
         "registrations": list(_registrations(connection).values("id", "name", "gstin", "state")),
     }
@@ -114,7 +112,9 @@ def scoped_config(connection, rule, *, catalog=None):
     if catalog is not None:
         voucher_option = next((row for row in catalog["voucher_types"] if row["id"] == voucher.pk), {})
         cls = next((row for row in voucher_option.get("classes", []) if row["name"] == rule["voucher_class"]), None)
-        if not voucher_option or (rule["voucher_class"] and
+        # A known class may predate capture of zero-tax allocations. Preparation reads its exact allocation again.
+        awaiting_zero_tax_evidence = cls and not cls["sales_ledger"] and rule["treatment"] in ZERO_TAX_TREATMENTS
+        if not voucher_option or (rule["voucher_class"] and not awaiting_zero_tax_evidence and
                 (not cls or cls["sales_ledger"] != sales.name or sorted(cls["tax_ledgers"]) != sorted(t["ledger"] for t in taxes))):
             raise ValidationError("The imported voucher class must allocate to the selected Sales and GST ledgers.")
         if mode == "INVENTORY" and Decimal(rule["rate"]) and not rule["voucher_class"]:
@@ -187,9 +187,7 @@ def eligible_rules(connection, customer, day, *, rates=None, pending_item_rates=
         raise ValidationError("Set the customer’s verified GST details and place of supply before preparing the invoice.")
     # Registration and taxability are separate: a normal taxable rule also serves an unregistered buyer.
     # A zero-tax rule still needs verified item taxability at preparation; never derive it from blank GSTIN.
-    treatments = {treatment}
-    if treatment == "UNREGISTERED":
-        treatments.add("TAXABLE")
+    treatments = {treatment, "TAXABLE"}
     treatments.update(ZERO_TAX_TREATMENTS)
     effective = [rule for rule in connection.sales_rules if rule["enabled"] and rule["treatment"] in treatments
         and (not rule["starts_on"] or date.fromisoformat(rule["starts_on"]) <= day)
@@ -207,22 +205,33 @@ def eligible_rules(connection, customer, day, *, rates=None, pending_item_rates=
     candidates = [rule for rule in effective
                   if rule["supply"] == jurisdictions.get(rule["registration_id"] or default_registration)]
     rates_by_supply = dict.fromkeys(TAX_KINDS, rates)
+    rate_conflict = False
     if rates is None and candidates and (stock_id := connection.accounting_config.get("invoice_stock_master_id")):
         from .models import TallyStockMaster
         from .services import resolve_gst_rate_for_invoice
 
         item = TallyStockMaster.objects.filter(pk=stock_id, connection=connection, verified_at__isnull=False).first()
         if item:
-            for jurisdiction in {rule["supply"] for rule in candidates}:
+            for jurisdiction in {rule["supply"] for rule in candidates if (rule.get("invoice_representation")
+                    or connection.accounting_config.get("invoice_representation")) != "ACCOUNTING"}:
                 evidence = [resolve_gst_rate_for_invoice(connection, item, day, component, supply, place)
                             for component in sorted(TAX_KINDS[jurisdiction])]
                 if any(conflict for _, conflict in evidence):
-                    raise ValidationError("Verify the conflicting effective GST rates for the mapped Tally item.")
-                if all(rate is not None for rate, _ in evidence):
+                    rates_by_supply[jurisdiction] = set()
+                    rate_conflict = True
+                elif all(rate is not None for rate, _ in evidence):
                     rates_by_supply[jurisdiction] = {sum(rate for rate, _ in evidence)}
-    candidates = [rule for rule in candidates if rates_by_supply[rule["supply"]] == {Decimal(rule["rate"])}
-                  or rates_by_supply[rule["supply"]] is None and (pending_item_rates or rule["treatment"] not in ZERO_TAX_TREATMENTS)]
+    def rate_matches(rule):
+        mode = rule.get("invoice_representation") or connection.accounting_config.get("invoice_representation")
+        # Accounting Invoices get their tax treatment from the Sales ledger rather than the default stock item.
+        verified_rates = rates if mode == "ACCOUNTING" else rates_by_supply[rule["supply"]]
+        return (verified_rates == {Decimal(rule["rate"])} or verified_rates is None
+                and (pending_item_rates or rule["treatment"] not in ZERO_TAX_TREATMENTS))
+
+    candidates = [rule for rule in candidates if rate_matches(rule)]
     if not candidates:
+        if rate_conflict:
+            raise ValidationError("Verify the conflicting effective GST rates for the mapped Tally item.")
         raise ValidationError("Add or enable a Sales rule that matches the supplier registration, place of supply and item GST rate.")
     return candidates
 
@@ -237,13 +246,15 @@ def resolve(connection, customer, day, *, rates=None, context=None, rule_id=None
     )
     # Explicit selections and persisted preferences always use the saved rule as configured,
     # without the older independent customer ledger/voucher override.
-    if rule_id is None and context is not None and getattr(connection, "pk", None):
-        rule_id = preferred_rule_id(connection, customer)
     if rule_id is not None:
         selected = next((rule for rule in candidates if rule["id"] == rule_id), None)
         if not selected:
             raise ValidationError("The selected or saved Sales rule is disabled, unavailable or incompatible. Select another Sales rule.")
         return selected
+    if context is not None and getattr(connection, "pk", None):
+        preferred = preferred_rule_id(connection, customer)
+        if saved := next((rule for rule in candidates if rule["id"] == preferred), None):
+            return saved
     if len(candidates) == 1:
         return candidates[0]
     raise ValidationError("More than one Sales rule matches. Select the Sales rule for this invoice.")

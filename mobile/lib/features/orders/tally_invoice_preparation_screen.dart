@@ -243,7 +243,12 @@ class _TallyInvoicePreparationScreenState
     final ledger = _ledger;
     final voucher = _voucher;
     final voucherClass = _voucherClass;
-    if (ledger == null || voucher == null || voucherClass == null) return;
+    if (ledger == null ||
+        voucher == null ||
+        (!_explicitRules && voucherClass == null) ||
+        (_explicitRules && !_confirmedSelection)) {
+      return;
+    }
     setState(() => _checking = true);
     try {
       var result = await repos.order.verifyTallyInvoiceSetup(
@@ -717,7 +722,9 @@ class _TallyInvoicePreparationScreenState
                   TallyCard(
                       child: Column(children: [
                     _amount(
-                        calculation == null ? 'Subtotal' : 'Taxable amount',
+                        calculation == null || rule?['treatment'] == 'NON_GST'
+                            ? 'Subtotal'
+                            : 'Taxable amount',
                         (_updatingQuantities
                                 ? selectedSubtotal
                                 : calculation?['taxable']) ??
@@ -727,10 +734,13 @@ class _TallyInvoicePreparationScreenState
                       if (num.tryParse('${calculation['discount']}') != 0)
                         _amount('Discount', calculation['discount']),
                       const Divider(),
-                      _amount('GST',
-                          _updatingQuantities ? null : calculation['tax']),
-                      const Divider(),
-                      if (calculation['round_off'] case final Map roundOff)
+                      if (rule?['treatment'] != 'NON_GST') ...[
+                        _amount('GST',
+                            _updatingQuantities ? null : calculation['tax']),
+                        const Divider(),
+                      ],
+                      if (calculation['round_off'] case final Map roundOff
+                          when !_updatingQuantities)
                         _amount('${roundOff['ledger']}', roundOff['amount']),
                       _amount('Grand total',
                           _updatingQuantities ? null : calculation['total'],

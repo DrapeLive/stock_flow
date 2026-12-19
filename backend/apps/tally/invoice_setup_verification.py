@@ -56,8 +56,6 @@ def shipment_rounding(total, adjustments):
 
 
 def shipment_execution_message(snapshot):
-    if snapshot.get("round_off"):
-        return "This invoice is ready for review. Sending requires support for the verified Tally round-off ledger."
     rule = (snapshot.get("sales_rule") or {}).get("name") or "This invoice setup"
     if snapshot.get("bill_wise") is True and snapshot.get("bill_allocation_policy") != "TALLY":
         allocation = (" Verify the Tally stock location and batch for this item and voucher class."
@@ -330,7 +328,8 @@ def shipment_preparation_snapshot(order, context, shipment, subtotal, selection,
     if connection.sales_rules is not None:
         from .sales_rules import resolve, scoped_config
 
-        rule = resolve(connection, order.customer, timezone.localdate(), context=context, rule_id=sales_rule_id)
+        rule = resolve(connection, order.customer, timezone.localdate(), context=context, rule_id=sales_rule_id,
+                       pending_item_rates=True)
         if not proof or proof.get("sales_rule") != rule or proof.get("rule_config") != scoped_config(connection, rule):
             return None
     elif not proof or sales_rule_id is not None:
@@ -349,9 +348,17 @@ def shipment_preparation_snapshot(order, context, shipment, subtotal, selection,
             or TallyInvoiceSyncJob.objects.filter(order_id=order.pk, invoice__isnull=True).exists()):
         raise WorkBlocked("The approved shipment evidence changed or expired. Verify this invoice setup again.")
     verified = proof["verified"]
-    lines = [{**row, "stock_mapping_status": "VERIFIED", "verified_tally_stock_identity": proof["stock_identity"],
-              "tally_stock_item_name": verified["item"], "stock_item_description": verified["item"],
-              "hsn": verified["hsn"], "unit": verified["unit"], "gst_rate": verified["gst_rate"],
+    rule_config = proof.get("rule_config")
+    accounting = bool(rule_config and rule_config.get("invoice_representation") == "ACCOUNTING")
+    if accounting:
+        if verified.get("accounting_invoice_verified") is not True:
+            raise ValidationError("Confirm the Accounting Invoice voucher type and Sales ledger in Tally.")
+        rule_config = {**rule_config, "accounting_voucher_verified": True}
+    lines = [{**row, **({} if accounting else {
+                    "stock_mapping_status": "VERIFIED", "verified_tally_stock_identity": proof["stock_identity"],
+                    "tally_stock_item_name": verified["item"], "stock_item_description": verified["item"],
+                    "unit": verified["unit"],
+                }), "hsn": verified["hsn"], "gst_rate": verified["gst_rate"],
               **{field: verified[field] for field in ITEM_TAX_SPLIT},
               "cess_rate": verified["cess_rate"], "state_cess_rate": verified["state_cess_rate"]} for row in shipment]
     draft = DispatchInvoice(dispatch_order=order, original_order=order, customer=order.customer,
@@ -359,7 +366,7 @@ def shipment_preparation_snapshot(order, context, shipment, subtotal, selection,
         place_of_supply_code=code, supply_classification=supply, gst_treatment=(proof.get("sales_rule") or {}).get("treatment", treatment),
         gst_registration_type=proof.get("customer_registration_type", order.customer.gst_registration_type))
     snapshot = _outbound_invoice_snapshot(draft, connection, order.customer.tally_ledger, mapped_items=lines,
-                                          voucher_class=selection[2], config_override=proof.get("rule_config"))
+                                          voucher_class=selection[2], config_override=rule_config)
     if proof.get("sales_rule"):
         snapshot["sales_rule"] = proof["sales_rule"]
     if (sorted(row["ledger"] for row in snapshot["tax_allocations"]) != verified["tax_ledgers"]
@@ -387,10 +394,11 @@ def _reusable_shipment_proof(order, context, connection, selection, *, lock, all
         return None
     return {
         "observed_at": outcome["checked_at"], "config": expected["config"],
-        "party_fingerprint": expected["party_fingerprint"], "stock_identity": expected["stock"]["id"],
+        "party_fingerprint": expected["party_fingerprint"], "stock_identity": expected.get("stock", {}).get("id"),
         "customer_registration_type": expected.get("customer_registration_type", order.customer.gst_registration_type),
         "checkpoints": expected["checkpoints"], "verified": outcome,
-        "master_identities": {"customer": expected["party"]["id"], "stock": expected["stock"]["id"],
+        "master_identities": {"customer": expected["party"]["id"],
+                              **({"stock": expected["stock"]["id"]} if "stock" in expected else {}),
                               "sales": expected["sales"]["id"], "voucher_type": expected["voucher"]["id"],
                               "registration": expected["supplier"]["id"],
                               "tax_ledgers": {row["kind"]: row["ledger"] for row in expected["taxes"]}},
@@ -416,7 +424,8 @@ def _saved_shipment_setup(state, owner, expected):
         details__request__in=request_ids, details__result__status__in=("VERIFIED", "FAILED"),
     ).filter(Q(details__result__issue__isnull=True) | ~Q(details__result__issue="CUSTOMER_LEDGER")).order_by("-pk").first()
     fields = ("checked_at", "item", "unit", "hsn", "gst_rate", *ITEM_TAX_SPLIT,
-              "cess_rate", "state_cess_rate", "tax_ledgers", "adjustments")
+              "cess_rate", "state_cess_rate", "tax_ledgers", "adjustments",
+              *(("accounting_invoice_verified",) if expected.get("accounting_invoice") else ()))
     if (not outcome or (verified := outcome.details["result"])["status"] != "VERIFIED"
             or any(key not in verified for key in fields)
             or Decimal(verified["gst_rate"]) != Decimal(expected["sales_rule"]["rate"])):
@@ -461,8 +470,9 @@ def prepared_shipment(order, context, shipment, subtotal, selection, prepared=No
         operation="OPTIONAL_SALES", bill_allocation_policy="TALLY")
     snapshot["bill_allocations"] = new_bill_allocations(snapshot)
     connection = TallyCompanyConnection.objects.get(pk=snapshot["connection_id"], dataset_id=context.dataset_id)
-    if decision := current(connection, scope, snapshot["master_identities"], selection[2]):
-        snapshot = allocated(snapshot, decision)
+    if snapshot["invoice_representation"] == "INVENTORY":
+        if decision := current(connection, scope, snapshot["master_identities"], selection[2]):
+            snapshot = allocated(snapshot, decision)
     digest = canonical_hash(snapshot)
     DispatchInvoiceAudit.objects.create(invoice=invoice, action=PREPARED, new_status=invoice.review_status,
         details={"sha256": digest, "snapshot": snapshot, "evidence": proof,
@@ -495,7 +505,7 @@ def _entry(connection):
 def _durable_expectations(order, connection, context, scope, selection, *, legacy=False, voucher_date=None, sales_rule_id=None):
     from .dispatch_readiness import (customer_association_ready, _checkpoint_ledger_observed_at,
                                     _partial_dispatch_checkpoints, _observed_dispatch_vouchers, _voucher_observed_at)
-    from .gst import normalize_gst_registration_type, tally_gst_registration_type, validate_customer_gst
+    from .gst import ZERO_TAX_TREATMENTS, normalize_gst_registration_type, tally_gst_registration_type, validate_customer_gst
     from .invoice_class_qualification import current
     from .invoice_stock_allocation import current as current_allocation
     from .models import TallyGstRegistration
@@ -504,8 +514,10 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
         raise PermissionDenied("The reusable class review authorizes preparation only.")
     from .sales_rules import resolve, scoped_config, selection as rule_selection
 
+    selection = (selection[0], selection[1], selection[2] or None)
     day = voucher_date or timezone.localdate()
-    rule = None if legacy else resolve(connection, order.customer, day, context=context, rule_id=sales_rule_id)
+    rule = None if legacy else resolve(connection, order.customer, day, context=context, rule_id=sales_rule_id,
+                                       pending_item_rates=True)
     if rule and selection != rule_selection(rule):
         raise ValidationError("Use the Sales rule selected for the customer’s place of supply and GST treatment.")
     rule_config = scoped_config(connection, rule) if rule else None
@@ -518,23 +530,33 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
         facts = None
     checkpoints = _partial_dispatch_checkpoints(connection, context,
         components=("ledger_groups", "ledgers", "stock_masters", "units", "voucher_types", "gst_registrations"), scope=scope)
+    accounting = zero_tax = False
     if rule:
         config = rule_config
-        if (not selection[2] or config.get("invoice_representation") != "INVENTORY"
-                or config.get("invoice_tax_mode") != "NORMAL_GST" or not rule["taxes"]):
-            raise ValidationError("This invoice format or GST treatment needs a verified preparation contract before use.")
+        accounting = config.get("invoice_representation") == "ACCOUNTING"
+        zero_tax = rule["treatment"] in ZERO_TAX_TREATMENTS
+        if (config.get("invoice_representation") not in {"ACCOUNTING", "INVENTORY"}
+                or config.get("invoice_tax_mode") != "NORMAL_GST"):
+            raise ValidationError("Select a supported Tally invoice format and tax configuration in Invoice Setup.")
+        if accounting and selection[2] or not accounting and not zero_tax and not selection[2]:
+            raise ValidationError("Use an Item Invoice voucher class for taxable stock sales and an unclassified Sales voucher type for Accounting Invoices.")
+        if bool(rule["taxes"]) == zero_tax:
+            raise ValidationError("The Sales rule’s GST ledgers must match the selected treatment.")
         sales = TallyLedger.objects.select_related("parent_group").get(pk=selection[0], connection=connection)
         voucher = TallyVoucherType.objects.get(pk=selection[1], connection=connection)
         catalog = _observed_dispatch_vouchers(connection, context, checkpoints=checkpoints)
-        allocation = catalog.get(voucher.external_id, {}).get("allocations", {}).get(selection[2])
+        classes = catalog.get(voucher.external_id, {}).get("allocations", {})
+        allocation = classes.get(selection[2])
+        awaiting_zero_tax_evidence = zero_tax and selection[2] in classes
         ledger_ids = [tax["ledger_id"] for tax in config["tax_ledgers"]]
         taxes = TallyLedger.objects.filter(pk__in=ledger_ids, connection=connection).select_related("parent_group").in_bulk()
-        if (not allocation or not _voucher_observed_at(voucher, connection, None, checkpoints)
+        if (selection[2] and not (allocation or awaiting_zero_tax_evidence)
+                or not _voucher_observed_at(voucher, connection, None, checkpoints)
                 or not _checkpoint_ledger_observed_at(sales, connection, checkpoints)
                 or len(taxes) != len(ledger_ids)
                 or any(not _checkpoint_ledger_observed_at(ledger, connection, checkpoints) for ledger in taxes.values())):
             raise InvoiceMastersRequired("Refresh the verified Sales, GST and voucher class masters for this company.")
-        if (allocation["sales_ledger"] != sales.name
+        if allocation and (allocation["sales_ledger"] != sales.name
                 or sorted(allocation["tax_ledgers"]) != sorted(tax["ledger"] for tax in config["tax_ledgers"])):
             raise ValidationError("The selected voucher class has different Sales or GST ledgers in Tally. Correct the Sales rule in Invoice Setup.")
         observed_taxes = [{"ledger": taxes[tax["ledger_id"]].external_id, "name": tax["ledger"],
@@ -547,7 +569,7 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
                      "sales": {"id": sales.external_id, "name": sales.name, "parent": sales.parent_group.name},
                      "group": {"id": sales.parent_group.external_id, "name": sales.parent_group.name},
                      "taxes": observed_taxes}
-        facts.update(sales_rule=rule, rule_config=config, discover_item_invoice=True)
+        facts.update(sales_rule=rule, rule_config=config, discover_item_invoice=not accounting)
     else:
         if not facts:
             raise ValidationError("The current voucher class and accounting configuration need independent qualification.")
@@ -561,19 +583,20 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
 
     from .stock_mapping import checkpoint_observed_at, invoice_setup_stock_master
 
-    catalog_id = config.get("invoice_stock_catalog_id")
-    if not catalog_id and not config.get("invoice_stock_master_id"):
-        raise ValidationError("Select the Tally stock item for this Item Invoice in Invoice Setup.")
-    stock_master = None if catalog_id else invoice_setup_stock_master(connection)
-    stock = master_record_id(catalog_id or getattr(stock_master, "external_id", None), connection.dataset_observed_guid)
-    item = record("stock_masters", stock)
-    if (not item or item.get("unit") != config.get("unit") or not piece_unit(item["unit"])
-            or not catalog_id and (
-                not stock_master or stock_master.name != item["name"] or stock_master.unit != item["unit"]
-                or not checkpoint_observed_at(stock_master, checkpoints["stock_masters"], stock))
-            or not any(unit.get("name") == item["unit"] and record("units", key)
-                       for key, unit in (checkpoints["units"].evidence["records"].items() if "units" in checkpoints else ()))):
-        raise ValidationError("Verify the exact configured stock item and piece unit in Invoice Setup.")
+    if not accounting:
+        catalog_id = config.get("invoice_stock_catalog_id")
+        if not catalog_id and not config.get("invoice_stock_master_id"):
+            raise ValidationError("Select the Tally stock item for this Item Invoice in Invoice Setup.")
+        stock_master = None if catalog_id else invoice_setup_stock_master(connection)
+        stock = master_record_id(catalog_id or getattr(stock_master, "external_id", None), connection.dataset_observed_guid)
+        item = record("stock_masters", stock)
+        if (not item or item.get("unit") != config.get("unit") or not piece_unit(item["unit"])
+                or not catalog_id and (
+                    not stock_master or stock_master.name != item["name"] or stock_master.unit != item["unit"]
+                    or not checkpoint_observed_at(stock_master, checkpoints["stock_masters"], stock))
+                or not any(unit.get("name") == item["unit"] and record("units", key)
+                           for key, unit in (checkpoints["units"].evidence["records"].items() if "units" in checkpoints else ()))):
+            raise ValidationError("Verify the exact configured stock item and piece unit in Invoice Setup.")
     supplier = TallyGstRegistration.objects.filter(connection=connection, pk=config.get("gst_registration_id"),
         is_active=True, verified_at__isnull=False, effective_from__lte=day).first()
     if (not supplier or not record("gst_registrations", supplier.external_id) or not is_valid_gstin(supplier.gstin)
@@ -596,22 +619,26 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
     if (errors or not place or not code or supply != "DOMESTIC"
             # A taxable Consumer sale still attracts GST without a customer GSTIN.
             or (unregistered and bool(customer.gst))
-            or (not unregistered and (registration_type != "REGULAR" or not is_valid_gstin(customer.gst)
+            or (not unregistered and (registration_type not in {"REGULAR", "COMPOSITION"} or not is_valid_gstin(customer.gst)
                                      or code != customer.gst[:2]))
-            or treatment not in {"TAXABLE", "UNREGISTERED"}):
+            or treatment not in {"TAXABLE", "UNREGISTERED", "COMPOSITION"}):
         raise ValidationError("The customer’s imported GST registration or place of supply is incomplete or inconsistent.")
-    if {row["kind"] for row in facts["taxes"]} != ({"CGST", "SGST"} if code == supplier.gstin[:2] else {"IGST"}):
+    required_taxes = set() if zero_tax else {"CGST", "SGST"} if code == supplier.gstin[:2] else {"IGST"}
+    if {row["kind"] for row in facts["taxes"]} != required_taxes:
         raise ValidationError("The selected voucher class uses the wrong GST ledgers for this customer’s place of supply.")
-    allocation = current_allocation(connection, scope, {"stock": stock, "voucher_type": facts["voucher"]["id"]}, selection[2])
+    allocation = None if accounting else current_allocation(connection, scope,
+        {"stock": stock, "voucher_type": facts["voucher"]["id"]}, selection[2])
     return {**facts, "order": order.pk, "epoch": scope["epoch"], "revision": context.provenance,
         **({"stock_allocation": allocation["details"]["allocation"], "allocation_review": allocation["id"]} if allocation else {}),
-        "date": day.isoformat(), "stock": {"id": stock, "name": item["name"], "unit": item["unit"]},
+        "date": day.isoformat(),
+        **({"accounting_invoice": True} if accounting else
+           {"stock": {"id": stock, "name": item["name"], "unit": item["unit"]}}),
         "checkpoints": {key: row.digest for key, row in checkpoints.items()},
         **({"customer_registration_type": registration_type} if not customer.gst_registration_type else {}),
         "party_fingerprint": _party_fingerprint(customer, (place, code, supply, treatment)),
         "party": {"id": party.external_id, "name": party.name, "parent": party.parent_group.name,
                   "gstin": customer.gst, "state": place,
-                  **({"registration_type": tally_gst_registration_type(registration_type)} if unregistered else {})},
+                  **({"registration_type": tally_gst_registration_type(registration_type)} if registration_type != "REGULAR" else {})},
         "supplier": {"id": supplier.external_id, "name": supplier.name, "gstin": supplier.gstin,
                      "state": supplier.state, "effective_from": supplier.effective_from.isoformat()},
     }
@@ -828,10 +855,11 @@ def shipment_invoice_preview(order, context, readiness, shipment, subtotal, sale
     """Project the recorded shipment using the exact completed provider check."""
     from .dispatch_readiness import customer_association_ready, dispatch_freshness_policy
 
-    if not class_name or not readiness.get("connection_id"):
+    if not readiness.get("connection_id"):
         return None
     connection = operational_connections(context.brand_id, context=context).filter(pk=readiness["connection_id"]).first()
-    if not connection or not verification_runtime(connection) or not customer_association_ready(order.customer, connection):
+    if (not connection or not (class_name or connection.sales_rules is not None)
+            or not verification_runtime(connection) or not customer_association_ready(order.customer, connection)):
         return None
     config = connection.accounting_config or {}
     if config.get("sync_intent") != "OPTIONAL" or config.get("optional_voucher_enabled") is not True:
@@ -853,11 +881,14 @@ def shipment_invoice_preview(order, context, readiness, shipment, subtotal, sale
         for row in expected["taxes"]
     ]
     total_tax = sum((Decimal(row["amount"]) for row in taxes), Decimal("0.00"))
+    total = money(subtotal + total_tax)
+    adjustment = shipment_rounding(total, result.get("adjustments", []))
     return {
         **{key: result[key] for key in ("date", "checked_at", "item", "hsn", "unit", "gst_rate")},
         "voucher_type": expected["voucher"]["name"], "voucher_class": class_name,
         "sales_ledger": expected["sales"]["name"], "taxes": taxes, "tax": str(total_tax),
-        "total": str(money(subtotal + total_tax)),
+        "total": str(money(total + Decimal(adjustment.get("amount", "0")))),
+        **({"round_off": adjustment} if adjustment else {}),
         "lines": [
             {key: line[key] for key in ("rate", "quantity_pieces", "amount")}
             for line in group_invoice_items(shipment)
@@ -947,7 +978,8 @@ def _shared_invoice_setup(state, owner, expected):
                 continue
             return None
         checked = parse_datetime(audit.get("setup_checked_at", audit["checked_at"]))
-        if audit.get("item_invoice_layout") and checked and timezone.now() - MAX_AGE <= checked <= timezone.now():
+        if ((audit.get("item_invoice_layout") or audit.get("accounting_invoice_verified"))
+                and checked and timezone.now() - MAX_AGE <= checked <= timezone.now()):
             return {key: value for key, value in audit.items()
                     if key not in {"status", "bill_wise", "bill_credit_period", "checked_at", "sha256", "setup_checked_at"}}, checked
     return None
@@ -984,6 +1016,11 @@ def connector_action(state, owner, request):
                 or work.created_at < timezone.now() - MAX_AGE or not _expectations_current(order, connection, current, expected)
                 or not active_request_administrator(work.actor_id, connection.company_id)):
             _finish(state, owner, pk, {"status": "FAILED", "message": "The verification request expired. Verify again."})
+            return {"check": None}
+        if ((expected.get("accounting_invoice") or (expected.get("sales_rule") or {}).get("treatment") == "NON_GST")
+                and request.data.get("transaction_sales_rules") is not True):
+            _finish(state, owner, pk, {"status": "FAILED",
+                "message": "Update the Windows connector to verify this invoice format or tax treatment."})
             return {"check": None}
         window[SLOT] = pk
         window["invoice_stock_location_check"] = request.data.get("stock_location_check") is True
@@ -1077,7 +1114,8 @@ def _identity(row, expected):
 
 
 def verify_evidence(expected, evidence, *, check_stock_location=True):
-    keys = {"stock", "voucher", "ledgers"}
+    accounting = expected.get("accounting_invoice") is True
+    keys = {"voucher", "ledgers"} if accounting else {"stock", "voucher", "ledgers"}
     if expected.get("decision") or expected.get("sales_rule"):
         keys.update(("party", "sales_tax_sources", "supplier"))
     stock_allocation = expected.get("stock_allocation") if check_stock_location else None
@@ -1090,25 +1128,74 @@ def verify_evidence(expected, evidence, *, check_stock_location=True):
         keys.update(example_keys)
     if not isinstance(evidence, dict) or evidence.keys() != keys:
         raise ValueError("The connector returned incomplete invoice setup evidence.")
-    stock = _xml(evidence, "stock", "STOCKITEM")
-    _identity(stock, expected["stock"])
-    if stock_allocation:
-        verify_current_stock_location(stock, evidence, stock_allocation)
-    unit = _value(stock, "BASEUNITS")
-    if unit != expected["stock"]["unit"] or not piece_unit(unit):
-        raise ValueError("The imported item and Tally do not have the same piece-compatible unit.")
     until = datetime.strptime(expected["date"], "%Y-%m-%d").date()
-    active_hsn = _active(stock, "HSNDETAILS.LIST", until)
-    hsn = _value(active_hsn, "HSNCODE")
-    if not valid_hsn(hsn) or _value(active_hsn, "SRCOFHSNDETAILS") != "Specify Details Here":
-        raise ValueError("Tally did not provide an explicit item HSN/SAC for the invoice date.")
-    gst = _active(stock, "GSTDETAILS.LIST", until)
+    if accounting:
+        source = _xml(evidence, "sales_tax_sources", "SOURCES").find("LEDGER")
+        if source is None:
+            raise ValueError("Tally did not provide the Sales ledger’s tax settings for the Accounting Invoice.")
+        unit, item = "", ""
+    else:
+        source = _xml(evidence, "stock", "STOCKITEM")
+        _identity(source, expected["stock"])
+        if stock_allocation:
+            verify_current_stock_location(source, evidence, stock_allocation)
+        unit, item = _value(source, "BASEUNITS"), expected["stock"]["name"]
+        if unit != expected["stock"]["unit"] or not piece_unit(unit):
+            raise ValueError("The imported item and Tally do not have the same piece-compatible unit.")
+    treatment = (expected.get("sales_rule") or {}).get("treatment")
+    hsn = ""
+    if treatment != "NON_GST" or any(len(row) for row in source.findall("HSNDETAILS.LIST")):
+        active_hsn = _active(source, "HSNDETAILS.LIST", until)
+        hsn = _value(active_hsn, "HSNCODE")
+        if not valid_hsn(hsn) or _value(active_hsn, "SRCOFHSNDETAILS") != "Specify Details Here":
+            raise ValueError("Tally did not provide an explicit HSN/SAC for the invoice date.")
+    rates = _verified_gst_rates(source, until, treatment, expected["taxes"])
+    allocation = verify_class_evidence(expected, evidence, qualify_adjustments=bool(expected.get("sales_rule")))
+    party = (_verify_reusable_dependencies(expected, evidence, until)
+             if expected.get("decision") or expected.get("sales_rule") else {})
+    layout = None
+    if has_example:
+        from .invoice_stock_allocation import observed_invoice_layout
+
+        layout = observed_invoice_layout(source, evidence, expected)
+    return {"date": expected["date"], "item": item, "unit": unit, "hsn": hsn,
+            "voucher_class": expected["voucher"]["class"], "gst_rate": str(rates["IGST"]),
+            **{f"{head.lower()}_rate": format(rate, "f") for head, rate in rates.items()},
+            **allocation, **party, **({"stock_allocation_review": expected["allocation_review"]} if stock_allocation else {}),
+            **({"item_invoice_layout": layout} if layout else {}),
+            **({"accounting_invoice_verified": True} if accounting else {}),
+            "checked_at": timezone.now().isoformat(),
+            "sha256": {key: sha256(value.encode()).hexdigest() for key, value in evidence.items()}}
+
+
+def _verified_gst_rates(source, until, treatment, taxes):
+    from .gst import ZERO_TAX_TREATMENTS
+
+    heads = {"CGST": "CGST", "SGST/UTGST": "SGST", "IGST": "IGST", "Cess": "cess", "State Cess": "state_cess"}
+    if treatment in ZERO_TAX_TREATMENTS:
+        histories = [row for row in source.findall("GSTDETAILS.LIST") if len(row)]
+        gst = _active(source, "GSTDETAILS.LIST", until) if histories else ElementTree.Element("GSTDETAILS.LIST")
+        taxability = _value(gst, "TAXABILITY")
+        if treatment == "NON_GST":
+            flags = {_value(row, "ISNONGSTGOODS") for row in (source, gst, *gst.findall("STATEWISEDETAILS.LIST"))} - {""}
+            non_gst = flags == {"Yes"} or not flags and _value(source, "GSTAPPLICABLE").lstrip("\x04").strip() == "Not Applicable"
+            verified = non_gst and taxability in {"", "Non GST", "Non-GST", "Not Applicable"}
+        else:
+            verified = (_value(gst, "SRCOFGSTDETAILS") == "Specify Details Here"
+                        and taxability == {"EXEMPT": "Exempt", "NIL": "Nil Rated"}[treatment])
+        if not verified or taxes or any(
+            Decimal(field.text or 0) != 0
+            for name in ("GSTRATE", "GSTRATEPERUNIT") for field in gst.iter(name)
+        ):
+            raise ValueError("Tally did not confirm the Sales rule’s exact non-taxable treatment and zero tax on this date.")
+        return dict.fromkeys(heads.values(), Decimal(0))
+
+    gst = _active(source, "GSTDETAILS.LIST", until)
     states = [row for row in gst.findall("STATEWISEDETAILS.LIST") if len(row)]
     if (_value(gst, "SRCOFGSTDETAILS"), _value(gst, "TAXABILITY"), _value(gst, "CALCULATIONTYPE")) != (
         "Specify Details Here", "Taxable", "On Value",
     ) or len(states) != 1 or _value(states[0], "STATENAME") != "Any":
         raise ValueError("Tally returned an inherited or state-specific GST rule that needs accounting review.")
-    heads = {"CGST": "CGST", "SGST/UTGST": "SGST", "IGST": "IGST", "Cess": "cess", "State Cess": "state_cess"}
     rates = {}
     for row in states[0].findall("RATEDETAILS.LIST"):
         if not len(row):
@@ -1123,23 +1210,9 @@ def verify_evidence(expected, evidence, *, check_stock_location=True):
         rates[key] = rate
     if rates.keys() != set(heads.values()) or rates["cess"] or rates["state_cess"] or rates["CGST"] + rates["SGST"] != rates["IGST"]:
         raise ValueError("Tally did not confirm the complete GST split and zero cess for this item.")
-    if any(rates[row["kind"]] != Decimal(row["rate"]) for row in expected["taxes"]):
+    if any(rates[row["kind"]] != Decimal(row["rate"]) for row in taxes):
         raise ValueError("The GST rate effective on the invoice date differs from the selected voucher class.")
-    allocation = verify_class_evidence(expected, evidence, qualify_adjustments=bool(expected.get("sales_rule")))
-    party = (_verify_reusable_dependencies(expected, evidence, until)
-             if expected.get("decision") or expected.get("sales_rule") else {})
-    layout = None
-    if has_example:
-        from .invoice_stock_allocation import observed_invoice_layout
-
-        layout = observed_invoice_layout(stock, evidence, expected)
-    return {"date": expected["date"], "item": expected["stock"]["name"], "unit": unit, "hsn": hsn,
-            "voucher_class": expected["voucher"]["class"], "gst_rate": str(rates["IGST"]),
-            **{f"{head.lower()}_rate": format(rate, "f") for head, rate in rates.items()},
-            **allocation, **party, **({"stock_allocation_review": expected["allocation_review"]} if stock_allocation else {}),
-            **({"item_invoice_layout": layout} if layout else {}),
-            "checked_at": timezone.now().isoformat(),
-            "sha256": {key: sha256(value.encode()).hexdigest() for key, value in evidence.items()}}
+    return rates
 
 
 def verify_current_stock_location(stock, evidence, allocation):
@@ -1153,17 +1226,22 @@ def verify_class_evidence(expected, evidence, *, qualify_adjustments=False):
     """Check exact Sales class allocations and native ledger identities."""
     voucher = _xml(evidence, "voucher", "VOUCHERTYPE")
     _identity(voucher, expected["voucher"])
-    classes = [row for row in voucher.findall("VOUCHERCLASSLIST.LIST")
-               if _value(row, "CLASSNAME") == expected["voucher"]["class"]]
-    if len(classes) != 1 or _value(voucher, "PARENT") != "Sales" or _value(voucher, "NUMBERINGMETHOD") != "Automatic":
+    name = expected["voucher"]["class"]
+    classes = [row for row in voucher.findall("VOUCHERCLASSLIST.LIST") if name and _value(row, "CLASSNAME") == name]
+    if ((name and len(classes) != 1) or _value(voucher, "PARENT") != "Sales"
+            or _value(voucher, "NUMBERINGMETHOD") != "Automatic"):
         raise ValueError("The selected Sales type or GST class changed in Tally.")
-    sales = [row for row in classes[0].findall("LEDGERFORINVENTORYLIST.LIST") if len(row)]
-    extras = [row for row in classes[0].findall("LEDGERENTRIESLIST.LIST") if len(row)]
-    taxes = sorted(_value(row, "NAME") for row in extras if _value(row, "METHODTYPE") == "GST")
-    if (len(sales) != 1 or _value(sales[0], "NAME") != expected["sales"]["name"]
-            or Decimal(_value(sales[0], "CLASSRATE")) != 100
-            or taxes != sorted(row["name"] for row in expected["taxes"])):
-        raise ValueError("The Sales or GST ledger allocation changed in the selected Tally class.")
+    if expected.get("accounting_invoice") and (name or _value(voucher, "AFFECTSSTOCK") == "Yes"):
+        raise ValueError("Tally did not confirm a Sales voucher type with no stock effect for this Accounting Invoice.")
+    extras = []
+    taxes = sorted(row["name"] for row in expected["taxes"])
+    if classes:
+        sales = [row for row in classes[0].findall("LEDGERFORINVENTORYLIST.LIST") if len(row)]
+        extras = [row for row in classes[0].findall("LEDGERENTRIESLIST.LIST") if len(row)]
+        if (len(sales) != 1 or _value(sales[0], "NAME") != expected["sales"]["name"]
+                or Decimal(_value(sales[0], "CLASSRATE")) != 100
+                or sorted(_value(row, "NAME") for row in extras if _value(row, "METHODTYPE") == "GST") != taxes):
+            raise ValueError("The Sales or GST ledger allocation changed in the selected Tally class.")
     ledger_xml = _xml(evidence, "ledgers", "LEDGERS")
     required = [expected["sales"], *({"id": row["ledger"], **row} for row in expected["taxes"])]
     ledger_rows = ledger_xml.findall("LEDGER")
@@ -1174,6 +1252,12 @@ def verify_class_evidence(expected, evidence, *, qualify_adjustments=False):
         if len(rows) != 1 or _value(rows[0], "PARENT") != ledger["parent"]:
             raise ValueError("A selected Sales or GST ledger changed its Tally group.")
         _identity(rows[0], ledger)
+        if expected.get("accounting_invoice") and "kind" in ledger:
+            accepted_heads = {"CGST": {"CGST", "Central Tax"}, "SGST": {"SGST", "SGST/UTGST", "State Tax"},
+                              "IGST": {"IGST", "Integrated Tax"}}
+            if (_value(rows[0], "TAXTYPE") != "GST"
+                    or _value(rows[0], "GSTDUTYHEAD") not in accepted_heads[ledger["kind"]]):
+                raise ValueError("A selected tax ledger does not match the Accounting Invoice’s GST duty type in Tally.")
     result = {"tax_ledgers": taxes}
     if qualify_adjustments or "adjustments" in expected:
         adjustments = []
@@ -1185,8 +1269,12 @@ def verify_class_evidence(expected, evidence, *, qualify_adjustments=False):
             round_type = _value(row, "ROUNDTYPE")
             if method == "As User Defined Value" and not round_type and limit in ("", "0"):
                 round_limit = None
-            elif (method, round_type, limit) == ("As Total Amount Rounding", "Normal Rounding", "1"):
-                round_limit = 1
+            elif (method, round_type) == ("As Total Amount Rounding", "Normal Rounding"):
+                raw_limit = Decimal(limit)
+                if not raw_limit.is_finite() or raw_limit <= 0 or raw_limit != money(raw_limit):
+                    raise ValueError("Tally did not return a valid currency increment for the rounding ledger.")
+                round_limit = (int(raw_limit) if raw_limit == raw_limit.to_integral_value()
+                               else format(raw_limit, ".2f"))
             else:
                 raise ValueError("The class has a charge or rounding rule that needs independent accounting review.")
             if _value(row, "REMOVEZEROENTRIES") != "Yes" or _value(row, "LEDGERFROMITEM") != "No":
@@ -1240,7 +1328,9 @@ def _verify_reusable_dependencies(expected, evidence, until):
     _identity(group, expected["group"])
     if _value(ledger, "PARENT") != expected["group"]["name"] or _value(group, "PARENT") != "Primary":
         raise ValueError("The Sales ledger hierarchy needs accounting review.")
-    for row in (ledger, group):
+    if expected.get("accounting_invoice") and _value(ledger, "AFFECTSSTOCK") != "No":
+        raise ValueError("Tally did not confirm that the Sales ledger leaves stock unaffected in Accounting Invoice mode.")
+    for row in ((group,) if expected.get("accounting_invoice") else (ledger, group)):
         for history, field in (("GSTDETAILS.LIST", "SRCOFGSTDETAILS"), ("HSNDETAILS.LIST", "SRCOFHSNDETAILS")):
             if _value(_active(row, history, until), field) != "As per Company/Group":
                 raise ValueError("The Sales ledger hierarchy defines a competing GST or HSN rule.")

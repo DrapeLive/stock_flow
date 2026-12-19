@@ -521,6 +521,9 @@ public class XmlTallyDataSourceHttpTests
             <LEDGERFORINVENTORYLIST.LIST><NAME>Sales at 12%</NAME><CLASSRATE>100</CLASSRATE></LEDGERFORINVENTORYLIST.LIST>
             <LEDGERENTRIESLIST.LIST><NAME>Output IGST</NAME><METHODTYPE>GST</METHODTYPE></LEDGERENTRIESLIST.LIST>
             </VOUCHERCLASSLIST.LIST><VOUCHERCLASSLIST.LIST><CLASSNAME>Needs review</CLASSNAME></VOUCHERCLASSLIST.LIST>
+            <VOUCHERCLASSLIST.LIST><CLASSNAME>Non-GST goods</CLASSNAME>
+            <LEDGERFORINVENTORYLIST.LIST><NAME>Ex-VAT Sales</NAME><CLASSRATE>100</CLASSRATE></LEDGERFORINVENTORYLIST.LIST>
+            </VOUCHERCLASSLIST.LIST>
             </VOUCHERTYPE></RESPONSE>
             """;
         string[] responses = routine
@@ -555,6 +558,8 @@ public class XmlTallyDataSourceHttpTests
         Assert.Equal("Sales at 12%", classes.GetProperty("12%").GetProperty("sales_ledger").GetString());
         Assert.Equal("Output IGST", classes.GetProperty("12%").GetProperty("tax_ledgers")[0].GetString());
         Assert.Equal(JsonValueKind.Null, classes.GetProperty("Needs review").ValueKind);
+        Assert.Equal("Ex-VAT Sales", classes.GetProperty("Non-GST goods").GetProperty("sales_ledger").GetString());
+        Assert.Empty(classes.GetProperty("Non-GST goods").GetProperty("tax_ledgers").EnumerateArray());
     }
 
     [Fact]

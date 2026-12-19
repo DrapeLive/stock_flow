@@ -67,6 +67,8 @@ TREATMENT_UNREGISTERED = "UNREGISTERED"
 TREATMENT_EXEMPT = "EXEMPT"
 TREATMENT_NIL = "NIL"
 TREATMENT_COMPOSITION = "COMPOSITION"
+TREATMENT_NON_GST = "NON_GST"
+ZERO_TAX_TREATMENTS = frozenset({TREATMENT_EXEMPT, TREATMENT_NIL, TREATMENT_NON_GST})
 
 
 def gst_state_code(value):
@@ -138,8 +140,8 @@ def classify_supply(*, supplier_state_code, customer_state_code, customer_treatm
     supplier = gst_state_code(supplier_state_code)
     customer = gst_state_code(customer_state_code)
     treatment = normalize_gst_registration_type(customer_treatment) or TREATMENT_TAXABLE
-    if treatment in {TREATMENT_EXEMPT, TREATMENT_NIL}:
-        return SUPPLY_DOMESTIC, treatment, "exempt_or_nil"
+    if treatment in ZERO_TAX_TREATMENTS:
+        return SUPPLY_DOMESTIC, treatment, "zero_tax_treatment"
     if not supplier or not customer:
         return SUPPLY_DOMESTIC, TREATMENT_TAXABLE, "state_missing"
     if supplier == customer:

@@ -150,7 +150,8 @@ class _TallySalesRulesState extends State<TallySalesRules> {
                   contentPadding: EdgeInsets.zero,
                   title: Text(rule['name'].toString()),
                   subtitle: Text(
-                    "${rule['supply'] == 'INTRASTATE' ? 'Intrastate' : 'Interstate'} · ${rule['rate']}% GST\n"
+                    "${rule['supply'] == 'INTRASTATE' ? 'Intrastate' : 'Interstate'} · "
+                    "${rule['treatment'] == 'NON_GST' ? 'Non-GST' : '${rule['rate']}% GST'}\n"
                     "${rule['verification'] == 'VERIFIED' ? 'Verified' : rule['enabled'] == true ? 'Checks on invoice' : 'Disabled'}",
                   ),
                   onTap: _saving ? null : () => _edit(catalog, rule),
@@ -230,7 +231,9 @@ class _RuleEditorState extends State<_RuleEditor> {
       .where((row) => row['id'] == _voucher)
       .firstOrNull?['classes']);
 
-  List<String> get _taxKinds => (double.tryParse(_rate.text) ?? 0) <= 0
+  bool get _zeroTax => const {'EXEMPT', 'NIL', 'NON_GST'}.contains(_treatment);
+
+  List<String> get _taxKinds => _zeroTax || (double.tryParse(_rate.text) ?? 0) <= 0
       ? const []
       : _supply == 'INTRASTATE'
           ? const ['CGST', 'SGST']
@@ -265,7 +268,7 @@ class _RuleEditorState extends State<_RuleEditor> {
           'Choose the imported voucher type, Sales ledger and required GST ledgers.');
       return;
     }
-    final rate = double.parse(_rate.text);
+    final rate = _zeroTax ? 0.0 : double.parse(_rate.text);
     final each = kinds.isEmpty ? '0' : (rate / kinds.length).toStringAsFixed(2);
     Navigator.pop(context, <String, dynamic>{
       'name': _name.text.trim(),
@@ -363,22 +366,24 @@ class _RuleEditorState extends State<_RuleEditor> {
                     'COMPOSITION': 'Composition',
                     'EXEMPT': 'Exempt',
                     'NIL': 'Nil rated',
+                    'NON_GST': 'Non-GST',
                   },
                   (value) => setState(() {
                         if (value != null) _treatment = value;
                       })),
-              TextFormField(
-                  controller: _rate,
-                  decoration:
-                      const InputDecoration(labelText: 'Total GST rate (%)'),
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  onChanged: (_) => setState(() {}),
-                  validator: (value) =>
-                      RegExp(r'^\d{1,3}(\.\d{1,2})?$').hasMatch(value ?? '') &&
-                              double.parse(value!) <= 100
-                          ? null
-                          : 'Enter a rate from 0 to 100'),
+              if (!_zeroTax)
+                TextFormField(
+                    controller: _rate,
+                    decoration:
+                        const InputDecoration(labelText: 'Total GST rate (%)'),
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    onChanged: (_) => setState(() {}),
+                    validator: (value) =>
+                        RegExp(r'^\d{1,3}(\.\d{1,2})?$').hasMatch(value ?? '') &&
+                                double.parse(value!) <= 100
+                            ? null
+                            : 'Enter a rate from 0 to 100'),
               _select(
                   'GST registration scope',
                   _registration ?? 0,

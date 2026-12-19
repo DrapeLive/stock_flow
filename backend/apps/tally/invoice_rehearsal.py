@@ -221,6 +221,7 @@ def approved_accounting(snapshot):
         "representation": snapshot["invoice_representation"], "sales_ledger": config["sales_ledger"],
         "subtotal": snapshot["subtotal"], "tax": snapshot["tax"], "discount": snapshot["discount"],
         "total": snapshot["total"],
+        **({"round_off": snapshot["round_off"]} if snapshot.get("round_off") else {}),
         "lines": [{key: line.get(key) for key in (
             "verified_tally_stock_identity", "tally_stock_item_name", "quantity_pieces", "rate",
             "amount", "hsn", "unit", "gst_rate", "sales_ledger",
@@ -238,13 +239,16 @@ def observation_accounting(snapshot):
             "party_classification": {**facts["tax_and_party"], "group_guid": str(guid(party["group_guid"])),
                                      "group_path": party["group_path"]},
             "voucher_type_guid": str(guid(facts["voucher"]["guid"])),
-            "rounding": "0.00"}
+            "rounding": (snapshot.get("round_off") or {}).get("amount", "0.00")}
 
 
 def _installed_readback_origin(job, current, installed, snapshot):
     representation = (snapshot.get("invoice_representation"), snapshot.get("invoice_tax_mode"))
     gst_profile = snapshot.get("installed_gst_item_invoice") or {}
-    if (representation != ("ACCOUNTING", "NO_GST_TEST") and
+    accounting_profile = snapshot.get("installed_gst_accounting_invoice") or {}
+    verified_accounting = (representation == ("ACCOUNTING", "NORMAL_GST") and snapshot.get("execution_setup_check")
+                           and accounting_profile.get("recurring_opt_in") is True)
+    if (not verified_accounting and representation != ("ACCOUNTING", "NO_GST_TEST") and
             (representation != ("INVENTORY", "NORMAL_GST") or gst_profile.get("recurring_opt_in") is not True)):
         raise ValidationError("Receipt recovery requires a verified installed Optional invoice profile.")
     original = job.reconciliation_details.get("installed_transport")

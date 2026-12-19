@@ -127,7 +127,8 @@ public sealed partial class TallyInvoiceSyncService
             }
             await XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, exchange, ct, installed is not null,
                 reuseSetup: reuseSetup);
-            var stockBefore = XmlTallyDataSource.UsesVerifiedGstProfile(approved, installed is not null)
+            var accountingImpact = XmlTallyDataSource.UsesVerifiedAccountingProfile(approved, installed is not null);
+            var stockBefore = (XmlTallyDataSource.UsesVerifiedGstProfile(approved, installed is not null) || accountingImpact)
                 ? await XmlTallyDataSource.ReadOptionalImpactAsync(invoice, approved, company, exchange, ct, checkItemSettings: reuseSetup)
                 : null;
             RecordPhase("preflight");
@@ -148,7 +149,8 @@ public sealed partial class TallyInvoiceSyncService
                 InvoiceReceiptJson = JsonSerializer.Serialize(receipt, RehearsalJson),
             });
             var readback = await XmlTallyDataSource.ReadRehearsedOptionalInvoiceAsync(invoice, approved,
-                xml, company, receipt.MasterId, exchange, ct, installed is not null, verifyIdentitiesWithImpact: reuseSetup);
+                xml, company, receipt.MasterId, exchange, ct, installed is not null,
+                verifyIdentitiesWithImpact: reuseSetup || accountingImpact);
             if (stockBefore is not null && stockBefore !=
                 await XmlTallyDataSource.ReadOptionalImpactAsync(invoice, approved, company, exchange, ct))
                 throw new InvalidOperationException("The Optional invoice changed stock or posted balances. Check the original voucher.");
@@ -265,6 +267,13 @@ public sealed partial class TallyInvoiceSyncService
         if (string.IsNullOrWhiteSpace(settings.CompanyName) || invoice.TallyCompanyName != settings.CompanyName
             || invoice.TallyCompanyIdentifier != settings.TallyCompanyIdentifier)
             throw new InvalidOperationException("The configured company differs from the immutable approval.");
+        if (invoice.RoundOff is not null)
+            XmlTallyDataSource.ApprovedRoundOffIdentity(invoice, approved, Guid.Parse(scope.CompanyGuid));
+        if (XmlTallyDataSource.UsesVerifiedAccountingProfile(approved, native: scope.ProviderWindow is { Length: > 0 })
+            && (!approved.TryGetProperty("execution_setup_check", out var accountingSetup) || !accountingSetup.TryGetInt64(out var accountingCheck) || accountingCheck <= 0
+                || !approved.TryGetProperty("operation_profile", out var accountingProfile) || !accountingProfile.TryGetInt64(out var operationCheck)
+                || operationCheck != accountingCheck || approved.GetProperty("expected_stock_effect").GetString() != "NONE"))
+            throw new InvalidOperationException("The approved Accounting Invoice does not prove a stock-neutral execution profile.");
         if (invoice.InvoiceRepresentation == "INVENTORY")
         {
             var authorization = approved.GetProperty("approval_facts").GetProperty("stock_effect_authorization");

@@ -1473,8 +1473,10 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             sales_rule_id = requested_rule_id(request.data)
             sales, voucher, voucher_class = order_selection(self._commercial_locked, order,
                                                             _dispatch_invoice_selections(request.data), rule_id=sales_rule_id)
-            if not sales or not voucher or not voucher_class:
-                raise ValidationError("Select a Sales voucher type, GST class and Sales ledger.")
+            if not sales or not voucher:
+                raise ValidationError("Select a Sales voucher type and Sales ledger.")
+            if not voucher_class and not sales_rule_id:
+                raise ValidationError("Select the GST class or a Sales rule configured without a class.")
             outcome = invoice_setup_verification.queue(order, self._commercial_locked, request.user,
                                                        sales, voucher, voucher_class, sales_rule_id=sales_rule_id)
         return Response(outcome, headers={"Cache-Control": "private, no-store"})
@@ -1483,7 +1485,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
     def prepare_dispatch_invoice(self, request, pk=None):
         from apps.tally import fleet, invoice_setup_verification
         from apps.tally.scheduling import WorkBlocked
-        from apps.tally.sales_rules import order_selection, requested_rule_id
+        from apps.tally.sales_rules import order_selection, remember_rule, requested_rule_id
 
         if request.user.role != "ADMIN":
             raise PermissionDenied("Only an administrator can prepare an invoice for a shipment.")
@@ -1605,13 +1607,11 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         if "preview_digest" in request.data and (snapshot is None or request.data["preview_digest"] !=
                                                  _preparation_digest(order, context, selected, snapshot, remaining)):
             return Response({"detail": "Invoice evidence or amounts changed. Refresh the preview before preparing."}, status=409)
-        if not readiness["ready"]:
-            if prepared:
-                invoice = invoice_setup_verification.prepared_shipment(
-                    order, context, shipment, subtotal, selected, prepared=prepared, preparation_digest=digest,
-                )
-                return Response({"invoice_id": invoice.pk, "invoice_number": invoice.invoice_number}, status=201)
-
+        if prepared:
+            invoice = invoice_setup_verification.prepared_shipment(
+                order, context, shipment, subtotal, selected, prepared=prepared, preparation_digest=digest,
+            )
+        elif not readiness["ready"]:
             response = _readiness_blocker_response(readiness)
             response.data["shipment_preview"] = {
                 "order_id": order.pk,
@@ -1625,10 +1625,13 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             if verified:
                 response.data["shipment_preview"]["invoice"] = verified
             return response
-        if not readiness["invoice_snapshot"].get("sales_rule"):
-            readiness.update(remember_sales_ledger=True, remember_voucher_type=True)
-        invoice = create_dispatch_invoice(order, order.dispatched_at, shipped_sets, readiness,
-                                          quantities_in_pieces=pieces_mode, preparation_digest=digest)
+        else:
+            if not snapshot.get("sales_rule"):
+                readiness.update(remember_sales_ledger=True, remember_voucher_type=True)
+            invoice = create_dispatch_invoice(order, order.dispatched_at, shipped_sets, readiness,
+                                              quantities_in_pieces=pieces_mode, preparation_digest=digest)
+        if sales_rule_id is not None and (rule := snapshot.get("sales_rule")):
+            remember_rule(company, order.customer, rule)
         return Response({"invoice_id": invoice.pk, "invoice_number": invoice.invoice_number}, status=201)
 
     def _shipment_preparation_preview(self, order, context, shipment, subtotal, selection, readiness, snapshot,
@@ -1671,6 +1674,11 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 class_check = {"status": "REQUIRED", "message": "Select the Sales ledger assigned to this class."}
         elif class_required:
             class_check = {"status": "REQUIRED", "message": "Select the GST class for this voucher type."}
+        elif shipment and company and sales_id and voucher_id and (rule := options.get("sales_rule")):
+            class_check = ({"status": "VERIFIED", "message": "Verified for this shipment review."}
+                           if snapshot is not None else invoice_setup_verification.refresh_status(
+                               order, context, company, selection, online=online, sales_rule_id=rule["id"],
+                           ))
         if (class_check and class_check["status"] == "VERIFIED" and snapshot is None and live is None
                 and company and any(issue["code"] in {"verification_missing", "verification_stale"}
                                     and issue.get("evidence") in {"master_sync", "stock_master"}

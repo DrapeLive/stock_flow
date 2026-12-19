@@ -87,6 +87,34 @@ public class InvoiceSafetyTests
         Assert.Throws<InvalidOperationException>(() => builder.BuildOptionalCreate(invoice, "Tally-A"));
     }
 
+    [Theory]
+    [InlineData("NON_GST", "INVENTORY")]
+    [InlineData("NON_GST", "ACCOUNTING")]
+    [InlineData("NIL", "INVENTORY")]
+    [InlineData("EXEMPT", "ACCOUNTING")]
+    public void SelectedZeroTaxTreatmentIsIndependentOfTheCustomersGstin(string treatment, string representation)
+    {
+        var invoice = Invoice();
+        invoice.SyncIntent = "OPTIONAL";
+        invoice.GstTreatment = treatment;
+        invoice.GstRegistrationType = "Regular";
+        invoice.TallyManagesBillAllocations = true;
+        invoice.InvoiceRepresentation = representation;
+        invoice.AccountingVoucherVerified = true;
+        invoice.TallyOptionalStockVerified = true;
+        invoice.VoucherClass = representation == "INVENTORY" ? "Configured zero rate" : "";
+        var builder = new TallySalesVoucherXmlBuilder();
+        var voucher = XDocument.Parse(builder.BuildOptionalCreate(invoice, "Tally-A")).Descendants("VOUCHER").Single();
+        Assert.Equal("Yes", voucher.Element("ISOPTIONAL")!.Value);
+        Assert.Empty(voucher.Elements("VOUCHERNUMBER"));
+        Assert.Empty(voucher.Descendants("BILLALLOCATIONS.LIST"));
+        Assert.Equal(treatment == "NON_GST" ? null : invoice.CustomerGstin, voucher.Element("PARTYGSTIN")?.Value);
+        Assert.Equal(representation == "INVENTORY" ? 1 : 0, voucher.Elements("ALLINVENTORYENTRIES.LIST").Count());
+        invoice.TaxAllocations.Add(new OutboundTaxAllocation { Ledger = "Output GST", Rate = 5m, Amount = 5m });
+        invoice.Total += 5m;
+        Assert.Throws<InvalidOperationException>(() => builder.BuildOptionalCreate(invoice, "Tally-A"));
+    }
+
     [Fact]
     public void ConfiguredSalesLedgerIsUsedForEveryAccountingAllocation()
     {

@@ -143,7 +143,7 @@ def observed_invoice_layout(stock, evidence, expected):
     if optional not in ("Yes", "No"):
         raise ValueError("The source voucher state is unavailable.")
     identity, allocation = _reference(evidence, "item_invoice_example", company, expected["stock"]["name"],
-                                      expected["voucher"]["name"], expected["voucher"]["class"], optional=optional)
+                                      expected["voucher"]["name"], expected["voucher"]["class"] or "", optional=optional)
     day = datetime.strptime(_value(witness, "DATE"), "%Y%m%d").date()
     master_id = int(_value(witness, "MASTERID"))
     if not 0 < master_id < 2**31 or day.isoformat() > expected["date"]:

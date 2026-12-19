@@ -30,6 +30,9 @@ const emptyRule: Rule = { name: "", supply: "INTRASTATE", treatment: "TAXABLE", 
   sales_ledger_id: 0, voucher_type_id: 0, voucher_class: "", taxes: [],
   registration_id: null, starts_on: null, ends_on: null, enabled: true };
 const field = "mt-1 block w-full rounded border p-2";
+const treatments = { TAXABLE: "Taxable", UNREGISTERED: "Unregistered", COMPOSITION: "Composition",
+  EXEMPT: "Exempt", NIL: "Nil rated", NON_GST: "Non-GST" };
+const zeroTax = new Set(["EXEMPT", "NIL", "NON_GST"]);
 
 export function SalesRules({ workspace, connection }: { workspace: string; connection: number }) {
   const path = `/api/tally/connections/${connection}/sales-rules/`;
@@ -124,11 +127,15 @@ export function SalesRules({ workspace, connection }: { workspace: string; conne
             <option value="INTRASTATE">Intrastate</option><option value="INTERSTATE">Interstate</option>
           </select></label>
           <label>GST treatment<select className={field} value={draft.treatment}
-            onChange={(event) => setDraft({ ...draft, treatment: event.target.value })}>
-            {["TAXABLE", "UNREGISTERED", "COMPOSITION", "EXEMPT", "NIL"].map((value) => <option key={value}>{value}</option>)}
+            onChange={(event) => {
+              const treatment = event.target.value;
+              setDraft({ ...draft, treatment, rate: zeroTax.has(treatment) ? "0" : draft.rate });
+            }}>
+            {Object.entries(treatments).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
           <label>Total GST rate (%)<input className={field} type="number" min="0" max="100" step="0.01" required
-            value={draft.rate} onChange={(event) => setDraft({ ...draft, rate: event.target.value })} /></label>
+            value={draft.rate} disabled={zeroTax.has(draft.treatment)}
+            onChange={(event) => setDraft({ ...draft, rate: event.target.value })} /></label>
           <label>GST registration scope<select className={field} value={draft.registration_id ?? ""}
             onChange={(event) => setDraft({ ...draft, registration_id: Number(event.target.value) || null })}>
             <option value="">Company default</option>

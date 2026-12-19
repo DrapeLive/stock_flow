@@ -1329,7 +1329,7 @@ public class TallySyncService
             try
             {
                 claim = await backend.FleetAsync(scoped, new { action = "claim_invoice_setup_check", stock_location_check = true,
-                    reuse_setup = true }, ct);
+                    reuse_setup = true, transaction_sales_rules = true }, ct);
             }
             catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict)
             {
@@ -1373,26 +1373,37 @@ public class TallySyncService
                 }
                 else
                 {
-                    var stock = check.GetProperty("stock").GetProperty("id").GetString()!;
+                    var accounting = check.TryGetProperty("accounting_invoice", out var mode) && mode.GetBoolean();
+                    var nonGst = check.TryGetProperty("sales_rule", out var rule) &&
+                        rule.GetProperty("treatment").GetString() == "NON_GST";
+                    var stock = accounting ? null : check.GetProperty("stock").GetProperty("id").GetString()!;
                     var voucher = check.GetProperty("voucher").GetProperty("id").GetString()!;
                     var ledgers = check.GetProperty("taxes").EnumerateArray()
                         .Select(tax => tax.GetProperty("ledger").GetString()!)
                         .Append(check.GetProperty("sales").GetProperty("id").GetString()!).ToArray();
                     var masters = await source.CaptureInvoiceSetupEvidenceAsync(endpoint!, observed, stock, voucher, ct,
-                        includeVoucherClasses: true, includeGstHistory: true);
-                    var ledgerRows = await source.CaptureInvoiceLedgersAsync(endpoint!, observed, ledgers, ct, setupCheckOnly: true);
+                        includeVoucherClasses: true, includeGstHistory: true, includeNonGstTreatment: nonGst);
+                    var ledgerRows = await source.CaptureInvoiceLedgersAsync(endpoint!, observed, ledgers, ct,
+                        setupCheckOnly: true, includeGstDuty: accounting && ledgers.Length > 1);
                     evidence = new()
                     {
-                        ["stock"] = XmlTallyDataSource.MasterObjects(masters["invoice_stock"], "STOCKITEM").Single().ToString(SaveOptions.DisableFormatting),
                         ["voucher"] = XmlTallyDataSource.MasterObjects(masters["invoice_voucher_type"], "VOUCHERTYPE").Single().ToString(SaveOptions.DisableFormatting),
                         ["ledgers"] = new XElement("LEDGERS", XmlTallyDataSource.MasterObjects(ledgerRows, "LEDGER")).ToString(SaveOptions.DisableFormatting),
                     };
+                    if (!accounting)
+                        evidence["stock"] = XmlTallyDataSource.MasterObjects(masters["invoice_stock"], "STOCKITEM").Single()
+                            .ToString(SaveOptions.DisableFormatting);
                     if (check.TryGetProperty("decision", out _))
                     {
                         string Identity(string name) => check.GetProperty(name).GetProperty("id").GetString()!;
                         var parties = await source.CaptureInvoiceLedgersAsync(endpoint!, observed, [Identity("party")], ct);
+                        string[] salesFields = ["Name", "GUID", "Parent", "GSTDetails", "HSNDetails"];
+                        if (accounting)
+                            salesFields = [..salesFields, "AffectsStock", "GSTDetails.StatewiseDetails.RateDetails.GSTRate",
+                                "GSTDetails.StatewiseDetails.RateDetails.GSTRatePerUnit"];
+                        if (accounting && nonGst) salesFields = [..salesFields, "GSTApplicable", "IsNonGSTGoods"];
                         var sales = await source.CaptureExactInvoiceMasterAsync(endpoint!, observed, "Ledger", "LEDGER",
-                            Identity("sales"), ["Name", "GUID", "Parent", "GSTDetails", "HSNDetails"], ct);
+                            Identity("sales"), salesFields, ct);
                         var group = await source.CaptureExactInvoiceMasterAsync(endpoint!, observed, "Group", "GROUP",
                             Identity("group"), ["Name", "GUID", "Parent", "GSTDetails", "HSNDetails"], ct);
                         var supplier = await source.CaptureExactInvoiceMasterAsync(endpoint!, observed, "TaxUnit", "TAXUNIT",
@@ -1411,7 +1422,7 @@ public class TallySyncService
                             var until = DateTime.ParseExact(check.GetProperty("date").GetString()!, "yyyy-MM-dd",
                                 System.Globalization.CultureInfo.InvariantCulture);
                             var layout = await source.CaptureInvoiceLayoutAsync(endpoint!, observed,
-                                selected.GetProperty("name").GetString()!, selected.GetProperty("class").GetString()!,
+                                selected.GetProperty("name").GetString()!, selected.GetProperty("class").GetString() ?? "",
                                 check.GetProperty("stock").GetProperty("name").GetString()!, until, ct);
                             if (layout is { } example)
                             {

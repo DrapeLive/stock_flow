@@ -1583,6 +1583,8 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
                 self.assertEqual(after[part], before[part])
 
     def test_new_invoice_requires_a_current_preview_even_with_a_default_sales_rule(self):
+        from .sales_rules import preferred_rule_id
+
         self.fresh_order()
         scope = {"commercial_testing_brand": self.brand.pk, "dataset": self.a.pk,
                  "workspace_revision": operating_context(self.brand.pk).provenance}
@@ -1595,6 +1597,14 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             self._invoice_rule("29ABCDE1234F1ZW", rule_id="verified-default", supply="INTERSTATE",
                                treatment="TAXABLE", rate="5", tax_kinds={"IGST"})
             self._import_rates({"IGST": "5"})
+            with mock.patch("apps.tally.invoice_setup_verification.queue", return_value={"status": "VERIFIED"}) as queue:
+                verified = api.post(f"/api/orders/{self.order.pk}/verify-tally-invoice-setup/",
+                                    {"sales_rule_id": "verified-default"}, format="json", **request_headers)
+            self.assertEqual(verified.status_code, 200, verified.data)
+            self.assertEqual(queue.call_args.args[-3:], (
+                self.config["sales_ledger_id"], self.config["voucher_type_id"], None,
+            ))
+            self.assertEqual(queue.call_args.kwargs, {"sales_rule_id": "verified-default"})
             preview = api.get(path, **request_headers)
             self.assertEqual(preview.status_code, 200, preview.data)
             self.assertTrue(preview.data["ready"], preview.data)
@@ -1606,10 +1616,12 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             stale = api.post(path, {"preview_digest": "f" * 64}, format="json", **request_headers)
             self.assertEqual(stale.status_code, 409, stale.data)
             self.assertFalse(self.order.shipment_invoices.exists())
+            self.assertIsNone(preferred_rule_id(self.first, self.order.customer))
             self.assertEqual(self.dispatch_state(), before)
             reviewed = {"sales_rule_id": "verified-default", "preview_digest": preview.data["preview_digest"]}
             created = api.post(path, reviewed, format="json", **request_headers)
             self.assertEqual(created.status_code, 201, created.data)
+            self.assertEqual(preferred_rule_id(self.first, self.order.customer), "verified-default")
             retry = api.post(path, reviewed, format="json", **request_headers)
             self.assertEqual((retry.status_code, retry.data), (200, created.data))
             self.assertEqual(self.order.shipment_invoices.count(), 1)
@@ -2160,6 +2172,27 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
                 queued = request_send(execute=True)
                 self.assertEqual(queued.status_code, 200, queued.data)
                 self.assertEqual((queued.data["id"], queued.data["status"]), (prepared.data["id"], "QUEUED"))
+
+            from .services import installed_optional_requests
+
+            original_job = TallyInvoiceSyncJob.objects.get(pk=queued.data["id"])
+            def candidates(contract):
+                return installed_optional_requests(self.first, state.workspace_revision, contract=contract).filter(pk=original_job.pk)
+
+            self.assertTrue(candidates("4").exists())
+            self.assertTrue(candidates("3").exists(), {key: original_job.invoice_snapshot.get(key) for key in (
+                "invoice_representation", "invoice_tax_mode", "sales_rule", "round_off",
+            )})
+            for fields in (
+                {"round_off": {"ledger": "Rounding", "amount": "-0.25"}},
+                {"invoice_representation": "ACCOUNTING", "invoice_tax_mode": "NORMAL_GST", "sales_rule": {"treatment": "TAXABLE"}},
+                {"sales_rule": {"treatment": "NON_GST"}},
+            ):
+                TallyInvoiceSyncJob.objects.filter(pk=original_job.pk).update(
+                    invoice_snapshot={**original_job.invoice_snapshot, **fields})
+                self.assertFalse(candidates("3").exists(), fields)
+                self.assertTrue(candidates("4").exists(), fields)
+            TallyInvoiceSyncJob.objects.filter(pk=original_job.pk).update(invoice_snapshot=original_job.invoice_snapshot)
             claimed = device_call("claim_optional_invoice", window)
             self.assertEqual(claimed.status_code, 200, claimed.data)
             claim = claimed.data["claim"]

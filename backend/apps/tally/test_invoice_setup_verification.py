@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
 from unittest import TestCase, mock
-from xml.etree.ElementTree import fromstring
+from xml.etree.ElementTree import SubElement, fromstring, tostring
 
 from django.contrib.auth import get_user_model
 from django.test import TransactionTestCase
@@ -40,15 +40,43 @@ class InvoiceSetupEvidenceTests(TestCase):
             retained["data"] = {"name": "Changed Sale"}
             self.assertIsNone(checkpoint_observed_at(master, checkpoint, identity))
 
-    def test_verified_round_off_reconciles_a_local_partial_invoice_without_admitting_a_send(self):
+    def test_verified_round_off_uses_the_signed_difference_and_configured_increment(self):
         adjustments = [{"ledger": "Rounding", "round_limit": 1}]
         self.assertEqual(shipment_rounding(Decimal("78.75"), adjustments), {"ledger": "Rounding", "amount": "0.25"})
         self.assertEqual(shipment_rounding(Decimal("26.25"), adjustments), {"ledger": "Rounding", "amount": "-0.25"})
         self.assertEqual(shipment_rounding(Decimal("52.50"), adjustments), {"ledger": "Rounding", "amount": "0.50"})
         self.assertEqual(shipment_rounding(Decimal("79.00"), adjustments), {})
+        self.assertEqual(shipment_rounding(Decimal("79.00"), [{"ledger": "Totals", "round_limit": 5}]),
+                         {"ledger": "Totals", "amount": "1.00"})
+        self.assertEqual(shipment_rounding(Decimal("1.16"), [{"ledger": "Payments", "round_limit": "0.10"}]),
+                         {"ledger": "Payments", "amount": "0.04"})
         with self.assertRaises(ValidationError):
             shipment_rounding(Decimal("78.75"), adjustments + adjustments)
-        self.assertIn("round-off ledger", shipment_execution_message({"round_off": shipment_rounding(Decimal("78.75"), adjustments)}))
+
+    def test_approved_round_off_reconciles_and_remains_part_of_readback(self):
+        from .invoice_rehearsal import approved_accounting, observation_accounting
+        from .services import invoice_validation_errors
+
+        snapshot = {"invoice_representation": "INVENTORY", "invoice_tax_mode": "NO_GST_TEST",
+            "ledger_id": 1, "ledger_name": "Buyer", "invoice_date": "2026-12-19", "external_reference": "fixture",
+            "subtotal": "26.25", "discount": "0.00", "tax": "0.00", "total": "26.00",
+            "grouped_lines": [{"quantity_pieces": 1, "rate": "26.25", "amount": "26.25", "unit": "pcs",
+                "hsn": "1234", "stock_mapping_status": "VERIFIED", "verified_tally_stock_identity": "stock"}],
+            "tax_allocations": [], "accounting_config": {
+                "invoice_representation": "INVENTORY", "sales_ledger": "Sales", "voucher_type": "Sales", "tax_ledgers": []},
+            "approval_facts": {"ledger_id": 1, "ledger_guid": "party", "tax_and_party": {},
+                "ledgers": [{"id": 1, "group_guid": "40cb87eb-3088-49a5-9f05-0736e3170b10", "group_path": "Debtors"}],
+                "voucher": {"guid": "a78052af-0054-4684-a433-9eeb649bbf19"}},
+            "execution_setup_check": 42, "round_off": {"ledger": "Invoice adjustment", "amount": "-0.25"}}
+        self.assertEqual(invoice_validation_errors(snapshot), [])
+        self.assertEqual(approved_accounting(snapshot)["round_off"], snapshot["round_off"])
+        self.assertEqual(observation_accounting(snapshot)["rounding"], "-0.25")
+        wrong_sign = {**snapshot, "round_off": {**snapshot["round_off"], "amount": "0.25"}}
+        self.assertIn("invoice_total_reconciliation", invoice_validation_errors(wrong_sign))
+        invalid_amount = {**snapshot, "round_off": {**snapshot["round_off"], "amount": "NaN"}}
+        self.assertIn("round_off_allocation_invalid", invoice_validation_errors(invalid_amount))
+        snapshot.pop("execution_setup_check")
+        self.assertIn("round_off_allocation_invalid", invoice_validation_errors(snapshot))
 
     def test_party_readback_accepts_explicit_registration_state_when_supply_is_blank(self):
         party = fromstring("""<LEDGER><COUNTRYNAME>India</COUNTRYNAME><LEDGSTREGDETAILS.LIST>
@@ -132,6 +160,86 @@ class InvoiceSetupEvidenceTests(TestCase):
     def test_missing_cess_does_not_become_zero(self):
         self.evidence["stock"] = self.evidence["stock"].replace("<GSTRATE>0</GSTRATE>", "", 1)
         with self.assertRaises(InvalidOperation):
+            verify_evidence(self.expected, self.evidence)
+
+    def test_non_taxable_treatments_require_distinct_explicit_tally_evidence(self):
+        from .invoice_setup_verification import _verified_gst_rates
+
+        until = date(2026, 12, 9)
+        for treatment, source in (
+            ("NIL", "<GSTDETAILS.LIST><APPLICABLEFROM>20260401</APPLICABLEFROM>"
+                    "<TAXABILITY>Nil Rated</TAXABILITY><SRCOFGSTDETAILS>Specify Details Here</SRCOFGSTDETAILS></GSTDETAILS.LIST>"),
+            ("EXEMPT", "<GSTDETAILS.LIST><APPLICABLEFROM>20260401</APPLICABLEFROM>"
+                       "<TAXABILITY>Exempt</TAXABILITY><SRCOFGSTDETAILS>Specify Details Here</SRCOFGSTDETAILS></GSTDETAILS.LIST>"),
+            ("NON_GST", "<GSTAPPLICABLE>Not Applicable</GSTAPPLICABLE>"),
+        ):
+            with self.subTest(treatment=treatment):
+                master = fromstring(f"<STOCKITEM>{source}</STOCKITEM>")
+                self.assertEqual(set(_verified_gst_rates(master, until, treatment, []).values()), {Decimal(0)})
+                with self.assertRaisesRegex(ValueError, "non-taxable treatment"):
+                    _verified_gst_rates(master, until, treatment, [{"kind": "IGST", "rate": 0}])
+                with self.assertRaisesRegex(ValueError, "non-taxable treatment"):
+                    _verified_gst_rates(master, until, "NIL" if treatment != "NIL" else "EXEMPT", [])
+        taxable = fromstring(self.evidence["stock"].replace("<BASEUNITS>",
+            "<GSTAPPLICABLE>Not Applicable</GSTAPPLICABLE><BASEUNITS>"))
+        with self.assertRaisesRegex(ValueError, "non-taxable treatment"):
+            _verified_gst_rates(taxable, until, "NON_GST", [])
+        with self.assertRaisesRegex(ValueError, "non-taxable treatment"):
+            _verified_gst_rates(fromstring("<STOCKITEM/>"), until, "NON_GST", [])
+        flagged = fromstring("""<STOCKITEM><GSTDETAILS.LIST><APPLICABLEFROM>20260401</APPLICABLEFROM>
+            <STATEWISEDETAILS.LIST><ISNONGSTGOODS>Yes</ISNONGSTGOODS></STATEWISEDETAILS.LIST>
+            </GSTDETAILS.LIST></STOCKITEM>""")
+        self.assertEqual(_verified_gst_rates(flagged, until, "NON_GST", [])["IGST"], 0)
+        SubElement(flagged, "ISNONGSTGOODS").text = "No"
+        with self.assertRaisesRegex(ValueError, "non-taxable treatment"):
+            _verified_gst_rates(flagged, until, "NON_GST", [])
+
+    def test_accounting_invoice_uses_live_sales_ledger_rates_without_stock_evidence(self):
+        ledger = fromstring(self.evidence.pop("stock"))
+        ledger.tag = "LEDGER"
+        ledger.set("NAME", self.expected["sales"]["name"])
+        ledger.find("GUID").text = self.expected["sales"]["id"]
+        ledger.remove(ledger.find("BASEUNITS"))
+        SubElement(ledger, "PARENT").text = "Sales Accounts"
+        SubElement(ledger, "AFFECTSSTOCK").text = "No"
+        self.expected.pop("stock")
+        self.expected.update(accounting_invoice=True, sales_rule={"treatment": "TAXABLE"},
+            group={"id": "sales-group", "name": "Sales Accounts"},
+            party={"id": "party-ledger", "name": "Retail", "parent": "Sundry Debtors", "state": "Kerala",
+                   "gstin": "", "registration_type": "Consumer"},
+            supplier={"id": "tax-unit", "name": "Registered supplier", "gstin": "32AAAAA0000A1ZB",
+                      "state": "Kerala", "effective_from": "2026-04-01"})
+        self.expected["voucher"]["class"] = None
+        self.evidence["ledgers"] = self.evidence["ledgers"].replace("<GUID>cgst-guid</GUID>",
+            "<GUID>cgst-guid</GUID><TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>Central Tax</GSTDUTYHEAD>").replace(
+            "<GUID>sgst-guid</GUID>", "<GUID>sgst-guid</GUID><TAXTYPE>GST</TAXTYPE><GSTDUTYHEAD>State Tax</GSTDUTYHEAD>")
+        self.evidence.update(
+            party="""<LEDGER NAME="Retail"><GUID>party-ledger</GUID><PARENT>Sundry Debtors</PARENT>
+                <ISBILLWISEON>No</ISBILLWISEON><COUNTRYNAME>India</COUNTRYNAME><LEDGSTREGDETAILS.LIST>
+                <APPLICABLEFROM>20260401</APPLICABLEFROM><GSTREGISTRATIONTYPE>Consumer</GSTREGISTRATIONTYPE>
+                <STATE>Kerala</STATE></LEDGSTREGDETAILS.LIST></LEDGER>""",
+            supplier="""<TAXUNIT NAME="Registered supplier"><GUID>tax-unit</GUID><USEDFOR>GST</USEDFOR>
+                <GSTREGNUMBER>32AAAAA0000A1ZB</GSTREGNUMBER><GSTREGISTRATIONDETAILS.LIST><FROMDATE>20260401</FROMDATE>
+                <REGISTRATIONTYPE>Regular</REGISTRATIONTYPE><ISINACTIVE>No</ISINACTIVE><STATE>Kerala</STATE>
+                <ISSTATECESSON>No</ISSTATECESSON></GSTREGISTRATIONDETAILS.LIST></TAXUNIT>""",
+            sales_tax_sources=f"""<SOURCES>{tostring(ledger, encoding='unicode')}<GROUP NAME="Sales Accounts">
+                <GUID>sales-group</GUID><PARENT>Primary</PARENT><GSTDETAILS.LIST><APPLICABLEFROM>20260401</APPLICABLEFROM>
+                <SRCOFGSTDETAILS>As per Company/Group</SRCOFGSTDETAILS></GSTDETAILS.LIST><HSNDETAILS.LIST>
+                <APPLICABLEFROM>20260401</APPLICABLEFROM><SRCOFHSNDETAILS>As per Company/Group</SRCOFHSNDETAILS>
+                </HSNDETAILS.LIST></GROUP></SOURCES>""",
+        )
+        verified = verify_evidence(self.expected, self.evidence)
+        self.assertTrue(verified["accounting_invoice_verified"])
+        self.assertEqual((verified["gst_rate"], verified["item"], verified["unit"]), ("5", "", ""))
+        self.assertEqual(verified["tax_ledgers"], ["CGST 2.5%", "SGST 2.5%"])
+        ledgers = self.evidence["ledgers"]
+        self.evidence["ledgers"] = ledgers.replace("<GSTDUTYHEAD>State Tax", "<GSTDUTYHEAD>Integrated Tax")
+        with self.assertRaisesRegex(ValueError, "GST duty type"):
+            verify_evidence(self.expected, self.evidence)
+        self.evidence["ledgers"] = ledgers
+        self.evidence["sales_tax_sources"] = self.evidence["sales_tax_sources"].replace(
+            "<AFFECTSSTOCK>No</AFFECTSSTOCK>", "<AFFECTSSTOCK>Yes</AFFECTSSTOCK>")
+        with self.assertRaisesRegex(ValueError, "leaves stock unaffected"):
             verify_evidence(self.expected, self.evidence)
 
     def test_same_ledger_name_with_different_identity_is_held(self):

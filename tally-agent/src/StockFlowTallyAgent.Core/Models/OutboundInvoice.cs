@@ -16,6 +16,7 @@ public sealed class OutboundInvoice
     public string VoucherMode { get; set; } = string.Empty;
     public string InvoiceRepresentation { get; set; } = string.Empty;
     public string InvoiceTaxMode { get; set; } = "NORMAL_GST";
+    public string GstTreatment { get; set; } = string.Empty;
     public bool AccountingVoucherVerified { get; set; }
     public bool TallyStockDeductionAllowed { get; set; }
     public bool TallyOptionalStockVerified { get; set; }
@@ -33,9 +34,12 @@ public sealed class OutboundInvoice
     public string BatchName { get; set; } = string.Empty;
     public string TrackingNumber { get; set; } = string.Empty;
     public List<OutboundTaxAllocation> TaxAllocations { get; set; } = new();
+    public OutboundRoundOff? RoundOff { get; set; }
     public decimal Total { get; set; }
     public List<OutboundInvoiceLine> Lines { get; set; } = new();
 }
+
+public sealed record OutboundRoundOff(string Ledger, decimal Amount);
 
 public sealed class OutboundInvoiceLine
 {

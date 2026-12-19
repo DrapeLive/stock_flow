@@ -185,6 +185,142 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
         Assert.Null(XmlTallyDataSource.VerifyInstalledItemLedgers(actual, expected, allowAccountantNewRefs: true));
     }
 
+    [Theory]
+    [InlineData("0.50", "No")]
+    [InlineData("-0.35", "Yes")]
+    public async Task OptionalReadbackRequiresTheExactRoundOffLedgerAmountAndSign(string amount, string deemedPositive)
+    {
+        using var fixture = await Fixture.Create();
+        var company = Guid.Parse(fixture.Backend.Claim.Scope.CompanyGuid);
+        var snapshot = JsonNode.Parse(fixture.Snapshot.GetRawText())!.AsObject();
+        var roundOff = decimal.Parse(amount, CultureInfo.InvariantCulture);
+        var roundOffIdentity = $"{company:D}-00000064";
+        const string roundOffLedger = "Net rounding & adjustment";
+        snapshot["accounting_config"]!["voucher_class"] = "Configured class";
+        snapshot["tax_allocations"]![0]!["amount"] = (425m - roundOff).ToString("0.00", CultureInfo.InvariantCulture);
+        snapshot["tax"] = (850m - roundOff).ToString("0.00", CultureInfo.InvariantCulture);
+        snapshot["round_off"] = new JsonObject { ["ledger"] = roundOffLedger, ["amount"] = amount };
+        snapshot["bill_wise"] = true;
+        snapshot["bill_allocation_policy"] = "TALLY";
+        snapshot["bill_allocations"] = new JsonArray();
+        snapshot["approval_facts"]!["ledgers"]!.AsArray().Add(new JsonObject { ["name"] = roundOffLedger, ["guid"] = roundOffIdentity });
+        var approved = JsonSerializer.SerializeToElement(snapshot);
+        var invoice = TallyBackendClient.ParseOutboundInvoice(JsonSerializer.SerializeToElement(new
+            { invoice_snapshot = approved, sync_intent = "OPTIONAL" }))!;
+        invoice.TallyStockDeductionAllowed = true;
+        var xml = new TallySalesVoucherXmlBuilder().BuildOptionalCreate(invoice, invoice.TallyCompanyName);
+        var voucher = XDocument.Parse(xml).Descendants("VOUCHER").Single();
+        voucher.Remove();
+        var adjustment = voucher.Elements("LEDGERENTRIES.LIST").Single(row => row.Element("LEDGERNAME")!.Value == roundOffLedger);
+        Assert.Equal(amount, adjustment.Element("AMOUNT")!.Value);
+        Assert.Equal(deemedPositive, adjustment.Element("ISDEEMEDPOSITIVE")!.Value);
+        Assert.Null(adjustment.Element("ISPARTYLEDGER"));
+        Assert.Empty(voucher.Descendants("VOUCHERNUMBER"));
+        Assert.Empty(voucher.Descendants("BILLALLOCATIONS.LIST"));
+        var net = voucher.Descendants("LEDGERENTRIES.LIST").Concat(voucher.Descendants("ACCOUNTINGALLOCATIONS.LIST"))
+            .Sum(row => decimal.Parse(row.Element("AMOUNT")!.Value, CultureInfo.InvariantCulture));
+        Assert.Equal(0m, net);
+
+        adjustment.Add(new XElement("LEDGERGUID", roundOffIdentity));
+        foreach (var (entry, line) in voucher.Elements("ALLINVENTORYENTRIES.LIST").Zip(approved.GetProperty("grouped_lines").EnumerateArray()))
+            entry.Add(new XElement("STOCKITEMGUID", line.GetProperty("verified_tally_stock_identity").GetString()),
+                new XElement("GSTRATE", line.GetProperty("gst_rate").GetString()));
+        var party = approved.GetProperty("approval_facts").GetProperty("ledger_guid").GetString();
+        voucher.Add(new XElement("MASTERID", 73), new XElement("GUID", $"{company:D}-00000049"), new XElement("VOUCHERNUMBER", "10"),
+            new XElement("ISDELETED", "No"), new XElement("ISCANCELLED", "No"), new XElement("PARTYLEDGERGUID", party));
+        var response = new XDocument(new XElement("ENVELOPE", new XElement("HEADER", new XElement("STATUS", 1)),
+            new XElement("BODY", new XElement("DATA", new XElement("COLLECTION", voucher)))));
+        Task<OptionalInvoiceReadback> Read() => XmlTallyDataSource.ReadRehearsedOptionalInvoiceAsync(invoice,
+            approved, xml, company, 73, (_, _) => Task.FromResult(response), default, native: true);
+        var readback = await Read();
+        Assert.Equal("10", readback.VoucherNumber);
+        Assert.True(readback.Optional);
+        Assert.Equal(amount, readback.Accounting.GetProperty("round_off").GetProperty("amount").GetString());
+        Assert.Equal(roundOffLedger, readback.Accounting.GetProperty("round_off").GetProperty("ledger").GetString());
+
+        adjustment.SetElementValue("AMOUNT", "0.01");
+        await Assert.ThrowsAsync<InvalidOperationException>(Read);
+        adjustment.SetElementValue("AMOUNT", amount);
+        adjustment.SetElementValue("ISDEEMEDPOSITIVE", deemedPositive == "No" ? "Yes" : "No");
+        await Assert.ThrowsAsync<InvalidOperationException>(Read);
+        adjustment.SetElementValue("ISDEEMEDPOSITIVE", deemedPositive);
+        adjustment.SetElementValue("LEDGERGUID", $"{company:D}-00000065");
+        await Assert.ThrowsAsync<InvalidOperationException>(Read);
+        adjustment.SetElementValue("LEDGERGUID", roundOffIdentity);
+        var duplicate = new XElement(adjustment);
+        voucher.Add(duplicate);
+        await Assert.ThrowsAsync<InvalidOperationException>(Read);
+        duplicate.Remove();
+        adjustment.Remove();
+        await Assert.ThrowsAsync<InvalidOperationException>(Read);
+    }
+
+    [Fact]
+    public async Task VerifiedAccountingUsesLedgerOnlyImpactAndRejectsStockInNativeReadback()
+    {
+        using var fixture = await Fixture.Create(accounting: true);
+        var company = Guid.Parse(fixture.Backend.Claim.Scope.CompanyGuid);
+        var snapshot = JsonNode.Parse(fixture.Snapshot.GetRawText())!.AsObject();
+        snapshot["operation_profile"] = 5;
+        snapshot["installed_gst_accounting_invoice"] = new JsonObject { ["recurring_opt_in"] = true, ["bill_wise"] = true };
+        snapshot["bill_wise"] = true;
+        snapshot["bill_allocation_policy"] = "TALLY";
+        snapshot["bill_allocations"] = new JsonArray();
+        snapshot["stock_allocation"] = new JsonObject();
+        var approved = JsonSerializer.SerializeToElement(snapshot);
+        var invoice = TallyBackendClient.ParseOutboundInvoice(JsonSerializer.SerializeToElement(new
+            { invoice_snapshot = approved, sync_intent = "OPTIONAL" }))!;
+        XElement[] ledgers = approved.GetProperty("approval_facts").GetProperty("ledgers").EnumerateArray().Select(row =>
+            new XElement("LEDGER", new XElement("NAME", row.GetProperty("name").GetString()),
+                new XElement("GUID", row.GetProperty("guid").GetString()),
+                new XElement("OPENINGBALANCE", "0.00"), new XElement("CLOSINGBALANCE", "0.00"))).ToArray();
+        XDocument Capture(params object[] rows) => new(new XElement("ENVELOPE", new XElement("HEADER", new XElement("STATUS", 1)),
+            new XElement("BODY", new XElement("DATA", new XElement("COLLECTION", rows)))));
+        var partyLedger = ledgers.Single(row => row.Element("NAME")!.Value == invoice.LedgerName);
+        partyLedger.Add(new XElement("COUNTRYNAME", "India"), new XElement("LEDGSTREGDETAILS.LIST",
+            new XElement("APPLICABLEFROM", invoice.InvoiceDate.Replace("-", "")),
+            new XElement("GSTREGISTRATIONTYPE", invoice.GstRegistrationType), new XElement("GSTIN", invoice.CustomerGstin),
+            new XElement("STATE", invoice.PlaceOfSupply)));
+        var salesLedger = ledgers.Single(row => row.Element("NAME")!.Value == invoice.SalesLedger);
+        salesLedger.Add(new XElement("AFFECTSSTOCK", "No"));
+        await XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, (request, _) =>
+        {
+            Assert.DoesNotContain("STOCKITEM", request, StringComparison.OrdinalIgnoreCase);
+            if (!request.Contains("StockFlowLedgers", StringComparison.Ordinal)) return Task.FromResult(Capture());
+            Assert.Contains(MasterCaptureSync.RecordIdentity(salesLedger.Element("GUID")!.Value, company), request);
+            return Task.FromResult(Capture(partyLedger, salesLedger));
+        }, default, native: true, reuseSetup: true);
+
+        var impact = await XmlTallyDataSource.ReadOptionalImpactAsync(invoice, approved, company, (request, _) =>
+        {
+            Assert.Contains("StockFlowOptionalLedgerBalances", request);
+            Assert.DoesNotContain("STOCKITEM", request, StringComparison.OrdinalIgnoreCase);
+            return Task.FromResult(Capture(ledgers));
+        }, default);
+        using var impactJson = JsonDocument.Parse(impact);
+        Assert.Equal(JsonValueKind.Null, impactJson.RootElement.GetProperty("stock").ValueKind);
+        Assert.Equal(ledgers.Length, impactJson.RootElement.GetProperty("balances").GetArrayLength());
+
+        var xml = new TallySalesVoucherXmlBuilder().BuildOptionalCreate(invoice, invoice.TallyCompanyName);
+        var voucher = XDocument.Parse(xml).Descendants("VOUCHER").Single();
+        voucher.Remove();
+        Assert.Empty(voucher.Descendants("BILLALLOCATIONS.LIST"));
+        var party = voucher.Elements("LEDGERENTRIES.LIST").Single(row => row.Element("ISPARTYLEDGER")?.Value == "Yes");
+        party.Add(new XElement("BILLALLOCATIONS.LIST", new XElement("NAME", ""), new XElement("BILLTYPE", "On Account"),
+            new XElement("AMOUNT", party.Element("AMOUNT")!.Value)));
+        var postings = voucher.Elements("LEDGERENTRIES.LIST").ToArray();
+        voucher.Add(postings.Select(row => new XElement("ALLLEDGERENTRIES.LIST", row.Nodes())));
+        voucher.Add(new XElement("MASTERID", 73), new XElement("GUID", $"{company:D}-00000049"), new XElement("VOUCHERNUMBER", "10"),
+            new XElement("ISDELETED", "No"), new XElement("ISCANCELLED", "No"),
+            new XElement("PARTYLEDGERGUID", approved.GetProperty("approval_facts").GetProperty("ledger_guid").GetString()));
+        var response = Capture(voucher);
+        Task<OptionalInvoiceReadback> Read() => XmlTallyDataSource.ReadRehearsedOptionalInvoiceAsync(invoice, approved, xml,
+            company, 73, (_, _) => Task.FromResult(response), default, native: true);
+        Assert.Equal("-17850.00", (await Read()).ProviderOnAccountAmount);
+        voucher.Add(new XElement("ALLINVENTORYENTRIES.LIST", new XElement("STOCKITEMNAME", "Unapproved inventory")));
+        await Assert.ThrowsAsync<InvalidOperationException>(Read);
+    }
+
     [Fact]
     public async Task NativeReceiptAndReadbackProveOneOptionalSalesVoucherAndExactAllocations()
     {

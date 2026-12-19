@@ -767,14 +767,18 @@ def installed_optional_uses_creation_date(connection, gst_profile=None):
 
 
 def installed_optional_requests(connection, revision, *, contract):
+    from .optional_execution_authority import (
+        EXTENDED_OPTIONAL_CONTRACT, ROUTINE_OPTIONAL_CONTRACTS, TALLY_BILL_OPTIONAL_CONTRACTS, extended_invoice_scope,
+    )
+
     jobs = TallyInvoiceSyncJob.objects.filter(
         company_id=connection.company_id, connection=connection, workspace_revision=revision,
         invoice__dataset_id=connection.dataset_id, sync_intent="OPTIONAL", job_type="TEST_IMPORT",
         reconciliation_only=False, test_import_confirmed_at__isnull=False,
     ).filter(Q(request_source="MANUAL") | Q(request_source="AUTO", invoice_snapshot__has_key="operation_profile"))
-    if contract not in {"2", "3"}:
+    if contract not in ROUTINE_OPTIONAL_CONTRACTS:
         jobs = jobs.exclude(invoice_snapshot__has_key="operation_profile")
-    if contract != "3":
+    if contract not in TALLY_BILL_OPTIONAL_CONTRACTS:
         tracked = (
             Q(invoice_snapshot__has_key="bill_wise", invoice_snapshot__bill_wise=True)
             | Q(invoice_snapshot__installed_gst_item_invoice__has_key="bill_wise",
@@ -782,6 +786,8 @@ def installed_optional_requests(connection, revision, *, contract):
         )
         jobs = jobs.exclude(tracked, invoice_snapshot__has_key="bill_allocation_policy",
                             invoice_snapshot__bill_allocation_policy="TALLY")
+    if contract != EXTENDED_OPTIONAL_CONTRACT:
+        jobs = jobs.exclude(extended_invoice_scope("invoice_snapshot"))
     return jobs
 
 
@@ -1749,7 +1755,11 @@ def invoice_validation_errors(snapshot):
         or config.get("invoice_tax_mode")
         or "NORMAL_GST"
     ).strip().upper()
-    ledger_only_test = representation == "ACCOUNTING" and invoice_tax_mode == "NO_GST_TEST"
+    ledger_only = representation == "ACCOUNTING" and (
+        invoice_tax_mode == "NO_GST_TEST" or config.get("accounting_voucher_verified") is True
+        and (snapshot.get("sales_rule") or {}).get("invoice_representation", representation) in {None, "ACCOUNTING"}
+        and bool(snapshot.get("sales_rule"))
+    )
     for line in lines:
         if line.get("mapping_conflict"):
             errors.append("price_group_stock_conflict")
@@ -1759,8 +1769,9 @@ def invoice_validation_errors(snapshot):
             errors.append("invoice_line_reconciliation")
         if Decimal(str(line.get("discount") or 0)) or Decimal(str(line.get("tax") or 0)):
             errors.append("unsupported_line_adjustments")
-        if not ledger_only_test and (line.get("stock_mapping_status") != "VERIFIED"
-                or not line.get("verified_tally_stock_identity") or not line.get("hsn") or not line.get("unit")):
+        if not ledger_only and (line.get("stock_mapping_status") != "VERIFIED"
+                or not line.get("verified_tally_stock_identity") or not line.get("unit")
+                or not line.get("hsn") and (snapshot.get("sales_rule") or {}).get("treatment") != "NON_GST"):
             errors.append("verified_stock_master_hsn_unit")
         if settings.TALLY_RULE_ENGINE_ENABLED and invoice_tax_mode == "NORMAL_GST" and line.get("gst_rate") in (None, ""):
             errors.append("gst_rate_missing")
@@ -1779,8 +1790,25 @@ def invoice_validation_errors(snapshot):
         errors.append("explicit_tax_allocations")
     if subtotal != Decimal(str(snapshot.get("subtotal") or 0)):
         errors.append("invoice_subtotal_reconciliation")
-    round_off = (snapshot.get("round_off") or {}) if snapshot.get("preparation_only") else {}
-    if subtotal - discount + taxes + Decimal(round_off.get("amount", "0")) != Decimal(str(snapshot.get("total") or 0)):
+    rounding = Decimal(0)
+    if (round_off := snapshot.get("round_off")) is not None:
+        from decimal import InvalidOperation
+
+        try:
+            if (not (snapshot.get("preparation_only") or snapshot.get("execution_setup_check"))
+                    or not isinstance(round_off, dict) or set(round_off) != {"amount", "ledger"}
+                    or not isinstance(round_off["ledger"], str) or not round_off["ledger"].strip()
+                    or not isinstance(round_off["amount"], str)):
+                raise ValueError
+            rounding = Decimal(round_off["amount"])
+            if (not rounding.is_finite() or not rounding or format(rounding, ".2f") != round_off["amount"]
+                    or rounding != rounding.quantize(Decimal("0.01"))):
+                raise ValueError
+        except (InvalidOperation, ValueError):
+            rounding = Decimal(0)
+            errors.append("round_off_allocation_invalid")
+    total = Decimal(str(snapshot.get("total") or 0))
+    if total <= 0 or subtotal - discount + taxes + rounding != total:
         errors.append("invoice_total_reconciliation")
     if invoice_tax_mode == "NO_GST_TEST" and (snapshot.get("tax_allocations") or config.get("tax_ledgers")):
         errors.append("no_gst_test_tax_allocations")
@@ -2658,7 +2686,7 @@ def classify_invoice_gst(snapshot):
     from .gst import classify_supply, normalize_gst_registration_type, \
         validate_state_and_gstin, \
         SUPPLY_DOMESTIC, TREATMENT_TAXABLE, TREATMENT_UNREGISTERED, \
-        TREATMENT_EXEMPT, TREATMENT_NIL, TREATMENT_COMPOSITION
+        TREATMENT_COMPOSITION, ZERO_TAX_TREATMENTS
     errors = []
     supplier_code = snapshot.get("supplier_state_code") or ""
     supplier_gstin = str(snapshot.get("supplier_gstin") or "").strip().upper()
@@ -2682,10 +2710,7 @@ def classify_invoice_gst(snapshot):
         )
         errors.extend(error for error in supplier_errors if error != "state_code_matches_gstin")
     normalized = normalize_gst_registration_type(treatment_raw)
-    if treatment_raw and normalized not in {
-        TREATMENT_TAXABLE, TREATMENT_UNREGISTERED, TREATMENT_EXEMPT,
-        TREATMENT_NIL, TREATMENT_COMPOSITION,
-    }:
+    if treatment_raw and normalized not in ZERO_TAX_TREATMENTS | {TREATMENT_TAXABLE, TREATMENT_UNREGISTERED, TREATMENT_COMPOSITION}:
         errors.append("invalid_gst_treatment")
     # REGULAR registered customers must have a valid GSTIN
     reg_type = normalize_gst_registration_type(registration_type)
@@ -2699,7 +2724,7 @@ def classify_invoice_gst(snapshot):
     )
     errors.extend(e for e in gstin_errors if e != "state_code_matches_gstin")
     ledgers = _tax_ledger_names(snapshot.get("accounting_config"))
-    if treatment in {TREATMENT_EXEMPT, TREATMENT_NIL} and ledgers:
+    if treatment in ZERO_TAX_TREATMENTS and (ledgers or snapshot.get("tax_allocations")):
         errors.append("exempt_supply_with_tax_ledgers")
     if classification != SUPPLY_DOMESTIC:
         errors.append("non_domestic_supply")
@@ -2707,7 +2732,7 @@ def classify_invoice_gst(snapshot):
         intra_state = supplier_code == customer_code
     else:
         intra_state = True
-    if not ledgers and treatment not in {TREATMENT_EXEMPT, TREATMENT_NIL}:
+    if not ledgers and treatment not in ZERO_TAX_TREATMENTS:
         errors.append("intra_state_requires_cgsgsgst" if intra_state else "inter_state_requires_igst")
     if intra_state and ledgers:
         names = {n for n in ledgers if n}

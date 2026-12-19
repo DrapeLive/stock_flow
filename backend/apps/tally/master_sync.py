@@ -588,7 +588,7 @@ def validate_voucher_class_page(packet, *, allowed):
             if allocation is None:
                 continue
             if (not isinstance(allocation, dict) or allocation.keys() != {"sales_ledger", "tax_ledgers"}
-                    or not isinstance(allocation["tax_ledgers"], list) or not allocation["tax_ledgers"]):
+                    or not isinstance(allocation["tax_ledgers"], list)):
                 raise ValidationError("Invalid observed GST class allocations.")
             ledgers = [allocation["sales_ledger"], *allocation["tax_ledgers"]]
             if (any(not isinstance(name, str) or not name or name.strip() != name or len(name) > 255 for name in ledgers)

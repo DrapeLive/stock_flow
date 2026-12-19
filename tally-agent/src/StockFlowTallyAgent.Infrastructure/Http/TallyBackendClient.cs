@@ -508,6 +508,7 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
                 ? representation.GetString() ?? "" : "",
             InvoiceTaxMode = snapshot.TryGetProperty("invoice_tax_mode", out var taxMode)
                 ? taxMode.GetString() ?? "NORMAL_GST" : "NORMAL_GST",
+            GstTreatment = snapshot.TryGetProperty("gst_treatment", out var treatment) ? treatment.GetString() ?? "" : "",
             SyncIntent = job.TryGetProperty("sync_intent", out var syncIntent)
                 ? syncIntent.GetString() ?? "REGULAR" : "REGULAR",
             CustomerName = snapshot.GetProperty("customer_name").GetString() ?? "",
@@ -517,6 +518,9 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
             PlaceOfSupply = snapshot.TryGetProperty("place_of_supply", out var pos) ? pos.GetString() ?? "" : "",
             Total = decimal.Parse(snapshot.GetProperty("total").GetString() ?? "0", CultureInfo.InvariantCulture),
         };
+        if (snapshot.TryGetProperty("sales_rule", out var salesRule)
+            && salesRule.GetProperty("treatment").GetString() != invoice.GstTreatment)
+            throw new InvalidOperationException("The invoice GST treatment differs from the approved Sales Rule.");
         if (snapshot.TryGetProperty("bill_wise", out var explicitBillWise))
             invoice.PartyBillWise = explicitBillWise.GetBoolean();
         if (snapshot.TryGetProperty("bill_allocation_policy", out var billPolicy))
@@ -552,7 +556,21 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
             invoice.BatchName = contract.GetProperty("batch").GetString() ?? "";
             invoice.TrackingNumber = contract.GetProperty("tracking").GetString() ?? "";
         }
+        if (snapshot.TryGetProperty("installed_gst_accounting_invoice", out var accounting))
+        {
+            var accountingBillWise = accounting.GetProperty("bill_wise").GetBoolean();
+            if (invoice.InvoiceRepresentation != "ACCOUNTING" || !invoice.AccountingVoucherVerified
+                || !invoice.TallyManagesBillAllocations || contract.ValueKind != JsonValueKind.Undefined
+                || !snapshot.TryGetProperty("bill_wise", out _) || invoice.PartyBillWise != accountingBillWise)
+                throw new InvalidOperationException("The approved Accounting Invoice has conflicting mode or bill-wise evidence.");
+        }
         if (snapshot.TryGetProperty("stock_allocation", out var allocation))
+        {
+            if (accounting.ValueKind != JsonValueKind.Undefined &&
+                (allocation.ValueKind != JsonValueKind.Object || allocation.EnumerateObject().Any()))
+                throw new InvalidOperationException("An Accounting Invoice must not authorize a stock allocation.");
+        }
+        if (allocation.ValueKind != JsonValueKind.Undefined && accounting.ValueKind == JsonValueKind.Undefined)
         {
             var godown = allocation.GetProperty("godown").GetString() ?? "";
             var batch = allocation.GetProperty("batch").GetString() ?? "";
@@ -591,6 +609,16 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
                     Rate = decimal.Parse(tax.GetProperty("rate").GetString() ?? "0", CultureInfo.InvariantCulture),
                     Amount = decimal.Parse(tax.GetProperty("amount").GetString() ?? "0", CultureInfo.InvariantCulture),
                 });
+        if (snapshot.TryGetProperty("round_off", out var adjustment))
+        {
+            if (adjustment.ValueKind != JsonValueKind.Object || adjustment.EnumerateObject().Count() != 2
+                || !adjustment.TryGetProperty("ledger", out var ledger) || ledger.ValueKind != JsonValueKind.String
+                || !adjustment.TryGetProperty("amount", out var amount) || amount.ValueKind != JsonValueKind.String
+                || !decimal.TryParse(amount.GetString(), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture, out var value))
+                throw new InvalidOperationException("The approved invoice has an invalid round-off allocation.");
+            invoice.RoundOff = new OutboundRoundOff(ledger.GetString()!, value);
+        }
         return invoice;
     }
 
@@ -1418,7 +1446,7 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         {
             request.Headers.Add("X-Tally-Installation", installation);
             request.Headers.Add("X-Tally-Installation-Key", fleetSecret);
-            request.Headers.Add("X-Tally-Optional-Contract", "3");
+            request.Headers.Add("X-Tally-Optional-Contract", "4");
         }
         if (settings?.ProviderWindow is { } window)
             request.Headers.Add("X-Tally-Provider-Window", window);

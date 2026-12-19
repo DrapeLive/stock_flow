@@ -138,6 +138,7 @@ class ConnectorWorkspaceView(APIView):
                     body["master_profile"] = approval.get("profile", "TALLY_XML_FULL_V1")
                     from .services import installed_optional_profile, installed_optional_requests, installed_optional_runtime
                     from .invoice_setup_verification import pending, verification_runtime
+                    from .optional_execution_authority import INSTALLED_OPTIONAL_CONTRACTS, ROUTINE_OPTIONAL_CONTRACTS
 
                     optional = installed_optional_profile(request.auth.connection)
                     optional_installation = optional.get("installation") if optional else None
@@ -155,7 +156,7 @@ class ConnectorWorkspaceView(APIView):
                     invoice_runtime = installed_optional_runtime(request.auth.connection)
                     contract = request.headers.get("X-Tally-Optional-Contract")
                     if (invoice_runtime and invoice_runtime["installation"] == request.headers.get("X-Tally-Installation")
-                            and (not invoice_runtime.get("controlled_review") or contract in {"1", "2", "3"})):
+                            and (not invoice_runtime.get("controlled_review") or contract in INSTALLED_OPTIONAL_CONTRACTS)):
                         _, owner = fleet.connector_access(request)
                         if owner == invoice_runtime["installation"]:
                             from .installed_regularization import SLOT as REGULARIZATION_SLOT, due_jobs
@@ -163,10 +164,14 @@ class ConnectorWorkspaceView(APIView):
                             pending = installed_optional_requests(
                                 request.auth.connection, state.workspace_revision, contract=contract,
                             ).filter(status__in=("QUEUED", "CLAIMED", "PROCESSING"))
+                            if invoice_runtime.get("controlled_review"):
+                                pending = pending.filter(
+                                    Q(status__in=("CLAIMED", "PROCESSING"))
+                                    | Q(invoice_snapshot__bill_allocation_policy="TALLY", invoice_snapshot__bill_allocations=[]))
                             from .optional_execution_authority import releasable_send_requests
 
                             body["installed_optional_requested"] = not state.pause and (
-                                pending.exists() or contract in {"2", "3"} and releasable_send_requests(
+                                pending.exists() or contract in ROUTINE_OPTIONAL_CONTRACTS and releasable_send_requests(
                                     request.auth.connection, context, contract=contract,
                                 ).exists()
                             )

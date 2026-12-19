@@ -42,27 +42,30 @@ public sealed class TallySalesVoucherXmlBuilder
             throw new InvalidOperationException("The invoice requires a complete item allocation with location, batch and tracking.");
 
         var lineTotal = invoice.Lines.Sum(line => line.Amount);
-        var invoiceTaxMode = string.Equals(invoice.InvoiceTaxMode, "NO_GST_TEST", StringComparison.OrdinalIgnoreCase);
-        if (representation)
-        {
-            if (invoice.TaxAllocations.Any(tax => string.IsNullOrWhiteSpace(tax.Ledger) || tax.Amount < 0 || tax.Rate < 0))
-                throw new InvalidOperationException("Explicit tax ledger allocations are invalid.");
-            if (lineTotal + invoice.TaxAllocations.Sum(tax => tax.Amount) != invoice.Total)
-                throw new InvalidOperationException(
-                    $"Invoice total does not reconcile ({lineTotal.ToString("0.00", CultureInfo.InvariantCulture)} vs {invoice.Total.ToString("0.00", CultureInfo.InvariantCulture)}).");
-        }
-        else
+        var roundOff = invoice.RoundOff;
+        if (roundOff is not null && (invoice.SyncIntent != "OPTIONAL" || !invoice.TallyManagesBillAllocations
+                || string.IsNullOrWhiteSpace(invoice.VoucherClass) || string.IsNullOrWhiteSpace(roundOff.Ledger)
+                || roundOff.Ledger != roundOff.Ledger.Trim() || roundOff.Amount == 0m
+                || decimal.Round(roundOff.Amount, 2) != roundOff.Amount || invoice.Total <= 0m
+                || new[] { invoice.LedgerName, invoice.SalesLedger }
+                    .Concat(invoice.TaxAllocations.Select(tax => tax.Ledger))
+                    .Concat(invoice.Lines.Select(line => line.SalesLedger))
+                    .Contains(roundOff.Ledger, StringComparer.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("The invoice requires one distinct verified voucher class round-off ledger.");
+        if (invoice.TaxAllocations.Any(tax => string.IsNullOrWhiteSpace(tax.Ledger) || tax.Amount < 0 || tax.Rate < 0))
+            throw new InvalidOperationException("Explicit tax ledger allocations are invalid.");
+        if (lineTotal + invoice.TaxAllocations.Sum(tax => tax.Amount) + (roundOff?.Amount ?? 0m) != invoice.Total)
+            throw new InvalidOperationException("Invoice lines, taxes and round-off do not reconcile to the approved total.");
+        var noGstTest = string.Equals(invoice.InvoiceTaxMode, "NO_GST_TEST", StringComparison.OrdinalIgnoreCase);
+        var includeGstDetails = !noGstTest && invoice.GstTreatment != "NON_GST";
+        var zeroTax = invoice.GstTreatment is "NON_GST" or "NIL" or "EXEMPT";
+        if (!representation)
         {
             foreach (var line in invoice.Lines)
                 if (line.QuantityPieces <= 0 || line.Rate <= 0
                     || decimal.Round(line.QuantityPieces * line.Rate, 2, MidpointRounding.AwayFromZero) != line.Amount
-                    || string.IsNullOrWhiteSpace(line.Hsn) || string.IsNullOrWhiteSpace(line.Unit))
+                    || invoice.GstTreatment != "NON_GST" && string.IsNullOrWhiteSpace(line.Hsn) || string.IsNullOrWhiteSpace(line.Unit))
                     throw new InvalidOperationException("Verified HSN/unit and positive, reconciled quantity/rate are required.");
-            if (invoice.TaxAllocations.Any(tax => string.IsNullOrWhiteSpace(tax.Ledger) || tax.Amount < 0 || tax.Rate < 0))
-                throw new InvalidOperationException("Explicit tax ledger allocations are invalid.");
-            if (lineTotal + invoice.TaxAllocations.Sum(tax => tax.Amount) != invoice.Total)
-                throw new InvalidOperationException(
-                    $"Invoice total does not reconcile ({lineTotal.ToString("0.00", CultureInfo.InvariantCulture)} vs {invoice.Total.ToString("0.00", CultureInfo.InvariantCulture)}).");
         }
 
         if (string.IsNullOrWhiteSpace(invoice.ExternalReference))
@@ -71,12 +74,12 @@ public sealed class TallySalesVoucherXmlBuilder
                 DateTimeStyles.None, out var invoiceDate) ||
             invoiceDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) != invoice.InvoiceDate)
             throw new InvalidOperationException("The approved invoice date must be a valid yyyy-MM-dd date.");
-        if (invoiceTaxMode && invoice.TaxAllocations.Count != 0)
-            throw new InvalidOperationException("NO_GST_TEST invoices cannot contain tax ledger allocations.");
+        if ((noGstTest || zeroTax) && invoice.TaxAllocations.Count != 0)
+            throw new InvalidOperationException("The selected invoice treatment cannot contain tax ledger allocations.");
         if (!string.IsNullOrEmpty(invoice.VoucherClass) &&
-            (representation || invoiceTaxMode || invoice.VoucherClass.Trim() != invoice.VoucherClass ||
-             invoice.VoucherClass.Length > 100 || invoice.TaxAllocations.Count == 0))
-            throw new InvalidOperationException("A GST voucher class requires an Item Invoice and explicit tax allocations.");
+            (representation || noGstTest || invoice.VoucherClass.Trim() != invoice.VoucherClass ||
+             invoice.VoucherClass.Length > 100 || !zeroTax && invoice.TaxAllocations.Count == 0))
+            throw new InvalidOperationException("The voucher class requires a matching Item Invoice and Sales Rule tax treatment.");
         var settings = new XmlWriterSettings { OmitXmlDeclaration = true, Indent = true };
         using var output = new StringWriter(CultureInfo.InvariantCulture);
         using (var writer = XmlWriter.Create(output, settings))
@@ -111,10 +114,10 @@ public sealed class TallySalesVoucherXmlBuilder
             writer.WriteElementString("ISINVOICE", "Yes");
             writer.WriteElementString("ISOPTIONAL",
                 string.Equals(invoice.SyncIntent, "OPTIONAL", StringComparison.OrdinalIgnoreCase) ? "Yes" : "No");
-            if (!invoiceTaxMode && !string.IsNullOrWhiteSpace(invoice.CustomerGstin)) writer.WriteElementString("PARTYGSTIN", invoice.CustomerGstin);
-            if (!invoiceTaxMode && !string.IsNullOrWhiteSpace(invoice.PlaceOfSupply)) writer.WriteElementString("PLACEOFSUPPLY", invoice.PlaceOfSupply);
-            if (!invoiceTaxMode && !string.IsNullOrWhiteSpace(invoice.GstRegistrationType)) writer.WriteElementString("GSTREGISTRATIONTYPE", invoice.GstRegistrationType);
-            if (!invoiceTaxMode && !string.IsNullOrWhiteSpace(invoice.SupplyClassification) && !string.IsNullOrWhiteSpace(invoice.CustomerGstin))
+            if (includeGstDetails && !string.IsNullOrWhiteSpace(invoice.CustomerGstin)) writer.WriteElementString("PARTYGSTIN", invoice.CustomerGstin);
+            if (includeGstDetails && !string.IsNullOrWhiteSpace(invoice.PlaceOfSupply)) writer.WriteElementString("PLACEOFSUPPLY", invoice.PlaceOfSupply);
+            if (includeGstDetails && !string.IsNullOrWhiteSpace(invoice.GstRegistrationType)) writer.WriteElementString("GSTREGISTRATIONTYPE", invoice.GstRegistrationType);
+            if (includeGstDetails && !string.IsNullOrWhiteSpace(invoice.SupplyClassification) && !string.IsNullOrWhiteSpace(invoice.CustomerGstin))
             {
                 writer.WriteStartElement("GSTDETAILS.LIST");
                 writer.WriteElementString("GSTIN", invoice.CustomerGstin);
@@ -126,6 +129,7 @@ public sealed class TallySalesVoucherXmlBuilder
             WriteLedgerEntry(writer, invoice.LedgerName, -invoice.Total, true,
                 invoice.PartyBillWise && !invoice.TallyManagesBillAllocations ? invoice.InvoiceNumber : null);
             foreach (var tax in invoice.TaxAllocations) WriteLedgerEntry(writer, tax.Ledger, tax.Amount, false);
+            if (roundOff is not null) WriteLedgerEntry(writer, roundOff.Ledger, roundOff.Amount, false);
             if (representation)
             {
                 // Accounting-only: one consolidated sales-credit entry, no stock item lines.
@@ -149,7 +153,7 @@ public sealed class TallySalesVoucherXmlBuilder
                     writer.WriteElementString("ACTUALQTY", quantity);
                     writer.WriteElementString("BILLEDQTY", quantity);
                     writer.WriteElementString("RATE", line.Rate.ToString("0.00", CultureInfo.InvariantCulture) + "/" + unit);
-                    if (!string.IsNullOrWhiteSpace(line.Hsn) && !invoiceTaxMode)
+                    if (!string.IsNullOrWhiteSpace(line.Hsn) && includeGstDetails)
                         writer.WriteElementString("GSTHSNNAME", line.Hsn);
                     writer.WriteElementString("AMOUNT", line.Amount.ToString("0.00", CultureInfo.InvariantCulture));
                     if (hasStockAllocation)
@@ -183,14 +187,14 @@ public sealed class TallySalesVoucherXmlBuilder
         return output.ToString();
     }
 
-    private static void WriteLedgerEntry(XmlWriter writer, string ledger, decimal amount, bool positive, string? billReference = null)
+    private static void WriteLedgerEntry(XmlWriter writer, string ledger, decimal amount, bool isParty, string? billReference = null)
     {
         writer.WriteStartElement("LEDGERENTRIES.LIST");
         writer.WriteElementString("LEDGERNAME", ledger);
-        writer.WriteElementString("ISDEEMEDPOSITIVE", positive ? "Yes" : "No");
-        if (positive) writer.WriteElementString("ISPARTYLEDGER", "Yes");
+        writer.WriteElementString("ISDEEMEDPOSITIVE", isParty || amount < 0 ? "Yes" : "No");
+        if (isParty) writer.WriteElementString("ISPARTYLEDGER", "Yes");
         writer.WriteElementString("AMOUNT", amount.ToString("0.00", CultureInfo.InvariantCulture));
-        if (positive && !string.IsNullOrWhiteSpace(billReference))
+        if (isParty && !string.IsNullOrWhiteSpace(billReference))
         {
             writer.WriteStartElement("BILLALLOCATIONS.LIST");
             writer.WriteElementString("NAME", billReference);

@@ -64,6 +64,7 @@ void main() {
       final cursors = <int>[];
       final signal = SyncSignals.instance.viewedOrders;
       final initialRevision = signal.value;
+      final financialRevision = SyncSignals.instance.financial.value;
       final applied = [Completer<void>(), Completer<void>()];
       void observe() {
         final index = signal.value - initialRevision - 1;
@@ -86,7 +87,7 @@ void main() {
           } else if (options.path == '/api/sync/changes/') {
             final cursor = options.queryParameters['cursor'] as int;
             cursors.add(cursor);
-            final next = cursor + 1;
+            final next = cursor == 40 ? 41 : 44;
             expect(options.headers['X-StockFlow-Workspace'], '7:dataset:11@2');
             handler.resolve(Response(
               requestOptions: options,
@@ -96,12 +97,28 @@ void main() {
                 'has_more': false,
                 'changes': [
                   {
-                    'event_id': 'read-$next',
-                    'sequence': next,
+                    'event_id': 'read-${cursor + 1}',
+                    'sequence': cursor + 1,
                     'entity': 'order_read',
                     'entity_id': 9,
                     'action': 'updated',
-                  }
+                  },
+                  if (cursor == 41) ...[
+                    {
+                      'event_id': 'optional-invoice-43',
+                      'sequence': 43,
+                      'entity': 'invoice',
+                      'entity_id': 23,
+                      'action': 'updated',
+                    },
+                    {
+                      'event_id': 'financial-publication-44',
+                      'sequence': 44,
+                      'entity': 'financial',
+                      'entity_id': 17,
+                      'action': 'updated',
+                    },
+                  ],
                 ],
               },
             ));
@@ -128,9 +145,11 @@ void main() {
 
         await socket.close();
         await applied.last.future.timeout(const Duration(seconds: 1));
-        expect(store.cursor, 42);
+        expect(store.cursor, 44);
         expect(cursors, [40, 41]);
         expect(socketAttempts, 1);
+        expect(SyncSignals.instance.invoice.value?.entityId, 23);
+        expect(SyncSignals.instance.financial.value, financialRevision + 1);
       } finally {
         signal.removeListener(observe);
         await transport.stop();
