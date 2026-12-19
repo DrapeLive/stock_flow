@@ -15,7 +15,8 @@ from apps.business.datasets import operating_context
 
 from .connection_lifecycle import guid
 from .company_observations import credential_fingerprint
-from .models import TallyAgent, TallyInvoiceSyncJob, TallyLedgerSyncJob, TallyManagementAudit, TallySyncRequest, TallySyncRun
+from .models import (TallyAgent, TallyFinancialCheckpoint, TallyInvoiceSyncJob, TallyLedgerSyncJob,
+                     TallyManagementAudit, TallySyncRequest, TallySyncRun)
 
 
 MINIMUM_SECONDS = {
@@ -189,6 +190,8 @@ def active_provider_work(connection):
 
 
 def master_diagnostics(connection, interval, now, *, lease=None, include_checkpoints=True):
+    from .company_onboarding import governed
+
     rows = request_rows(connection).exclude(scheduling__has_key="synthetic_accounting")
     last = rows.exclude(claimed_at__isnull=True).order_by("-claimed_at", "-pk").first()
     last_closed = rows.exclude(completed_at__isnull=True).order_by("-completed_at", "-pk").first()
@@ -200,13 +203,19 @@ def master_diagnostics(connection, interval, now, *, lease=None, include_checkpo
     attempts = scheduled.scheduling.get("retry_count", 0) if scheduled else 0
     last_success_row = rows.filter(status="COMPLETED").order_by("-completed_at", "-pk").values_list(
         "completed_at", "sync_run__snapshot__reconciliation__master_change_counts",
+        "scheduling__ledger_outstandings_progress", "workspace_revision",
     ).first()
-    last_success, change_counts = last_success_row or (None, None)
+    last_success, change_counts, outstanding, revision = last_success_row or (None, None, None, None)
     # A completed manual refresh satisfies the same scheduled master evidence.
     if last_success and (not scheduled or last_success > scheduled.completed_at):
         failure, attempts = None, 0
     completed = scheduled.completed_at if failure else last_success
     due, retry = next_due(interval, now, completed=completed, failure=failure, attempt=attempts)
+    if not lease and not failure and due and last_success and governed(connection.pk):
+        # Master publication can finish before the first financial capture or the bounded outstanding scan.
+        if (outstanding or {}).get("scan_pending") or not TallyFinancialCheckpoint.objects.filter(
+                connection=connection, workspace_revision=revision).exists():
+            due = min(due, last_success + timedelta(seconds=MINIMUM_SECONDS["outstanding"]))
     if lease:
         pending = "EXPIRED_HELD" if not lease.claim_expires_at or lease.claim_expires_at <= now else "RUNNING"
     else:
