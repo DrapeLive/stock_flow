@@ -274,6 +274,7 @@ class InvoiceSetupEvidenceTests(TestCase):
               mock.patch.object(verification, "_expectations_current", return_value=True),
               mock.patch.object(verification, "active_request_administrator", return_value=True),
               mock.patch("apps.business.datasets.operating_context"), mock.patch.object(Order.objects, "filter"),
+              mock.patch("apps.tally.invoice_stock_allocation.layout_candidates", return_value=[{"master": 23}]) as candidates,
               mock.patch.object(authority, "_reviews") as reviews,
               mock.patch.object(verification, "verify_evidence") as verify,
               mock.patch.object(verification, "_finish") as finish):
@@ -282,6 +283,7 @@ class InvoiceSetupEvidenceTests(TestCase):
             check = verification.connector_action(state, "device", request)["check"]
             self.assertFalse(check["discover_item_invoice"])
             self.assertEqual(check["stock_allocation"], expected["stock_allocation"])
+            candidates.assert_not_called()
             reviews.return_value.filter.assert_called_with(details__allocation_review=7,
                 details__reference_voucher_guid="reviewed-guid", details__reference_voucher_date__lte=expected["date"])
             request.data = {"action": "report_invoice_setup_check", "request": 18, "evidence": self.evidence}
@@ -297,7 +299,10 @@ class InvoiceSetupEvidenceTests(TestCase):
             window.pop(verification.SLOT)
             request.data = {"action": "claim_invoice_setup_check", "stock_location_check": True}
             found.return_value = None
-            self.assertTrue(verification.connector_action(state, "device", request)["check"]["discover_item_invoice"])
+            check = verification.connector_action(state, "device", request)["check"]
+            self.assertTrue(check["discover_item_invoice"])
+            self.assertEqual(check["invoice_layout_candidates"], [{"master": 23}])
+            candidates.assert_called_once_with(state.connection, expected)
             window.pop(verification.SLOT)
             request.data["reuse_setup"] = True
             checked_at = verification.timezone.now()

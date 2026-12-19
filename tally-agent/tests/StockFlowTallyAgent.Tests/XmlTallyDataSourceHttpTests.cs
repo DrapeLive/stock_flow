@@ -445,6 +445,51 @@ public class XmlTallyDataSourceHttpTests
             _dataSource.RequireInstalledOptionalCompanyAsync("http://127.0.0.1:9000", "Fixture", company, default));
     }
 
+    [Fact]
+    public async Task InvoiceLayoutReadsTheSynchronizedCandidateInsteadOfScanningRecentInvoices()
+    {
+        var company = Guid.NewGuid();
+        var voucher = $"{company:D}-00000011";
+        var location = $"{company:D}-00000059";
+        var companyXml = $"<RESPONSE><COMPANY><NAME>Fixture</NAME><GUID>{company}</GUID></COMPANY></RESPONSE>";
+        var godown = $"<GODOWN NAME='Depot'><GUID>{location}</GUID></GODOWN>";
+        var doc = $"""
+            <RESPONSE><COLLECTION><VOUCHER><GUID>{voucher}</GUID><MASTERID>17</MASTERID><DATE>20260823</DATE>
+              <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME><CLASSNAME>Standard</CLASSNAME><VCHENTRYMODE>Item Invoice</VCHENTRYMODE>
+              <ISINVOICE>Yes</ISINVOICE><ISCANCELLED>No</ISCANCELLED><ISDELETED>No</ISDELETED>
+              <ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Other</STOCKITEMNAME></ALLINVENTORYENTRIES.LIST>
+              <ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Selected</STOCKITEMNAME><ACTUALQTY>1 Nos</ACTUALQTY>
+                <BILLEDQTY>1 Nos</BILLEDQTY><AMOUNT>100</AMOUNT><BATCHALLOCATIONS.LIST><GODOWNNAME>Depot</GODOWNNAME>
+                <BATCHNAME>Primary Batch</BATCHNAME><TRACKINGNUMBER>Not Applicable</TRACKINGNUMBER>
+                <ACTUALQTY>1 Nos</ACTUALQTY><BILLEDQTY>1 Nos</BILLEDQTY><AMOUNT>100</AMOUNT>
+                </BATCHALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>
+            </VOUCHER></COLLECTION></RESPONSE>
+            """;
+        string[] responses = [companyXml, doc,
+            companyXml, $"<RESPONSE><COLLECTION>{godown}</COLLECTION></RESPONSE>"];
+        SetupMockMultiResponse(responses.Select(xml => Tuple.Create(HttpStatusCode.OK, xml)).ToArray());
+        var result = await _dataSource.CaptureInvoiceLayoutAsync("http://127.0.0.1:9000", new(company, "Fixture", ""),
+            "Sales", "Standard", "Selected", new DateTime(2026, 12, 19),
+            JsonSerializer.SerializeToElement(new[] { new { guid = voucher, master = 17, date = "2026-08-23" } }), default);
+        Assert.Contains(voucher, result["item_invoice_example"]);
+        Assert.Contains(location, result["example_stock_location"]);
+    }
+
+    [Fact]
+    public async Task InvoiceLayoutCanVerifyOneStorageLocationWithoutVoucherHistory()
+    {
+        var company = Guid.NewGuid();
+        var location = $"{company:D}-00000059";
+        SetupMockMultiResponse([Tuple.Create(HttpStatusCode.OK, $"""
+            <RESPONSE><COLLECTION><GODOWN NAME='Depot'><GUID>{location}</GUID><HASNOSPACE>No</HASNOSPACE>
+            <ISINTERNAL>No</ISINTERNAL><ISEXTERNAL>No</ISEXTERNAL></GODOWN></COLLECTION></RESPONSE>
+            """)]);
+        var result = await _dataSource.CaptureInvoiceLayoutAsync("http://127.0.0.1:9000", new(company, "Fixture", ""),
+            "Sales", "Standard", "New stock", new DateTime(2026, 12, 19),
+            JsonSerializer.SerializeToElement(Array.Empty<object>()), default);
+        Assert.Contains(location, result["invoice_godowns"]);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]

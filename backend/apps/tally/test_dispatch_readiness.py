@@ -2192,6 +2192,11 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
                     invoice_snapshot={**original_job.invoice_snapshot, **fields})
                 self.assertFalse(candidates("3").exists(), fields)
                 self.assertTrue(candidates("4").exists(), fields)
+            TallyInvoiceSyncJob.objects.filter(pk=original_job.pk).update(invoice_snapshot={
+                **original_job.invoice_snapshot, "installed_gst_item_invoice": {"location_basis": "SOLE_COMPANY_GODOWN"},
+            })
+            self.assertFalse(candidates("4").exists())
+            self.assertTrue(candidates("5").exists())
             TallyInvoiceSyncJob.objects.filter(pk=original_job.pk).update(invoice_snapshot=original_job.invoice_snapshot)
             claimed = device_call("claim_optional_invoice", window)
             self.assertEqual(claimed.status_code, 200, claimed.data)

@@ -735,7 +735,7 @@ def refresh_status(order, context, connection, selection, *, online, sales_rule_
 
 
 def queue(order, context, actor, sales_id, voucher_id, class_name, *, legacy=False, voucher_date=None,
-          sales_rule_id=None, defer_when_busy=False):
+          sales_rule_id=None, defer_when_busy=False, for_execution=False):
     if order.status not in ("PACKED", "PENDING", "DISPATCHED") or context.mode != "TALLY":
         raise ValidationError("This order cannot be verified in Tally.")
     connection = operational_connections(context.brand_id, context=context).select_for_update(of=("self",)).first()
@@ -762,7 +762,8 @@ def queue(order, context, actor, sales_id, voucher_id, class_name, *, legacy=Fal
         created_at__gte=timezone.now() - MAX_AGE).order_by("-pk").first()
     if recent:
         cached = read(order, context, recent.pk)
-        if cached["status"] == "VERIFIED":
+        execution_evidence = cached.get("item_invoice_layout") or cached.get("accounting_invoice_verified")
+        if cached["status"] == "VERIFIED" and (not for_execution or execution_evidence):
             return cached
     work = fleet.audit(state, REQUEST, actor, expected=expected, installation=owner)
     entry[SLOT] = work.pk
@@ -1032,8 +1033,13 @@ def connector_action(state, owner, request):
         advertised = expected if window["invoice_stock_location_check"] else {
             key: value for key, value in expected.items() if key not in ("stock_allocation", "allocation_review")
         }
-        if window["invoice_stock_location_check"] and reviewed_item_layout(connection, expected):
-            advertised = {**advertised, "discover_item_invoice": False}
+        if window["invoice_stock_location_check"] and expected.get("discover_item_invoice") and not shared:
+            if reviewed_item_layout(connection, expected):
+                advertised = {**advertised, "discover_item_invoice": False}
+            else:
+                from .invoice_stock_allocation import layout_candidates
+
+                advertised = {**advertised, "invoice_layout_candidates": layout_candidates(connection, expected)}
         return {"check": {"request": pk, **advertised, **({"party_only": True} if shared else {}),
                           **{key: approved[key] for key in ("company", "company_guid", "endpoint")},
                           "data_directory": runtime["data_directory"], "provider_version": runtime["provider_version"]}}
@@ -1126,6 +1132,10 @@ def verify_evidence(expected, evidence, *, check_stock_location=True):
                        and example_keys <= evidence.keys())
     if has_example:
         keys.update(example_keys)
+    has_godowns = bool(expected.get("discover_item_invoice") and not has_example and isinstance(evidence, dict)
+                       and "invoice_godowns" in evidence)
+    if has_godowns:
+        keys.add("invoice_godowns")
     if not isinstance(evidence, dict) or evidence.keys() != keys:
         raise ValueError("The connector returned incomplete invoice setup evidence.")
     until = datetime.strptime(expected["date"], "%Y-%m-%d").date()
@@ -1158,6 +1168,10 @@ def verify_evidence(expected, evidence, *, check_stock_location=True):
         from .invoice_stock_allocation import observed_invoice_layout
 
         layout = observed_invoice_layout(source, evidence, expected)
+    elif has_godowns:
+        from .invoice_stock_allocation import sole_location_layout
+
+        layout = sole_location_layout(source, evidence, expected)
     return {"date": expected["date"], "item": item, "unit": unit, "hsn": hsn,
             "voucher_class": expected["voucher"]["class"], "gst_rate": str(rates["IGST"]),
             **{f"{head.lower()}_rate": format(rate, "f") for head, rate in rates.items()},

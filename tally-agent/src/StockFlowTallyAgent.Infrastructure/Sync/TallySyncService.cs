@@ -1421,14 +1421,11 @@ public class TallySyncService
                             var selected = check.GetProperty("voucher");
                             var until = DateTime.ParseExact(check.GetProperty("date").GetString()!, "yyyy-MM-dd",
                                 System.Globalization.CultureInfo.InvariantCulture);
+                            check.TryGetProperty("invoice_layout_candidates", out var candidates);
                             var layout = await source.CaptureInvoiceLayoutAsync(endpoint!, observed,
                                 selected.GetProperty("name").GetString()!, selected.GetProperty("class").GetString() ?? "",
-                                check.GetProperty("stock").GetProperty("name").GetString()!, until, ct);
-                            if (layout is { } example)
-                            {
-                                evidence["item_invoice_example"] = example.Voucher.ToString(SaveOptions.DisableFormatting);
-                                evidence["example_stock_location"] = example.Location.ToString(SaveOptions.DisableFormatting);
-                            }
+                                check.GetProperty("stock").GetProperty("name").GetString()!, until, candidates, ct);
+                            foreach (var entry in layout) evidence.Add(entry.Key, entry.Value);
                         }
                         await source.RequireExactCompanyAsync(endpoint!, company, guid, ct);
                         evidence["party"] = XmlTallyDataSource.MasterObjects(parties, "LEDGER").Single().ToString(SaveOptions.DisableFormatting);

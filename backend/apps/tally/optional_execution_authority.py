@@ -13,6 +13,7 @@ from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from . import company_onboarding, fleet, invoice_stock_allocation
+from .invoice_stock_allocation import SOLE_LOCATION
 from .gst import ZERO_TAX_TREATMENTS
 from .invoice_setup_verification import (
     PREPARED, RESULT, SLOT, _current_party, _expectations, _latest_result, _preparation_only, _value, _xml, new_bill_allocations,
@@ -29,13 +30,14 @@ LIVE_SETUP = "OPTIONAL_LIVE_SETUP"
 BUSINESS_APPROVED = "INVOICE_BUSINESS_APPROVED"
 SEND_REQUESTED = "INVOICE_OPTIONAL_SEND_REQUESTED"
 SEND_ATTENTION = "INVOICE_OPTIONAL_SEND_ATTENTION"
-EXTENDED_OPTIONAL_CONTRACT = "4"
-INSTALLED_OPTIONAL_CONTRACTS = {"1", "2", "3", EXTENDED_OPTIONAL_CONTRACT}
+SOLE_LOCATION_CONTRACT = "5"
+EXTENDED_OPTIONAL_CONTRACTS = {"4", SOLE_LOCATION_CONTRACT}
+INSTALLED_OPTIONAL_CONTRACTS = {"1", "2", "3", *EXTENDED_OPTIONAL_CONTRACTS}
 ROUTINE_OPTIONAL_CONTRACTS = INSTALLED_OPTIONAL_CONTRACTS - {"1"}
-TALLY_BILL_OPTIONAL_CONTRACTS = {"3", EXTENDED_OPTIONAL_CONTRACT}
+TALLY_BILL_OPTIONAL_CONTRACTS = {"3", *EXTENDED_OPTIONAL_CONTRACTS}
 LAYOUT_UNAVAILABLE = (
-    "Tally could not confirm an Item Invoice for this stock item and voucher class. "
-    "Check the stock item and the Sales rule’s voucher type and class in Invoice Setup."
+    "Tally verified your Sales rule but could not confirm one stock location for the selected item. "
+    "Check the item’s active location, batch and delivery tracking settings in Tally."
 )
 ACTIONS = {"claim_optional_invoice", "recheck_optional_invoice", "report_optional_invoice", "recover_optional_readback"}
 
@@ -49,6 +51,15 @@ def extended_invoice_scope(snapshot_field):
                    f"{snapshot_field}__sales_rule__treatment__isnull": False})
             | Q(**{f"{snapshot_field}__sales_rule__treatment__isnull": False,
                    f"{snapshot_field}__sales_rule__treatment__in": ZERO_TAX_TREATMENTS}))
+
+
+def compatible_optional_jobs(jobs, contract):
+    if contract not in EXTENDED_OPTIONAL_CONTRACTS:
+        jobs = jobs.exclude(extended_invoice_scope("invoice_snapshot"))
+    if contract != SOLE_LOCATION_CONTRACT:
+        jobs = jobs.exclude(invoice_snapshot__installed_gst_item_invoice__location_basis__isnull=False,
+                            invoice_snapshot__installed_gst_item_invoice__location_basis=SOLE_LOCATION)
+    return jobs
 
 
 def requires_live_invoice_check(draft):
@@ -196,7 +207,7 @@ def hold_send_request(invoice, context, actor, digest):
 
         selection, day = _setup_selection(row["snapshot"])
         verification = queue(invoice.dispatch_order, context, actor, *selection, voucher_date=day,
-                             sales_rule_id=row["snapshot"]["sales_rule"]["id"], defer_when_busy=True)
+                             sales_rule_id=row["snapshot"]["sales_rule"]["id"], defer_when_busy=True, for_execution=True)
         if verification["status"] == "VERIFIED" and not live_setup(invoice, connection, context, row):
             raise ValidationError(LAYOUT_UNAVAILABLE)
         if "request" in verification:
@@ -240,8 +251,11 @@ def releasable_send_requests(connection, context, *, contract):
         details__sha256=OuterRef("details__candidate_sha256"))
     if contract not in TALLY_BILL_OPTIONAL_CONTRACTS:
         requests = requests.exclude(Exists(prepared.filter(details__snapshot__bill_allocation_policy="TALLY")))
-    if contract != EXTENDED_OPTIONAL_CONTRACT:
+    if contract not in EXTENDED_OPTIONAL_CONTRACTS:
         requests = requests.exclude(Exists(prepared.filter(extended_invoice_scope("details__snapshot"))))
+    if contract != SOLE_LOCATION_CONTRACT:
+        requests = requests.exclude(Exists(finished.filter(
+            details__result__item_invoice_layout__reference__location_basis=SOLE_LOCATION)))
     return requests
 
 
@@ -803,7 +817,8 @@ def refresh_queued(job, connection, context):
         raise ValidationError(latest.get("message") or "The live accounting facts differ from the approved invoice.")
     if not job.requested_by or not active_request_administrator(job.requested_by_id, context.brand_id):
         raise ValidationError("The administrator who authorized this send is no longer active.")
-    queue(order, context, job.requested_by, *selection, legacy=legacy, voucher_date=voucher_date, sales_rule_id=sales_rule_id)
+    queue(order, context, job.requested_by, *selection, legacy=legacy, voucher_date=voucher_date,
+          sales_rule_id=sales_rule_id, for_execution=not legacy)
     return False
 
 

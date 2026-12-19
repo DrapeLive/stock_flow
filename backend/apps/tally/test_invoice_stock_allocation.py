@@ -4,7 +4,7 @@ from xml.etree import ElementTree
 
 from rest_framework.exceptions import ValidationError
 
-from .invoice_stock_allocation import observed_invoice_layout, verify_allocation
+from .invoice_stock_allocation import observed_invoice_layout, sole_location_layout, verify_allocation
 from .invoice_setup_verification import verify_current_stock_location
 
 
@@ -76,3 +76,29 @@ class InvoiceStockAllocationTests(TestCase):
                 self.location, f"{uuid4()}-00000002")}, expected)
         stock.find("ISBATCHWISEON").text = "Yes"
         self.assertIsNone(observed_invoice_layout(stock, evidence, expected))
+
+    def test_live_layout_can_use_the_selected_item_from_a_mixed_voucher(self):
+        stock = ElementTree.fromstring(self.packet["stock"])
+        expected = {"stock": self.scope["stock"], "date": "2026-12-11",
+                    "voucher": {"name": self.scope["voucher_type"], "class": self.scope["voucher_class"]}}
+        voucher = self.packet["independent"].replace("</VOUCHER>", """
+            <ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Unrelated shoe</STOCKITEMNAME></ALLINVENTORYENTRIES.LIST>
+            <DATE>20261210</DATE><MASTERID>4</MASTERID></VOUCHER>""")
+        evidence = {"item_invoice_example": voucher, "example_stock_location": self.packet["location"]}
+        self.assertEqual(observed_invoice_layout(stock, evidence, expected)["allocation"]["godown"], "Test Depot")
+        with self.assertRaisesRegex(ValueError, "bounded"):
+            observed_invoice_layout(stock, {**evidence, "item_invoice_example": voucher.replace("Test Shirt", "Other")}, expected)
+
+    def test_new_item_can_use_sole_verified_storage_without_historical_voucher(self):
+        stock = ElementTree.fromstring(self.packet["stock"])
+        expected = {"stock": self.scope["stock"], "voucher": {"class": "Item 5%"}}
+        location = self.packet["location"].replace("</GODOWN>", "<HASNOSPACE>No</HASNOSPACE>"
+            "<ISINTERNAL>No</ISINTERNAL><ISEXTERNAL>No</ISEXTERNAL></GODOWN>")
+        evidence = {"invoice_godowns": f"<GODOWNS>{location}</GODOWNS>"}
+        layout = sole_location_layout(stock, evidence, expected)
+        self.assertEqual(layout["reference"], {"location_basis": "SOLE_COMPANY_GODOWN"})
+        self.assertEqual(layout["allocation"], {"godown": "Test Depot", "godown_identity": self.location,
+            "stock_identity": self.scope["stock"]["id"], "batch": "Primary Batch", "tracking": "Not Applicable"})
+        for unsafe in (f"{location}{location}", location.replace("<HASNOSPACE>No", "<HASNOSPACE>Yes"),
+                       location.replace("<ISEXTERNAL>No</ISEXTERNAL>", "")):
+            self.assertIsNone(sole_location_layout(stock, {"invoice_godowns": f"<GODOWNS>{unsafe}</GODOWNS>"}, expected))

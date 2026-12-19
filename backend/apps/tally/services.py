@@ -768,7 +768,7 @@ def installed_optional_uses_creation_date(connection, gst_profile=None):
 
 def installed_optional_requests(connection, revision, *, contract):
     from .optional_execution_authority import (
-        EXTENDED_OPTIONAL_CONTRACT, ROUTINE_OPTIONAL_CONTRACTS, TALLY_BILL_OPTIONAL_CONTRACTS, extended_invoice_scope,
+        ROUTINE_OPTIONAL_CONTRACTS, TALLY_BILL_OPTIONAL_CONTRACTS, compatible_optional_jobs,
     )
 
     jobs = TallyInvoiceSyncJob.objects.filter(
@@ -786,9 +786,7 @@ def installed_optional_requests(connection, revision, *, contract):
         )
         jobs = jobs.exclude(tracked, invoice_snapshot__has_key="bill_allocation_policy",
                             invoice_snapshot__bill_allocation_policy="TALLY")
-    if contract != EXTENDED_OPTIONAL_CONTRACT:
-        jobs = jobs.exclude(extended_invoice_scope("invoice_snapshot"))
-    return jobs
+    return compatible_optional_jobs(jobs, contract)
 
 
 def queue_installed_optional_invoice(job, actor, *, automatic=False):

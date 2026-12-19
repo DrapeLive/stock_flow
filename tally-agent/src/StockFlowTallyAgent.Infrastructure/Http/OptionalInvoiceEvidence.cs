@@ -124,8 +124,11 @@ public partial class XmlTallyDataSource
         var facts = approved.GetProperty("approval_facts");
         var verifyStockLocation = native && invoice.InvoiceRepresentation == "INVENTORY"
             && approved.TryGetProperty("stock_allocation", out _);
-        if (verifyStockLocation && !reuseSetup)
-            await VerifyOptionalStockLocationAsync(invoice, approved.GetProperty("stock_allocation"), company, mockedExchange, ct);
+        var soleLocation = approved.TryGetProperty("installed_gst_item_invoice", out var itemProfile)
+            && itemProfile.TryGetProperty("location_basis", out var basis) && basis.GetString() == "SOLE_COMPANY_GODOWN";
+        if (verifyStockLocation && (!reuseSetup || soleLocation))
+            await VerifyOptionalStockLocationAsync(invoice, approved.GetProperty("stock_allocation"), company, mockedExchange, ct,
+                soleLocation: soleLocation);
         var installedGstPilot = native && approved.TryGetProperty("installed_gst_item_invoice", out _);
         var recurringGstInvoice = UsesVerifiedGstProfile(approved, native);
         var accounting = UsesVerifiedAccountingProfile(approved, native);
@@ -234,12 +237,17 @@ public partial class XmlTallyDataSource
             typeFacts.GetProperty("guid").GetString(), company);
         var ledgerOnlyTest = invoice.InvoiceRepresentation == "ACCOUNTING" && invoice.InvoiceTaxMode == "NO_GST_TEST";
         var inventoryField = ObservationField(voucherType, "ISINVENTORYVOUCHER");
-        var requireItemWitness = installedGstPilot && voucherType.Elements("ISINVENTORYVOUCHER").Count() <= 1 &&
+        var implicitItemType = installedGstPilot && voucherType.Elements("ISINVENTORYVOUCHER").Count() <= 1 &&
             string.IsNullOrEmpty(inventoryField) && typeFacts.GetProperty("inventory").ValueKind == JsonValueKind.Null;
+        var approvedStandardLayout = implicitItemType && invoice.VoucherClass.Length > 0
+            && approved.TryGetProperty("installed_gst_item_invoice", out var itemProfile)
+            && itemProfile.TryGetProperty("location_basis", out var basis)
+            && basis.GetString() == "SOLE_COMPANY_GODOWN" && UniqueField(voucherType, "PARENT") == "Sales";
+        var requireItemWitness = implicitItemType && !approvedStandardLayout;
         if (UniqueField(voucherType, "NUMBERINGMETHOD") != typeFacts.GetProperty("numbering_method").GetString()
             || accounting && (UniqueField(voucherType, "PARENT") != "Sales"
                 || ParseOptionalFlag(ObservationField(voucherType, "AFFECTSSTOCK")) == true)
-            || !accounting && !ledgerOnlyTest && !requireItemWitness &&
+            || !accounting && !ledgerOnlyTest && !requireItemWitness && !approvedStandardLayout &&
             (typeFacts.GetProperty("inventory").ValueKind is not (JsonValueKind.True or JsonValueKind.False)
                 || ParseOptionalFlag(inventoryField) != typeFacts.GetProperty("inventory").GetBoolean()))
             throw new InvalidOperationException("The voucher type capability or numbering changed.");
@@ -286,7 +294,7 @@ public partial class XmlTallyDataSource
                 mockedExchange, ct, native: true);
             var sale = CollectionRows(witness, "VOUCHER", native: true).Single();
             var lines = approved.GetProperty("grouped_lines").EnumerateArray().ToArray();
-            var referenceItems = sale.Elements("ALLINVENTORYENTRIES.LIST").Where(item => item.HasElements).ToArray();
+            var referenceItems = lines.Length == 0 ? [] : InvoiceStockLines(sale, invoice.Lines[0].StockItemName);
             if (UniqueField(sale, "GUID") != pilot.GetProperty("reference_voucher_guid").GetString()
                 || UniqueField(sale, "DATE") != date.ToString("yyyyMMdd", CultureInfo.InvariantCulture)
                 || UniqueField(sale, "VOUCHERTYPENAME") != invoice.VoucherType || !MatchesInvoiceClass(sale, invoice.VoucherClass)
@@ -335,7 +343,7 @@ public partial class XmlTallyDataSource
     }
 
     internal static async Task VerifyOptionalStockLocationAsync(OutboundInvoice invoice, JsonElement allocation, Guid company,
-        Func<string, CancellationToken, Task<XDocument>> exchange, CancellationToken ct)
+        Func<string, CancellationToken, Task<XDocument>> exchange, CancellationToken ct, bool soleLocation = false)
     {
         if (invoice.InvoiceRepresentation != "INVENTORY" ||
             invoice.Godown != allocation.GetProperty("godown").GetString() ||
@@ -344,61 +352,108 @@ public partial class XmlTallyDataSource
             new[] { invoice.Godown, invoice.BatchName, invoice.TrackingNumber }.Any(string.IsNullOrWhiteSpace))
             throw new InvalidOperationException("The invoice allocation differs from the approved stock location, batch or tracking.");
         var id = MasterCaptureSync.RecordIdentity(allocation.GetProperty("godown_identity").GetString()!, company);
-        var request = BuildCollectionRequest("StockFlowInvoiceGodown", "Godown", invoice.TallyCompanyName, "Name", "GUID");
-        var response = await RehearseInvoiceExchange(invoice, company, WithVoucherFilter(request, $"$GUID = \"{id}\""),
+        var request = soleLocation ? InvoiceGodownCensus(invoice.TallyCompanyName)
+            : WithVoucherFilter(BuildCollectionRequest("StockFlowInvoiceGodown", "Godown", invoice.TallyCompanyName, "Name", "GUID"),
+                $"$GUID = \"{id}\"");
+        var response = await RehearseInvoiceExchange(invoice, company, request,
             exchange, ct, native: true);
         var rows = CollectionRows(response, "GODOWN", native: true);
         if (rows.Count != 1)
             throw new InvalidOperationException("Tally did not return the exact approved stock location.");
-        RequireMaster(rows, invoice.Godown, id, company);
+        var location = RequireMaster(rows, invoice.Godown, id, company);
+        if (soleLocation && (!StoresOwnStock(location) || invoice.BatchName != "Primary Batch" || invoice.TrackingNumber != "Not Applicable"))
+            throw new InvalidOperationException("The sole stock location or its inventory settings changed before sending.");
     }
 
-    internal async Task<(XElement Voucher, XElement Location)?> CaptureInvoiceLayoutAsync(string endpoint,
-        CompanyXmlObservation company, string type, string voucherClass, string item, DateTime until, CancellationToken ct)
+    private static string InvoiceGodownCensus(string companyName)
     {
-        const int Limit = 5;
-        if (string.IsNullOrWhiteSpace(type) || new[] { type, voucherClass }.Any(value => value.Length > 120 ||
-                value.Any(character => char.IsControl(character) || character is '"' or '\\')))
-            return null;
-        var metadata = BuildVoucherCollectionRequest(until.AddYears(-1), until, company.Company,
-            metadataOnly: true, observation: true);
-        var request = XDocument.Parse(WithVoucherFilter(metadata,
-            $"$VoucherTypeName = \"{type}\" AND $ClassName = \"{voucherClass}\" AND NOT $IsCancelled"));
-        var definition = request.Descendants("COLLECTION").Single();
-        definition.Add(new XElement("SORT", "Default : -$MasterID"), new XElement("MAX", Limit));
-        var response = await PostXmlAsync(endpoint, request.ToString(SaveOptions.DisableFormatting), ct);
-        var candidates = CollectionRows(response, "VOUCHER", native: true);
-        if (candidates.Count > Limit) return null;
-        foreach (var candidate in candidates)
+        var request = XDocument.Parse(BuildCollectionRequest("StockFlowInvoiceGodowns", "Godown", companyName,
+            "Name", "GUID", "HasNoSpace", "IsInternal", "IsExternal"));
+        request.Descendants("COLLECTION").Single().Add(new XElement("MAX", 2));
+        return request.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static bool StoresOwnStock(XElement location) =>
+        new[] { "HASNOSPACE", "ISINTERNAL", "ISEXTERNAL" }.All(field => ObservationField(location, field) == "No");
+
+    private static XElement[] InvoiceStockLines(XElement voucher, string item) => voucher.Elements()
+        .Where(row => row.HasElements && row.Name.LocalName is "ALLINVENTORYENTRIES.LIST" or "INVENTORYENTRIES.LIST")
+        .Where(row => ObservationField(row, "STOCKITEMNAME") == item).ToArray();
+
+    internal async Task<Dictionary<string, string>> CaptureInvoiceLayoutAsync(string endpoint,
+        CompanyXmlObservation company, string type, string voucherClass, string item, DateTime until,
+        JsonElement hints, CancellationToken ct)
+    {
+        var result = new Dictionary<string, string>();
+        if (hints.ValueKind != JsonValueKind.Array || hints.GetArrayLength() > 3) return result;
+        var identities = new Dictionary<int, (string Guid, DateTime Date)>();
+        foreach (var candidate in hints.EnumerateArray())
         {
-            if (ObservationField(candidate, "VOUCHERTYPENAME") != type ||
-                (ObservationField(candidate, "CLASSNAME") ?? "") != voucherClass ||
-                ObservationField(candidate, "VCHENTRYMODE") != "Item Invoice" ||
-                ObservationField(candidate, "ISCANCELLED") != "No" || ObservationField(candidate, "ISDELETED") != "No" ||
-                !int.TryParse(ObservationField(candidate, "MASTERID"), out var masterId) || masterId <= 0 ||
-                !DateTime.TryParseExact(ObservationField(candidate, "DATE"), "yyyyMMdd", CultureInfo.InvariantCulture,
-                    DateTimeStyles.None, out var date) || date < until.AddYears(-1) || date > until)
-                continue;
-            var identity = ObservationField(candidate, "GUID");
-            if (identity is null || MasterCaptureSync.NormalizeRecordIdentity(identity, company.Guid) != identity)
-                continue;
-            var detail = await CaptureInstalledItemInvoiceAsync(endpoint, company, date, masterId, identity, ct);
-            var voucher = CollectionRows(detail, "VOUCHER", native: true).Single();
-            var lines = voucher.Elements().Where(row => row.HasElements &&
-                row.Name.LocalName is "ALLINVENTORYENTRIES.LIST" or "INVENTORYENTRIES.LIST").ToArray();
-            if (lines.Length is < 1 or > 50 || lines.Any(line => ObservationField(line, "STOCKITEMNAME") != item))
-                continue;
-            var locations = lines.SelectMany(line => line.Elements("BATCHALLOCATIONS.LIST")
-                    .Where(batch => batch.HasElements)).Select(row => ObservationField(row, "GODOWNNAME")).Distinct().ToArray();
-            if (locations is not [string location] || location.Length is < 1 or > 120 ||
-                location.Any(character => char.IsControl(character) || character is '"' or '\\'))
-                continue;
-            var where = BuildCollectionRequest("StockFlowInvoiceLayoutGodown", "Godown", company.Company, "Name", "GUID");
-            var found = await PostXmlAsync(endpoint, WithVoucherFilter(where, $"$Name = \"{location}\""), ct);
-            var rows = CollectionRows(found, "GODOWN", native: true);
-            if (rows.Count == 1) return (voucher, rows[0]);
+            var identity = candidate.GetProperty("guid").GetString();
+            if (candidate.GetProperty("master").TryGetInt32(out var masterId) && masterId > 0
+                && identity is not null && MasterCaptureSync.NormalizeRecordIdentity(identity, company.Guid) == identity
+                && DateTime.TryParseExact(candidate.GetProperty("date").GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var date) && date <= until)
+                identities.TryAdd(masterId, (identity, date));
         }
-        return null;
+
+        var vouchers = new List<XElement>();
+        if (identities.Count > 0)
+        {
+            var query = BuildVoucherCollectionRequest(identities.Values.Min(row => row.Date), until, company.Company, observation: true);
+            var filter = string.Join(" OR ", identities.Keys.Select(id => FormattableString.Invariant($"$MasterID = {id}")));
+            await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
+            vouchers = CollectionRows(await PostXmlAsync(endpoint, WithVoucherFilter(query, filter), ct), "VOUCHER", native: true);
+            await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
+        }
+
+        XElement? selectedVoucher = null;
+        string[]? selectedAllocation = null;
+        foreach (var voucher in vouchers)
+        {
+            if (!int.TryParse(ObservationField(voucher, "MASTERID"), NumberStyles.None, CultureInfo.InvariantCulture, out var master)
+                || !identities.Remove(master, out var identity) || ObservationField(voucher, "GUID") != identity.Guid)
+                throw new InvalidDataException("The provider returned a different or duplicate invoice layout identity.");
+            if (ObservationField(voucher, "DATE") != identity.Date.ToString("yyyyMMdd", CultureInfo.InvariantCulture)
+                || ObservationField(voucher, "VOUCHERTYPENAME") != type || !MatchesInvoiceClass(voucher, voucherClass)
+                || ObservationField(voucher, "VCHENTRYMODE") != "Item Invoice" || ObservationField(voucher, "ISINVOICE") != "Yes"
+                || ObservationField(voucher, "ISCANCELLED") != "No" || ObservationField(voucher, "ISDELETED") != "No")
+                continue;
+            var lines = InvoiceStockLines(voucher, item);
+            if (lines.Length is < 1 or > 50)
+                continue;
+            foreach (var line in lines)
+            {
+                if (line.Elements("BATCHALLOCATIONS.LIST").Where(row => row.HasElements).ToArray() is not [var batch]
+                    || new[] { "ACTUALQTY", "BILLEDQTY", "AMOUNT" }.Any(field => ObservationField(line, field) is not { Length: > 0 } value
+                        || value != ObservationField(batch, field)))
+                    return result;
+                string[] allocation = [ObservationField(batch, "GODOWNNAME") ?? "", ObservationField(batch, "BATCHNAME") ?? "",
+                    ObservationField(batch, "TRACKINGNUMBER") ?? ""];
+                if (allocation.Any(value => value.Length is < 1 or > 120 || value.Any(char.IsControl))
+                    || selectedAllocation is not null && !selectedAllocation.SequenceEqual(allocation, StringComparer.Ordinal))
+                    return result;
+                selectedAllocation = allocation;
+            }
+            selectedVoucher ??= voucher;
+        }
+        if (selectedVoucher is null || selectedAllocation is null)
+        {
+            var locations = CollectionRows(await PostXmlAsync(endpoint, InvoiceGodownCensus(company.Company), ct), "GODOWN", native: true);
+            if (locations is [var sole] && StoresOwnStock(sole))
+                result["invoice_godowns"] = new XElement("GODOWNS", sole).ToString(SaveOptions.DisableFormatting);
+            return result;
+        }
+        var name = selectedAllocation[0];
+        if (name.Any(character => character is '"' or '\\')) return result;
+        var where = BuildCollectionRequest("StockFlowInvoiceLayoutGodown", "Godown", company.Company, "Name", "GUID");
+        var found = CollectionRows(await PostXmlAsync(endpoint, WithVoucherFilter(where, $"$Name = \"{name}\""), ct), "GODOWN", native: true);
+        if (found is [var exact])
+        {
+            result["item_invoice_example"] = selectedVoucher.ToString(SaveOptions.DisableFormatting);
+            result["example_stock_location"] = exact.ToString(SaveOptions.DisableFormatting);
+        }
+        return result;
     }
 
     internal static bool IsApprovedInvoiceReference(string reference, long invoiceId) =>

@@ -1446,7 +1446,7 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         {
             request.Headers.Add("X-Tally-Installation", installation);
             request.Headers.Add("X-Tally-Installation-Key", fleetSecret);
-            request.Headers.Add("X-Tally-Optional-Contract", "4");
+            request.Headers.Add("X-Tally-Optional-Contract", "5");
         }
         if (settings?.ProviderWindow is { } window)
             request.Headers.Add("X-Tally-Provider-Window", window);

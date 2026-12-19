@@ -5,14 +5,46 @@ from re import fullmatch
 from xml.etree import ElementTree
 
 from django.db import IntegrityError, OperationalError, connections, transaction
+from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 
 from .invoice_setup_verification import PREPARED, _config_digest, _identity, _value, _xml, review_config_matches
-from .models import TallyManagementAudit
+from .models import TallyManagementAudit, TallyVoucherVersion
 from .stock_mapping import master_record_id
 
 
 REVIEW = "INVOICE_STOCK_ALLOCATION_REVIEW"
+SOLE_LOCATION = "SOLE_COMPANY_GODOWN"
+
+
+def layout_candidates(connection, expected):
+    """Pick bounded read hints from verified history. Tally still supplies the live allocation."""
+    invoice = {"entry_mode": "Item Invoice", "item_lines": [{"tally_stock_item_name": expected["stock"]["name"]}]}
+    if expected["voucher"]["class"]:
+        invoice["voucher_class"] = expected["voucher"]["class"]
+    rows = TallyVoucherVersion.objects.filter(
+        run__company_id=connection.company_id, run__connection=connection,
+        run__workspace_revision=expected["revision"], run__status__in=("COMPLETED", "SUPERSEDED"),
+        disposition="VERIFIED", voucher__connection=connection, voucher__is_cancelled=False,
+        evidence__source_epoch=expected["epoch"], evidence__voucher_type=expected["voucher"]["name"],
+        evidence__state__in=("REGULAR", "OPTIONAL"), evidence__invoice__contains=invoice,
+        evidence__voucher_date__lte=expected["date"],
+    )
+    if not expected["voucher"]["class"]:
+        rows = rows.filter(Q(evidence__invoice__voucher_class="") | Q(evidence__invoice__voucher_class=None)
+                           | Q(evidence__invoice__voucher_class__isnull=True))
+    rows = rows.order_by("-voucher__voucher_date", "-voucher_id", "-pk").values_list(
+        "evidence__voucher_guid", "evidence__master_id", "evidence__voucher_date",
+    )[:12]
+    company_guid = connection.dataset_observed_guid
+    candidates = {}
+    for guid, master, day in rows:
+        if (guid and master_record_id(guid, company_guid) == guid and type(master) is int and 0 < master < 2**31
+                and isinstance(day, str) and fullmatch(r"\d{4}-\d{2}-\d{2}", day)):
+            candidates.setdefault(guid, {"guid": guid, "master": master, "date": day})
+        if len(candidates) == 3:
+            break
+    return list(candidates.values())
 
 
 def current(connection, scope, identities, voucher_class):
@@ -105,7 +137,7 @@ def allocated(snapshot, decision):
     return {**snapshot, "stock_allocation": decision["details"]["allocation"], "stock_allocation_review": decision["id"]}
 
 
-def _reference(packet, key, company, stock_name, voucher_type, voucher_class, *, optional):
+def _reference(packet, key, company, stock_name, voucher_type, voucher_class, *, optional, mixed=False):
     voucher = _xml(packet, key, "VOUCHER")
     identity = _value(voucher, "GUID")
     if (not master_record_id(identity, company) or not identity.startswith(f"{company}-")
@@ -116,6 +148,8 @@ def _reference(packet, key, company, stock_name, voucher_type, voucher_class, *,
         raise ValueError("The allocation witness does not match this company's Item Invoice class and voucher state.")
     lines = [line for tag in ("ALLINVENTORYENTRIES.LIST", "INVENTORYENTRIES.LIST")
              for line in voucher.findall(tag) if len(line)]
+    if mixed:
+        lines = [line for line in lines if _value(line, "STOCKITEMNAME") == stock_name]
     if not lines or len(lines) > 50:
         raise ValueError("Supply a bounded Item Invoice witness for the selected stock item.")
     allocations = []
@@ -143,7 +177,7 @@ def observed_invoice_layout(stock, evidence, expected):
     if optional not in ("Yes", "No"):
         raise ValueError("The source voucher state is unavailable.")
     identity, allocation = _reference(evidence, "item_invoice_example", company, expected["stock"]["name"],
-                                      expected["voucher"]["name"], expected["voucher"]["class"] or "", optional=optional)
+                                      expected["voucher"]["name"], expected["voucher"]["class"] or "", optional=optional, mixed=True)
     day = datetime.strptime(_value(witness, "DATE"), "%Y%m%d").date()
     master_id = int(_value(witness, "MASTERID"))
     if not 0 < master_id < 2**31 or day.isoformat() > expected["date"]:
@@ -159,6 +193,27 @@ def observed_invoice_layout(stock, evidence, expected):
         "reference": {"reference_voucher_guid": identity, "reference_master_id": master_id,
                       "reference_voucher_date": day.isoformat()},
     }
+
+
+def sole_location_layout(stock, evidence, expected):
+    """Use Tally's unbatched, untracked allocation at its sole storage location."""
+    locations = list(_xml(evidence, "invoice_godowns", "GODOWNS"))
+    if _value(stock, "ISBATCHWISEON") != "No" or len(locations) != 1 or locations[0].tag != "GODOWN":
+        return None
+    if not expected["voucher"]["class"] and _value(_xml(evidence, "voucher", "VOUCHERTYPE"), "ISINVENTORYVOUCHER") != "Yes":
+        return None
+    location = locations[0]
+    if any(_value(location, field) != "No" for field in ("HASNOSPACE", "ISINTERNAL", "ISEXTERNAL")):
+        return None
+    company = expected["stock"]["id"].rsplit("-", 1)[0]
+    identity = master_record_id(_value(location, "GUID"), company)
+    name = (location.get("NAME") or _value(location, "NAME")).strip()
+    if not identity or not 0 < len(name) <= 120:
+        raise ValueError("Tally did not identify its sole stock location.")
+    _identity(location, {"id": identity, "name": name})
+    return {"allocation": {"godown": name, "godown_identity": identity, "stock_identity": expected["stock"]["id"],
+                           "batch": "Primary Batch", "tracking": "Not Applicable"},
+            "reference": {"location_basis": SOLE_LOCATION}}
 
 
 def verify_allocation(packet, *, company, stock, voucher_type, voucher_class):
