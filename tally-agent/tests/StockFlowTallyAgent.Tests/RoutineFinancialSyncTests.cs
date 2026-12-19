@@ -14,6 +14,25 @@ namespace StockFlowTallyAgent.Tests;
 public class RoutineFinancialSyncTests
 {
     [Fact]
+    public void DeferralRequiresANewerExactVoucherAndAnEmptyNonPostingAnchor()
+    {
+        var day = new DateTime(2026, 11, 6);
+        var key = new TallyAlterKey(10, "voucher-1");
+        var retained = JsonSerializer.SerializeToElement(new { accounting_effect = "NON_ACCOUNTING", postings = Array.Empty<object>() });
+        var anchor = new VoucherCensusRow(key, 1, day, false, true, "Sales");
+        var detail = new Voucher { ExternalId = key.Identity, AlterId = 11, Date = day.AddDays(1),
+            VoucherType = "Sales", IsOptional = false, RawXml = "<VOUCHER/>" };
+        var proof = LiveFinancialVerification.ReadFutureVoucher(anchor, detail, retained, day);
+        Assert.Equal((11L, DateOnly.FromDateTime(detail.Date), "REGULAR"), (proof.AlterId, proof.VoucherDate, proof.State));
+        Assert.Equal(key.Marker, anchor.Key.Marker);
+        var posted = JsonSerializer.SerializeToElement(new { accounting_effect = "POSTED", postings = new[] { "10.00" } });
+        Assert.Throws<InvalidDataException>(() => LiveFinancialVerification.ReadFutureVoucher(anchor, detail, posted, day));
+        Assert.Throws<InvalidDataException>(() => LiveFinancialVerification.ReadFutureVoucher(anchor, detail, retained, day.AddDays(1)));
+        detail.AlterId = key.Marker;
+        Assert.Throws<InvalidDataException>(() => LiveFinancialVerification.ReadFutureVoucher(anchor, detail, retained, day));
+    }
+
+    [Fact]
     public void InitialPagesResumeOnlyForTheSameScopeAndFreshDayBook()
     {
         var path = Path.Combine(Path.GetTempPath(), $"first-finance-{Guid.NewGuid():N}.db");

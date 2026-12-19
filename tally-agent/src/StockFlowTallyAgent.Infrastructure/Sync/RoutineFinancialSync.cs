@@ -312,7 +312,7 @@ internal static class RoutineFinancialSync
         }, ct);
     }
 
-    internal static async Task<(JsonElement Plan, InitialFinancialPages? Pages)> CaptureConnectedPlanAsync(
+    internal static async Task<(JsonElement Plan, InitialFinancialPages? Pages, int DeferredCount)> CaptureConnectedPlanAsync(
         TallyBackendClient backend, ConnectionSettings settings, SqliteSettingsRepository? journal,
         XmlTallyDataSource source, string endpoint, string name, Guid company, Guid epoch, CustomerRefreshRuntime runtime,
         CancellationToken ct, IProgress<SyncProgress>? progress, MasterSourceWindow masters)
@@ -349,10 +349,12 @@ internal static class RoutineFinancialSync
         };
         var submitted = await backend.FleetAsync(settings,
             new { action = "routine_finance_submit", envelope = payload, finish_no_change = true }, ct);
-        if (submitted.TryGetProperty("no_change", out var verified) && verified.GetBoolean()) return default;
+        if (submitted.TryGetProperty("no_change", out var verified) && verified.GetBoolean())
+            return (default, null, evidence.FutureVouchers.Count);
         var result = await backend.FleetAsync(settings, new { action = "routine_finance_ready" }, ct);
-        if (result.TryGetProperty("plan", out var plan)) return (plan, pages);
-        if (result.TryGetProperty("no_change", out var unchanged) && unchanged.GetBoolean()) return default;
+        if (result.TryGetProperty("plan", out var plan)) return (plan, pages, evidence.FutureVouchers.Count);
+        if (result.TryGetProperty("no_change", out var unchanged) && unchanged.GetBoolean())
+            return (default, null, evidence.FutureVouchers.Count);
         throw new InvalidDataException("StockFlow could not accept the completed financial observation.");
     }
 

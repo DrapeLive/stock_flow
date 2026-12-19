@@ -18,7 +18,7 @@ from .financial_baseline_review import (
     ROUTINE, ConnectedVerifierAuthority, _binding, last_routine_decision, routine_authority, routine_scope,
 )
 from .models import TallyFinancialCheckpoint, TallyLedger, TallyMasterCheckpoint, TallyOutstandingSnapshot, TallySyncRun, TallyVoucherType
-from .serializers import ActualVoucherBatchInput, SyncStartSerializer
+from .serializers import ActualVoucherBatchInput, FutureFinancialVoucherSerializer, SyncStartSerializer
 from .services import canonical_hash
 from .voucher_history import _json
 
@@ -333,6 +333,34 @@ def registered_key(state, owner, scope):
                                           and candidate.get("scope") == routine_scope(scope)) else None
 
 
+def validate_future_vouchers(result, connection, scope, voucher_types, initial):
+    serializer = FutureFinancialVoucherSerializer(data=result.get("FutureVouchers", []), many=True, max_length=12)
+    serializer.is_valid(raise_exception=True)
+    deferred = serializer.validated_data
+    if not deferred:
+        return []
+    if initial:
+        raise ValidationError("The first verified accounting window cannot defer retained vouchers.")
+    identities = {row["voucher_guid"] for row in deferred}
+    if len(identities) != len(deferred) or identities.intersection(row["voucher_guid"] for row in result["Vouchers"]):
+        raise ValidationError("A future voucher cannot be duplicated or published in the current window.")
+    retained = {identity: evidence for identity, disposition, evidence in
+                finance.retained_financial_versions(connection.pk, scope["workspace_revision"], scope["epoch"])
+                .filter(external_id__in=identities).values_list("external_id", "disposition", "evidence")
+                if disposition == "VERIFIED"}
+    start, end = (date.fromisoformat(result[key]) for key in ("From", "To"))
+    for row in deferred:
+        identity = row["voucher_guid"]
+        old = retained.get(identity)
+        if (not old or identity != f'{scope["company_guid"]}-{row["master_id"]:08x}'
+                or old["master_id"] != row["master_id"] or old["alter_id"] >= row["alter_id"]
+                or old["accounting_effect"] != "NON_ACCOUNTING" or old["postings"]
+                or not start <= date.fromisoformat(old["voucher_date"]) <= end
+                or row["voucher_date"] <= end or row["voucher_type"] not in voucher_types):
+            raise ValidationError("Only a verified non-posting voucher with a newer revision beyond the cutoff can be deferred.")
+    return _json(deferred)
+
+
 def compile_live_observation(payload, intent, connection, scope, decision, checkpoint):
     if (not intent or set(payload) != {"authority", "connection", "request", "nonce", "observation", "voucher_types"}
             or payload["authority"] != decision.pk or payload["connection"] != connection.pk
@@ -345,14 +373,15 @@ def compile_live_observation(payload, intent, connection, scope, decision, check
     if (observed_at is None or timezone.is_naive(observed_at) or not observed_at <= timezone.now()
             or (not initial and (not checkpoint or checkpoint.publication.source_snapshot_at >= observed_at
                 or UUID(result["Publication"]) != checkpoint.publication.sync_id
-                or result["From"] != checkpoint.source["period_start"] or result["Currency"] != checkpoint.source["movement_currency"]))
+                or result["From"] != checkpoint.source["period_start"] or result["Currency"] != checkpoint.source["movement_currency"]
+                or end_date < date.fromisoformat(checkpoint.source["period_end"])))
             or (initial and (result["Publication"] != str(UUID(int=0)) or start_date.day != 1
                 or end_date != timezone.localdate(parse_datetime(intent["started_at"]))
                 or (end_date.year - start_date.year) * 12 + end_date.month - start_date.month >= 12
                 or not fullmatch(r"[A-Z]{3}", result["Currency"])))
             or timezone.now() - observed_at > MAX_EVIDENCE_AGE or observed_at < parse_datetime(intent["started_at"])
             or result["Company"] != scope["company_guid"] or result["Epoch"] != scope["epoch"]
-            or not start_date <= end_date <= timezone.localdate()
+            or not start_date <= end_date <= timezone.localdate(observed_at)
             or type(result["VoucherCount"]) is not int
             or not (0 if initial else checkpoint.record_count) <= result["VoucherCount"] <= 100000
             or not fullmatch(r"[0-9a-f]{64}", result["CensusSha256"])
@@ -363,16 +392,18 @@ def compile_live_observation(payload, intent, connection, scope, decision, check
     if initial and (result["VoucherCount"] != len(result["Vouchers"])
                     or any(row["accounting_effect"] == "UNKNOWN" for row in result["Vouchers"])):
         raise ValidationError("Initial voucher identities and accounting effects are incomplete.")
+    deferred = validate_future_vouchers(result, connection, scope, payload["voucher_types"], initial)
     if not initial and not result["Vouchers"]:
         if result["VoucherCount"] != checkpoint.record_count or result["AffectedLedgers"]:
             raise ValidationError("A no-change observation cannot add coverage or balances.")
-        return {"no_change": True}
+        return {"no_change": True, **({"future_vouchers": deferred} if deferred else {})}
 
     capture = {"protocol": finance.PROTOCOL, "company_guid": result["Company"], "capture_type": finance.HISTORY,
                "transport": "XML", "completeness": "COMPLETE", "voucher_scope": finance.POSTED_MOVEMENTS,
                "period_start": result["From"], "period_end": result["To"], "accounting_date": result["To"],
                "base_currency": result["Currency"], **({} if initial else {"movement_base": result["Publication"]}),
-               "movement_balances": result["AffectedLedgers"], "envelope_sha256": result["CensusSha256"]}
+               "movement_balances": result["AffectedLedgers"], "envelope_sha256": result["CensusSha256"],
+               **({"future_vouchers": deferred} if deferred else {})}
     rows = result["Vouchers"]
     batches = [{"batch_index": index // 100, "company_guid": result["Company"],
                 "envelope_sha256": result["CensusSha256"], "vouchers": rows[index:index + 100]}
@@ -472,6 +503,8 @@ def connector_action(state, owner, request):
                 intent["no_change_receipt"] = {"digest": canonical_hash(envelope), "publication": checkpoint.publication_id}
                 observation = envelope["observation"]
                 window["verified_financial_through"] = observation.get("to") or observation["To"]
+                if plan.get("future_vouchers"):
+                    window["future_vouchers"] = plan["future_vouchers"]
                 state.save(update_fields=["installations"])
                 return {"accepted": True, "no_change": True}
             intent["envelope"] = envelope
@@ -507,6 +540,8 @@ def connector_action(state, owner, request):
         if connected:
             observation = intent["envelope"]["observation"]
             window["verified_financial_through"] = observation.get("to") or observation["To"]
+            if plan.get("future_vouchers"):
+                window["future_vouchers"] = plan["future_vouchers"]
         intent.pop("envelope", None)
         state.save(update_fields=["installations"])
         return {"no_change": True}

@@ -1433,6 +1433,75 @@ class ActualFinancialTests(ActivationFixture):
         self.assertEqual(TallyVoucherVersion.objects.filter(disposition="VERIFIED").count(), 2)
         self.assertEqual(TallyVoucherVersion.objects.filter(disposition="REPLAY").count(), 1)
 
+    def test_future_nonposting_anchor_survives_an_independent_publication_and_is_retried(self):
+        from rest_framework.exceptions import ValidationError
+
+        original = {**self.voucher_row(), "voucher_guid": self.company + "-0000001f",
+                    "state": "OPTIONAL", "accounting_effect": "NON_ACCOUNTING", "postings": []}
+        second = {**original, "voucher_guid": self.company + "-00000020", "master_id": 32}
+        scope, start, batch, url = self.prepare(actual.HISTORY, [original, second], movement_currency="INR")
+        with self.settings(TALLY_ACTUAL_MASTER_BASELINE=scope):
+            self.start_batch(start, batch, url)
+            self.assertEqual(self.connector_post(url + "/finalize/").status_code, 200)
+        TallyVoucherType.objects.create(company=self.brand, connection=self.first,
+                                       external_id=self.company + "-00000010", name="Journal")
+        decision = SimpleNamespace(pk=99, details={"scope": {"company_guid": self.company},
+                                                 "authorization": "enrolled_company"})
+        fields = ("voucher_guid", "master_id", "alter_id", "voucher_date", "voucher_type", "state")
+        deferred = {**{field: original[field] for field in fields}, "voucher_date": "2026-11-02",
+                    "alter_id": 74, "state": "REGULAR", "detail_sha256": "c" * 64}
+        edited = {**second, "alter_id": 74, "voucher_number": "edited-optional"}
+        regular = {**self.voucher_row(), "voucher_guid": original["voucher_guid"], "alter_id": deferred["alter_id"],
+                   "voucher_date": deferred["voucher_date"]}
+        months = [{"debit": "0.00", "credit": "0.00", "closing": "0.00"}] * 7
+        reports = [{"ledger_guid": ledger.external_id, "opening": "0.00", "report_sha256": "a" * 64,
+                    "months": [*months, {"debit": debit, "credit": credit, "closing": closing}]}
+                   for ledger, debit, credit, closing in ((self.ledger, "-20.00", "0.00", "-20.00"),
+                                                          (self.counter, "0.00", "20.00", "20.00"))]
+        with mock.patch.object(actual, "require_actual", return_value=self.scope), mock.patch.object(
+            routine_financial, "company_authority", return_value=decision,
+        ):
+            for change, retained, future, end, balances in (
+                (edited, original, [deferred], "2026-11-01", []),
+                (regular, edited, [], "2026-11-02", reports),
+            ):
+                checkpoint = TallyFinancialCheckpoint.objects.get()
+                stamp = timezone.now()
+                intent = {"connected": True, "request": 123, "nonce": str(uuid4()), "sync_id": str(uuid4()),
+                          "started_at": (stamp - timedelta(seconds=1)).isoformat()}
+                census = sorted((change, retained), key=lambda row: row["voucher_guid"])
+                observation = {"Company": self.company, "Epoch": self.scope["epoch"],
+                               "Publication": str(checkpoint.publication.sync_id), "From": "2026-04-01", "To": end,
+                               "ObservedAt": stamp.isoformat(), "Currency": "INR", "VoucherCount": 2,
+                               "Vouchers": [change], "AffectedLedgers": balances, "FutureVouchers": future,
+                               "CensusSha256": canonical_hash([[row[key] for key in fields] for row in census]),
+                               "ReferenceSha256": "b" * 64}
+                payload = {"authority": decision.pk, "connection": self.first.pk, "request": intent["request"],
+                           "nonce": intent["nonce"], "voucher_types": ["Journal"], "observation": observation}
+                if future:
+                    for invalid in ({**deferred, "voucher_date": end},
+                                    {**deferred, "alter_id": original["alter_id"]},
+                                    {**deferred, "master_id": second["master_id"]}):
+                        with self.assertRaises(ValidationError):
+                            routine_financial.connected_plan({**payload, "observation": {
+                                **observation, "FutureVouchers": [invalid]}}, intent, self.first, self.scope, decision, checkpoint)
+                plan = routine_financial.connected_plan(payload, intent, self.first, self.scope, decision, checkpoint)
+                self.assertEqual(plan["start"][FINANCIAL].get("future_vouchers", []), future)
+                serializer = SyncStartSerializer(data=plan["start"])
+                serializer.is_valid(raise_exception=True)
+                run, _ = start_sync(self.first, self.first.agent, {**serializer.validated_data,
+                    "_routine_finance": {**plan, "epoch": self.scope["epoch"], "request": intent["request"]}})
+                serializer = ActualVoucherBatchInput(data=plan["batches"][0])
+                serializer.is_valid(raise_exception=True)
+                actual.stage(run, self.first.agent, serializer.validated_data, actual.HISTORY)
+                self.assertEqual(finalize_sync(run, actor=self.first.agent).status, "COMPLETED")
+                self.assertEqual(TallyVoucher.objects.filter(connection=self.first).count(), 2)
+                self.assertEqual(TallyFinancialCheckpoint.objects.get().cursor, 0)
+                active = {row.external_id: row.evidence for row in actual.retained_financial_versions(
+                    self.first.pk, self.scope["workspace_revision"], self.scope["epoch"])}
+                self.assertEqual(active[retained["voucher_guid"]]["alter_id"], retained["alter_id"])
+                self.assertEqual(active[change["voucher_guid"]]["state"], change["state"])
+
     def test_older_settlement_edit_stays_pending_after_a_newer_publication(self):
         from types import SimpleNamespace
         from .ledger_outstandings import changed_party_ledgers

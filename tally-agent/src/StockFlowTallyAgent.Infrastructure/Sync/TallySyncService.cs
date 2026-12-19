@@ -740,13 +740,14 @@ public class TallySyncService
             }
             string financialStatus;
             InitialFinancialPages? initialPages = null;
+            var deferredCount = 0;
             try
             {
                 if (connectedFinance)
                 {
                     if (initialFinance)
                         progress?.Report(new("Verifying the first financial import"));
-                    (finance, initialPages) = await RoutineFinancialSync.CaptureConnectedPlanAsync(backend, settings,
+                    (finance, initialPages, deferredCount) = await RoutineFinancialSync.CaptureConnectedPlanAsync(backend, settings,
                         _settings as SqliteSettingsRepository, source, endpoint, name, company, epoch, masterRuntime, ct, progress, window);
                 }
                 if (finance.ValueKind == JsonValueKind.Undefined)
@@ -759,6 +760,8 @@ public class TallySyncService
                         ? $"Initial financial import complete. Published {count:N0} vouchers and reconciled ledger balances."
                         : $"Masters synchronized. Published {count:N0} verified voucher changes and reconciled their affected balances.";
                 }
+                if (deferredCount > 0)
+                    financialStatus += $" Deferred future-dated vouchers: {deferredCount:N0}. They will be checked again when eligible.";
             }
             catch (InvalidDataException error)
             {

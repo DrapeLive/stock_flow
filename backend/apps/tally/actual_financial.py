@@ -111,6 +111,7 @@ def check_manifest(data, capture, approval):
         or capture["completeness"] != "COMPLETE" or "incremental" in capture
         or (movement_scope and kind != HISTORY) or requires_base != ("base_currency" in capture)
         or (delta and (movement_scope != POSTED_MOVEMENTS or end != as_of or voucher_count > 1000))
+        or ("future_vouchers" in capture and not delta)
         or (delta or (initial and not paged)) != ("movement_balances" in capture)
         or (paged and (not initial or not ledger_batches or not 0 < ledger_count <= 100000))
         or (initial and (delta or movement_scope != POSTED_MOVEMENTS or end != as_of or (not paged and voucher_count > 1000)))

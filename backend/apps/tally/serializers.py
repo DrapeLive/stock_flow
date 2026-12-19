@@ -76,6 +76,16 @@ class MovementLedgerSerializer(serializers.Serializer):
     report_sha256 = serializers.RegexField(r"\A[0-9a-f]{64}\Z")
 
 
+class FutureFinancialVoucherSerializer(serializers.Serializer):
+    voucher_guid = serializers.CharField(min_length=45, max_length=45)
+    master_id = serializers.IntegerField(min_value=1, max_value=4294967295)
+    alter_id = serializers.IntegerField(min_value=1, max_value=2147483647)
+    voucher_date = serializers.DateField()
+    voucher_type = serializers.CharField(max_length=100)
+    state = serializers.ChoiceField(choices=("REGULAR", "OPTIONAL", "CANCELLED"))
+    detail_sha256 = serializers.RegexField(r"\A[0-9a-f]{64}\Z")
+
+
 class FinancialCaptureSerializer(serializers.Serializer):
     protocol = serializers.ChoiceField(choices=("SYNTHETIC_FINANCE_V1", "TALLY_XML_FINANCE_V1"))
     company_guid = serializers.UUIDField()
@@ -86,6 +96,7 @@ class FinancialCaptureSerializer(serializers.Serializer):
     incremental = serializers.DictField(required=False)
     movement_base = serializers.UUIDField(required=False)
     movement_balances = MovementLedgerSerializer(many=True, max_length=100, required=False)
+    future_vouchers = FutureFinancialVoucherSerializer(many=True, min_length=1, max_length=12, required=False)
     period_start = serializers.DateField(required=False)
     period_end = serializers.DateField(required=False)
     accounting_date = serializers.DateField(required=False)

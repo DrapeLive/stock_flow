@@ -242,6 +242,12 @@ The follow-up at `2347ee0e` uses live verified buyer location for new GST invoic
 
 After reconnection, the read-only financial census found the edited Optional at AlterID `81676`. Scheduled request `43` completed its master pass. Its follow-up financial publication stopped on a separate voucher, MasterID `34337`, that was retained as Optional on 19 December but now reads as a Regular voucher dated 20 December. Financial checkpoint `3` remains at 2,111 records through 19 December. The completeness safeguard prevented publishing the incomplete window. The backend still has one voucher identity and one outbound job for the authorized test. The saved Tally edit remains intact. A new imported voucher using the buyer-location fix and a published incremental return remain unverified.
 
+#### Incremental financial accounting cutoff
+
+The installed financial reader previously required every retained identity to appear inside the current typed census. It found the missing identity by exact native read, but classified its later date as invalid and stopped before reconciling the in-window change. The new path defers only an exact newer revision beyond the cutoff for a previously verified non-accounting voucher with no postings. The opening and closing proofs must agree. The old version remains in the logical census at its original AlterID, outside the live Day Book and enrichment inputs, so an eligible later capture discovers the revision without skipping it. Published deferrals are bound to the existing financial manifest. The accounting date never advances beyond the observation date. Disappearing, unverified, or previously posted vouchers still require positive retirement or balance evidence.
+
+The audit also found that ordinary native observation cannot establish deletion from omission, the live capture holds deltas exceeding 1,000 changed vouchers or 100 affected ledgers, and the existing scheduler retries financial holds at its normal interval after a successful master pass. Those limits remain open. Verified financial finalization continues to use the existing ledger reconciliation and durable workspace-scoped changes. Native Round Off and a fresh GST invoice through the buyer-location correction remain separate acceptance requirements.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

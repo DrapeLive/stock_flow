@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Xml.Linq;
 using StockFlowTallyAgent.Core.Models;
 using StockFlowTallyAgent.Infrastructure.Http;
@@ -16,7 +17,16 @@ internal sealed record LiveFinancialBasis(Guid Company, Guid Epoch, Guid Publica
 internal sealed record LiveFinancialEvidence(Guid Company, Guid Epoch, Guid Publication, DateTimeOffset ObservedAt,
     DateOnly From, DateOnly To, string Currency, string CensusSha256, int VoucherCount,
     IReadOnlyList<JsonElement> Vouchers, IReadOnlyList<ReviewedLedgerBalance> AffectedLedgers,
-    string ReferenceSha256);
+    string ReferenceSha256, IReadOnlyList<FutureFinancialVoucher> FutureVouchers);
+
+internal sealed record FutureFinancialVoucher(
+    [property: JsonPropertyName("voucher_guid")] string VoucherGuid,
+    [property: JsonPropertyName("master_id")] long MasterId,
+    [property: JsonPropertyName("alter_id")] long AlterId,
+    [property: JsonPropertyName("voucher_date")] DateOnly VoucherDate,
+    [property: JsonPropertyName("voucher_type")] string VoucherType,
+    [property: JsonPropertyName("state")] string State,
+    [property: JsonPropertyName("detail_sha256")] string DetailSha256);
 
 internal static class LiveFinancialVerification
 {
@@ -51,14 +61,14 @@ internal static class LiveFinancialVerification
         var (typesBefore, nonPostingTypes) = await CheckVoucherTypesAsync();
         progress?.Report(new("Reading voucher identity census"));
         var censusTiming = Stopwatch.StartNew();
-        var (opening, openingTerminalBook) = await ReadCensusAsync(basis.Retained.Select(Anchor));
+        var retained = basis.Retained.ToDictionary(row => row.GetProperty("voucher_guid").GetString()!, StringComparer.Ordinal);
+        var (opening, openingTerminalBook, future) = await ReadCensusAsync(basis.Retained.Select(Anchor));
         var census = RoutineFinancialSync.CensusDigest(opening.Values);
         source.QualificationLog?.Info($"Voucher census verified: elapsedMs={censusTiming.ElapsedMilliseconds} rows={opening.Count}");
         pages?.Bind(basis, census, companyBefore.PayloadSha256, typesBefore);
         var initialMovements = new Dictionary<string, Dictionary<(DateOnly Month, bool Debit), decimal>>(StringComparer.Ordinal);
         var voucherCount = 0;
         var byIdentity = opening.Values.ToDictionary(row => row.Key.Identity, StringComparer.Ordinal);
-        var retained = basis.Retained.ToDictionary(row => row.GetProperty("voucher_guid").GetString()!, StringComparer.Ordinal);
         foreach (var (key, prior) in retained)
         {
             if (!byIdentity.TryGetValue(key, out var current))
@@ -74,12 +84,13 @@ internal static class LiveFinancialVerification
             throw new InvalidDataException("The financial delta exceeds its verified publication limit.");
         var changes = new List<JsonElement>(pages is null ? changed.Length : 0);
         var evidence = new List<string>();
-        var sourceDays = opening.Values.ToLookup(row => row.Date);
+        var futureIds = future.Select(row => row.VoucherGuid).ToHashSet(StringComparer.Ordinal);
+        var sourceDays = opening.Values.Where(row => !futureIds.Contains(row.Key.Identity)).ToLookup(row => row.Date);
         var changedIds = changed.Select(row => row.Key.Identity).ToHashSet(StringComparer.Ordinal);
         var backfillLimit = changed.Length == 0 ? 512 : Math.Min(1, deltaLimit - changed.Length);
         var allocationBackfill = (basis.AllocationBackfill ?? []).ToHashSet(StringComparer.Ordinal);
         var backfill = (basis.AllocationBackfill ?? []).Concat(basis.InvoiceBackfill ?? []).Distinct(StringComparer.Ordinal)
-            .Where(key => byIdentity.ContainsKey(key) && !changedIds.Contains(key)).Take(backfillLimit)
+            .Where(key => byIdentity.ContainsKey(key) && !changedIds.Contains(key) && !futureIds.Contains(key)).Take(backfillLimit)
             .Select(key => byIdentity[key]);
         var reading = changed.Concat(backfill).ToArray();
         var backfillClock = Stopwatch.StartNew();
@@ -346,16 +357,27 @@ internal static class LiveFinancialVerification
         // Only a publication needs the second census to bracket its independent detail and balance reports.
         if (changes.Count != 0 || basis.Initial)
         {
-            var (closing, _) = await ReadCensusAsync(opening.Values);
-            if (census != RoutineFinancialSync.CensusDigest(closing.Values))
+            var (closing, _, closingFuture) = await ReadCensusAsync(opening.Values);
+            if (census != RoutineFinancialSync.CensusDigest(closing.Values) || !future.SequenceEqual(closingFuture))
                 throw new InvalidDataException("Voucher coverage changed while the independent reports were being read.");
+        }
+        else
+        {
+            foreach (var pending in future)
+            {
+                var anchor = opening[pending.MasterId];
+                if (pending != ReadFutureVoucher(anchor, await ReadMissingVoucherAsync(anchor), retained[pending.VoucherGuid], to))
+                    throw new InvalidDataException("A future-dated voucher changed while the accounting window was being verified.");
+            }
         }
         var companyAfter = await CheckCompanyAsync();
         if (companyBefore.PayloadSha256 != companyAfter.PayloadSha256 || typesBefore != (await CheckVoucherTypesAsync()).Digest)
             throw new InvalidDataException("The observed company or voucher type catalog changed during financial verification.");
         evidence.AddRange([companyBefore.PayloadSha256, typesBefore, census]);
+        if (future.Length != 0)
+            evidence.Add(MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(future)));
         return new(basis.Company, basis.Epoch, basis.Publication, DateTimeOffset.UtcNow, basis.From, basis.To, basis.Currency,
-            census, opening.Count, changes, balances, MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(evidence)));
+            census, opening.Count, changes, balances, MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(evidence)), future);
 
         bool HistoricalBudgetUsed() => backfillClock.Elapsed >= TimeSpan.FromMinutes(4) || backfillBytes >= backfillByteLimit;
 
@@ -431,7 +453,8 @@ internal static class LiveFinancialVerification
             }
         }
 
-        async Task<(Dictionary<long, VoucherCensusRow> Rows, Dictionary<long, XElement> TerminalBook)> ReadCensusAsync(
+        async Task<(Dictionary<long, VoucherCensusRow> Rows, Dictionary<long, XElement> TerminalBook,
+            FutureFinancialVoucher[] Future)> ReadCensusAsync(
             IEnumerable<VoucherCensusRow> anchors)
         {
             var known = anchors.ToArray();
@@ -440,31 +463,46 @@ internal static class LiveFinancialVerification
             var terminalBook = await source.CompleteTerminalVoucherCensusAsync(endpoint, name, basis.Company, to,
                 basis.VoucherTypes, censusRows, ct);
             var missing = known.Where(row => !censusRows.ContainsKey(row.MasterId)).Take(13).ToArray();
+            var deferred = new List<FutureFinancialVoucher>();
             if (missing.Length is > 0 and <= 12)
             {
                 foreach (var anchor in missing)
                 {
-                    // Only positive named evidence may recover a known identity. Omission never retires a voucher.
-                    Voucher detail;
-                    try
-                    {
-                        detail = await source.ReadVoucherObjectAsync(endpoint, anchor.MasterId, name, basis.Company.ToString("D"),
-                            ct, strictWhole: true);
-                    }
-                    catch (InvalidOperationException ex) when (!XmlTallyDataSource.IsProviderHeld(endpoint))
-                    {
-                        throw new InvalidDataException("A missing voucher could not be verified by its exact native identity.", ex);
-                    }
+                    var detail = await ReadMissingVoucherAsync(anchor);
                     if (detail.ExternalId != anchor.Key.Identity || detail.AlterId < anchor.Key.Marker
-                        || detail.AlterId > int.MaxValue || detail.Date < from || detail.Date > to
-                        || detail.IsOptional is not bool optional || !basis.VoucherTypes.Contains(detail.VoucherType, StringComparer.Ordinal)
-                        || (!anchor.Optional && !optional && !detail.IsCancelled))
+                        || detail.AlterId > int.MaxValue || detail.Date < from
+                        || detail.IsOptional is not bool optional || !basis.VoucherTypes.Contains(detail.VoucherType, StringComparer.Ordinal))
+                        throw new InvalidDataException("A voucher missing from the typed census differs from its exact retained identity or scope.");
+                    if (detail.Date > to)
+                    {
+                        if (!retained.TryGetValue(anchor.Key.Identity, out var prior))
+                            throw new InvalidDataException("A newly observed voucher moved outside the accounting window during capture.");
+                        // Keep the committed non-posting header for reconciliation and retry from its old AlterID.
+                        deferred.Add(ReadFutureVoucher(anchor, detail, prior, to));
+                        censusRows.Add(anchor.MasterId, anchor);
+                        continue;
+                    }
+                    if (!anchor.Optional && !optional && !detail.IsCancelled)
                         throw new InvalidDataException("A voucher missing from the typed census has no supported Optional or cancellation evidence.");
                     censusRows.Add(anchor.MasterId, new VoucherCensusRow(new(detail.AlterId, detail.ExternalId),
                         anchor.MasterId, detail.Date, detail.IsCancelled, optional, detail.VoucherType));
                 }
             }
-            return (censusRows, terminalBook);
+            return (censusRows, terminalBook, deferred.OrderBy(row => row.MasterId).ToArray());
+        }
+
+        async Task<Voucher> ReadMissingVoucherAsync(VoucherCensusRow anchor)
+        {
+            // Only positive named evidence may recover a known identity. Omission never retires a voucher.
+            try
+            {
+                return await source.ReadVoucherObjectAsync(endpoint, anchor.MasterId, name, basis.Company.ToString("D"),
+                    ct, strictWhole: true);
+            }
+            catch (InvalidOperationException ex) when (!XmlTallyDataSource.IsProviderHeld(endpoint))
+            {
+                throw new InvalidDataException("A missing voucher could not be verified by its exact native identity.", ex);
+            }
         }
 
         async Task<CompanyXmlObservation> CheckCompanyAsync()
@@ -486,6 +524,19 @@ internal static class LiveFinancialVerification
                     .Select(type => new { type.ExternalId, type.Name, type.NativeParent }))),
                 NonPostingDeliveryTypes(observed));
         }
+    }
+
+    internal static FutureFinancialVoucher ReadFutureVoucher(VoucherCensusRow anchor, Voucher detail, JsonElement retained, DateTime cutoff)
+    {
+        if (retained.GetProperty("accounting_effect").GetString() != "NON_ACCOUNTING"
+            || retained.GetProperty("postings").GetArrayLength() != 0)
+            throw new InvalidDataException("A previously posted or unverified voucher moved outside the accounting window and its balances require reconciliation.");
+        if (detail.Date <= cutoff || detail.ExternalId != anchor.Key.Identity || detail.AlterId <= anchor.Key.Marker
+            || detail.AlterId > int.MaxValue || detail.IsOptional is not bool optional || string.IsNullOrWhiteSpace(detail.RawXml))
+            throw new InvalidDataException("The provider did not prove a newer revision beyond the accounting cutoff.");
+        return new(detail.ExternalId, anchor.MasterId, detail.AlterId, DateOnly.FromDateTime(detail.Date), detail.VoucherType,
+            detail.IsCancelled ? "CANCELLED" : optional ? "OPTIONAL" : "REGULAR",
+            MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(detail.RawXml)));
     }
 
     internal static HashSet<string> NonPostingDeliveryTypes(IReadOnlyList<VoucherType> types)
