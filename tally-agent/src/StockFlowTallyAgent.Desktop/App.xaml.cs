@@ -25,6 +25,8 @@ public partial class App : Application
     private string BackgroundPreferencePath => Path.Combine(_profileDirectory, "run-in-background");
     private Forms.NotifyIcon? _trayIcon;
     private Mutex? _instance;
+    private EventWaitHandle? _openWindowRequest;
+    private RegisteredWaitHandle? _openWindowListener;
     private bool _exiting;
     internal bool RunInBackground { get; private set; }
     private static string ProfileRoot => Path.Combine(
@@ -170,11 +172,15 @@ public partial class App : Application
                 }
                 catch (ArgumentException) { } // The former connector has already exited.
             }
+            var showWindow = e.Args is ["--show"];
             var instanceDirectory = CanChangeBackend ? ProfileRoot : _profileDirectory;
             var profileHash = SHA256.HashData(Encoding.UTF8.GetBytes(instanceDirectory.ToUpperInvariant()));
-            _instance = new Mutex(false, $@"Local\StockFlowTallyAgent.{Convert.ToHexString(profileHash)}", out var firstInstance);
+            var instanceName = $@"Local\StockFlowTallyAgent.{Convert.ToHexString(profileHash)}";
+            _openWindowRequest = new EventWaitHandle(false, EventResetMode.AutoReset, $"{instanceName}.OpenWindow");
+            _instance = new Mutex(false, instanceName, out var firstInstance);
             if (!firstInstance)
             {
+                if (showWindow) _openWindowRequest.Set();
                 Shutdown();
                 return;
             }
@@ -195,7 +201,14 @@ public partial class App : Application
 #endif
             main.Closing += HideOnClose;
             if (RunInBackground) ShowTrayIcon();
-            if (saved.SignedOut || !RunInBackground) main.Show();
+            if (showWindow || saved.SignedOut || !RunInBackground) main.Show();
+            _openWindowListener = ThreadPool.RegisterWaitForSingleObject(_openWindowRequest, (_, _) =>
+            {
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (!_exiting) OpenWindow();
+                });
+            }, null, Timeout.Infinite, executeOnlyOnce: false);
             main.StartPolling();
         }
         catch (Exception ex)
@@ -304,6 +317,9 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _exiting = true;
+        _openWindowListener?.Unregister(null);
+        _openWindowRequest?.Dispose();
         RemoveTrayIcon();
         _instance?.Dispose();
         base.OnExit(e);

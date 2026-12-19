@@ -9,7 +9,7 @@
         <Component Id="ConnectorExecutable" Guid="C4BD20DB-2E96-46FB-AA55-C1D5B9D65D8E">
           <File Id="ConnectorApp" Source="$(var.Payload)\StockFlowTallyAgent.Desktop.exe" KeyPath="yes">
             <Shortcut Id="OpenConnector" Directory="ProgramMenuFolder" Name="XL Apparals Tally Connector"
-                      WorkingDirectory="ConnectorInstallFolder" />
+                      Arguments="--show" WorkingDirectory="ConnectorInstallFolder" />
           </File>
         </Component>
       </Directory>
