@@ -562,6 +562,8 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
     from .stock_mapping import checkpoint_observed_at, invoice_setup_stock_master
 
     catalog_id = config.get("invoice_stock_catalog_id")
+    if not catalog_id and not config.get("invoice_stock_master_id"):
+        raise ValidationError("Select the Tally stock item for this Item Invoice in Invoice Setup.")
     stock_master = None if catalog_id else invoice_setup_stock_master(connection)
     stock = master_record_id(catalog_id or getattr(stock_master, "external_id", None), connection.dataset_observed_guid)
     item = record("stock_masters", stock)

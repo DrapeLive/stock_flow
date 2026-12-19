@@ -122,6 +122,7 @@ def scoped_config(connection, rule, *, catalog=None):
     config = {**connection.accounting_config, "sales_ledger_id": sales.pk, "sales_ledger": sales.name,
               "voucher_type_id": voucher.pk, "voucher_type": voucher.name, "voucher_class": rule["voucher_class"],
               "optional_voucher_type_id": voucher.pk, "optional_voucher_name": voucher.name, "tax_ledgers": taxes}
+    config.setdefault("invoice_tax_mode", "NORMAL_GST")
     if mode:
         config["invoice_representation"] = mode
     if mode == "ACCOUNTING":

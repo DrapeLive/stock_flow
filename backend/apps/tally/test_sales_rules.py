@@ -105,6 +105,29 @@ class SalesRulesTests(SimpleTestCase):
         with self.assertRaises(ValidationError):
             resolve(self.connection, self.customer, DAY, rule_id="zero")
 
+    def test_taxable_sales_rule_uses_normal_gst_before_company_invoice_setup(self):
+        from .sales_rules import scoped_config
+
+        self.connection.pk, self.connection.company_id = 4, 5
+        self.connection.accounting_config = {}
+        taxes = [{"ledger_id": 21, "kind": "CGST", "rate": "2.50"},
+                 {"ledger_id": 22, "kind": "SGST", "rate": "2.50"}]
+        choice = {**self.local, "invoice_representation": "INVENTORY", "taxes": taxes}
+        with (patch("apps.tally.sales_rules.TallyLedger.objects.filter") as ledgers,
+              patch("apps.tally.sales_rules.TallyVoucherType.objects.filter") as vouchers,
+              patch("apps.tally.services.sales_ledger_classification", return_value="eligible"),
+              patch("apps.tally.services.tax_ledger_classification", return_value=True)):
+            ledgers.return_value.select_related.return_value.in_bulk.return_value = {
+                key: SimpleNamespace(pk=key, name=name) for key, name in ((11, "Sales"), (21, "CGST"), (22, "SGST"))
+            }
+            vouchers.return_value.first.return_value = SimpleNamespace(pk=7, name="Sales Invoice", is_inventory_voucher=True)
+            config = scoped_config(self.connection, choice)
+            self.assertEqual(config["invoice_tax_mode"], "NORMAL_GST")
+            self.assertEqual(config["tax_ledgers"], [{**tax, "ledger": tax["kind"]} for tax in taxes])
+            self.assertEqual(self.connection.accounting_config, {})
+            self.connection.accounting_config["invoice_tax_mode"] = "NO_GST_TEST"
+            self.assertEqual(scoped_config(self.connection, choice)["invoice_tax_mode"], "NO_GST_TEST")
+
     def test_accounting_rule_does_not_inherit_another_voucher_types_verification(self):
         from .sales_rules import scoped_config
 
