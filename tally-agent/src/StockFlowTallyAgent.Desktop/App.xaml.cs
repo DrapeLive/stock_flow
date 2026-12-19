@@ -331,7 +331,13 @@ public partial class App : Application
         private static HttpMessageHandler CreateTransport(string? origin)
         {
 #if STOCKFLOW_ISOLATED_BACKEND_PROFILE
-            var transport = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false };
+            var transport = new HttpClientHandler
+            {
+                AutomaticDecompression = System.Net.DecompressionMethods.GZip,
+                AllowAutoRedirect = false,
+                UseProxy = false,
+                UseCookies = false,
+            };
             var pin = typeof(App).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .SingleOrDefault(entry => entry.Key == "StockFlowIsolatedTlsSha256")?.Value;
             if (origin is null || new Uri(origin) is not { IsLoopback: true, Scheme: "https" } || pin is not { Length: 64 })

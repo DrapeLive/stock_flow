@@ -216,8 +216,8 @@ def connected_plan(payload, intent, connection, scope, decision, checkpoint):
     retained = finance.retained_financial_versions(connection.pk, scope["workspace_revision"], scope["epoch"])
     result = payload["observation"]
     if package.get("no_change"):
-        if (payload["voucher_types"] != types or retained.only("external_id").count() != checkpoint.record_count
-                or finance._paged_movement_census(retained) != result["CensusSha256"]):
+        if (payload["voucher_types"] != types
+                or finance._paged_movement_census(retained) != (checkpoint.record_count, result["CensusSha256"])):
             raise ValidationError("The no-change census differs from the committed checkpoint.")
         return package
     previous = {row.external_id: row for row in retained}

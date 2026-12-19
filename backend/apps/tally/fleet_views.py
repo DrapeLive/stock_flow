@@ -1,3 +1,4 @@
+from django.middleware.gzip import GZipMiddleware
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -129,8 +130,13 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
             return Response(ledger_voucher_sync.connector_action(state, owner, request),
                             headers={"Cache-Control": "private, no-store"})
         if isinstance(action, str) and action in routine_financial.LIVE_ACTIONS:
-            return Response(routine_financial.connector_action(state, owner, request),
-                            headers={"Cache-Control": "private, no-store"})
+            response = Response(routine_financial.connector_action(state, owner, request),
+                                headers={"Cache-Control": "private, no-store"})
+            if action in {"routine_finance_prepare", "routine_finance_basis"}:
+                # The verifier needs the exact retained basis over the wire, including prior postings.
+                gzip = GZipMiddleware(self.post)
+                response.add_post_render_callback(lambda rendered: gzip.process_response(request, rendered))
+            return response
         if action == "queue_actual_master":
             from .master_sync import PARTIAL_ACTUAL, require_actual
             from .scheduling import active_provider_work, claimed_work, request_rows

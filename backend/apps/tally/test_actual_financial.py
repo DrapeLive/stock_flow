@@ -1,7 +1,9 @@
 import os
+import json
 from copy import deepcopy
 from datetime import date, timedelta
 from decimal import Decimal
+from gzip import decompress
 from types import SimpleNamespace
 from time import perf_counter
 from unittest import mock, skipUnless
@@ -32,6 +34,48 @@ from .voucher_history import _json
 
 
 class NativeSettlementEvidenceTests(SimpleTestCase):
+    def test_paged_census_counts_and_hashes_the_same_rows_in_one_pass(self):
+        rows = [
+            ("fixture-1", 1, 7, "2026-12-01", "Receipt", "REGULAR"),
+            ("fixture-2", 2, 8, "2026-12-01", "Sales", "OPTIONAL"),
+        ]
+        scope = mock.Mock()
+        projected = scope.values_list.return_value
+        projected.iterator.return_value = iter(rows)
+        self.assertEqual(actual._paged_movement_census(scope), (2, canonical_hash(rows)))
+        projected.iterator.assert_called_once_with(chunk_size=500)
+        scope.count.assert_not_called()
+
+    def test_financial_basis_compression_preserves_the_authenticated_payload(self):
+        from rest_framework.renderers import JSONRenderer
+        from . import fleet_views
+
+        state = SimpleNamespace(installations={"owner": {}})
+        data = {"basis": {"Retained": [{"voucher_guid": str(uuid4()), "postings": ["10.00", "-10.00"]}] * 100}}
+        with (mock.patch.object(fleet_views, "operational_connections"),
+              mock.patch.object(fleet_views.company_onboarding, "governed", return_value=True),
+              mock.patch.object(fleet_views.fleet, "state_for", return_value=state),
+              mock.patch.object(fleet_views.fleet, "authenticate", return_value="owner") as authenticate,
+              mock.patch.object(routine_financial, "connector_action", return_value=data) as action):
+            for name, encoding in (("routine_finance_prepare", "gzip"), ("routine_finance_basis", ""),
+                                   ("routine_finance_submit", "gzip")):
+                request = SimpleNamespace(data={"action": name}, META={"HTTP_ACCEPT_ENCODING": encoding},
+                                          auth=SimpleNamespace(company=SimpleNamespace(pk=1), connection_id=2))
+                response = fleet_views.ConnectorFleetView().post(request)
+                authenticate.assert_called_with(state, request.auth, request)
+                action.assert_called_with(state, "owner", request)
+                response.accepted_renderer = JSONRenderer()
+                response.accepted_media_type = "application/json"
+                response.renderer_context = {}
+                response.render()
+                self.assertEqual(response["Cache-Control"], "private, no-store")
+                if name == "routine_finance_prepare":
+                    self.assertEqual(response["Content-Encoding"], "gzip")
+                    self.assertEqual(json.loads(decompress(response.content)), data)
+                else:
+                    self.assertNotIn("Content-Encoding", response)
+                    self.assertEqual(json.loads(response.content), data)
+
     def test_no_change_receipt_finishes_the_window_and_replays_only_at_the_same_checkpoint(self):
         from rest_framework.exceptions import PermissionDenied
         from . import fleet

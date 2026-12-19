@@ -7,6 +7,14 @@ namespace StockFlowTallyAgent.Tests;
 public class BackendHttpTransportTests
 {
     [Fact]
+    public void BackendTransportAcceptsCompressedFinancialResponses()
+    {
+        using var transport = BackendHttpTransport.Create();
+        Assert.Equal(DecompressionMethods.GZip, transport.AutomaticDecompression);
+        Assert.False(transport.AllowAutoRedirect);
+    }
+
+    [Fact]
     public void KeepsResolverPreferenceAndAllAddresses()
     {
         var v6 = IPAddress.Parse("2001:db8::1");

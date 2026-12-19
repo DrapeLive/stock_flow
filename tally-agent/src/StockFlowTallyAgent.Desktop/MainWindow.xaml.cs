@@ -118,13 +118,16 @@ public partial class MainWindow : Window
         try
         {
             var settings = await _settings.GetAsync();
-            await PollCompanyAsync(settings);
-            if (!_transitioning && _settings is SqliteSettingsRepository journal && _client is TallyBackendClient backend)
+            var backend = _client as TallyBackendClient;
+            Task<ConnectionSettings>? currentWorkspace = null;
+            Task<ConnectionSettings> PinCurrentAsync(ConnectionSettings current) =>
+                currentWorkspace ??= backend!.PinWorkspaceAsync(current);
+            await PollCompanyAsync(settings, pinWorkspace: backend is null ? null : PinCurrentAsync);
+            if (!_transitioning && _settings is SqliteSettingsRepository journal && backend is not null)
             {
                 var others = await journal.ReadOtherFleetCompaniesAsync(settings);
-                if (others.Count == 0) return;
-                var current = await backend.PinWorkspaceAsync(settings);
-                if (current.CommercialWorkspace is not { } workspace) return;
+                if (others.Count == 0 || (await PinCurrentAsync(settings)).CommercialWorkspace is not { } workspace)
+                    return;
                 var brand = workspace.Split(':', 2)[0];
                 foreach (var other in others)
                     await PollCompanyAsync(other, brand);
@@ -140,7 +143,8 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task PollCompanyAsync(ConnectionSettings settings, string? requiredBrand = null)
+    private async Task PollCompanyAsync(ConnectionSettings settings, string? requiredBrand = null,
+        Func<ConnectionSettings, Task<ConnectionSettings>>? pinWorkspace = null)
     {
         if (_transitioning || settings.SignedOut) return;
         try
@@ -169,7 +173,7 @@ public partial class MainWindow : Window
             {
                 try
                 {
-                    settings = await backend.PinWorkspaceAsync(settings);
+                    settings = await (pinWorkspace?.Invoke(settings) ?? backend.PinWorkspaceAsync(settings));
                     schedule.BackendReached();
                 }
                 catch (System.Net.Http.HttpRequestException ex)

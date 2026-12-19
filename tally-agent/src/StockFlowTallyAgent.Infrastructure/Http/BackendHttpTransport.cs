@@ -9,6 +9,7 @@ public static class BackendHttpTransport
 
     public static SocketsHttpHandler Create() => new()
     {
+        AutomaticDecompression = DecompressionMethods.GZip,
         AllowAutoRedirect = false,
         UseProxy = false,
         UseCookies = false,

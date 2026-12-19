@@ -566,7 +566,10 @@ def publish_vouchers(run, capture, ledger_rows=()):
     if initial:
         expected = set(TallyLedger.objects.filter(connection_id=run.connection_id,
             company_id=run.company_id).annotate(native=Lower("external_id")).values_list("native", flat=True))
-        census = _paged_movement_census(rows.order_by("external_id")) if paged else _movement_census({}, rows)
+        if paged:
+            _, census = _paged_movement_census(rows.order_by("external_id"))
+        else:
+            census = _movement_census({}, rows)
         unknown = (rows.filter(evidence__accounting_effect="UNKNOWN").exists() if paged else
                    any(row.evidence["accounting_effect"] == "UNKNOWN" for row in rows))
         if (cp or previous or census != capture["envelope_sha256"]
@@ -752,12 +755,14 @@ def _paged_movement_census(rows):
     fields = ("external_id", "evidence__master_id", "evidence__alter_id", "evidence__voucher_date",
               "evidence__voucher_type", "evidence__state")
     digest = sha256(b"[")
-    for index, row in enumerate(rows.values_list(*fields).iterator(chunk_size=500)):
-        if index:
+    count = 0
+    for row in rows.values_list(*fields).iterator(chunk_size=500):
+        if count:
             digest.update(b",")
         digest.update(json.dumps(row, separators=(",", ":"), default=str).encode("utf-8"))
+        count += 1
     digest.update(b"]")
-    return digest.hexdigest()
+    return count, digest.hexdigest()
 
 
 def reconcile_movement_balances(capture, previous, rows):
