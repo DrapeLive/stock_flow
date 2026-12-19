@@ -166,6 +166,12 @@ At the last check, the database contained 691 independently verified zero balanc
 
 An administrator requested an explicit retirement pause at 06:31:57 IST, and the installed connector positively acknowledged it at 06:32:14 IST. The test API and worker were healthy on `a3e1b6a4`. The retirement pause was preserved. A further scheduled outstanding pass under the final revision requires the administrator's workspace workflow to settle that pause. Whole-company gross outstanding acceptance remains open.
 
+### Mobile Tally group assignment
+
+On December 19 the installed mobile app loaded agents and groups, then received HTTP 403 on `POST /api/tally/assignments/`. The restored test routing policy still depended on the legacy prepared-ledger baseline, which is empty under automatic company onboarding. Revision `37aa074c` reuses the existing assignment route policy so the authenticated test administrator can assign and remove groups regardless of the onboarding path. The normal API still verifies the active workspace, same-business agent and group, and assignment conflicts.
+
+Ten focused PostgreSQL regressions passed. The deployed routing policy was exercised with the legacy baseline empty. The administrator could assign and remove a fixture group, and unauthorized users and a foreign agent were rejected. On the restored test service, HTTPS health returned 200 and an unauthenticated assignment request returned 401. The route fix required no mobile upgrade or Tally action.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
