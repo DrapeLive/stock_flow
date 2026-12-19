@@ -202,12 +202,14 @@ class ConnectorWorkspaceView(APIView):
                                 Q(scheduling__origin="manual") | ~Q(scheduling__has_key="origin"), status="QUEUED",
                             ).exists():
                                 body["queued_customer_refresh"] = evidence
-                            elif (body["operational_company"] and
-                                  (interval := configured_intervals(context).get("master")) is not None and
-                                  not claimed_work(state.connection)):
-                                schedule = master_diagnostics(
-                                    state.connection, interval, now, include_checkpoints=False,
-                                )
-                                if schedule["next_due_at"] is not None and schedule["next_due_at"] <= now:
+                            elif body["operational_company"]:
+                                lease = claimed_work(state.connection)
+                                if durable and fleet.owns_expired_master_capture(state, owner, lease, now):
                                     body["scheduled_master_refresh_due"] = True
+                                elif not lease and (interval := configured_intervals(context).get("master")) is not None:
+                                    schedule = master_diagnostics(
+                                        state.connection, interval, now, include_checkpoints=False,
+                                    )
+                                    if schedule["next_due_at"] is not None and schedule["next_due_at"] <= now:
+                                        body["scheduled_master_refresh_due"] = True
         return Response(body)

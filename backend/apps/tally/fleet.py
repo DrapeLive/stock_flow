@@ -374,10 +374,22 @@ def start_master(state, owner, request):
     return result
 
 
+def owns_expired_master_capture(state, owner, row, now):
+    from .master_sync import ADMISSION
+
+    window = state.installations[owner].get("window") or {}
+    return bool(row and row.status == "CLAIMED" and row.claim_expires_at and row.claim_expires_at <= now
+                and row.workspace_revision == state.workspace_revision and window.get("master_request") == row.pk
+                and row.scheduling.get(ADMISSION) is True and row.scheduling.get("fleet_owner") == owner
+                and row.scheduling.get("fleet_window") == window.get("id"))
+
+
 def recover_master_capture(state, owner, request, *, accounting=False, actual=False):
     from . import accounting_incremental, routine_financial
+    from .company_onboarding import governed
     from .financial_capture import FINANCIAL
     from .master_sync import ADMISSION, MASTER, admission, require_profile
+    from .scheduling import active_request_administrator, request_rows
     from .services import fail_sync
     from .ledger_voucher_sync import finish_interrupted
 
@@ -413,12 +425,22 @@ def recover_master_capture(state, owner, request, *, accounting=False, actual=Fa
         if run.status == "RUNNING":
             fail_sync(run, ["Extraction interrupted before publication."], actor=request.auth)
     published = row.status == "COMPLETED"
+    retry_initial = (actual and not state.pause and window.get(routine_financial.INITIAL)
+                     and owns_expired_master_capture(state, owner, row, timezone.now())
+                     and row.scheduling.get("origin") == "manual" and governed(state.connection_id)
+                     and active_request_administrator(row.requested_by_id, state.scope["brand"]))
     if not published and row.status == "CLAIMED":
         finish_request(row, "FAILED", failure="provider_unavailable")
     finish_interrupted(state, window)
     routine_financial.finish_interrupted(state, window)
     entry["last_window"] = {**entry.pop("window"), "completion": proof}
     state.save(update_fields=["installations"])
+    if retry_initial:
+        rows = request_rows(state.connection)
+        if not rows.filter(status="QUEUED").exists():
+            rows.create(company_id=state.scope["brand"], connection_id=state.connection_id,
+                        workspace_revision=state.workspace_revision, requested_by_id=row.requested_by_id,
+                        scheduling={"origin": "manual", "requested_installation": owner})
     audit(state, "FLEET_FINANCE_CAPTURE_RECOVERED" if accounting else "FLEET_MASTER_CAPTURE_RECOVERED",
           installation=owner, request=row.pk, window=window["id"],
           publication=row.sync_run_id if published else None)

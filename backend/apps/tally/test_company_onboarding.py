@@ -112,6 +112,9 @@ class DurableOnboardingTests(TransactionTestCase):
     def test_enrolled_admin_authorizes_first_master_capture(self):
         self._first_master_capture()
 
+    def test_interrupted_initial_refresh_is_recovered_by_the_enrolled_connector(self):
+        self._first_master_capture(interrupt_before_master=True)
+
     def test_existing_preparation_device_can_resume_after_durable_onboarding_is_enabled(self):
         from .company_onboarding import REQUEST, installation
 
@@ -292,7 +295,7 @@ class DurableOnboardingTests(TransactionTestCase):
         self.assertNotEqual(self.post(self.admin, switch_url, archive_current=True,
                                      confirmation=preview.data["confirmation"]).status_code, 200)
 
-    def _first_master_capture(self, *, legacy=False):
+    def _first_master_capture(self, *, legacy=False, interrupt_before_master=False):
         from .automatic_onboarding import STATISTICS
         from .master_sync import COMPONENTS
         from .scheduling import configured_intervals, master_diagnostics, synchronization_status
@@ -384,6 +387,36 @@ class DurableOnboardingTests(TransactionTestCase):
             "routine_finance_initial_paged": True})
         self.assertEqual(admission.status_code, 200, admission.data)
         self.assertTrue(admission.data["actual_master"]["routine_finance_initial"])
+        if interrupt_before_master:
+            blocked = self.post(connector, self.fleet_url, action="queue_actual_master")
+            self.assertEqual(blocked.status_code, 409, blocked.data)
+            workspace_url = "/api/tally/connector/workspace/"
+            with mock.patch("apps.tally.observation_views.configured_intervals", return_value={}):
+                status = connector.get(workspace_url, **headers(self.brand))
+                self.assertEqual(status.status_code, 200, status.data)
+                self.assertFalse(status.data.get("scheduled_master_refresh_due", False))
+                TallySyncRequest.objects.filter(pk=request["id"]).update(claim_expires_at=timezone.now())
+                status = connector.get(workspace_url, **headers(self.brand))
+                self.assertTrue(status.data["scheduled_master_refresh_due"])
+            self.assertEqual(TallySyncRequest.objects.get(pk=request["id"]).status, "CLAIMED")
+            held = self.post(connector, self.fleet_url, action="recover_actual_master",
+                             completion={**self.idle, "provider_idle": False})
+            self.assertEqual(held.status_code, 409, held.data)
+            recovered = self.post(connector, self.fleet_url, action="recover_actual_master", completion=self.idle)
+            self.assertEqual(recovered.status_code, 200, recovered.data)
+            self.assertEqual(recovered.data, {"recovered": True, "published": False})
+            self.assertEqual(TallySyncRequest.objects.get(pk=request["id"]).status, "FAILED")
+            repeated = self.post(connector, self.fleet_url, action="recover_actual_master", completion=self.idle)
+            self.assertFalse(repeated.data["recovered"])
+            replacement = TallySyncRequest.objects.get(connection=company, status="QUEUED")
+            self.assertEqual(replacement.requested_by_id, self.admin_user.pk)
+            reopened = self.post(connector, self.fleet_url, action="open")
+            self.assertEqual(reopened.status_code, 200, reopened.data)
+            next_claim = connector.get("/api/tally/connector/sync-requests/?supports_master_schedule=true",
+                HTTP_X_TALLY_PROVIDER_WINDOW=reopened.data["window"], **headers(self.brand))
+            self.assertEqual(next_claim.status_code, 200, next_claim.data)
+            self.assertEqual(next_claim.data["request"]["id"], replacement.pk)
+            return
         previous = active_post("/api/tally/sync/master-checkpoints/", {"sync_request_id": request["id"]}).data
         parts, window = {}, str(uuid4())
         pages = [{**page, "window": window} for page in pages]

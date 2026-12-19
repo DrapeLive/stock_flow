@@ -202,14 +202,14 @@ public class TallySyncService
         var requestFromDesktop = settings.FleetPause is null && settings.ManualDesktopRefresh is not null;
         if (requestFromDesktop && !CanReadApprovedRuntime(settings, settings.ManualDesktopRefresh))
             return "Open the approved isolated company in Tally before starting a sync.";
-        if (requestFromDesktop)
+        async Task QueueDesktopRefreshAsync(CancellationToken token)
         {
-            await backend.FleetAsync(settings, new { action = "queue_actual_master" }, ct);
+            await backend.FleetAsync(settings, new { action = "queue_actual_master" }, token);
             settings.QueuedCustomerRefresh = settings.ManualDesktopRefresh;
         }
         return await new FleetWorker(backend, _settings).RunAsync(settings, scoped => ProcessRefreshAsync(scoped, ct, progress),
             ct: ct, recoverSyntheticMaster: UsesSyntheticMasterSource, recoverSyntheticAccounting: UsesSyntheticAccountingSource,
-            recoverActualMaster: UsesApprovedXmlMaster(settings))
+            recoverActualMaster: UsesApprovedXmlMaster(settings), beforeOpen: requestFromDesktop ? QueueDesktopRefreshAsync : null)
             ?? "No refresh is queued. Request a sync in the XL Apparals app.";
     }
 

@@ -749,9 +749,22 @@ class ActualFinancialTests(ActivationFixture):
             return connector_action(state, self.scope, None, terminal, window,
                                     SimpleNamespace(data=data, auth=self.first.agent), checkpoint)
 
+        plan_request = {"action": PLAN, "ledger_revisions": dict.fromkeys(ledgers, 1), "change_driven": True}
+        with mock.patch("apps.tally.ledger_outstandings.GROUPED_WINDOW_SIZE", 2):
+            first_plan = request(plan_request)
+            self.assertEqual(len(first_plan["ledgers"]), 2)
+            resumed_request = TallySyncRequest.objects.create(company=self.brand, connection=self.first,
+                workspace_revision=revision, status="COMPLETED", completed_at=timezone.now())
+            resumed_window = {"verification_intent": {"finished": True}}
+            resumed = request(plan_request, resumed_request, resumed_window)
+            self.assertEqual(resumed["ledgers"], first_plan["ledgers"])
+            request({"action": SUBMIT, "sync_id": resumed["sync_id"], "ledger": "group",
+                     "attempts": dict.fromkeys(resumed["ledgers"], "UNAVAILABLE"), "reports": []},
+                    resumed_request, resumed_window)
+            self.assertEqual(set(request(plan_request)["ledgers"]), set(ledgers) - set(resumed["ledgers"]) - {non_bill})
+
         terminal = TallySyncRequest.objects.create(company=self.brand, connection=self.first, workspace_revision=revision,
             status="COMPLETED", completed_at=timezone.now(), scheduling={ATTEMPTS: receipt})
-        plan_request = {"action": PLAN, "ledger_revisions": dict.fromkeys(ledgers, 1), "change_driven": True}
         with CaptureQueriesContext(connection) as initial_queries:
             self.assertEqual(request(plan_request, terminal)["ledgers"], {})
         next_request = TallySyncRequest.objects.create(company=self.brand, connection=self.first,

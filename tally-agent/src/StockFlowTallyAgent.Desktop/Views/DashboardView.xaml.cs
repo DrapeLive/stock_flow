@@ -191,6 +191,12 @@ public partial class DashboardView : UserControl
             FinishProgress("Waiting for Tally company verification");
             SetState("Company verification required");
         }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict)
+        {
+            StatusText.Text = "The backend reports unresolved synchronization work. Open last sync details to see what needs attention.";
+            FinishProgress("Waiting for synchronization recovery");
+            SetState("Waiting for recovery");
+        }
         catch (Exception ex)
         {
 #if !STOCKFLOW_ACTUAL_MASTER_BUILD

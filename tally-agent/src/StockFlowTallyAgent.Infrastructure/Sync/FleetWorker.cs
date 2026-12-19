@@ -45,7 +45,8 @@ public sealed class FleetWorker(TallyBackendClient backend, ISettingsRepository 
 
     public async Task<string?> RunAsync(ConnectionSettings current, Func<ConnectionSettings, Task<string?>> work,
         Func<ConnectionSettings, Task>? recoverReports = null, CancellationToken ct = default, bool recoverSyntheticMaster = false,
-        bool recoverSyntheticAccounting = false, bool recoverActualMaster = false)
+        bool recoverSyntheticAccounting = false, bool recoverActualMaster = false,
+        Func<CancellationToken, Task>? beforeOpen = null)
     {
         if (XmlTallyDataSource.IsProviderHeld(TallySyncService.ResolveXmlUrl(current)))
             return XmlTallyDataSource.ProviderHeldMessage;
@@ -71,6 +72,8 @@ public sealed class FleetWorker(TallyBackendClient backend, ISettingsRepository 
         }
         if (recovery is not null)
             await RecoverCaptureAsync(current, recovery, ct);
+        if (beforeOpen is not null)
+            await beforeOpen(ct);
         var opened = await backend.FleetAsync(current, new { action = "open" }, ct);
         current.ProviderWindow = opened.GetProperty("window").GetString();
         try

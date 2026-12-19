@@ -96,6 +96,17 @@ public class FleetWorkerTests
     }
 
     [Fact]
+    public async Task DesktopRefreshRecoversPreviousCaptureBeforeQueueingWork()
+    {
+        var handler = new FleetTransport();
+        using var fixture = new JournalFixture(handler);
+        await fixture.Worker.RunAsync(fixture.Settings, _ => Task.FromResult<string?>("Finished"),
+            recoverActualMaster: true, beforeOpen: ct =>
+                fixture.Backend.FleetAsync(fixture.Settings, new { action = "queue_actual_master" }, ct));
+        Assert.Equal(new[] { "recover_actual_master", "queue_actual_master", "open", "close" }, handler.Actions);
+    }
+
+    [Fact]
     public async Task UncertainProviderTransportDoesNotCloseServerWindow()
     {
         var handler = new FleetTransport();

@@ -221,13 +221,15 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
         affected = {key: parse_datetime(stamp) for key, stamp in previous.get("pending", {}).items()}
         if since < latest.completed_at:
             affected.update(changed_party_ledgers(state, scope, checkpoint, since))
-        reconcile = (not previous or previous["master"] != master.digest or previous["marks"] != marks
-                     or parse_datetime(previous["reconcile_after"]) <= now)
+        reconciliation_due = (not previous or previous["master"] != master.digest or previous["marks"] != marks
+                              or parse_datetime(previous["reconcile_after"]) <= now)
+        # Older receipts did not record whether the previous scan exhausted its backlog.
+        reconcile = reconciliation_due or previous.get("scan_pending", True)
         progress = {"binding": binding, "at": now.isoformat(), "master": master.digest, "marks": marks,
                     "epoch": scope["epoch"], "through": latest.completed_at.isoformat(), "as_of": as_of,
                     "eligible": previous.get("eligible", 0),
-                    "reconcile_after": ((now + RECONCILIATION_INTERVAL).isoformat() if reconcile
-                                        else previous["reconcile_after"]), "pending": {}}
+                    "reconcile_after": ((now + RECONCILIATION_INTERVAL).isoformat() if reconciliation_due
+                                        else previous["reconcile_after"]), "pending": {}, "scan_pending": False}
     plan = {"sync_id": str(uuid4()), "created_at": now.isoformat(), "publication": latest.pk,
             "master": master.digest, "company_guid": scope["company_guid"], "epoch": scope["epoch"],
             "from": checkpoint.source["period_start"], "as_of": as_of,
@@ -384,7 +386,7 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
     )
     backlog = untried + retry if reconcile else []
     window_size = GROUPED_WINDOW_SIZE if revisions is not None else PAGE_SIZE
-    reconciliation_waiting = bool(progress and previous and parse_datetime(previous["reconcile_after"]) <= now)
+    reconciliation_waiting = bool(progress and previous and reconcile)
     reserved = min(BACKLOG_SLOTS, len(backlog)) if len(urgent) >= window_size or urgent and reconciliation_waiting else 0
     selected = urgent[:window_size - reserved]
     if progress and urgent:
@@ -439,6 +441,8 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
 
     if progress:
         progress["pending"] = {key: affected.get(key, latest.completed_at).isoformat() for key in urgent}
+        # Plan creation precedes the provider reads. Confirm exhaustion on the next plan using committed receipts.
+        progress["scan_pending"] = bool(backlog or (reconcile and (inactive or bulk)))
         if urgent:
             inactive.intersection_update(affected.keys() | set(urgent))
     return {**plan, "bulk": bulk, "ledger_digests": {key: candidates[key]["digest"] for key in bulk | dict.fromkeys(selected)},
