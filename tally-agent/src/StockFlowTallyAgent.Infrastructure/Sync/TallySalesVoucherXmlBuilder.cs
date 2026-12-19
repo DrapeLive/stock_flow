@@ -80,6 +80,9 @@ public sealed class TallySalesVoucherXmlBuilder
             (representation || noGstTest || invoice.VoucherClass.Trim() != invoice.VoucherClass ||
              invoice.VoucherClass.Length > 100 || !zeroTax && invoice.TaxAllocations.Count == 0))
             throw new InvalidOperationException("The voucher class requires a matching Item Invoice and Sales Rule tax treatment.");
+        var calculation = invoice.ClassCalculation;
+        if (calculation is not null)
+            ValidateNativeClass(invoice, calculation, lineTotal, representation);
         var settings = new XmlWriterSettings { OmitXmlDeclaration = true, Indent = true };
         using var output = new StringWriter(CultureInfo.InvariantCulture);
         using (var writer = XmlWriter.Create(output, settings))
@@ -128,8 +131,14 @@ public sealed class TallySalesVoucherXmlBuilder
 
             WriteLedgerEntry(writer, invoice.LedgerName, -invoice.Total, true,
                 invoice.PartyBillWise && !invoice.TallyManagesBillAllocations ? invoice.InvoiceNumber : null);
-            foreach (var tax in invoice.TaxAllocations) WriteLedgerEntry(writer, tax.Ledger, tax.Amount, false);
-            if (roundOff is not null) WriteLedgerEntry(writer, roundOff.Ledger, roundOff.Amount, false);
+            foreach (var tax in invoice.TaxAllocations)
+                WriteLedgerEntry(writer, tax.Ledger, tax.Amount, false,
+                    method: calculation is null ? null : "GST",
+                    removeZero: calculation?.GstLedgers[tax.Ledger] ?? false);
+            if (roundOff is not null)
+                WriteLedgerEntry(writer, roundOff.Ledger, roundOff.Amount, false,
+                    method: calculation is null ? null : "As Total Amount Rounding",
+                    removeZero: calculation is not null, roundLimit: calculation?.Rounding?.Increment);
             if (representation)
             {
                 // Accounting-only: one consolidated sales-credit entry, no stock item lines.
@@ -170,6 +179,7 @@ public sealed class TallySalesVoucherXmlBuilder
                     writer.WriteStartElement("ACCOUNTINGALLOCATIONS.LIST");
                     writer.WriteElementString("LEDGERNAME", string.IsNullOrWhiteSpace(line.SalesLedger) ? invoice.SalesLedger : line.SalesLedger);
                     writer.WriteElementString("ISDEEMEDPOSITIVE", "No");
+                    if (calculation is not null) writer.WriteElementString("CLASSRATE", "100.00000");
                     writer.WriteElementString("AMOUNT", line.Amount.ToString("0.00", CultureInfo.InvariantCulture));
                     writer.WriteEndElement();
                     writer.WriteEndElement();
@@ -187,12 +197,48 @@ public sealed class TallySalesVoucherXmlBuilder
         return output.ToString();
     }
 
-    private static void WriteLedgerEntry(XmlWriter writer, string ledger, decimal amount, bool isParty, string? billReference = null)
+    private static void ValidateNativeClass(OutboundInvoice invoice, OutboundClassCalculation calculation, decimal subtotal,
+        bool accounting)
+    {
+        if (accounting || invoice.SyncIntent != "OPTIONAL" || string.IsNullOrWhiteSpace(invoice.VoucherClass)
+            || invoice.Lines.Any(line => !string.IsNullOrEmpty(line.SalesLedger) && line.SalesLedger != invoice.SalesLedger)
+            || !calculation.GstLedgers.Keys.ToHashSet(StringComparer.Ordinal)
+                .SetEquals(invoice.TaxAllocations.Select(tax => tax.Ledger)))
+            throw new InvalidOperationException("The verified voucher class differs from the approved Sales or GST allocations.");
+        if (calculation.Rounding is not { } rounding)
+        {
+            if (invoice.RoundOff is not null)
+                throw new InvalidOperationException("The voucher class does not define the approved Round Off allocation.");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(rounding.Ledger) || rounding.Increment <= 0
+            || decimal.Round(rounding.Increment, 2) != rounding.Increment
+            || (invoice.RoundOff is { } adjustment && adjustment.Ledger != rounding.Ledger))
+            throw new InvalidOperationException("The approved class rounding is invalid.");
+        var unrounded = subtotal + invoice.TaxAllocations.Sum(tax => tax.Amount);
+        var rounded = decimal.Round(unrounded / rounding.Increment, 0, MidpointRounding.AwayFromZero) * rounding.Increment;
+        if (rounded != invoice.Total)
+            throw new InvalidOperationException("The native Round Off calculation does not match the approved invoice total.");
+    }
+
+    private static void WriteLedgerEntry(XmlWriter writer, string ledger, decimal amount, bool isParty,
+        string? billReference = null, string? method = null, bool removeZero = false, decimal? roundLimit = null)
     {
         writer.WriteStartElement("LEDGERENTRIES.LIST");
         writer.WriteElementString("LEDGERNAME", ledger);
-        writer.WriteElementString("ISDEEMEDPOSITIVE", isParty || amount < 0 ? "Yes" : "No");
+        writer.WriteElementString("ISDEEMEDPOSITIVE", isParty || (method is null && amount < 0) ? "Yes" : "No");
         if (isParty) writer.WriteElementString("ISPARTYLEDGER", "Yes");
+        if (method is not null)
+        {
+            writer.WriteElementString("METHODTYPE", method);
+            writer.WriteElementString("LEDGERFROMITEM", "No");
+            writer.WriteElementString("REMOVEZEROENTRIES", removeZero ? "Yes" : "No");
+            if (roundLimit is decimal limit)
+            {
+                writer.WriteElementString("ROUNDTYPE", "Normal Rounding");
+                writer.WriteElementString("ROUNDLIMIT", limit.ToString("0.##", CultureInfo.InvariantCulture));
+            }
+        }
         writer.WriteElementString("AMOUNT", amount.ToString("0.00", CultureInfo.InvariantCulture));
         if (isParty && !string.IsNullOrWhiteSpace(billReference))
         {

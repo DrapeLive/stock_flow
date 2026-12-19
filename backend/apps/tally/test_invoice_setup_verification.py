@@ -360,7 +360,8 @@ class InvoiceSetupEvidenceTests(TestCase):
         old = {**common, "party": {"name": "First"}, "order": 1, "party_fingerprint": "first"}
         new = {**common, "party": {"name": "Second"}, "order": 2, "party_fingerprint": "second"}
         result = {"status": "VERIFIED", "checked_at": now.isoformat(), "bill_wise": True, "bill_credit_period": "30 Days",
-                  "setup_checked_at": (now - timedelta(minutes=2)).isoformat(), "item_invoice_layout": {"allocation": {}}}
+                  "setup_checked_at": (now - timedelta(minutes=2)).isoformat(), "item_invoice_layout": {"allocation": {}},
+                  "class_calculation": {"gst_ledgers": [{"ledger": "Local tax", "remove_zero": True}], "rounding": None}}
         state = SimpleNamespace(connection_id=4, scope={"brand": 5})
         with (mock.patch.object(verification, "TallyManagementAudit") as audits,
               mock.patch.object(verification.fleet, "public_scope", return_value={"revision": 3})):
@@ -372,7 +373,7 @@ class InvoiceSetupEvidenceTests(TestCase):
             audits.objects.filter.side_effect = [requests, outcomes] * 3
             facts, checked_at = verification._shared_invoice_setup(state, "paired", new)
             self.assertEqual(audits.objects.filter.call_args_list[1].kwargs["details__request__in"], [23])
-            self.assertEqual(facts, {"item_invoice_layout": {"allocation": {}}})
+            self.assertEqual(facts, {"item_invoice_layout": {"allocation": {}}, "class_calculation": result["class_calculation"]})
             self.assertEqual(checked_at.isoformat(), result["setup_checked_at"])
             observations.values_list.return_value = [{**result, "setup_checked_at": (now - timedelta(minutes=6)).isoformat()}]
             self.assertIsNone(verification._shared_invoice_setup(state, "paired", new))
@@ -496,11 +497,16 @@ class InvoiceSetupEvidenceTests(TestCase):
             </LEDGERENTRIESLIST.LIST>"""
         self.evidence["voucher"] = self.evidence["voucher"].replace(
             "</VOUCHERCLASSLIST.LIST>", adjustment + "</VOUCHERCLASSLIST.LIST>",
-        )
+        ).replace("<METHODTYPE>GST</METHODTYPE>",
+                  "<METHODTYPE>GST</METHODTYPE><LEDGERFROMITEM>No</LEDGERFROMITEM><REMOVEZEROENTRIES>Yes</REMOVEZEROENTRIES>")
         qualification = verify_class_evidence(self.expected, self.evidence, qualify_adjustments=True)
         self.assertEqual(qualification["adjustments"], [
             {"ledger": "Round Off", "method": "As Total Amount Rounding", "round_limit": 1},
         ])
+        self.assertEqual(qualification["class_calculation"], {
+            "gst_ledgers": [{"ledger": "CGST 2.5%", "remove_zero": True}, {"ledger": "SGST 2.5%", "remove_zero": True}],
+            "rounding": {"ledger": "Round Off", "increment": 1},
+        })
         self.expected["adjustments"] = qualification["adjustments"]
         self.evidence["voucher"] = self.evidence["voucher"].replace("<NAME>Round Off</NAME>", "<NAME>Other</NAME>")
         with self.assertRaisesRegex(ValueError, "round-off configuration changed"):

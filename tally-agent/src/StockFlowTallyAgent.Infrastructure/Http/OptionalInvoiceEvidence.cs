@@ -889,6 +889,16 @@ public partial class XmlTallyDataSource
             }
         }
         RequireEntries(primary, direct, InitialLedgerMatches);
+        foreach (var entry in direct.Where(row => row.Element("METHODTYPE") is not null))
+        {
+            var actualEntry = primary.Single(row => LedgerMatches(row, entry));
+            if (new[] { "METHODTYPE", "LEDGERFROMITEM", "REMOVEZEROENTRIES" }
+                    .Any(field => UniqueField(actualEntry, field) != UniqueField(entry, field))
+                || (entry.Element("ROUNDLIMIT") is not null &&
+                    (UniqueField(actualEntry, "ROUNDTYPE") != UniqueField(entry, "ROUNDTYPE")
+                        || Amount(actualEntry, "ROUNDLIMIT") != Amount(entry, "ROUNDLIMIT"))))
+                throw new InvalidOperationException("Tally did not retain the approved native GST or round-off calculation.");
+        }
         if (aggregate.Length == 0) return providerOnAccountAmount;
         var stockSales = expected.Descendants("ACCOUNTINGALLOCATIONS.LIST")
             .GroupBy(row => UniqueField(row, "LEDGERNAME"))
@@ -934,7 +944,9 @@ public partial class XmlTallyDataSource
             if (match < 0)
                 throw new InvalidOperationException("Readback stock identity, quantity, rate, HSN, unit or GST differs.");
             RequireEntries(inventory[match].Elements("ACCOUNTINGALLOCATIONS.LIST").Where(row => row.HasElements),
-                target.Elements("ACCOUNTINGALLOCATIONS.LIST"), LedgerMatches);
+                target.Elements("ACCOUNTINGALLOCATIONS.LIST"), (actual, expectedAllocation) =>
+                    LedgerMatches(actual, expectedAllocation) && (expectedAllocation.Element("CLASSRATE") is null ||
+                        Amount(actual, "CLASSRATE") == Amount(expectedAllocation, "CLASSRATE")));
             if (nativeGstItem)
                 CompareInstalledBatches(inventory[match], target);
             inventory.RemoveAt(match);

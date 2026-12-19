@@ -88,6 +88,47 @@ public class InvoiceSafetyTests
     }
 
     [Theory]
+    [InlineData(2.34, -0.34)]
+    [InlineData(2.50, 0.50)]
+    [InlineData(2.00, 0.00)]
+    public void ClassCalculatedTaxAndRoundingRetainTheExactApprovedOptionalInvoice(double taxAmount, double difference)
+    {
+        var invoice = Invoice();
+        invoice.SyncIntent = "OPTIONAL";
+        invoice.VoucherClass = "Sales rule";
+        invoice.TallyManagesBillAllocations = true;
+        invoice.TallyStockDeductionAllowed = true;
+        invoice.TaxAllocations.Add(new() { Ledger = "Output tax", Rate = 2.5m, Amount = (decimal)taxAmount });
+        invoice.ClassCalculation = new(new Dictionary<string, bool> { ["Output tax"] = true }, new("Adjustment", 1m));
+        if (difference != 0) invoice.RoundOff = new("Adjustment", (decimal)difference);
+        invoice.Total += (decimal)(taxAmount + difference);
+        var builder = new TallySalesVoucherXmlBuilder();
+        var voucher = XDocument.Parse(builder.BuildOptionalCreate(invoice, "Tally-A")).Descendants("VOUCHER").Single();
+        XElement? Ledger(string name) => voucher.Elements("LEDGERENTRIES.LIST")
+            .SingleOrDefault(row => row.Element("LEDGERNAME")?.Value == name);
+        var tax = Assert.IsType<XElement>(Ledger("Output tax"));
+        Assert.Equal("GST", tax.Element("METHODTYPE")?.Value);
+        Assert.Equal("Yes", tax.Element("REMOVEZEROENTRIES")?.Value);
+        Assert.Equal("100.00000", Assert.Single(voucher.Descendants("CLASSRATE")).Value);
+        Assert.Empty(voucher.Descendants("BILLALLOCATIONS.LIST"));
+        Assert.Empty(voucher.Descendants("VOUCHERNUMBER"));
+        Assert.Equal("Yes", voucher.Element("ISOPTIONAL")?.Value);
+        var round = Ledger("Adjustment");
+        if (difference != 0)
+        {
+            Assert.Equal("As Total Amount Rounding", round?.Element("METHODTYPE")?.Value);
+            Assert.Equal("Normal Rounding", round?.Element("ROUNDTYPE")?.Value);
+            Assert.Equal("1", round?.Element("ROUNDLIMIT")?.Value);
+            Assert.Equal("No", round?.Element("ISDEEMEDPOSITIVE")?.Value);
+        }
+        else Assert.Null(round);
+        XmlTallyDataSource.VerifyInstalledItemLedgers(voucher, new XElement(voucher));
+        var original = new XElement(voucher);
+        tax.Element("METHODTYPE")!.Remove();
+        Assert.Throws<InvalidOperationException>(() => XmlTallyDataSource.VerifyInstalledItemLedgers(voucher, original));
+    }
+
+    [Theory]
     [InlineData("NON_GST", "INVENTORY")]
     [InlineData("NON_GST", "ACCOUNTING")]
     [InlineData("NIL", "INVENTORY")]

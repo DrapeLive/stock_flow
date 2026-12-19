@@ -619,6 +619,19 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
                 throw new InvalidOperationException("The approved invoice has an invalid round-off allocation.");
             invoice.RoundOff = new OutboundRoundOff(ledger.GetString()!, value);
         }
+        if (snapshot.TryGetProperty("class_calculation", out var calculation))
+        {
+            if (!snapshot.TryGetProperty("execution_setup_check", out var check) || !check.TryGetInt64(out var request)
+                || request <= 0 || snapshot.TryGetProperty("wire_sha256", out _))
+                throw new InvalidOperationException("Native invoice calculation requires a verified class on the current Optional invoice.");
+            var gst = calculation.GetProperty("gst_ledgers").EnumerateArray().ToDictionary(
+                row => row.GetProperty("ledger").GetString()!, row => row.GetProperty("remove_zero").GetBoolean(),
+                StringComparer.Ordinal);
+            var rounding = calculation.GetProperty("rounding");
+            invoice.ClassCalculation = new(gst, rounding.ValueKind == JsonValueKind.Null ? null :
+                new(rounding.GetProperty("ledger").GetString()!,
+                    decimal.Parse(rounding.GetProperty("increment").ToString(), CultureInfo.InvariantCulture)));
+        }
         return invoice;
     }
 
@@ -1446,7 +1459,7 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         {
             request.Headers.Add("X-Tally-Installation", installation);
             request.Headers.Add("X-Tally-Installation-Key", fleetSecret);
-            request.Headers.Add("X-Tally-Optional-Contract", "5");
+            request.Headers.Add("X-Tally-Optional-Contract", "6");
         }
         if (settings?.ProviderWindow is { } window)
             request.Headers.Add("X-Tally-Provider-Window", window);

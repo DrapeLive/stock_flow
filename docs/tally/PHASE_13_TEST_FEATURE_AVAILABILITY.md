@@ -224,6 +224,14 @@ Seven focused backend tests and 68 focused connector tests passed. The broader o
 
 At 20:56 IST, connector 1.0.36 completed a normal test sync on the previous backend revision. It read the full metadata index, then fetched two changed vouchers and reconciled four affected balances. Publication 62 retained 2,111 vouchers. The test API and worker were then updated in place to `9fb30f66` with the same database and port. Public HTTPS health returned 200 and publication 62 was still current. The 92.3% benchmark measures checkpoint response size, and the 73.13 ms to 64.37 ms comparison measures one backend verification step. A new end-to-end duration after enabling compression has yet to be measured.
 
+#### Native GST calculation on later voucher edits
+
+Read-only full voucher XML exports from the approved isolated Tally 1.1.7.2 runtime compared MasterIDs `33027/34337` and `33613/34339`. Each pair matched the party, stock item, voucher type, `5%` class and Item Invoice view. Native controls `31696` and `32339` also showed positive and negative rounding. Native Tax ledger entries retained `METHODTYPE=GST` and the class zero-entry policy. Inventory sales allocations retained `CLASSRATE=100.00000`. Native rounding entries retained `METHODTYPE=As Total Amount Rounding`, `ROUNDTYPE=Normal Rounding` and the configured `ROUNDLIMIT`. The StockFlow-created vouchers held matching ledger amounts and source GST rates but lacked the calculation methods. The observed local import was already regular when exported. The interstate StockFlow import was still Optional.
+
+The existing live Sales Rule check now carries the verified class calculation into the immutable invoice approval. Contract 6 emits those calculation properties on the Optional Item Invoice while sending the same approved amounts. The connector checks the exact GST ledger set, the signed round-off amount and the class rounding increment. Readback confirms the native calculation fields with the existing ledger, inventory, amount and zero-posted-impact checks. Original wire-bound approvals and older snapshots retain their original format. StockFlow continues to import later Tally edits using the verified source voucher identity and revision.
+
+Connector 1.0.37 was test-signed with installer SHA-256 `a1f3f8a4c1329a1096e50f6075fbf4f704a850a7a7edbb5e4c405ca71bb24b61`. The operator authorized one new Optional voucher and subsequent edits in the isolated company. Order `903` has two uninvoiced dispatched pieces for this control.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

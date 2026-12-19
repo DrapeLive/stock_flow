@@ -764,7 +764,9 @@ def queue(order, context, actor, sales_id, voucher_id, class_name, *, legacy=Fal
     if recent:
         cached = read(order, context, recent.pk)
         execution_evidence = cached.get("item_invoice_layout") or cached.get("accounting_invoice_verified")
-        if cached["status"] == "VERIFIED" and (not for_execution or execution_evidence):
+        if cached["status"] == "VERIFIED" and (not for_execution or (
+            execution_evidence and (not class_name or "class_calculation" in cached)
+        )):
             return cached
     work = fleet.audit(state, REQUEST, actor, expected=expected, installation=owner)
     entry[SLOT] = work.pk
@@ -980,6 +982,8 @@ def _shared_invoice_setup(state, owner, expected):
         if audit["status"] != "VERIFIED":
             if audit.get("issue") == "CUSTOMER_LEDGER":
                 continue
+            return None
+        if (expected.get("voucher") or {}).get("class") and "class_calculation" not in audit:
             return None
         checked = parse_datetime(audit.get("setup_checked_at", audit["checked_at"]))
         if ((audit.get("item_invoice_layout") or audit.get("accounting_invoice_verified"))
@@ -1316,6 +1320,24 @@ def verify_class_evidence(expected, evidence, *, qualify_adjustments=False):
         if "adjustments" in expected and adjustments != expected["adjustments"]:
             raise ValueError("The current class charge or round-off configuration changed.")
         result["adjustments"] = adjustments
+        if classes:
+            gst_rows = [row for row in extras if _value(row, "METHODTYPE") == "GST"]
+            rounding = [row for row in adjustments if row["round_limit"] is not None]
+            # Older providers may omit the class ledger flags. Preserve their existing
+            # import behavior until the live class exposes these settings.
+            result["class_calculation"] = None
+            if len(rounding) <= 1 and all(
+                _value(row, "LEDGERFROMITEM") == "No" and _value(row, "REMOVEZEROENTRIES") in ("Yes", "No")
+                for row in gst_rows
+            ):
+                result["class_calculation"] = {
+                    "gst_ledgers": sorted(
+                        ({"ledger": _value(row, "NAME"), "remove_zero": _value(row, "REMOVEZEROENTRIES") == "Yes"}
+                         for row in gst_rows), key=lambda row: row["ledger"]
+                    ),
+                    "rounding": ({"ledger": rounding[0]["ledger"], "increment": rounding[0]["round_limit"]}
+                                 if rounding else None),
+                }
     return result
 
 

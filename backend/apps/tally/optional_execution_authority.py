@@ -31,7 +31,9 @@ BUSINESS_APPROVED = "INVOICE_BUSINESS_APPROVED"
 SEND_REQUESTED = "INVOICE_OPTIONAL_SEND_REQUESTED"
 SEND_ATTENTION = "INVOICE_OPTIONAL_SEND_ATTENTION"
 SOLE_LOCATION_CONTRACT = "5"
-EXTENDED_OPTIONAL_CONTRACTS = {"4", SOLE_LOCATION_CONTRACT}
+NATIVE_CLASS_CONTRACT = "6"
+SOLE_LOCATION_CONTRACTS = {SOLE_LOCATION_CONTRACT, NATIVE_CLASS_CONTRACT}
+EXTENDED_OPTIONAL_CONTRACTS = {"4", *SOLE_LOCATION_CONTRACTS}
 INSTALLED_OPTIONAL_CONTRACTS = {"1", "2", "3", *EXTENDED_OPTIONAL_CONTRACTS}
 ROUTINE_OPTIONAL_CONTRACTS = INSTALLED_OPTIONAL_CONTRACTS - {"1"}
 TALLY_BILL_OPTIONAL_CONTRACTS = {"3", *EXTENDED_OPTIONAL_CONTRACTS}
@@ -56,9 +58,11 @@ def extended_invoice_scope(snapshot_field):
 def compatible_optional_jobs(jobs, contract):
     if contract not in EXTENDED_OPTIONAL_CONTRACTS:
         jobs = jobs.exclude(extended_invoice_scope("invoice_snapshot"))
-    if contract != SOLE_LOCATION_CONTRACT:
+    if contract not in SOLE_LOCATION_CONTRACTS:
         jobs = jobs.exclude(invoice_snapshot__installed_gst_item_invoice__location_basis__isnull=False,
                             invoice_snapshot__installed_gst_item_invoice__location_basis=SOLE_LOCATION)
+    if contract != NATIVE_CLASS_CONTRACT:
+        jobs = jobs.exclude(invoice_snapshot__has_key="class_calculation")
     return jobs
 
 
@@ -253,9 +257,11 @@ def releasable_send_requests(connection, context, *, contract):
         requests = requests.exclude(Exists(prepared.filter(details__snapshot__bill_allocation_policy="TALLY")))
     if contract not in EXTENDED_OPTIONAL_CONTRACTS:
         requests = requests.exclude(Exists(prepared.filter(extended_invoice_scope("details__snapshot"))))
-    if contract != SOLE_LOCATION_CONTRACT:
+    if contract not in SOLE_LOCATION_CONTRACTS:
         requests = requests.exclude(Exists(finished.filter(
             details__result__item_invoice_layout__reference__location_basis=SOLE_LOCATION)))
+    if contract != NATIVE_CLASS_CONTRACT:
+        requests = requests.exclude(Exists(finished.filter(details__result__class_calculation__gst_ledgers__isnull=False)))
     return requests
 
 
@@ -411,7 +417,8 @@ def live_setup(invoice, connection, context, row, *, lock=False, for_display=Fal
                 "cess_rate", "state_cess_rate", "tax_ledgers", "adjustments", "accounting_invoice_verified",
             ))):
         raise ValidationError("Tally accounting details changed. Review the invoice before sending.")
-    event = TallyManagementAudit(pk=result["request"], action=LIVE_SETUP, details={**layout, "bill_wise": bill_wise})
+    event = TallyManagementAudit(pk=result["request"], action=LIVE_SETUP, details={**layout, "bill_wise": bill_wise,
+        **({"class_calculation": result["class_calculation"]} if result.get("class_calculation") else {})})
     _check(invoice, connection, context, row, fresh=False, lock=lock, profile=event)
     return event
 
@@ -788,6 +795,8 @@ def refresh_queued(job, connection, context):
                     or job.invoice_snapshot.get("bill_allocation_policy") != "TALLY"
                     and current.details["bill_wise"] is not job.invoice_snapshot["bill_wise"]):
                 raise ValidationError("The Tally stock location or required ledger details changed after this invoice was queued.")
+            if (calculation := job.invoice_snapshot.get("class_calculation")) and calculation != current.details.get("class_calculation"):
+                raise ValidationError("The native GST or round-off configuration changed after this invoice was queued.")
             return True
     else:
         active = decision(job.invoice, connection, context, lock=True,
@@ -843,6 +852,8 @@ def authorize_business_approval(invoice, context, actor, source):
     if reviewed.action == LIVE_SETUP:
         draft = {**draft, "stock_allocation": reviewed.details["allocation"], "bill_wise": reviewed.details["bill_wise"]}
         draft["bill_allocations"] = new_bill_allocations(draft)
+        if calculation := reviewed.details.get("class_calculation"):
+            draft["class_calculation"] = calculation
     if draft.get("bill_allocation_policy") == "TALLY" and draft["bill_allocations"]:
         raise ValidationError("An invoice with accountant-managed bills cannot include a bill allocation.")
     profile = {**draft["stock_allocation"], **reference,
@@ -881,6 +892,8 @@ def approved_job(job, connection):
         layout = (Q(details__result__accounting_invoice_verified=True)
                   if job.invoice_snapshot.get("invoice_representation") == "ACCOUNTING"
                   else Q(details__result__item_invoice_layout__allocation=job.invoice_snapshot["stock_allocation"]))
+        if calculation := job.invoice_snapshot.get("class_calculation"):
+            layout &= Q(details__result__class_calculation=calculation)
         return (job.invoice_snapshot.get("operation_profile") == check
                 and TallyManagementAudit.objects.filter(pk=check, company_id=job.company_id, connection=connection,
                     action=REQUEST, details__expected__order=job.order_id,

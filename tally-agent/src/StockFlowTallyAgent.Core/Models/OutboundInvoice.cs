@@ -35,11 +35,16 @@ public sealed class OutboundInvoice
     public string TrackingNumber { get; set; } = string.Empty;
     public List<OutboundTaxAllocation> TaxAllocations { get; set; } = new();
     public OutboundRoundOff? RoundOff { get; set; }
+    public OutboundClassCalculation? ClassCalculation { get; set; }
     public decimal Total { get; set; }
     public List<OutboundInvoiceLine> Lines { get; set; } = new();
 }
 
 public sealed record OutboundRoundOff(string Ledger, decimal Amount);
+
+public sealed record OutboundClassRounding(string Ledger, decimal Increment);
+
+public sealed record OutboundClassCalculation(IReadOnlyDictionary<string, bool> GstLedgers, OutboundClassRounding? Rounding);
 
 public sealed class OutboundInvoiceLine
 {
