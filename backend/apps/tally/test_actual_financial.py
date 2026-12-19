@@ -750,18 +750,19 @@ class ActualFinancialTests(ActivationFixture):
                                     SimpleNamespace(data=data, auth=self.first.agent), checkpoint)
 
         plan_request = {"action": PLAN, "ledger_revisions": dict.fromkeys(ledgers, 1), "change_driven": True}
+        without_revisions = {**plan_request, "ledger_revisions": {}}
         with mock.patch("apps.tally.ledger_outstandings.GROUPED_WINDOW_SIZE", 2):
-            first_plan = request(plan_request)
+            first_plan = request(without_revisions)
             self.assertEqual(len(first_plan["ledgers"]), 2)
             resumed_request = TallySyncRequest.objects.create(company=self.brand, connection=self.first,
                 workspace_revision=revision, status="COMPLETED", completed_at=timezone.now())
             resumed_window = {"verification_intent": {"finished": True}}
-            resumed = request(plan_request, resumed_request, resumed_window)
+            resumed = request(without_revisions, resumed_request, resumed_window)
             self.assertEqual(resumed["ledgers"], first_plan["ledgers"])
             request({"action": SUBMIT, "sync_id": resumed["sync_id"], "ledger": "group",
                      "attempts": dict.fromkeys(resumed["ledgers"], "UNAVAILABLE"), "reports": []},
                     resumed_request, resumed_window)
-            self.assertEqual(set(request(plan_request)["ledgers"]), set(ledgers) - set(resumed["ledgers"]) - {non_bill})
+            self.assertEqual(set(request(without_revisions)["ledgers"]), set(ledgers) - set(resumed["ledgers"]) - {non_bill})
 
         terminal = TallySyncRequest.objects.create(company=self.brand, connection=self.first, workspace_revision=revision,
             status="COMPLETED", completed_at=timezone.now(), scheduling={ATTEMPTS: receipt})

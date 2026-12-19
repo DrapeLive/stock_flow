@@ -1,7 +1,7 @@
 # Graph Report - stock_flow  (2026-12-19)
 
 ## Corpus Check
-- 1469 files · ~2,628,182 words
+- 1469 files · ~2,628,341 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 1320 file(s) not represented in the graph (top: .dll 743, .gz 112, .so 98)
 
@@ -11,7 +11,7 @@
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `351801cd`
+- Built from commit: `f3c23f71`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 

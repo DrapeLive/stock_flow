@@ -203,9 +203,9 @@ def master_diagnostics(connection, interval, now, *, lease=None, include_checkpo
     attempts = scheduled.scheduling.get("retry_count", 0) if scheduled else 0
     last_success_row = rows.filter(status="COMPLETED").order_by("-completed_at", "-pk").values_list(
         "completed_at", "sync_run__snapshot__reconciliation__master_change_counts",
-        "scheduling__ledger_outstandings_progress", "workspace_revision",
+        "scheduling__ledger_outstandings_progress", "scheduling__ledger_outstandings_bulk__at", "workspace_revision",
     ).first()
-    last_success, change_counts, outstanding, revision = last_success_row or (None, None, None, None)
+    last_success, change_counts, outstanding, bulk_at, revision = last_success_row or (None, None, None, None, None)
     # A completed manual refresh satisfies the same scheduled master evidence.
     if last_success and (not scheduled or last_success > scheduled.completed_at):
         failure, attempts = None, 0
@@ -213,7 +213,8 @@ def master_diagnostics(connection, interval, now, *, lease=None, include_checkpo
     due, retry = next_due(interval, now, completed=completed, failure=failure, attempt=attempts)
     if not lease and not failure and due and last_success and governed(connection.pk):
         # Master publication can finish before the first financial capture or the bounded outstanding scan.
-        if (outstanding or {}).get("scan_pending") or not TallyFinancialCheckpoint.objects.filter(
+        outstanding_pending = outstanding.get("scan_pending") if outstanding is not None else bool(bulk_at)
+        if outstanding_pending or not TallyFinancialCheckpoint.objects.filter(
                 connection=connection, workspace_revision=revision).exists():
             due = min(due, last_success + timedelta(seconds=MINIMUM_SECONDS["outstanding"]))
     if lease:

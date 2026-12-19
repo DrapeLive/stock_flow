@@ -211,7 +211,7 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
     progress = {}
     affected = {}
     reconcile = True
-    if change_driven and revisions:
+    if change_driven and revisions is not None:
         binding = canonical_hash([2, scope["epoch"], checkpoint.baseline_id, checkpoint.source["period_start"],
                                   checkpoint.source["movement_currency"], provider])
         marks = canonical_hash(revisions)
@@ -312,8 +312,11 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
         inactive.intersection_update(eligible)
         prior_inactive = {key: record for key, record in prior_inactive.items() if key in eligible}
     if progress:
+        same_evidence = (prior.get("publication") == latest.pk and prior.get("master") == master.digest
+                         and prior.get("as_of") == as_of)
         carried = {key: record for key, record in prior_inactive.items()
-                   if (key not in affected or prior.get("publication") == latest.pk) and revisions.get(key) == record["revision"]
+                   if (key not in affected or prior.get("publication") == latest.pk)
+                   and (revisions[key] == record["revision"] if key in revisions else same_evidence)
                    and prior.get("currency") == plan["currency"] and (key in inactive or not reconcile)}
         if recovered:
             for key in conflicting_outstanding(state.connection.company_id, state.connection_id, state.workspace_revision,
@@ -442,12 +445,12 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
     if progress:
         progress["pending"] = {key: affected.get(key, latest.completed_at).isoformat() for key in urgent}
         # Plan creation precedes the provider reads. Confirm exhaustion on the next plan using committed receipts.
-        progress["scan_pending"] = bool(backlog or (reconcile and (inactive or bulk)))
+        progress["scan_pending"] = bool(backlog)
         if urgent:
             inactive.intersection_update(affected.keys() | set(urgent))
     return {**plan, "bulk": bulk, "ledger_digests": {key: candidates[key]["digest"] for key in bulk | dict.fromkeys(selected)},
             "inactive": {key: {"name": candidates[key]["name"], "prior": prior_inactive.get(key),
-                               **({"revision": revisions.get(key)} if progress else {}),
+                               **({"revision": revisions[key]} if progress and key in revisions else {}),
                                **({"basis": "SETTLED"} if key in settled else {})}
                          for key in sorted(inactive)},
             **({"bill_tracking": missing_tracking} if bulk and supports_tracking and missing_tracking else {}),
