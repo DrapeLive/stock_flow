@@ -191,6 +191,7 @@ def active_provider_work(connection):
 
 def master_diagnostics(connection, interval, now, *, lease=None, include_checkpoints=True):
     from .company_onboarding import governed
+    from .ledger_outstandings import ATTEMPTS, BULK, PROGRESS
 
     rows = request_rows(connection).exclude(scheduling__has_key="synthetic_accounting")
     last = rows.exclude(claimed_at__isnull=True).order_by("-claimed_at", "-pk").first()
@@ -202,10 +203,9 @@ def master_diagnostics(connection, interval, now, *, lease=None, include_checkpo
     failure = scheduled.scheduling.get("failure") if scheduled else None
     attempts = scheduled.scheduling.get("retry_count", 0) if scheduled else 0
     last_success_row = rows.filter(status="COMPLETED").order_by("-completed_at", "-pk").values_list(
-        "completed_at", "sync_run__snapshot__reconciliation__master_change_counts",
-        "scheduling__ledger_outstandings_progress", "scheduling__ledger_outstandings_bulk__at", "workspace_revision",
+        "completed_at", "sync_run__snapshot__reconciliation__master_change_counts", "workspace_revision",
     ).first()
-    last_success, change_counts, outstanding, bulk_at, revision = last_success_row or (None, None, None, None, None)
+    last_success, change_counts, revision = last_success_row or (None, None, None)
     # A completed manual refresh satisfies the same scheduled master evidence.
     if last_success and (not scheduled or last_success > scheduled.completed_at):
         failure, attempts = None, 0
@@ -213,7 +213,12 @@ def master_diagnostics(connection, interval, now, *, lease=None, include_checkpo
     due, retry = next_due(interval, now, completed=completed, failure=failure, attempt=attempts)
     if not lease and not failure and due and last_success and governed(connection.pk):
         # Master publication can finish before the first financial capture or the bounded outstanding scan.
-        outstanding_pending = outstanding.get("scan_pending") if outstanding is not None else bool(bulk_at)
+        outstanding = rows.filter(status="COMPLETED").filter(
+            Q(scheduling__has_key=PROGRESS) | Q(scheduling__has_key=ATTEMPTS) | Q(scheduling__has_key=BULK),
+        ).order_by("-completed_at", "-pk").values_list(
+            f"scheduling__{PROGRESS}__scan_pending", f"scheduling__{PROGRESS}__pending",
+        ).first()
+        outstanding_pending = outstanding is not None and (outstanding[0] is not False or bool(outstanding[1]))
         if outstanding_pending or not TallyFinancialCheckpoint.objects.filter(
                 connection=connection, workspace_revision=revision).exists():
             due = min(due, last_success + timedelta(seconds=MINIMUM_SECONDS["outstanding"]))

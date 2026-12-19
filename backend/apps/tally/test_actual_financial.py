@@ -723,6 +723,7 @@ class ActualFinancialTests(ActivationFixture):
 
     def test_change_driven_outstanding_persists_affected_work_without_rescanning_unrelated_ledgers(self):
         from .ledger_outstandings import ATTEMPTS, PLAN, PROGRESS, SUBMIT, connector_action, scoped_report_date
+        from .scheduling import master_diagnostics
 
         revision, epoch = (self.scope[key] for key in ("workspace_revision", "epoch"))
         ledgers = [self.linked_customer(f"Outstanding party {index}")[1].external_id for index in range(5)]
@@ -797,6 +798,13 @@ class ActualFinancialTests(ActivationFixture):
         after_restart = request(plan_request)
         self.assertEqual(set(after_restart["ledgers"]), {second})
         self.assertFalse(set(after_restart["ledgers"]) & {zero, unrelated, non_bill})
+
+        completed = timezone.now() + timedelta(seconds=2)
+        TallySyncRequest.objects.create(company=self.brand, connection=self.first, workspace_revision=revision,
+            status="COMPLETED", completed_at=completed)
+        with mock.patch("apps.tally.company_onboarding.governed", return_value=True):
+            diagnostics = master_diagnostics(self.first, 1800, completed, include_checkpoints=False)
+            self.assertEqual(diagnostics["next_due_at"], completed + timedelta(minutes=5))
 
         old_scope = SimpleNamespace(snapshot_at=original_time, reconciliation={FINANCIAL: {"source_epoch": epoch,
             "accounting_date": "2026-11-01", "ledger_digests": {first: canonical_hash(records[first])}}})
