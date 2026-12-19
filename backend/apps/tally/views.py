@@ -2328,6 +2328,14 @@ class AdminConnectionDetailView(AccountingAdminWriteMixin, APIView):
 
         config = {**(connection.accounting_config or {}), "invoice_representation": representation, "voucher_mode": representation}
         config.setdefault("invoice_tax_mode", "NORMAL_GST")
+        if not hosted_draft and not connection.auto_invoice_sync_enabled and connection.sales_rules is not None:
+            from .optional_execution_authority import runtime
+
+            if runtime(connection):
+                # A newly configured company can prepare manual Optional invoices. Each send still needs its own approval.
+                config.setdefault("sync_intent", "OPTIONAL")
+                config.setdefault("invoice_approval_policy", "MANUAL")
+                config.setdefault("optional_voucher_enabled", True)
         for field in ("invoice_stock_master_id", "invoice_stock_master_name", "invoice_stock_catalog_id"):
             config.pop(field, None)
         if master_id is not None:

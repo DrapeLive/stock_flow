@@ -48,6 +48,26 @@ def agent_assignment_write(request):
                 and fullmatch(r"/api/tally/assignments/[1-9][0-9]*/", request.path) is not None))
 
 
+def invoice_workflow_write(request):
+    path, method = request.path, request.method
+    connection = r"/api/tally/connections/[1-9][0-9]*/"
+    if method == "POST":
+        return (path in {"/api/tally/accounting/auto-configure/", "/api/tally/invoice-sync/"}
+                or fullmatch(connection + r"sales-rules/", path) is not None
+                or fullmatch(r"/api/tally/invoice-sync/[1-9][0-9]*/validate/", path) is not None)
+    if method != "PATCH":
+        return False
+    if fullmatch(connection + r"sales-rules/(?:[a-zA-Z0-9_-]+/)?", path):
+        return True
+    if not fullmatch(connection, path):
+        return False
+    body = _object_body(request)
+    return (body.keys() == {"accounting_config"} and isinstance(body["accounting_config"], dict)
+            and body["accounting_config"].keys() == {
+                "invoice_representation", "invoice_stock_master_id", "invoice_stock_catalog_id",
+            })
+
+
 def _commercial_route(request, baseline):
     path, method = request.path, request.method
     if fullmatch(_INVOICE, path):
@@ -168,7 +188,10 @@ def local_qualification_only(get_response):
             if request.method == "POST" and request.path == login:
                 request.tally_commercial_testing_brand = commercial_brand
                 return get_response(request)
-            if agent_assignment_write(request):
+            if agent_assignment_write(request) or (
+                baseline.get("restored_connector") is True and getattr(settings, "TALLY_DURABLE_ONBOARDING_ENABLED", False)
+                and invoice_workflow_write(request)
+            ):
                 denied = _commercial_actor(request, commercial_brand, roles=("ADMIN",))
                 return denied if denied is not None else get_response(request)
             if _commercial_route(request, baseline):

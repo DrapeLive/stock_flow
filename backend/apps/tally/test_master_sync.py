@@ -92,6 +92,36 @@ class HostedCustomerQualificationTests(SimpleTestCase):
                           "/api/tally/connections/1/activate/", "/api/tally/assignments/bulk/", "/api/transports/"):
                 self.assertEqual(gate(factory.post(route, **headers)).status_code, 403)
 
+    @override_settings(TALLY_ACTUAL_HTTPS_HOST="backendtest.xlapparals.in", TALLY_DURABLE_ONBOARDING_ENABLED=True)
+    def test_restored_invoice_routes_require_admin_and_leave_import_controls_held(self):
+        from .qualification_http import local_qualification_only
+
+        headers = {"HTTP_HOST": "backendtest.xlapparals.in", "HTTP_X_FORWARDED_PROTO": "https", "HTTP_CF_RAY": "fixture"}
+        approved = dict.fromkeys(("connection", "dataset", "agent", "workspace_revision", "company",
+                                  "company_guid", "endpoint"), 1)
+        approved.update(components={"ledgers": {}}, commercial_testing_brand=7, restored_connector=True)
+        factory = RequestFactory()
+        gate = local_qualification_only(lambda request: HttpResponse())
+        setup = {"accounting_config": {"invoice_representation": "INVENTORY", "invoice_stock_master_id": 4,
+                                      "invoice_stock_catalog_id": None}}
+        with (mock.patch("apps.tally.qualification_http.require_actual_database", return_value=approved),
+              mock.patch("apps.tally.qualification_http.HTTPJWTAuthentication.authenticate") as authenticate):
+            send = factory.post("/api/tally/invoice-sync/", {"invoice": 9, "execute": True},
+                                content_type="application/json", **headers)
+            authenticate.return_value = (SimpleNamespace(brand_id=7, role="AGENT", is_superuser=False), None)
+            self.assertEqual(gate(send).status_code, 403)
+            authenticate.return_value = (SimpleNamespace(brand_id=7, role="ADMIN", is_superuser=False), None)
+            self.assertEqual(gate(send).status_code, 200)
+            for route in ("/api/tally/connections/1/sales-rules/", "/api/tally/accounting/auto-configure/"):
+                self.assertEqual(gate(factory.post(route, **headers)).status_code, 200)
+            self.assertEqual(gate(factory.patch("/api/tally/connections/1/", setup,
+                                                content_type="application/json", **headers)).status_code, 200)
+            for route in ("/api/tally/invoice-sync/3/test-import/", "/api/tally/connector/invoice-sync/"):
+                self.assertEqual(gate(factory.post(route, **headers)).status_code, 403)
+            setup["accounting_config"]["tally_stock_deduction_allowed"] = True
+            self.assertEqual(gate(factory.patch("/api/tally/connections/1/", setup,
+                                                content_type="application/json", **headers)).status_code, 403)
+
     @override_settings(TALLY_ACTUAL_HTTPS_HOST="backendtest.xlapparals.in")
     def test_https_requires_the_test_origin_and_holds_accounting(self):
         from .qualification_http import local_qualification_only

@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event
+from types import SimpleNamespace
 from unittest import mock, skipUnless
 from uuid import UUID, uuid4
 
@@ -57,6 +58,28 @@ from rest_framework.exceptions import PermissionDenied as ApiPermissionDenied, V
 
 
 class CatalogInvoiceDraftTests(SimpleTestCase):
+    def test_first_durable_invoice_setup_defaults_to_manual_optional_without_changing_existing_policy(self):
+        from .views import AdminConnectionDetailView
+
+        view = AdminConnectionDetailView()
+        choices = {"invoice_representation": "ACCOUNTING", "invoice_stock_master_id": None,
+                   "invoice_stock_catalog_id": None}
+        connection = SimpleNamespace(accounting_config={}, sales_rules=[], auto_invoice_sync_enabled=False)
+        with (mock.patch("apps.tally.optional_execution_authority.runtime", return_value={"installation": "enrolled"}) as runtime,
+              mock.patch.object(view, "_persist_invoice_setup") as persist):
+            view._save_invoice_setup(mock.Mock(), mock.Mock(), connection, choices, False)
+            config = persist.call_args.args[4]
+            self.assertEqual((config["sync_intent"], config["invoice_approval_policy"], config["optional_voucher_enabled"]),
+                             ("OPTIONAL", "MANUAL", True))
+            self.assertFalse(persist.call_args.args[-1])
+            connection.accounting_config = {"optional_voucher_enabled": False}
+            view._save_invoice_setup(mock.Mock(), mock.Mock(), connection, choices, False)
+            self.assertIs(persist.call_args.args[4]["optional_voucher_enabled"], False)
+            runtime.return_value = None
+            connection.accounting_config = {}
+            view._save_invoice_setup(mock.Mock(), mock.Mock(), connection, choices, False)
+            self.assertNotIn("optional_voucher_enabled", persist.call_args.args[4])
+
     def test_dispatch_options_with_durable_runtime_and_no_legacy_profile(self):
         from .dispatch_readiness import verified_item_invoice_setups
 
