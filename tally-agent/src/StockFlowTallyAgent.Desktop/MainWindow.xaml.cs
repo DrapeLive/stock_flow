@@ -16,6 +16,9 @@ public partial class MainWindow : Window
     private const string OptionalObservation = "optional_observation";
     private static readonly IReadOnlyDictionary<string, int?> OptionalObservationInterval =
         new Dictionary<string, int?> { [OptionalObservation] = 60 };
+    private const string ProviderRecovery = "provider_read_recovery";
+    private static readonly IReadOnlyDictionary<string, int?> ProviderRecoveryInterval =
+        new Dictionary<string, int?> { [ProviderRecovery] = 60 };
     private readonly NavigationService _nav;
     private readonly DashboardView _dash;
     private readonly SettingsView _settingsView;
@@ -187,6 +190,25 @@ public partial class MainWindow : Window
             if (requiredBrand is not null && (settings.CommercialWorkspace?.StartsWith($"{requiredBrand}:", StringComparison.Ordinal) != true
                 || !settings.ManagedFleet || (!settings.PreparationOnly && !settings.ApprovedXmlMaster && !settings.InstalledOptionalSales)))
                 return;
+            schedule.SelectWorkspace(settings.CommercialWorkspace, preserveMasterCheck: true);
+            if (TallySyncService.IsReadOnlyProviderHeld(settings))
+            {
+                // Terminal reports can still reach the backend while Tally is paused.
+                if (_invoiceSync.HasPendingInstalledInvoiceReport(settings))
+                    await _invoiceSync.SendApprovedOptionalAsync(pinnedSettings: settings);
+                if (settings.OperationalCompany)
+                    await _ledgerSync.ProcessNextAsync(allowNewClaim: false, pinnedSettings: settings);
+                if (_transitioning) return;
+                if (requiredBrand is null)
+                    _dash.DisplayFleetStatus(XmlTallyDataSource.ReadOnlyProviderHeldMessage);
+                if (!schedule.IsDue(ProviderRecovery, ProviderRecoveryInterval))
+                    return;
+                schedule.CompletePoll(ProviderRecovery);
+                if (!await _sync.TryRecoverReadOnlyProviderAsync(settings) || _transitioning)
+                    return;
+                if (requiredBrand is null)
+                    _dash.DisplayFleetStatus("Tally connection recovered. Synchronization can resume.");
+            }
             if (settings.PreparationOnly)
             {
                 await PollPreparedCompanyAsync(settings, requiredBrand is null);
@@ -195,8 +217,6 @@ public partial class MainWindow : Window
             if (!settings.OperationalCompany) return;
             if (paired)
             {
-                schedule.SelectWorkspace(settings.CommercialWorkspace, preserveMasterCheck: true);
-
                 if (!await _sync.RecoverInterruptedRegularizationAsync(settings))
                 {
                     if (TallySyncService.IsProviderHeld(settings))

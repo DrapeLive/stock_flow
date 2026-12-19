@@ -319,6 +319,38 @@ class InvoiceSetupEvidenceTests(TestCase):
                 self.assertEqual(result["setup_checked_at"], checked_at.isoformat())
                 self.assertEqual(result["item_invoice_layout"], facts["item_invoice_layout"])
 
+    def test_interrupted_read_reuses_the_same_request_once_after_provider_recovery(self):
+        from . import invoice_setup_verification as verification
+
+        window = {verification.SLOT: 18}
+        state = mock.Mock(pause=None, installations={"device": {verification.SLOT: 18, "window": window}})
+        request = mock.Mock(data={"action": "report_invoice_setup_check", "request": 18, "evidence": None,
+                                  "provider_busy": True, "provider_read_only": True})
+        work = SimpleNamespace(created_at=verification.timezone.now())
+        with (mock.patch.object(verification, "require_actual"),
+              mock.patch.object(verification, "verification_runtime", return_value={"installation": "device"}),
+              mock.patch.object(verification.fleet, "require_window"),
+              mock.patch.object(verification.fleet, "audit") as audit,
+              mock.patch.object(verification, "_request", return_value=work),
+              mock.patch.object(verification, "_finish") as finish,
+              mock.patch.object(verification.TallyManagementAudit.objects, "filter") as prior):
+            prior.return_value.exists.return_value = False
+            self.assertEqual(verification.connector_action(state, "device", request), {"status": "READING"})
+            self.assertEqual(verification.connector_action(state, "device", request), {"status": "READING"})
+            audit.assert_called_once_with(state, verification.READ_RETRY, request=18, installation="device")
+            verification.close_interrupted(state, "device", window)
+            finish.assert_not_called()
+            state.pause = {"id": "pause"}
+            verification.close_interrupted(state, "device", window)
+            finish.assert_called_once()
+            state.pause = None
+            finish.reset_mock()
+            window.pop("retry_invoice_setup_read")
+            prior.return_value.exists.return_value = True
+            self.assertEqual(verification.connector_action(state, "device", request), {"status": "PROVIDER_BUSY"})
+            finish.assert_called_once()
+            self.assertNotIn("retry_invoice_setup_read", window)
+
     def test_shared_setup_preserves_original_expiry_and_excludes_customer_facts(self):
         from datetime import timedelta
         from . import invoice_setup_verification as verification

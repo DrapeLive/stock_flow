@@ -62,6 +62,13 @@ class OptionalReadbackSummaryTests(SimpleTestCase):
             self.assertFalse(services.can_retry_unsent_live_invoice(job))
             job.error_code = "REHEARSAL_STOPPED"
             self.assertTrue(services.can_retry_unsent_live_invoice(job))
+            unavailable = {**report, "company_unavailable": True}
+            for evidence in ({**unavailable, "status": "OPTIONAL_PENDING"}, {**unavailable, "company_unavailable": False},
+                             {**unavailable, "scope": {"job_id": 19}}):
+                job.reconciliation_details["report_sha256"] = services.canonical_hash(evidence)
+                self.assertFalse(services.can_retry_unsent_live_invoice(job))
+            job.reconciliation_details["report_sha256"] = services.canonical_hash(unavailable)
+            self.assertTrue(services.can_retry_unsent_live_invoice(job))
             vouchers.return_value.exists.return_value = True
             context, connection, actor = mock.Mock(), mock.Mock(), mock.Mock()
             with self.assertRaisesMessage(ValidationError, "existing Tally voucher"):
@@ -88,6 +95,7 @@ class OptionalReadbackSummaryTests(SimpleTestCase):
                   "igst_rate": "5", "gst_rate": "5", "tax_ledgers": ["IGST"],
                   "item_invoice_layout": {"allocation": {"godown": "Verified depot"}}}
         row = {"snapshot": {"sales_rule": {"id": "interstate", "name": "Interstate Sales"}, "bill_wise": True, "installation": "paired",
+                            "invoice_representation": "INVENTORY",
                             "master_identities": main}, "evidence": {"party_fingerprint": "party-facts", "verified": result}}
         with (mock.patch.object(authority, "runtime", return_value={"installation": "paired"}),
               mock.patch.object(authority.fleet, "state_for"),
@@ -135,7 +143,8 @@ class OptionalReadbackSummaryTests(SimpleTestCase):
         digest = "a" * 64
         invoice, actor, connection = mock.Mock(pk=12), mock.Mock(pk=4), mock.Mock(pk=8)
         context = mock.Mock(brand_id=2, provenance="dataset:7@3")
-        draft = {"sha256": digest, "snapshot": {"connection_id": 8}}
+        draft = {"sha256": digest, "snapshot": {"connection_id": 8, "bill_allocation_policy": "TALLY",
+                                               "bill_allocations": []}}
         waiting = mock.Mock(action=authority.SEND_REQUESTED)
         with (mock.patch.object(authority, "_draft", return_value=draft),
               mock.patch.object(authority, "operational_connections") as scoped,
@@ -169,7 +178,8 @@ class OptionalReadbackSummaryTests(SimpleTestCase):
         context = mock.Mock(brand_id=2, provenance=3)
         digest = "a" * 64
         draft = {"sha256": digest, "snapshot": {
-            "connection_id": 8, "sales_rule": {"id": "interstate-override"},
+            "connection_id": 8, "sales_rule": {"id": "interstate-override"}, "bill_allocation_policy": "TALLY",
+            "bill_allocations": [],
             "invoice_date": "2026-12-16",
             "accounting_config": {"sales_ledger_id": 3, "voucher_type_id": 5, "voucher_class": "5%"},
         }}
@@ -189,7 +199,7 @@ class OptionalReadbackSummaryTests(SimpleTestCase):
                              {"status": "CHECKING_INVOICE", "invoice": 12})
             verify.assert_called_once_with(invoice.dispatch_order, context, actor, 3, 5, "5%",
                                            voucher_date=date(2026, 12, 16), sales_rule_id="interstate-override",
-                                           defer_when_busy=True)
+                                           defer_when_busy=True, for_execution=True)
             self.assertEqual(audit.call_args.kwargs["details"]["setup_check"], 49)
             verify.return_value = {"status": "WAITING_FOR_SETUP_SLOT"}
             self.assertEqual(authority.hold_send_request(invoice, context, actor, digest),
@@ -315,7 +325,7 @@ class OptionalReadbackSummaryTests(SimpleTestCase):
               mock.patch("apps.tally.invoice_setup_verification.queue") as queue):
             self.assertFalse(authority.refresh_queued(job, connection, context))
             queue.assert_called_once_with(job.invoice.dispatch_order, context, job.requested_by, 8, 9, "GST",
-                                      legacy=True, voucher_date=date(2026, 12, 10), sales_rule_id=None)
+                                      legacy=True, voucher_date=date(2026, 12, 10), sales_rule_id=None, for_execution=False)
             job.save.assert_not_called()
 
     def test_unfinished_installed_set_cannot_activate_routine_sending(self):
@@ -366,7 +376,8 @@ class OptionalReadbackSummaryTests(SimpleTestCase):
         from . import optional_execution_authority as authority
 
         invoice, connection, context = mock.Mock(pk=42), mock.Mock(), mock.Mock()
-        row = {"sha256": "new-draft", "snapshot": object(), "evidence": {"verified": {}}}
+        row = {"sha256": "new-draft", "snapshot": {"invoice_representation": "INVENTORY"},
+               "evidence": {"verified": {}}}
         profile = mock.Mock(details={"routine": True})
         with (mock.patch.object(authority, "runtime", return_value={"installation": "enrolled"}),
               mock.patch.object(authority.company_onboarding, "active_scope", return_value={"onboarding_decision": 7}),

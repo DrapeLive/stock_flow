@@ -1399,12 +1399,16 @@ def stopped_before_optional_send(job, *, superseded=False):
     report = {"scope": scope, "status": "NEEDS_REVIEW"}
     if proof := job.reconciliation_details.get("party_bill_wise"):
         report["party_bill_wise"] = proof
+    allowed_digests = {canonical_hash(report)}
+    if not proof:
+        # Earlier connectors did not retain the flag separately. Its exact signed-claim report still identifies an unsent attempt.
+        allowed_digests.add(canonical_hash({**report, "company_unavailable": True}))
     expected = ("FAILED", "SUPERSEDED_BEFORE_SEND") if superseded else ("NEEDS_REVIEW", "REHEARSAL_STOPPED")
     return ((job.status, job.error_code) == expected
             and job.attempt_count == 1 and not job.verified_at and not job.tally_voucher_identifier
             and not job.reconciliation_details.get("creation_receipt")
             and installed_optional_job(job, job.connection) and bool(scope)
-            and report_digest == canonical_hash(report)
+            and report_digest in allowed_digests
             and job.actions.filter(company_id=job.company_id, connection_id=job.connection_id,
                                    action="INVOICE_REVIEW", previous_status="CLAIMED", new_status="NEEDS_REVIEW",
                                    details__report_sha256=report_digest).exists())

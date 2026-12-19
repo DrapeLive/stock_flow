@@ -435,7 +435,7 @@ public class XmlTallyDataSourceHttpTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task InstalledInvoiceRequiresTheOriginalCompanyAloneEvenWithIdenticalNames(bool includeOriginal)
+    public async Task InstalledInvoiceRejectsAnIdenticalNameWithADifferentCompanyGuid(bool includeOriginal)
     {
         var company = Guid.NewGuid();
         string Row(Guid id) => $"<COMPANY><NAME>Fixture</NAME><GUID>{id:D}</GUID></COMPANY>";
@@ -443,6 +443,55 @@ public class XmlTallyDataSourceHttpTests
             $"<RESPONSE>{Row(Guid.NewGuid())}{(includeOriginal ? Row(company) : "")}</RESPONSE>");
         await Assert.ThrowsAsync<OptionalInvoiceCompanyUnavailableException>(() =>
             _dataSource.RequireInstalledOptionalCompanyAsync("http://127.0.0.1:9000", "Fixture", company, default));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InstalledInvoiceRequiresAnUnambiguousTargetWhenOtherCompaniesAreOpen(bool duplicateGuid)
+    {
+        var company = Guid.NewGuid();
+        var other = duplicateGuid ? company : Guid.NewGuid();
+        SetupMockResponse(HttpStatusCode.OK, $"""
+            <RESPONSE><COMPANY><NAME>Other Company</NAME><GUID>{other:D}</GUID></COMPANY>
+            <COMPANY><NAME>Fixture</NAME><GUID>{company:D}</GUID></COMPANY></RESPONSE>
+            """);
+        Task Check() => _dataSource.RequireInstalledOptionalCompanyAsync("http://127.0.0.1:9000", "Fixture", company, default);
+        if (duplicateGuid) await Assert.ThrowsAsync<OptionalInvoiceCompanyUnavailableException>(Check);
+        else await Check();
+    }
+
+    [Theory]
+    [InlineData("100010", true)]
+    [InlineData("100011", false)]
+    [InlineData("", false)]
+    public async Task InstalledInvoiceMatchesTheReportedCompanyNumberToTheEnrolledDirectory(string number, bool matches)
+    {
+        var company = Guid.NewGuid();
+        string row = $"<COMPANY><NAME>Fixture</NAME><GUID>{company:D}</GUID>";
+        SetupMockMultiResponse([
+            Tuple.Create(HttpStatusCode.OK, $"<RESPONSE>{row}</COMPANY>"
+                + $"<COMPANY><NAME>Other</NAME><GUID>{Guid.NewGuid():D}</GUID></COMPANY></RESPONSE>"),
+            Tuple.Create(HttpStatusCode.OK, $"<RESPONSE>{row}<COMPANYNUMBER>{number}</COMPANYNUMBER></COMPANY></RESPONSE>")]);
+        Task Check() => _dataSource.RequireInstalledOptionalCompanyAsync("http://127.0.0.1:9000", "Fixture", company,
+            default, Path.Combine(Path.GetTempPath(), "100010"));
+        if (matches) await Check();
+        else await Assert.ThrowsAsync<OptionalInvoiceCompanyUnavailableException>(Check);
+    }
+
+    [Fact]
+    public void InstalledInvoiceBindsTheCompanyInTheTallyImportRequestDescription()
+    {
+        var target = "<SVCURRENTCOMPANY>Fixture</SVCURRENTCOMPANY>";
+        var xml = "<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA>"
+            + $"<REQUESTDESC><STATICVARIABLES>{target}</STATICVARIABLES></REQUESTDESC>"
+            + "<REQUESTDATA/></IMPORTDATA></BODY></ENVELOPE>";
+        Assert.True(XmlTallyDataSource.HasExactInvoiceCompany(XDocument.Parse(xml), "Fixture"));
+        Assert.False(XmlTallyDataSource.HasExactInvoiceCompany(XDocument.Parse(xml), "Other Company"));
+        Assert.False(XmlTallyDataSource.HasExactInvoiceCompany(XDocument.Parse(xml.Replace("<REQUESTDATA/>",
+            $"<REQUESTDATA>{target}</REQUESTDATA>")), "Fixture"));
+        Assert.False(XmlTallyDataSource.HasExactInvoiceCompany(XDocument.Parse(xml.Replace(target, "").Replace(
+            "<REQUESTDATA/>", $"<REQUESTDATA>{target}</REQUESTDATA>")), "Fixture"));
     }
 
     [Fact]

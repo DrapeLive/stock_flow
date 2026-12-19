@@ -55,6 +55,10 @@ public partial class XmlTallyDataSource : ITallyDataSource
         "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u000B\u000C\u000E\u000F"
         + "\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F");
     public const string ProviderHeldMessage = "Tally may still be processing. Check that reports navigate normally, then use Test Connection to resume.";
+    public const string ReadOnlyProviderHeldMessage = "Tally is busy. The connector will check the enrolled company and resume synchronization automatically.";
+    private const int UncertainProviderWork = 1;
+    private const int ReadOnlyProviderWork = 2;
+    internal static readonly TimeSpan ReadRecoveryDelay = TimeSpan.FromSeconds(30);
 
     internal static void ResetTestEndpoints() => ProviderStateDirectory = Path.Combine(Path.GetTempPath(),
         "stockflow-xml-tests", Environment.ProcessId.ToString(), Guid.NewGuid().ToString("N"));
@@ -79,16 +83,15 @@ public partial class XmlTallyDataSource : ITallyDataSource
     }
 
     internal async Task RecoverEnrolledCompanyAsync(string endpoint, string name, Guid company,
-        CancellationToken ct, Action? verifyRuntime = null)
+        CancellationToken ct, Action? verifyRuntime = null, bool automatic = false)
     {
         verifyRuntime?.Invoke();
         var request = BuildCollectionRequest("StockFlowCompanies", "Company", null, "Name", "GUID");
         await PostXmlAsync(endpoint, request, ct, reply =>
         {
-            if (ReadCompanyObservation(reply, name).Guid != company)
-                throw new CompanyMismatchException(name, "Different or incomplete Tally identity");
+            RequireUnambiguousOpenCompany(ReadOpenCompanies(reply), name, company);
             verifyRuntime?.Invoke();
-        });
+        }, automaticRecovery: automatic);
     }
 
     public async Task<bool> TestConnectionAsync(string dsnOrConnectionString, CancellationToken ct = default)
@@ -829,13 +832,14 @@ public partial class XmlTallyDataSource : ITallyDataSource
     }
 
     internal async Task<CompanyXmlObservation> ObserveSuccessorAsync(string endpoint, string name, Guid company,
-        TallySuccessorRuntime approved, CancellationToken ct, bool healthCheck = false)
+        TallySuccessorRuntime approved, CancellationToken ct, bool healthCheck = false, bool automaticRecovery = false)
     {
         if (!string.Equals(endpoint.TrimEnd('/'), approved.Endpoint.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The Tally endpoint differs from the verified split.");
         TallyRuntimeDirectory.Verify(new Uri(endpoint), approved.DataDirectory, approved.ProviderVersion);
         var observation = await ObserveCompanyCoreAsync(endpoint, name, ct, healthCheck ? company : null,
-            includeBooksFrom: true, includeFiscal: true, checkRecovery: healthCheck ? CheckRuntime : null);
+            includeBooksFrom: true, includeFiscal: true, checkRecovery: healthCheck ? CheckRuntime : null,
+            automaticRecovery: automaticRecovery);
         if (!healthCheck)
             CheckRuntime(observation);
         return observation;
@@ -917,7 +921,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
 
     private async Task<CompanyXmlObservation> ObserveCompanyCoreAsync(string url, string companySelector,
         CancellationToken ct, Guid? recoverCompany = null, bool includeBooksFrom = false, bool includeFiscal = false,
-        Action<CompanyXmlObservation>? checkRecovery = null, bool includeCurrency = false)
+        Action<CompanyXmlObservation>? checkRecovery = null, bool includeCurrency = false, bool automaticRecovery = false)
     {
         if (string.IsNullOrWhiteSpace(companySelector))
             throw new ArgumentException("An explicit company selector is required.", nameof(companySelector));
@@ -941,7 +945,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
             if (verified.Guid != expected)
                 throw new CompanyMismatchException("Approved isolated company", "Different company GUID");
             checkRecovery?.Invoke(verified);
-        } : null);
+        } : null, automaticRecovery: automaticRecovery);
         return verified ?? ReadCompanyObservation(xml, companySelector);
     }
 
@@ -1204,11 +1208,28 @@ public partial class XmlTallyDataSource : ITallyDataSource
             throw new UnauthorizedAccessException("The endpoint is registered to another Windows provider account or has unsupported permissions.");
     }
 
-    private static bool HasProviderWork(string path)
+    private static long ProviderWorkLength(string path)
     {
-        try { return new FileInfo(path).Length != 0; }
-        catch (FileNotFoundException) { return false; }
-        catch (DirectoryNotFoundException) { return false; }
+        try { return new FileInfo(path).Length; }
+        catch (FileNotFoundException) { return 0; }
+        catch (DirectoryNotFoundException) { return 0; }
+    }
+
+    internal static bool IsReadOnlyProviderWork(long shared, long legacy) =>
+        shared is 0 or ReadOnlyProviderWork && legacy is 0 or ReadOnlyProviderWork
+        && (shared == ReadOnlyProviderWork || legacy == ReadOnlyProviderWork);
+
+    internal static bool IsReadOnlyProviderHeld(string? url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out _)) return false;
+        try
+        {
+            var path = ProviderStatePath(url);
+            return IsReadOnlyProviderWork(ProviderWorkLength(path), ProviderStateDirectory is null
+                ? ProviderWorkLength(Path.Combine(LegacyProviderStateDirectory, Path.GetFileName(path))) : 0);
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 
     public static bool IsProviderHeld(string? url)
@@ -1217,8 +1238,8 @@ public partial class XmlTallyDataSource : ITallyDataSource
         try
         {
             var path = ProviderStatePath(url);
-            return HasProviderWork(path) || (ProviderStateDirectory is null
-                && HasProviderWork(Path.Combine(LegacyProviderStateDirectory, Path.GetFileName(path))));
+            return ProviderWorkLength(path) != 0 || (ProviderStateDirectory is null
+                && ProviderWorkLength(Path.Combine(LegacyProviderStateDirectory, Path.GetFileName(path))) != 0);
         }
         catch (IOException) { return true; }
         catch (UnauthorizedAccessException) { return true; }
@@ -1233,12 +1254,13 @@ public partial class XmlTallyDataSource : ITallyDataSource
 
     private async Task<XDocument> PostXmlAsync(string url, string xmlContent, CancellationToken ct,
         Action<XDocument>? verifyRecovery = null, Action<int>? observeBytes = null, bool outstandingReport = false,
-        string? diagnosticOperation = null, bool allowEmptyReport = false)
+        string? diagnosticOperation = null, bool allowEmptyReport = false, bool automaticRecovery = false)
     {
         var gate = Endpoints.GetOrAdd(EndpointKey(url), _ => new ProviderGate());
         var requestXml = XDocument.Parse(xmlContent);
-        var operation = requestXml.Root?.Element("HEADER")?.Element("TALLYREQUEST")?.Value is "Import" or "Import Data"
-            ? "import" : "export";
+        var requestType = requestXml.Root?.Element("HEADER")?.Element("TALLYREQUEST")?.Value;
+        var readOnly = requestType is "Export" or "Export Data";
+        var operation = readOnly ? "export" : "import";
         var requestShape = requestXml.Descendants()
             .Where(e => e.Name.LocalName is "TYPE" or "ID" or "NATIVEMETHOD" or "TALLYREQUEST")
             .Select(e => e.Value);
@@ -1254,8 +1276,20 @@ public partial class XmlTallyDataSource : ITallyDataSource
             var path = ProviderStatePath(url, create: true);
             using var provider = OpenProviderLease(path);
             using var legacy = ProviderStateDirectory is null ? OpenLegacyProviderLease(path) : null;
-            if ((provider.Length != 0 || legacy is { Length: > 0 }) && verifyRecovery is null)
-                throw new InvalidOperationException(ProviderHeldMessage);
+            var legacyLength = legacy?.Length ?? 0;
+            var held = provider.Length != 0 || legacyLength != 0;
+            var readHold = IsReadOnlyProviderWork(provider.Length, legacyLength);
+            if (held && verifyRecovery is null)
+                throw new InvalidOperationException(readHold ? ReadOnlyProviderHeldMessage : ProviderHeldMessage);
+            if (automaticRecovery)
+            {
+                // Decide under both leases so an older or uncertain import cannot be mistaken for a read.
+                var cooledUntil = DateTime.UtcNow - ReadRecoveryDelay;
+                if (!readOnly || verifyRecovery is null || !readHold
+                    || provider.Length != 0 && File.GetLastWriteTimeUtc(provider.Name) > cooledUntil
+                    || legacy is { Length: > 0 } && File.GetLastWriteTimeUtc(legacy.Name) > cooledUntil)
+                    throw new InvalidOperationException("Tally is not ready for an automatic read recovery check.");
+            }
             var next = gate.NextRequestAt;
             var paced = diagnosticOperation is "ledger-trial-opening" or "ledger-monthly-summary" or "ledger-opening-object"
                 or "ledger-group-summary" or "ledger-wise-trial" or "ledger-books-opening"
@@ -1272,22 +1306,29 @@ public partial class XmlTallyDataSource : ITallyDataSource
                 waitMs = (long)Stopwatch.GetElapsedTime(waiting).TotalMilliseconds;
             }
             ct.ThrowIfCancellationRequested();
-            if (verifyRecovery is null && gate.CheckWindow && ProviderStateDirectory is null && OperatingSystem.IsWindows())
+            if ((automaticRecovery || verifyRecovery is null && gate.CheckWindow)
+                && ProviderStateDirectory is null && OperatingSystem.IsWindows())
             {
                 using var tally = Process.GetProcessById(LocalTallyDiscovery.RequireProviderOwner(new Uri(url)));
                 if (tally.MainWindowHandle != IntPtr.Zero && !tally.Responding)
                 {
-                    SetProviderWork(provider, 1);
-                    SetProviderWork(legacy, 1);
-                    throw new InvalidOperationException(ProviderHeldMessage);
+                    // This request has not been dispatched. An existing hold is still authoritative.
+                    if (!held)
+                    {
+                        SetProviderWork(provider, ReadOnlyProviderWork);
+                        SetProviderWork(legacy, ReadOnlyProviderWork);
+                    }
+                    throw new InvalidOperationException(ReadOnlyProviderHeldMessage);
                 }
             }
             // Retain uncertain execution across HTTP cancellation and connector restarts.
-            SetProviderWork(provider, 1);
-            SetProviderWork(legacy, 1);
+            var work = readOnly && (!held || readHold) ? ReadOnlyProviderWork : UncertainProviderWork;
+            SetProviderWork(provider, work, renewCooldown: automaticRecovery);
+            SetProviderWork(legacy, work, renewCooldown: automaticRecovery);
             timer.Start();
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(_deadline);
+            deadline.CancelAfter(automaticRecovery && _deadline > TimeSpan.FromSeconds(5)
+                ? TimeSpan.FromSeconds(5) : _deadline);
             using var content = new StringContent(xmlContent, Encoding.UTF8, "text/xml");
             using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
             using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
@@ -1436,10 +1477,16 @@ public partial class XmlTallyDataSource : ITallyDataSource
         return OpenProviderLease(Path.Combine(LegacyProviderStateDirectory, Path.GetFileName(path)));
     }
 
-    private static void SetProviderWork(FileStream? lease, long length)
+    private static void SetProviderWork(FileStream? lease, long length, bool renewCooldown = false)
     {
         if (lease is null) return;
         lease.SetLength(length);
+        // A failed probe must restart the cooldown even when the marker length remains unchanged.
+        if (renewCooldown)
+        {
+            lease.Position = 0;
+            lease.WriteByte(0);
+        }
         lease.Flush(flushToDisk: true);
     }
 

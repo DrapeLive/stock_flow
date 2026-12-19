@@ -39,35 +39,67 @@ public partial class XmlTallyDataSource
     }
 
     internal async Task<XDocument> ExchangeInstalledOptionalAsync(string endpoint, string directory, string version, string name, Guid company,
-        string request, CancellationToken ct, bool bracketedExport = false)
+        string request, CancellationToken ct, TallyRuntimeDirectory.Listener? bracketedListener = null)
     {
-        TallyRuntimeDirectory.Verify(new Uri(endpoint), directory, version);
+        var uri = new Uri(endpoint);
         var envelope = XDocument.Parse(request);
-        if (envelope.Descendants("SVCURRENTCOMPANY").SingleOrDefault()?.Value != name)
+        if (!HasExactInvoiceCompany(envelope, name))
             throw new InvalidOperationException("The invoice request must target the original Tally company.");
-        var verifyCompany = RequiresInvoiceCompanyFence(envelope, bracketedExport);
+        var verifyCompany = RequiresInvoiceCompanyFence(envelope, bracketedListener is not null);
+        var listener = bracketedListener ?? TallyRuntimeDirectory.ReadListener(uri);
         if (verifyCompany)
         {
-            await RequireInstalledOptionalCompanyAsync(endpoint, name, company, ct);
-            TallyRuntimeDirectory.Verify(new Uri(endpoint), directory, version);
+            if (listener.Version != version)
+                throw new InvalidOperationException("The enrolled Tally release changed.");
+            TallyRuntimeDirectory.Verify(uri, directory, listener);
+            await RequireInstalledOptionalCompanyAsync(endpoint, name, company, ct, directory);
+            TallyRuntimeDirectory.Verify(uri, directory, listener);
         }
+        else if (TallyRuntimeDirectory.ReadListener(uri) != bracketedListener)
+            throw new InvalidOperationException("The approved Tally process changed during the invoice read.");
         var result = await PostXmlAsync(endpoint, request, ct);
-        TallyRuntimeDirectory.Verify(new Uri(endpoint), directory, version);
         if (verifyCompany)
+        {
             await RequireExactCompanyAsync(endpoint, name, company, ct);
+            TallyRuntimeDirectory.Verify(uri, directory, listener);
+        }
+        else if (TallyRuntimeDirectory.ReadListener(uri) != bracketedListener)
+            throw new InvalidOperationException("The approved Tally process changed during the invoice read.");
         return result;
     }
 
     internal static bool RequiresInvoiceCompanyFence(XDocument request, bool bracketedExport) =>
         !bracketedExport || request.Root?.Element("HEADER")?.Element("TALLYREQUEST")?.Value is not ("Export" or "Export Data");
 
-    internal async Task RequireInstalledOptionalCompanyAsync(string endpoint, string name, Guid company, CancellationToken ct)
+    internal static bool HasExactInvoiceCompany(XDocument request, string name)
     {
-        IReadOnlyList<CompanyXmlObservation> companies;
-        try { companies = await DiscoverCompaniesAsync(endpoint, ct); }
+        var body = request.Root?.Element("BODY");
+        var operation = request.Root?.Element("HEADER")?.Element("TALLYREQUEST")?.Value;
+        var description = operation switch
+        {
+            "Import Data" => body?.Element("IMPORTDATA")?.Element("REQUESTDESC"),
+            "Export" or "Export Data" => body?.Element("DESC"),
+            _ => null,
+        };
+        return request.Descendants("SVCURRENTCOMPANY").ToArray() is [var target]
+            && target.Parent == description?.Element("STATICVARIABLES") && target.Value == name;
+    }
+
+    internal async Task<CompanyXmlObservation> RequireInstalledOptionalCompanyAsync(string endpoint, string name, Guid company, CancellationToken ct,
+        string? directory = null)
+    {
+        try
+        {
+            var companies = await ReadOpenCompaniesAsync(endpoint, ct);
+            var target = RequireUnambiguousOpenCompany(companies, name, company);
+            if (directory is null) return target;
+            target = await ObserveCompanyCoreAsync(endpoint, name, ct, includeFiscal: true);
+            if (target.Guid != company || target.Company != name || target.CompanyNumber is not { Length: > 0 } number
+                || Path.GetFileName(Path.TrimEndingDirectorySeparator(directory)) != number)
+                throw new OptionalInvoiceCompanyUnavailableException();
+            return target;
+        }
         catch (AmbiguousTallyCompanyException) { throw new OptionalInvoiceCompanyUnavailableException(); }
-        if (companies.Count != 1 || companies[0].Guid != company || companies[0].Company != name)
-            throw new OptionalInvoiceCompanyUnavailableException();
     }
 
     internal async Task<XDocument> CaptureInstalledItemInvoiceAsync(string endpoint, CompanyXmlObservation company,
@@ -382,7 +414,7 @@ public partial class XmlTallyDataSource
 
     internal async Task<Dictionary<string, string>> CaptureInvoiceLayoutAsync(string endpoint,
         CompanyXmlObservation company, string type, string voucherClass, string item, DateTime until,
-        JsonElement hints, CancellationToken ct)
+        JsonElement hints, CancellationToken ct, bool companyAlreadyVerified = false)
     {
         var result = new Dictionary<string, string>();
         if (hints.ValueKind != JsonValueKind.Array || hints.GetArrayLength() > 3) return result;
@@ -400,11 +432,19 @@ public partial class XmlTallyDataSource
         var vouchers = new List<XElement>();
         if (identities.Count > 0)
         {
-            var query = BuildVoucherCollectionRequest(identities.Values.Min(row => row.Date), until, company.Company, observation: true);
+            var from = identities.Values.Min(row => row.Date);
+            var to = identities.Values.Max(row => row.Date);
+            var query = BuildCollectionRequest("StockFlowInvoiceLayoutWitnesses", "Voucher", company.Company,
+                [("SVFROMDATE", from.ToString("yyyyMMdd", CultureInfo.InvariantCulture)),
+                 ("SVTODATE", to.ToString("yyyyMMdd", CultureInfo.InvariantCulture))],
+                "GUID", "MasterID", "Date", "VoucherTypeName", "ClassName", "VchEntryMode", "IsInvoice",
+                "IsOptional", "IsCancelled", "IsDeleted", "AllInventoryEntries", "InventoryEntries");
             var filter = string.Join(" OR ", identities.Keys.Select(id => FormattableString.Invariant($"$MasterID = {id}")));
-            await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
+            if (!companyAlreadyVerified)
+                await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
             vouchers = CollectionRows(await PostXmlAsync(endpoint, WithVoucherFilter(query, filter), ct), "VOUCHER", native: true);
-            await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
+            if (!companyAlreadyVerified)
+                await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
         }
 
         XElement? selectedVoucher = null;

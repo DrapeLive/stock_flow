@@ -52,6 +52,11 @@ public partial class XmlTallyDataSource
     {
         var xml = await PostXmlAsync(endpoint,
             BuildCollectionRequest("StockFlowDiscovery", "Company", null, "Name", "GUID"), ct);
+        return ReadOpenCompanies(xml);
+    }
+
+    private static IReadOnlyList<CompanyXmlObservation> ReadOpenCompanies(XDocument xml)
+    {
         ThrowIfTallyFailed(xml);
         var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(xml.ToString(SaveOptions.DisableFormatting)))).ToLowerInvariant();
@@ -72,11 +77,12 @@ public partial class XmlTallyDataSource
     internal static bool MatchesOpenCompany(CompanyXmlObservation row, string name, Guid company) =>
         row.Guid == company || string.Equals(row.Company, name, StringComparison.OrdinalIgnoreCase);
 
-    internal static void RequireUnambiguousOpenCompany(IReadOnlyList<CompanyXmlObservation> open, string name, Guid company)
+    internal static CompanyXmlObservation RequireUnambiguousOpenCompany(IReadOnlyList<CompanyXmlObservation> open, string name, Guid company)
     {
         var candidates = open.Where(row => MatchesOpenCompany(row, name, company)).Take(2).ToArray();
         if (candidates.Length != 1 || candidates[0].Guid != company || candidates[0].Company != name)
             throw new AmbiguousTallyCompanyException();
+        return candidates[0];
     }
 
     private sealed class LocalExportHandler(Uri endpoint, Func<string?>? approvedDocument)
@@ -449,10 +455,12 @@ public partial class XmlTallyDataSource
 
     internal async Task<Dictionary<string, XDocument>> CaptureInvoiceSetupEvidenceAsync(string endpoint,
         CompanyXmlObservation approved, string? stockIdentity, string voucherIdentity, CancellationToken ct,
-        bool includeVoucherClasses = false, bool includeGstHistory = false, bool includeNonGstTreatment = false)
+        bool includeVoucherClasses = false, bool includeGstHistory = false, bool includeNonGstTreatment = false,
+        bool companyAlreadyVerified = false)
     {
         var captures = new Dictionary<string, XDocument>();
-        await RequireExactCompanyAsync(endpoint, approved.Company, approved.Guid, ct);
+        if (!companyAlreadyVerified)
+            await RequireExactCompanyAsync(endpoint, approved.Company, approved.Guid, ct);
         foreach (var (output, type, element, identity, fields) in new[] {
             ("invoice_stock", "StockItem", "STOCKITEM", stockIdentity,
                 new[] { "Name", "GUID", "Parent", "BaseUnits", "GSTHSNCode", "HSNDetails.LIST", "ClosingBalance", "IsBatchWiseOn" }),
@@ -476,7 +484,8 @@ public partial class XmlTallyDataSource
                 throw new InvalidDataException("The provider returned a different invoice master.");
             captures.Add(output, document);
         }
-        await RequireExactCompanyAsync(endpoint, approved.Company, approved.Guid, ct);
+        if (!companyAlreadyVerified)
+            await RequireExactCompanyAsync(endpoint, approved.Company, approved.Guid, ct);
         return captures;
     }
 

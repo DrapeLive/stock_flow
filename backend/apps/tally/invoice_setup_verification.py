@@ -25,6 +25,7 @@ from .stock_mapping import master_record_id, piece_unit, valid_hsn
 
 REQUEST = "INVOICE_SETUP_CHECK_REQUESTED"
 RESULT = "INVOICE_SETUP_CHECK_RESULT"
+READ_RETRY = "INVOICE_SETUP_CHECK_READ_RETRY"
 SLOT = "invoice_setup_check"
 ACTIONS = {"claim_invoice_setup_check", "report_invoice_setup_check"}
 MAX_AGE = timedelta(minutes=5)
@@ -954,6 +955,8 @@ def _finish(state, owner, pk, outcome):
 def close_interrupted(state, owner, window):
     pk = window.get(SLOT)
     if pk and state.installations[owner].get(SLOT) == pk:
+        if window.get("retry_invoice_setup_read") is True and not state.pause:
+            return
         _finish(state, owner, pk, {"status": "FAILED", "message": "The read was interrupted. Verify again."})
 
 
@@ -1049,8 +1052,21 @@ def connector_action(state, owner, request):
     evidence = request.data.get("evidence")
     if evidence is None:
         busy = request.data.get("provider_busy") is True
+        if (busy and request.data.get("provider_read_only") is True and not state.pause
+                and work.created_at >= timezone.now() - MAX_AGE):
+            if window.get("retry_invoice_setup_read") is True:
+                return {"status": "READING"}
+            if not TallyManagementAudit.objects.filter(
+                connection=connection, action=READ_RETRY, details__request=pk, details__installation=owner,
+            ).exists():
+                window["retry_invoice_setup_read"] = True
+                fleet.audit(state, READ_RETRY, request=pk, installation=owner)
+                state.save(update_fields=["installations"])
+                return {"status": "READING"}
         outcome = {"status": "PROVIDER_BUSY" if busy else "FAILED", "message": (
-            "Tally may still be processing. Use Test Connection in the Windows connector after Tally responds."
+            ("Tally did not finish this read after retrying. Try syncing the invoice again once Tally is ready."
+             if request.data.get("provider_read_only") is True else
+             "Tally may still be processing. Use Test Connection in the Windows connector after Tally responds.")
             if busy else "Tally could not return the exact selected masters. Check the connected company and retry.")}
     else:
         try:

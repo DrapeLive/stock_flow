@@ -2446,7 +2446,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
                     self.assertEqual(held.data, {"status": "NEEDS_REVIEW"})
                 job.refresh_from_db()
                 self.assertEqual(job.error_code, "REHEARSAL_STOPPED")
-                self.assertIn("original Tally company", job.error_message)
+                self.assertIn("enrolled Tally company", job.error_message)
                 self.assertEqual(TallyVoucher.objects.filter(connection=self.first).count(), existing_vouchers)
                 self.assertEqual(job.attempt_count, 1)
                 return

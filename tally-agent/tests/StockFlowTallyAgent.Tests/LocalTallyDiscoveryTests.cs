@@ -196,7 +196,7 @@ public class LocalTallyDiscoveryTests
         Assert.Equal(1, requests);
         Assert.Equal(endpoint, LocalTallyDiscovery.FindHeldEndpoint(inventory.Endpoints, null));
 
-        await Assert.ThrowsAsync<Core.Interfaces.CompanyMismatchException>(() => LocalTallyDiscovery.RecoverCompanyAsync(
+        await Assert.ThrowsAsync<AmbiguousTallyCompanyException>(() => LocalTallyDiscovery.RecoverCompanyAsync(
             endpoint, "Fixture", paired, _ => new HttpClient(new DiscoveryHandler(CompanyXml(Guid.NewGuid()))), default));
         Assert.True(XmlTallyDataSource.IsProviderHeld(endpoint));
 

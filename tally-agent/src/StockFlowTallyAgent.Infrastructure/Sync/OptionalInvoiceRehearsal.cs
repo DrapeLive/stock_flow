@@ -106,10 +106,12 @@ public sealed partial class TallyInvoiceSyncService
                 _logger.Info($"Optional Sales job {scope.JobId} XML generation and digest: {Stopwatch.GetElapsedTime(xmlStarted).TotalMilliseconds:F1} ms.");
             using var http = installed is null ? null : XmlTallyDataSource.LocalOptionalInvoiceClient(installed.Endpoint!, () => xml);
             var source = http is null ? null : new XmlTallyDataSource(http) { QualificationLog = _logger };
-            var reuseSetup = source is not null && invoice.TallyOptionalStockVerified
+            var accountingImpact = XmlTallyDataSource.UsesVerifiedAccountingProfile(approved, installed is not null);
+            var reuseSetup = source is not null && (accountingImpact || invoice.TallyOptionalStockVerified
                 && approved.GetProperty("grouped_lines").EnumerateArray().All(line =>
                     line.GetProperty("verified_tally_stock_identity").GetString() ==
-                    approved.GetProperty("stock_allocation").GetProperty("stock_identity").GetString());
+                    approved.GetProperty("stock_allocation").GetProperty("stock_identity").GetString()));
+            TallyRuntimeDirectory.Listener? listener = null;
             var phases = Stopwatch.StartNew();
             void RecordPhase(string name)
             {
@@ -119,15 +121,18 @@ public sealed partial class TallyInvoiceSyncService
             }
             var exchange = source is null ? _mockedExchange! : (request, token) =>
                 source.ExchangeInstalledOptionalAsync(installed!.Endpoint!, installed.Directory!, installed.Version!,
-                    invoice.TallyCompanyName, company, request, token, bracketedExport: reuseSetup);
+                    invoice.TallyCompanyName, company, request, token, bracketedListener: listener);
             if (reuseSetup)
             {
-                TallyRuntimeDirectory.Verify(new Uri(installed!.Endpoint!), installed.Directory!, installed.Version!);
-                await source!.RequireInstalledOptionalCompanyAsync(installed!.Endpoint!, invoice.TallyCompanyName, company, ct);
+                var endpoint = new Uri(installed!.Endpoint!);
+                listener = TallyRuntimeDirectory.ReadListener(endpoint);
+                if (listener.Version != installed.Version) throw new InvalidOperationException("The enrolled Tally release changed.");
+                TallyRuntimeDirectory.Verify(endpoint, installed.Directory!, listener);
+                await source!.RequireInstalledOptionalCompanyAsync(installed.Endpoint!, invoice.TallyCompanyName, company, ct,
+                    installed.Directory!);
             }
             await XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, exchange, ct, installed is not null,
                 reuseSetup: reuseSetup);
-            var accountingImpact = XmlTallyDataSource.UsesVerifiedAccountingProfile(approved, installed is not null);
             var stockBefore = (XmlTallyDataSource.UsesVerifiedGstProfile(approved, installed is not null) || accountingImpact)
                 ? await XmlTallyDataSource.ReadOptionalImpactAsync(invoice, approved, company, exchange, ct, checkItemSettings: reuseSetup)
                 : null;
@@ -157,7 +162,7 @@ public sealed partial class TallyInvoiceSyncService
             if (reuseSetup)
             {
                 await source!.RequireExactCompanyAsync(installed!.Endpoint!, invoice.TallyCompanyName, company, ct);
-                TallyRuntimeDirectory.Verify(new Uri(installed!.Endpoint!), installed.Directory!, installed.Version!);
+                TallyRuntimeDirectory.Verify(new Uri(installed!.Endpoint!), installed.Directory!, listener!);
             }
             RecordPhase("readback and impact check");
             var report = JsonSerializer.Serialize(new { scope, status = "OPTIONAL_PENDING", receipt, readback,

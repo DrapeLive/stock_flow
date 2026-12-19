@@ -98,7 +98,7 @@ public sealed class FleetWorker(TallyBackendClient backend, ISettingsRepository 
 
     // The caller holds the installation worker lock throughout identity verification and close.
     internal async Task RecoverWindowAsync(ConnectionSettings current, JsonElement recovery,
-        bool healthCheck, bool unassignedOnly, CancellationToken ct)
+        bool healthCheck, bool unassignedOnly, CancellationToken ct, bool automaticRecovery = false)
     {
         if (unassignedOnly && (Journal.OpenLedgerAttempt(SqliteSettingsRepository.LedgerScope(current)) is not null
             || Journal.OpenLedgerAttempt(SqliteSettingsRepository.InvoiceScope(current)) is not null))
@@ -114,10 +114,10 @@ public sealed class FleetWorker(TallyBackendClient backend, ISettingsRepository 
         using var http = XmlTallyDataSource.LocalReadOnlyClient(endpoint);
         var source = new XmlTallyDataSource(http);
         if (current.SuccessorRuntime is { } successor)
-            await source.ObserveSuccessorAsync(endpoint, current.CompanyName, company, successor, ct, healthCheck);
+            await source.ObserveSuccessorAsync(endpoint, current.CompanyName, company, successor, ct, healthCheck, automaticRecovery);
         else if (healthCheck)
             await source.RecoverEnrolledCompanyAsync(endpoint, current.CompanyName, company, ct,
-                () => TallyRuntimeDirectory.Verify(new Uri(endpoint), directory, version));
+                () => TallyRuntimeDirectory.Verify(new Uri(endpoint), directory, version), automaticRecovery);
         else
             await source.RequireExactCompanyAsync(endpoint, current.CompanyName, company, ct);
         TallyRuntimeDirectory.Verify(new Uri(endpoint), directory, version);

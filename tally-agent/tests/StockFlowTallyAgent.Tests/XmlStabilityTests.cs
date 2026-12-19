@@ -88,7 +88,7 @@ public class XmlStabilityTests
     }
 
     [Fact]
-    public async Task EnrolledRecoveryKeepsHoldForMultipleOpenCompaniesOrChangedRuntime()
+    public async Task EnrolledRecoveryKeepsHoldForAmbiguousCompanyOrChangedRuntime()
     {
         var company = Guid.NewGuid();
         var companyRow = $"<COMPANY><NAME>Acme</NAME><GUID>{company:D}</GUID></COMPANY>";
@@ -104,7 +104,7 @@ public class XmlStabilityTests
         Assert.True(XmlTallyDataSource.IsProviderHeld(Url));
 
         reply = $"<RESPONSE>{companyRow}{companyRow}</RESPONSE>";
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<AmbiguousTallyCompanyException>(() =>
             source.RecoverEnrolledCompanyAsync(Url, "Acme", company, default));
         Assert.True(XmlTallyDataSource.IsProviderHeld(Url));
 
@@ -154,14 +154,56 @@ public class XmlStabilityTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => active);
 
         var reopened = new XmlTallyDataSource(new HttpClient(handler));
-        var state = Directory.GetFiles(XmlTallyDataSource.ProviderStateDirectory).Single();
-        Assert.Equal(1, new FileInfo(state).Length);
+        var state = Directory.GetFiles(XmlTallyDataSource.ProviderStateDirectory!).Single();
+        Assert.True(XmlTallyDataSource.IsReadOnlyProviderHeld(alias));
         using (File.Open(state, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             await Assert.ThrowsAsync<InvalidOperationException>(() => reopened.ReestablishHealthAsync(alias, "Acme", "company-guid"));
         await Assert.ThrowsAsync<InvalidOperationException>(() => reopened.GetCompanyAsync(alias));
         Assert.Equal(1, sends);
         await reopened.ReestablishHealthAsync(alias, "Acme", "company-guid");
         Assert.False(XmlTallyDataSource.IsProviderHeld(origin));
+    }
+
+    [Fact]
+    public async Task AutomaticRecoveryUsesOnlyAgedReadHoldsAndVerifiesTheEnrolledCompany()
+    {
+        var company = Guid.NewGuid();
+        var duplicate = true;
+        var sends = 0;
+        var handler = new Handler((_, _) =>
+        {
+            if (++sends == 1) return Task.FromResult("<invalid");
+            var other = duplicate ? company : Guid.NewGuid();
+            return Task.FromResult($"""
+                <RESPONSE><COMPANY><NAME>Acme</NAME><GUID>{company:D}</GUID></COMPANY>
+                <COMPANY><NAME>Other</NAME><GUID>{other:D}</GUID></COMPANY></RESPONSE>
+                """);
+        });
+        var source = new XmlTallyDataSource(new HttpClient(handler));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => source.GetCompanyAsync(Url));
+        Assert.True(XmlTallyDataSource.IsReadOnlyProviderHeld(Url));
+        var reopened = new XmlTallyDataSource(new HttpClient(handler));
+        Task Recover() => reopened.RecoverEnrolledCompanyAsync(Url, "Acme", company, default, automatic: true);
+        await Assert.ThrowsAsync<InvalidOperationException>(Recover);
+        Assert.Equal(1, sends);
+
+        var marker = Directory.GetFiles(XmlTallyDataSource.ProviderStateDirectory!).Single();
+        void AgeMarker() => File.SetLastWriteTimeUtc(marker, DateTime.UtcNow - TimeSpan.FromMinutes(2));
+        AgeMarker();
+        await Assert.ThrowsAsync<AmbiguousTallyCompanyException>(Recover);
+        Assert.True(XmlTallyDataSource.IsReadOnlyProviderHeld(Url));
+        duplicate = false;
+        AgeMarker();
+        await Recover();
+        Assert.False(XmlTallyDataSource.IsProviderHeld(Url));
+        Assert.Equal(3, sends);
+
+        File.WriteAllBytes(marker, [0]); // Earlier builds used this marker for both reads and imports.
+        AgeMarker();
+        Assert.True(XmlTallyDataSource.IsProviderHeld(Url));
+        Assert.False(XmlTallyDataSource.IsReadOnlyProviderHeld(Url));
+        await Assert.ThrowsAsync<InvalidOperationException>(Recover);
+        Assert.Equal(3, sends);
     }
 
     [Fact]

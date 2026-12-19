@@ -323,7 +323,7 @@ def report_optional_invoice(*, job_id, connector, report, installed=None, recove
             job.status = "NEEDS_REVIEW"
             job.error_code = "OUTCOME_UNKNOWN" if previous == "PROCESSING" else "REHEARSAL_STOPPED"
             job.error_message = (
-                "Open only the original Tally company, then review this unsent invoice before retrying."
+                "Open the enrolled Tally company and check for another company with the same name or identity. This invoice was not sent."
                 if report.get("company_unavailable") else
                 "The connector stopped before sending. Verify the invoice setup and customer ledger before retrying."
                 if installed and previous == "CLAIMED" else
