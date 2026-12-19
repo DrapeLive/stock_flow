@@ -222,6 +222,8 @@ Financial checkpoint responses now negotiate gzip on the existing authenticated 
 
 Seven focused backend tests and 68 focused connector tests passed. The broader opt-in backend rehearsal requires a loopback PostgreSQL instance with a verified data directory; the existing container fixture was rejected by its identity guard. The signed test connector 1.0.36 was installed in place and its desktop and infrastructure files matched the signed payload. Installer SHA-256 is `9f69ba07d8199b638c5a867e9a7ffcffe4c29abd7faea43534f1f84c957ebd73`.
 
+At 20:56 IST, connector 1.0.36 completed a normal test sync on the previous backend revision. It read the full metadata index, then fetched two changed vouchers and reconciled four affected balances. Publication 62 retained 2,111 vouchers. The test API and worker were then updated in place to `9fb30f66` with the same database and port. Public HTTPS health returned 200 and publication 62 was still current. The 92.3% benchmark measures checkpoint response size, and the 73.13 ms to 64.37 ms comparison measures one backend verification step. A new end-to-end duration after enabling compression has yet to be measured.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
