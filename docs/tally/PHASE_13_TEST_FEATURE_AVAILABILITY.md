@@ -438,6 +438,10 @@ The corrected comparison passed against all three native voucher pairs on the ex
 
 The signed 1.0.55 test MSI from `a129a706` has SHA-256 `2f373b893f262ebb070995af15bef5c32e8996f2ad1919054739259851e49676`. Native comparison is verified. The full installed financial publication and Samsung invoice and outstanding refresh still require the installed run.
 
+Installed 1.0.55 matched the signed payload. Scheduled request 148 verified the census of 7,775 vouchers in 153.9 seconds. The first full voucher verification finished approximately 13 minutes 43 seconds after the request was claimed. It verified 6,786 voucher details from bounded collections and 989 through named object fallback, retaining evidence across 611 transaction dates.
+
+The run passed the Stock Journal comparison and stopped at a different ledger check. Full historical coverage revealed an actual April 2025 posting to the reserved Profit & Loss ledger. The native report ended March 2026 at `-15296.07` and showed `17012682.04` from April 2026 with no voucher movement in that ledger during the new year. The exact posted ledger requirement correctly rejected that discontinuity. An earlier observation of no Profit & Loss postings applied only to the incomplete current-year census. The company still has no verified financial checkpoint or gross outstanding publication.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
