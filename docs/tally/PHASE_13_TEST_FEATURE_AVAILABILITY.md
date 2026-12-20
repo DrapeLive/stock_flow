@@ -458,6 +458,14 @@ The installed phone still described the master schedule’s financial follow-ups
 
 The test API and worker running `bb707a9b` reported all three components as automatically scheduled through master sync. Samsung build `0.2.113+143` no longer showed the qualification warning on the financial rows. The receivables view later showed 401 of 871 verified ledgers with the verified-subtotal label. Build 144, which includes the revised schedule-panel wording, ran out of Windows disk space during both the standard and ARM64-only Gradle builds. The existing Samsung installation and financial publication remained available. The proposed recursive build-cache cleanup was rejected by the local command policy.
 
+### Financial publication after company reactivation
+
+On 21 December, the installed connector reconciled 2,119 vouchers and 2,123 ledger balances after returning to `dataset:1@9`. Finalization returned HTTP 409 because the ten matching installed invoice execution records still belonged to their original workspace revision. The affected job records and exact XML projections matched the current company, native voucher identity, source epoch and sealed receipt. Eight archived financial versions matched exactly. Two differed only in the Tally-assigned display number at the same AlterID.
+
+The shared financial publisher now links safely reobserved vouchers from earlier activations of the same source. It requires the original sealed execution receipt and exact company, source, MasterID, voucher identity and reference. When an archived financial version exists, it also rejects a regressed AlterID or contradictory same-marker evidence. The publisher retains the original job and XML voucher projection. Read-only checks qualified all ten receipts on the installed staging run. Five focused PostgreSQL regressions passed in a guarded, disposable cluster, including rejection of changed reference, regressed AlterID, different source epoch and altered receipt seal.
+
+The first installed retry on `8e235825` exposed a second same-marker case on an ordinary imported voucher. Tally assigned a different display number at the same AlterID while all accounting evidence matched. The import now applies the same existing display-only comparison to both imported financial vouchers and vouchers linked to execution receipts. A read-only preflight of all 2,119 staged vouchers and 2,123 ledger balances passed these checks with publication writes disabled.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

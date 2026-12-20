@@ -576,6 +576,8 @@ class ActualFinancialTests(ActivationFixture):
         self.assertFalse(TallyFinancialCheckpoint.objects.filter(connection=self.first, workspace_revision=revision).exists())
         today = timezone.localdate()
         voucher = {**self.voucher_row(), "voucher_date": today.isoformat()}
+        if reactivation:
+            voucher["voucher_number"] = "renumbered by Tally"
         for posting in voucher["postings"]:
             posting["allocations"] = []
         fields = ("voucher_guid", "master_id", "alter_id", "voucher_date", "voucher_type", "state")
@@ -638,7 +640,7 @@ class ActualFinancialTests(ActivationFixture):
         if reactivation:
             published = run.voucher_versions.get()
             self.assertEqual((published.voucher_id, published.disposition), (old_version.voucher_id, "VERIFIED"))
-            self.assertEqual(published.evidence, old_version.evidence)
+            self.assertEqual(published.evidence, {**old_version.evidence, "voucher_number": voucher["voucher_number"]})
             self.assertEqual(TallyVoucher.objects.filter(connection=self.first).count(), 1)
             old_version.refresh_from_db()
             self.assertEqual((old_version.run.workspace_revision, old_version.disposition), (archived_revision, "VERIFIED"))

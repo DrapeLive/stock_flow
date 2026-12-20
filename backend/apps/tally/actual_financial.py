@@ -318,6 +318,14 @@ def _movement_display_change(previous, current):
             and {**previous, "voucher_type": current["voucher_type"], "voucher_number": current["voucher_number"]} == current)
 
 
+def _continues_verified_voucher(previous, current, *, allow_display_change):
+    return previous["master_id"] == current["master_id"] and (
+        current["alter_id"] > previous["alter_id"]
+        or (current["alter_id"] == previous["alter_id"] and (
+            current == previous or (allow_display_change and _movement_display_change(previous, current))))
+    )
+
+
 def _allocation_details_enrichment(previous, current):
     if previous.get("allocation_details_observed") or current.get("allocation_details_observed") is not True:
         return False
@@ -771,8 +779,7 @@ def publish_vouchers(run, capture, ledger_rows=()):
             # The native projection belongs to the company, while financial versions belong to a workspace revision.
             # A verified reactivation can reuse the projection and publish a new version without changing history.
             reactivating = (prior_revision and prior_revision.external_id == row.external_id
-                and prior_revision.evidence["master_id"] == evidence["master_id"]
-                and (evidence["alter_id"] > prior_revision.evidence["alter_id"] or evidence == prior_revision.evidence))
+                and _continues_verified_voucher(prior_revision.evidence, evidence, allow_display_change=bool(movement_currency)))
             reference = evidence["reference_number"]
             # Link the independently verified financial version without changing the original execution projection.
             matches = matching_jobs.get(row.external_id, ())
@@ -783,10 +790,7 @@ def publish_vouchers(run, capture, ledger_rows=()):
                 and _matches_verified_execution(run, capture, row, target, matches[0])
             )
             if preserve_execution and (archived_evidence := archived_executions.get(target.pk)) and not old:
-                preserve_execution = (archived_evidence["master_id"] == evidence["master_id"] and (
-                    evidence["alter_id"] > archived_evidence["alter_id"]
-                    or (evidence["alter_id"] == archived_evidence["alter_id"]
-                        and _movement_display_change(archived_evidence, evidence))))
+                preserve_execution = _continues_verified_voucher(archived_evidence, evidence, allow_display_change=True)
             if not preserve_execution and (
                 row.external_id in protected_ids or row.external_id in execution_ids or reference in references
                 or (target and target.source_transport != BROWSING_SOURCE
