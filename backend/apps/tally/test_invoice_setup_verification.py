@@ -16,6 +16,27 @@ from .scheduling import active_request_administrator
 
 
 class InvoiceSetupEvidenceTests(TestCase):
+    def test_rule_dependencies_track_selected_records_and_provider(self):
+        from .invoice_setup_verification import _rule_dependencies
+
+        unit = SimpleNamespace(digest="all-units", evidence={"records": {}, "usable": {}})
+        records = {"sale": {"transport": "first"}, "other": {"transport": "second"}}
+        ledger = SimpleNamespace(digest="all-ledgers", evidence={"records": records, "usable": {"sale": True}})
+        checkpoints = {"units": unit, "ledgers": ledger}
+
+        def digest(provider="provider"):
+            return _rule_dependencies(checkpoints, {"ledgers": ["sale"]}, provider, None)
+
+        saved = digest()
+        ledger.digest = "new-ledgers"
+        records["other"]["transport"] = "renamed"
+        self.assertEqual(digest(), saved)
+        self.assertNotEqual(digest("upgraded"), saved)
+        records["sale"]["transport"] = "changed"
+        self.assertNotEqual(digest(), saved)
+        del records["sale"]
+        self.assertNotEqual(digest(), saved)
+
     def test_unchanged_master_uses_the_new_checkpoint_only_when_retained_transport_matches(self):
         from .master_sync import _hash
         from .stock_mapping import checkpoint_observed_at
@@ -617,6 +638,20 @@ class InvoiceSetupCustomerRegistrationTests(TestCase):
         self.customer.gst_registration_type, self.customer.gst = "REGULAR", "32AAAAA0000A1ZB"
         self.assertEqual(self.expectations()["party"]["gstin"], self.customer.gst)
 
+    def test_registered_buyer_and_destination_have_distinct_verified_states(self):
+        self.customer.gst_registration_type, self.customer.gst = "REGULAR", "32AAAAA0000A1ZB"
+        self.customer.place_of_supply, self.customer.place_of_supply_code = "Tamil Nadu", "33"
+        expected = self.expectations(("IGST",))["party"]
+        self.assertEqual((expected["buyer_state"], expected["state"]), ("Kerala", "Tamil Nadu"))
+        party = fromstring("""<LEDGER><COUNTRYNAME>India</COUNTRYNAME><LEDGSTREGDETAILS.LIST>
+            <APPLICABLEFROM>20260401</APPLICABLEFROM><GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE>
+            <GSTIN>32AAAAA0000A1ZB</GSTIN><STATE>Kerala</STATE><PLACEOFSUPPLY>Tamil Nadu</PLACEOFSUPPLY>
+            </LEDGSTREGDETAILS.LIST></LEDGER>""")
+        args = (party, expected["gstin"], expected["state"], date(2026, 12, 16))
+        self.assertEqual(_verify_domestic_party_registration(*args, buyer_state=expected["buyer_state"])["state"], "Kerala")
+        with self.assertRaises(CustomerLedgerConflict):
+            _verify_domestic_party_registration(*args, buyer_state="Tamil Nadu")
+
     def test_blank_legacy_customer_registration_uses_confirmed_imported_unregistered_ledger(self):
         self.customer.gst_registration_type = ""
         self.party.gst_registration_type = "Unregistered/Consumer"
@@ -777,6 +812,41 @@ class InvoiceVerificationPollingTests(TransactionTestCase):
             self.assertEqual(verification._shared_invoice_setup(state, "paired", second), (evidence, checked_at))
             self.assertIsNone(verification._shared_invoice_setup(state, "paired", {**second, "date": "2026-12-13"}))
             request_result(first, {"status": "FAILED"})
+            self.assertIsNone(verification._shared_invoice_setup(state, "paired", second))
+
+    def test_rule_reuse_survives_unrelated_master_changes_without_renewing_expiry(self):
+        from apps.business.models import Brand
+        from django.db import connection
+        from . import invoice_setup_verification as verification
+        from .models import TallyCompanyConnection, TallyManagementAudit
+
+        if connection.vendor != "postgresql":
+            self.skipTest("PostgreSQL is required for JSON containment.")
+        brand = Brand.objects.create(name="Rule revision fixture")
+        company = TallyCompanyConnection.objects.create(company=brand, external_id="rule-revision")
+        scope = {"brand": brand.pk, "revision": 3}
+        state = SimpleNamespace(connection_id=company.pk, scope=scope)
+        first = {"order": 1, "party": {"id": "first"}, "sales_rule": {"id": 7},
+                 "checkpoints": {"ledgers": "old"}, "rule_dependencies": "selected", "date": "2026-12-13"}
+        second = {**first, "order": 2, "party": {"id": "second"}, "checkpoints": {"ledgers": "new"}}
+        work = TallyManagementAudit.objects.create(company=brand, connection=company, action=verification.REQUEST,
+            details={"scope": scope, "expected": first, "installation": "paired"})
+        now = timezone.now()
+        evidence = {"status": "VERIFIED", "party_location": {"state": "Kerala"}, "bill_wise": True,
+                    "checked_at": now.isoformat(), "accounting_invoice_verified": True}
+        def result(**fields):
+            TallyManagementAudit.objects.create(company=brand, connection=company, action=verification.RESULT,
+                details={"request": work.pk, "result": {**evidence, **fields}})
+
+        result()
+        with mock.patch.object(verification.fleet, "public_scope", return_value=scope):
+            self.assertEqual(verification._shared_invoice_setup(state, "paired", second),
+                             ({"accounting_invoice_verified": True}, now))
+            self.assertIsNone(verification._shared_invoice_setup(state, "paired", {**second, "rule_dependencies": "changed"}))
+            result(adjustments=[{"ledger": "Adjustment"}], adjustment_digest="old")
+            with mock.patch.object(verification, "_adjustment_digest", return_value="new"):
+                self.assertIsNone(verification._shared_invoice_setup(state, "paired", second))
+            result(setup_checked_at=(now - verification.MAX_AGE).isoformat())
             self.assertIsNone(verification._shared_invoice_setup(state, "paired", second))
 
     def test_polling_checks_administrator_access_without_a_write_transaction(self):

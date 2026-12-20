@@ -67,12 +67,15 @@ def _registrations(connection):
 
 
 def _catalog(connection, context):
-    from .dispatch_readiness import _observed_dispatch_vouchers
+    from .dispatch_readiness import _dispatch_voucher_types, _observed_dispatch_vouchers
     from .services import sales_ledger_classification, tax_ledger_classification
 
     allocations = _observed_dispatch_vouchers(connection, context)
-    vouchers = TallyVoucherType.objects.filter(connection=connection, company_id=context.brand_id,
-        numbering_method__iexact="Automatic").order_by("name")
+    # Include dispatch-eligible classless types alongside the observed class catalogue.
+    approved_types = _dispatch_voucher_types(connection, context, catalog={})
+    vouchers = TallyVoucherType.objects.filter(
+        Q(pk__in=approved_types.values("pk")) | Q(external_id__in=allocations),
+        connection=connection, company_id=context.brand_id, numbering_method__iexact="Automatic").order_by("name")
     ledgers = TallyLedger.objects.filter(connection=connection, company_id=context.brand_id).filter(
         Q(group_path__icontains="sales") | Q(group_path__icontains="income") |
         Q(parent_group__name__icontains="sales") | Q(parent_group__name__icontains="income") |
@@ -84,7 +87,7 @@ def _catalog(connection, context):
         "voucher_types": [{"id": row.pk, "name": row.name, "item_invoice": row.is_inventory_voucher,
             "classes": [{"name": name, **(allocation or {"sales_ledger": "", "tax_ledgers": []})}
                         for name, allocation in allocations.get(row.external_id, {}).get("allocations", {}).items()]}
-            for row in vouchers if row.external_id in allocations or row.pk == connection.accounting_config.get("voucher_type_id")],
+            for row in vouchers],
         "registrations": list(_registrations(connection).values("id", "name", "gstin", "state")),
     }
 

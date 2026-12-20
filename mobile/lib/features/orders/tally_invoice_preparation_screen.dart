@@ -188,7 +188,8 @@ class _TallyInvoicePreparationScreenState
           (_ledger != null || _voucher != null)) {
         await _fetch();
       } else if ((result['class_check'] as Map?)?['refresh_connection']
-          case final int connection when verify && _refreshedMasters.add(connection)) {
+          case final int connection when verify && result['ready'] != true &&
+              result['connection_hold'] == null && _refreshedMasters.add(connection)) {
         await _refreshMasters(refresh, connection);
       } else if (verify &&
           result['ready'] != true &&
@@ -243,10 +244,8 @@ class _TallyInvoicePreparationScreenState
     final ledger = _ledger;
     final voucher = _voucher;
     final voucherClass = _voucherClass;
-    if (ledger == null ||
-        voucher == null ||
-        (!_explicitRules && voucherClass == null) ||
-        (_explicitRules && !_confirmedSelection)) {
+    if (!_confirmedSelection ||
+        (!_explicitRules && (ledger == null || voucher == null || voucherClass == null))) {
       return;
     }
     setState(() => _checking = true);
@@ -298,8 +297,8 @@ class _TallyInvoicePreparationScreenState
     if (_preparing ||
         _updatingQuantities ||
         digest is! String ||
-        _ledger == null ||
-        _voucher == null) {
+        !_confirmedSelection ||
+        (!_explicitRules && (_ledger == null || _voucher == null))) {
       return;
     }
     setState(() => _preparing = true);
@@ -499,9 +498,10 @@ class _TallyInvoicePreparationScreenState
         !_updatingQuantities &&
         !_preparing &&
         _error == null;
-    final selectionNeeded = (_explicitRules && _salesRuleId == null) || _ledger == null ||
-        _voucher == null ||
-        (_classes.isNotEmpty && _voucherClass == null);
+    final selectionNeeded = _explicitRules
+        ? !_confirmedSelection
+        : _ledger == null || _voucher == null ||
+            (_classes.isNotEmpty && _voucherClass == null);
     final blockers = {
       for (final row in _rows(data?['blockers']))
         if (row['message'] case final String message) message,
@@ -515,6 +515,7 @@ class _TallyInvoicePreparationScreenState
         _options['invoice_hold_reason'] as String?;
     final theme = Theme.of(context);
     final rule = _confirmedRule;
+    final choice = _salesRules.where((row) => row['id'] == rule?['id']).firstOrNull;
     final ruleRate = num.tryParse('${rule?['rate']}');
     final ledger = _ledgers.where((row) => row['id'] == _ledger).firstOrNull;
     final voucher = _vouchers.where((row) => row['id'] == _voucher).firstOrNull;
@@ -602,7 +603,7 @@ class _TallyInvoicePreparationScreenState
                   if (managed) ...[
                     const Divider(height: 1),
                     if (_explicitRules) ...[
-                      InvoiceDetailRow('GST ledgers', _rows(_salesRules.where((r) => r['id'] == _salesRuleId).firstOrNull?['tax_ledgers'])
+                      InvoiceDetailRow('GST ledgers', _rows(choice?['tax_ledgers'])
                           .map((row) => '${row['ledger']}').join(', ')),
                     ] else InvoiceDetailRow(
                         'Sales rule',
@@ -611,10 +612,10 @@ class _TallyInvoicePreparationScreenState
                             : '${rule['name']}${ruleRate == null ? '' : ' · ${NumberFormat('0.##').format(ruleRate)}%'}'),
                     const Divider(height: 1),
                     InvoiceDetailRow(
-                        'Sales ledger', '${ledger?['name'] ?? 'Pending'}'),
+                        'Sales ledger', '${choice?['sales_ledger'] ?? ledger?['name'] ?? 'Pending'}'),
                     const Divider(height: 1),
                     InvoiceDetailRow(
-                        'Voucher type', '${voucher?['name'] ?? 'Pending'}'),
+                        'Voucher type', '${choice?['voucher_type'] ?? voucher?['name'] ?? 'Pending'}'),
                     const Divider(height: 1),
                     InvoiceDetailRow('Voucher class', _voucherClass ?? '—'),
                   ] else ...[

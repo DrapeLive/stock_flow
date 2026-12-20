@@ -240,11 +240,52 @@ class SalesRulesTests(SimpleTestCase):
         with self.assertRaisesMessage(ValidationError, "no place of supply"):
             resolve(self.connection, self.customer, DAY)
 
+    def test_verified_buyer_state_and_place_of_supply_can_differ(self):
+        from .gst import validate_customer_gst
+
+        self.gst.side_effect = validate_customer_gst
+        self.customer.supply_classification = "DOMESTIC"
+        self.customer.place_of_supply, self.customer.place_of_supply_code = "Kerala", "32"
+        for registration, gstin in (("REGULAR", "33ABCDE1234F1Z5"), ("UNREGISTERED", "")):
+            with self.subTest(registration=registration):
+                self.customer.gst_registration_type, self.customer.gst = registration, gstin
+                self.customer.state, self.customer.state_code = "Tamil Nadu", "33"
+                self.assertEqual(resolve(self.connection, self.customer, DAY), self.local)
+                self.customer.state = "Kerala"
+                with self.assertRaisesMessage(ValidationError, "verified GST details"):
+                    resolve(self.connection, self.customer, DAY)
+
 
 from django.test import TestCase
 
 
 class CustomerSalesRulePreferenceTests(TestCase):
+    def test_setup_offers_classless_dispatch_sales_types_only_in_the_current_company(self):
+        from apps.business.models import Brand
+        from apps.business.test_commercial_relationships import accounting_fixture
+        from .models import TallyVoucherType
+        from .sales_rules import _catalog
+
+        brand = Brand.objects.create(name="Rule catalogue")
+        _, current, _ = accounting_fixture(brand)
+        _, other, _ = accounting_fixture(brand)
+        def voucher(connection, name, identity, numbering="Automatic"):
+            return TallyVoucherType.objects.create(company=brand, connection=connection, external_id=identity,
+                                                    name=name, numbering_method=numbering)
+
+        native = voucher(current, "Sales", "sales")
+        approved = voucher(current, "Wholesale", "wholesale")
+        manual = voucher(current, "Manual sales", "manual", "Manual")
+        voucher(current, "Payment", "payment")
+        voucher(other, "Sales", "sales")
+        scope = {"dispatch_sales_voucher_types": [approved.external_id, manual.external_id]}
+        with (patch("apps.tally.dispatch_readiness._observed_dispatch_vouchers", return_value={}),
+              patch("apps.tally.dispatch_readiness._qualification_dispatch_scope", return_value=scope),
+              patch("apps.tally.dispatch_readiness.installed_no_gst_accounting_evidence", return_value=None)):
+            options = _catalog(current, SimpleNamespace(brand_id=brand.pk))["voucher_types"]
+        self.assertEqual([(row["id"], row["classes"]) for row in options],
+                         [(native.pk, []), (approved.pk, [])])
+
     def test_preference_is_company_scoped_and_a_selection_does_not_write_it(self):
         from apps.business.models import Brand
         from apps.business.test_commercial_relationships import accounting_fixture, bind

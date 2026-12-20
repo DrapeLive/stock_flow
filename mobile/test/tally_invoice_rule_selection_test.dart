@@ -42,29 +42,21 @@ void main() {
             'sales_rules': [gstRule, nonGstRule],
             'sales_rule': rule,
             'preferred_sales_rule_id': 'gst',
-            'default_ledger_id': 8,
-            'default_voucher_type_id': 9,
-            'ledgers': [
-              {'id': 8, 'name': 'Sales'}
-            ],
-            'voucher_types': [
-              {'id': 9, 'name': 'Sales', 'classes': []}
-            ],
           },
         };
     mockGet(path, body: {...preview(gstRule), 'ready': true});
     var verified = false;
     dioAdapter.onPost(
       '/api/orders/2/verify-tally-invoice-setup/',
-      (server) {
+      (server) => server.replyCallback(200, (_) {
         verified = true;
-        server.reply(200, {'status': 'VERIFIED'});
-      },
+        return {'status': 'VERIFIED'};
+      }),
       data: const JsonBody({'sales_rule_id': 'non-gst'}),
     );
     dioAdapter.onGet(
       path,
-      (server) => server.reply(200, {
+      (server) => server.replyCallback(200, (_) => {
         ...preview(nonGstRule),
         'ready': verified,
         if (verified) ...{
@@ -83,11 +75,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Customer preference'), findsOneWidget);
+    expect(verified, isFalse);
     await tester.tap(find.text('Retail sale'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Non-GST sale').last);
     await tester.pumpAndSettle();
     expect(find.text('Customer preference'), findsNothing);
+    expect(verified, isTrue);
     expect(find.text('GST'), findsNothing);
     expect(
       tester
@@ -96,6 +90,17 @@ void main() {
           .onPressed,
       isNotNull,
     );
+    var prepared = false;
+    dioAdapter.onPost(path, (server) => server.replyCallback(200, (_) {
+      prepared = true;
+      return {'invoice_id': 10};
+    }), data: const JsonBody({
+      'sales_rule_id': 'non-gst',
+      'preview_digest': 'reviewed-preview',
+    }));
+    await tester.tap(find.widgetWithText(FilledButton, 'Prepare Invoice'));
+    await tester.pumpAndSettle();
+    expect(prepared, isTrue);
   });
 
   testWidgets('saves a Non-GST Sales rule with zero rate and no GST ledgers',

@@ -968,10 +968,10 @@ def dispatch_accounting_readiness(context, order_id, selected_sets, *, freshness
 
     readiness = invoice_readiness(invoice, connection, ledger, mapped_items=mapped, include_snapshot=True,
                                   selected_sales_ledger=selected_sales_ledger, selected_voucher_type=selected_voucher_type,
-                                  voucher_class=voucher_class, config_override=base_config if sales_rule else None)
+                                  voucher_class=voucher_class, config_override=base_config if sales_rule else None,
+                                  sales_rule=sales_rule)
     if sales_rule:
         snapshot = readiness["snapshot"]
-        snapshot["sales_rule"] = sales_rule
         rates = {Decimal(str(line["gst_rate"])) for line in snapshot["grouped_lines"] if line.get("gst_rate") is not None}
         if rates != {Decimal(sales_rule["rate"])} or any(line.get("gst_rate") is None for line in snapshot["grouped_lines"]):
             block("sales_rule_rate_unverified", "Verify the effective GST rate for every shipped item against the selected Sales rule.")

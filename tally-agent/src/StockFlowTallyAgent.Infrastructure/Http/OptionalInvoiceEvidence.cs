@@ -165,7 +165,7 @@ public partial class XmlTallyDataSource
         var recurringGstInvoice = UsesVerifiedGstProfile(approved, native);
         var accounting = UsesVerifiedAccountingProfile(approved, native);
         string[] ledgerFields = recurringGstInvoice || accounting
-            ? ["Name", "GUID", "LedGSTRegDetails", "CountryName", "CountryOfResidence"]
+            ? ["Name", "GUID", "LedGSTRegDetails", "CountryName", "CountryOfResidence", "LedStateName", "StateName"]
             : ["Name", "GUID"];
         if (accounting) ledgerFields = [.. ledgerFields, "AffectsStock"];
         if (installedGstPilot && !invoice.TallyManagesBillAllocations)
@@ -204,10 +204,19 @@ public partial class XmlTallyDataSource
                 var country = DirectValue(party, "COUNTRYNAME");
                 var residence = DirectValue(party, "COUNTRYOFRESIDENCE");
                 var state = DirectValue(registration, "STATE");
+                var buyerState = state;
+                if (buyerState.Length == 0 && invoice.PartyLocation is not null)
+                {
+                    var states = new[] { DirectValue(party, "LEDSTATENAME"), DirectValue(party, "STATENAME") }
+                        .Where(value => value is not ("" or "Not Applicable")).Distinct(StringComparer.Ordinal).ToArray();
+                    if (states.Length == 1) buyerState = states[0];
+                }
                 if (registration is null || !Exact(DirectValue(registration, "GSTIN"), invoice.CustomerGstin)
                     || !Exact(InvoicePartyRegistration(DirectValue(registration, "GSTREGISTRATIONTYPE")), invoice.GstRegistrationType)
                     || !Exact(FirstNonEmpty(DirectValue(registration, "PLACEOFSUPPLY"), state), invoice.PlaceOfSupply)
-                    || state.Length != 0 && !Exact(state, invoice.PlaceOfSupply)
+                    || (invoice.PartyLocation is { } location
+                        ? !Exact(location.Country, "India") || !Exact(buyerState, location.State)
+                        : state.Length != 0 && !Exact(state, invoice.PlaceOfSupply))
                     || !Exact(FirstNonEmpty(country, residence), "India")
                     || residence.Length != 0 && !Exact(residence, "India"))
                     throw new InvalidOperationException("The current party GST registration differs from the approved invoice.");

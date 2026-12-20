@@ -416,10 +416,13 @@ def _saved_shipment_setup(state, owner, expected):
                "stock_allocation", "allocation_review"}
     facts = {key: value for key, value in expected.items() if key not in ignored}
     # The current party and relevant ledger masters were validated by _expectations.
-    checkpoints = {key: value for key, value in expected["checkpoints"].items() if key != "ledgers"}
+    checkpoints = ({} if expected.get("rule_dependencies") else
+                   {key: value for key, value in expected["checkpoints"].items() if key != "ledgers"})
     requests = TallyManagementAudit.objects.filter(connection_id=state.connection_id, action=REQUEST,
         details__scope=fleet.public_scope(state), details__installation=owner,
         details__expected__contains={**facts, "checkpoints": checkpoints}, details__expected__date__lte=expected["date"])
+    if expected.get("rule_dependencies"):
+        requests = requests.filter(details__expected__date=expected["date"], created_at__gte=timezone.now() - MAX_AGE)
     request_ids = list(requests.values_list("pk", flat=True))
     outcome = TallyManagementAudit.objects.filter(connection_id=state.connection_id, action=RESULT,
         details__request__in=request_ids, details__result__status__in=("VERIFIED", "FAILED"),
@@ -430,6 +433,9 @@ def _saved_shipment_setup(state, owner, expected):
     if (not outcome or (verified := outcome.details["result"])["status"] != "VERIFIED"
             or any(key not in verified for key in fields)
             or Decimal(verified["gst_rate"]) != Decimal(expected["sales_rule"]["rate"])):
+        return None
+    if expected.get("rule_dependencies") and (not _current_setup_observation(verified)
+            or not _adjustments_current(state, expected, verified)):
         return None
     tracking = bill_tracking_mode(state.connection_id, expected["revision"], expected["party"]["id"])
     return {**{key: verified[key] for key in fields}, "status": "VERIFIED", "request": outcome.details["request"],
@@ -503,10 +509,57 @@ def _entry(connection):
     return state, owner, entry, runtime
 
 
+def _current_setup_observation(result):
+    stamp = parse_datetime(result.get("setup_checked_at") or result.get("checked_at") or "")
+    now = timezone.now()
+    return stamp is not None and timezone.is_aware(stamp) and now - MAX_AGE <= stamp <= now
+
+
+def _adjustment_digest(state, expected, observed):
+    """Class charges and rounding ledgers are discovered during the live check."""
+    from .models import TallyMasterCheckpoint
+    from .services import canonical_hash
+
+    checkpoint = expected["checkpoints"]["ledgers"]
+    evidence = TallyMasterCheckpoint.objects.filter(connection_id=state.connection_id,
+        workspace_revision=expected["revision"], component="ledgers", source__epoch=expected["epoch"],
+        digest=checkpoint, recovery_reason="").values_list("evidence", flat=True).first()
+    if not evidence:
+        return None
+    names = {row["ledger"] for row in observed["adjustments"]}
+    selected = {key: row for key, row in evidence["records"].items() if row["name"] in names}
+    if len(selected) != len(names) or {row["name"] for row in selected.values()} != names:
+        return checkpoint
+    return canonical_hash(selected)
+
+
+def _adjustments_current(state, expected, result):
+    if not result.get("adjustments") or not expected.get("rule_dependencies"):
+        return True
+    return bool(result.get("adjustment_digest") and
+                result["adjustment_digest"] == _adjustment_digest(state, expected, result))
+
+
+def _rule_dependencies(checkpoints, identities, runtime, class_allocation):
+    """Use exact retained records where possible, and the whole checkpoint for unresolved dependencies."""
+    from .services import canonical_hash
+
+    proofs = {}
+    for component, checkpoint in checkpoints.items():
+        keys = identities.get(component)
+        records = checkpoint.evidence["records"]
+        if keys and all(records.get(key, {}).get("transport") and
+                        key.replace("-", "") in checkpoint.evidence["usable"] for key in keys):
+            proofs[component] = {key: records[key] for key in keys}
+        else:
+            proofs[component] = checkpoint.digest
+    return canonical_hash([proofs, runtime, class_allocation])
+
+
 def _durable_expectations(order, connection, context, scope, selection, *, legacy=False, voucher_date=None, sales_rule_id=None):
     from .dispatch_readiness import (customer_association_ready, _checkpoint_ledger_observed_at,
                                     _partial_dispatch_checkpoints, _observed_dispatch_vouchers, _voucher_observed_at)
-    from .gst import ZERO_TAX_TREATMENTS, normalize_gst_registration_type, tally_gst_registration_type, validate_customer_gst
+    from .gst import ZERO_TAX_TREATMENTS, gst_state_name, normalize_gst_registration_type, tally_gst_registration_type, validate_customer_gst
     from .invoice_class_qualification import current
     from .invoice_stock_allocation import current as current_allocation
     from .models import TallyGstRegistration
@@ -620,8 +673,8 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
     if (errors or not place or not code or supply != "DOMESTIC"
             # A taxable Consumer sale still attracts GST without a customer GSTIN.
             or (unregistered and bool(customer.gst))
-            or (not unregistered and (registration_type not in {"REGULAR", "COMPOSITION"} or not is_valid_gstin(customer.gst)
-                                     or code != customer.gst[:2]))
+            or (not unregistered and (registration_type not in {"REGULAR", "COMPOSITION"} or not is_valid_gstin(customer.gst)))
+            or (customer.gst and customer.state and gst_state_name(customer.gst[:2]) != customer.state)
             or treatment not in {"TAXABLE", "UNREGISTERED", "COMPOSITION"}):
         raise ValidationError("The customer’s imported GST registration or place of supply is incomplete or inconsistent.")
     required_taxes = set() if zero_tax else {"CGST", "SGST"} if code == supplier.gstin[:2] else {"IGST"}
@@ -629,6 +682,21 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
         raise ValidationError("The selected voucher class uses the wrong GST ledgers for this customer’s place of supply.")
     allocation = None if accounting else current_allocation(connection, scope,
         {"stock": stock, "voucher_type": facts["voucher"]["id"]}, selection[2])
+    if rule:
+        identities = {"gst_registrations": [supplier.external_id], "voucher_types": [voucher.external_id]}
+        identities["ledgers"] = [sales.external_id, *(ledger.external_id for ledger in taxes.values())]
+        identities["ledger_groups"] = [sales.parent_group.external_id,
+                                        *(ledger.parent_group.external_id for ledger in taxes.values())]
+        if not accounting:
+            identities["stock_masters"] = [stock]
+            identities["units"] = [key for key, row in checkpoints["units"].evidence["records"].items()
+                                    if row.get("name") == item["unit"]]
+        else:
+            checkpoints = {key: value for key, value in checkpoints.items() if key not in ("stock_masters", "units")}
+        runtime = [scope.get("manual_customer_refresh"), scope.get("agent"), connection.agent.app_version]
+        dependencies = _rule_dependencies(checkpoints, identities, runtime,
+                                          classes.get(selection[2]))
+        facts = {**facts, "rule_dependencies": dependencies}
     return {**facts, "order": order.pk, "epoch": scope["epoch"], "revision": context.provenance,
         **({"stock_allocation": allocation["details"]["allocation"], "allocation_review": allocation["id"]} if allocation else {}),
         "date": day.isoformat(),
@@ -639,6 +707,7 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
         "party_fingerprint": _party_fingerprint(customer, (place, code, supply, treatment)),
         "party": {"id": party.external_id, "name": party.name, "parent": party.parent_group.name,
                   "gstin": customer.gst, "state": place,
+                  "buyer_state": customer.state or gst_state_name(customer.state_code or customer.gst[:2]),
                   **({"registration_type": tally_gst_registration_type(registration_type)} if registration_type != "REGULAR" else {})},
         "supplier": {"id": supplier.external_id, "name": supplier.name, "gstin": supplier.gstin,
                      "state": supplier.state, "effective_from": supplier.effective_from.isoformat()},
@@ -822,7 +891,8 @@ def read(order, context, pk, *, lock=False, for_preparation=False):
         expected = work.details["expected"]
         shared_checked_at = result.details["result"].get("setup_checked_at")
         setup_checked_at = parse_datetime(shared_checked_at) if shared_checked_at else result.created_at
-        if not for_preparation and (not setup_checked_at or setup_checked_at < timezone.now() - MAX_AGE):
+        if ((expected.get("rule_dependencies") and not _current_setup_observation(result.details["result"]))
+                or not for_preparation and (not setup_checked_at or setup_checked_at < timezone.now() - MAX_AGE)):
             return {"request": work.pk, "status": "EXPIRED", "message": "The Tally check expired. Refresh the invoice review."}
         if (not _expectations_current(order, work.connection, context, expected)
                 or not active_request_administrator(work.actor_id, context.brand_id, lock=lock)):
@@ -967,6 +1037,8 @@ def _shared_invoice_setup(state, owner, expected):
     if not expected.get("sales_rule"):
         return None
     customer_fields = {"order", "party", "party_fingerprint", "customer_registration_type"}
+    if expected.get("rule_dependencies"):
+        customer_fields.add("checkpoints")
     fields = {key: value for key, value in expected.items() if key not in customer_fields}
     requests = TallyManagementAudit.objects.filter(
         company_id=state.scope["brand"], connection_id=state.connection_id, action=REQUEST,
@@ -984,13 +1056,16 @@ def _shared_invoice_setup(state, owner, expected):
             if audit.get("issue") == "CUSTOMER_LEDGER":
                 continue
             return None
+        if not _current_setup_observation(audit) or not _adjustments_current(state, expected, audit):
+            return None
         if (expected.get("voucher") or {}).get("class") and "class_calculation" not in audit:
             return None
-        checked = parse_datetime(audit.get("setup_checked_at", audit["checked_at"]))
-        if ((audit.get("item_invoice_layout") or audit.get("accounting_invoice_verified"))
-                and checked and timezone.now() - MAX_AGE <= checked <= timezone.now()):
-            return {key: value for key, value in audit.items()
-                    if key not in {"status", "bill_wise", "bill_credit_period", "checked_at", "sha256", "setup_checked_at"}}, checked
+        if not (audit.get("item_invoice_layout") or audit.get("accounting_invoice_verified")):
+            return None
+        checked = parse_datetime(audit.get("setup_checked_at") or audit["checked_at"])
+        return {key: value for key, value in audit.items()
+                if key not in {"status", "bill_wise", "bill_credit_period", "party_location",
+                               "checked_at", "sha256", "setup_checked_at"}}, checked
     return None
 
 
@@ -1089,6 +1164,8 @@ def connector_action(state, owner, request):
                             "checked_at": timezone.now().isoformat(), "sha256": {"party": sha256(evidence["party"].encode()).hexdigest()}}
             else:
                 observed = verify_evidence(expected, evidence, check_stock_location=window.get("invoice_stock_location_check", False))
+                if expected.get("rule_dependencies") and observed.get("adjustments"):
+                    observed["adjustment_digest"] = _adjustment_digest(state, expected, observed)
             if observed.get("stock_allocation_review") and not observed.get("item_invoice_layout"):
                 if layout := reviewed_item_layout(connection, expected):
                     observed["item_invoice_layout"] = layout
@@ -1342,7 +1419,7 @@ def verify_class_evidence(expected, evidence, *, qualify_adjustments=False):
     return result
 
 
-def _verify_domestic_party_registration(party, gstin, place, until, *, registration_type="Regular"):
+def _verify_domestic_party_registration(party, gstin, place, until, *, registration_type="Regular", buyer_state=None):
     from .gst import normalize_gst_registration_type
 
     countries = {_value(party, "COUNTRYNAME"), _value(party, "COUNTRYOFRESIDENCE")} - {""}
@@ -1353,12 +1430,16 @@ def _verify_domestic_party_registration(party, gstin, place, until, *, registrat
     if observed != normalize_gst_registration_type(registration_type) or _value(registration, "GSTIN") != gstin:
         raise CustomerLedgerConflict("The customer ledger’s GST registration in Tally differs from the saved customer. Review the GST details for this customer.")
     state = _value(registration, "STATE")
-    if (_value(registration, "PLACEOFSUPPLY") or state) != place or state not in ("", place):
+    if (_value(registration, "PLACEOFSUPPLY") or state) != place:
         raise CustomerLedgerConflict("The customer ledger’s GST state or place of supply differs from the invoice. Review the place of supply for this shipment.")
+    if state and state != (buyer_state or place):
+        raise CustomerLedgerConflict("The customer ledger’s GST state or place of supply differs from the invoice. Review the saved buyer state.")
     if not state:
         ledger_states = {_value(party, "LEDSTATENAME"), _value(party, "STATENAME")} - {"", "Not Applicable"}
         if len(ledger_states) == 1:
             state = ledger_states.pop()
+    if state and buyer_state and state != buyer_state:
+        raise CustomerLedgerConflict("The customer ledger’s state differs from the saved buyer state.")
     return {"country": next(iter(countries)), "state": state} if state else None
 
 
@@ -1371,7 +1452,8 @@ def verify_invoice_party(expected, evidence, until):
     if _value(party, "PARENT") != expected["party"]["parent"]:
         raise CustomerLedgerConflict("The customer ledger’s parent group changed in Tally. Refresh the imported ledgers.")
     location = _verify_domestic_party_registration(party, expected["party"]["gstin"], expected["party"]["state"], until,
-                                                   registration_type=expected["party"].get("registration_type", "Regular"))
+                                                   registration_type=expected["party"].get("registration_type", "Regular"),
+                                                   buyer_state=expected["party"].get("buyer_state"))
     period = _value(party, "BILLCREDITPERIOD") if bill_wise == "Yes" else ""
     return {"bill_wise": bill_wise == "Yes", "party_location": location,
             **({"bill_credit_period": period} if period else {})}

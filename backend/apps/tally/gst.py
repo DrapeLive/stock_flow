@@ -157,6 +157,9 @@ def validate_customer_gst(customer):
         customer.state, customer.state_code or STATE_NAMES.get(customer.state), customer.gst
     )
     errors.extend(e for e in state_errors if e != "state_code_matches_gstin")
+    named_state_code = STATE_NAMES.get(customer.state)
+    if named_state_code and code and named_state_code != code:
+        errors.append("customer_state_code_mismatch")
     explicit_place = customer.place_of_supply
     place = explicit_place or (gst_state_name(customer.place_of_supply_code) if customer.place_of_supply_code else customer.state)
     place_code = customer.place_of_supply_code or (STATE_NAMES.get(explicit_place) if explicit_place else code)

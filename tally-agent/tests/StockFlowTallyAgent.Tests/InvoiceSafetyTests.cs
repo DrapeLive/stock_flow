@@ -152,16 +152,14 @@ public class InvoiceSafetyTests
     }
 
     [Theory]
-    [InlineData("NON_GST", "INVENTORY")]
-    [InlineData("NON_GST", "ACCOUNTING")]
-    [InlineData("NIL", "INVENTORY")]
-    [InlineData("EXEMPT", "ACCOUNTING")]
-    public void SelectedZeroTaxTreatmentIsIndependentOfTheCustomersGstin(string treatment, string representation)
+    [MemberData(nameof(ZeroTaxSupplies))]
+    public void SelectedZeroTaxTreatmentIsIndependentOfTheCustomersGstin(string treatment, string representation, bool registered)
     {
         var invoice = Invoice();
         invoice.SyncIntent = "OPTIONAL";
         invoice.GstTreatment = treatment;
-        invoice.GstRegistrationType = "Regular";
+        invoice.GstRegistrationType = registered ? "Regular" : "Unregistered";
+        if (!registered) invoice.CustomerGstin = "";
         invoice.TallyManagesBillAllocations = true;
         invoice.InvoiceRepresentation = representation;
         invoice.AccountingVoucherVerified = true;
@@ -172,11 +170,21 @@ public class InvoiceSafetyTests
         Assert.Equal("Yes", voucher.Element("ISOPTIONAL")!.Value);
         Assert.Empty(voucher.Elements("VOUCHERNUMBER"));
         Assert.Empty(voucher.Descendants("BILLALLOCATIONS.LIST"));
-        Assert.Equal(treatment == "NON_GST" ? null : invoice.CustomerGstin, voucher.Element("PARTYGSTIN")?.Value);
+        Assert.Equal(treatment == "NON_GST" || !registered ? null : invoice.CustomerGstin, voucher.Element("PARTYGSTIN")?.Value);
         Assert.Equal(representation == "INVENTORY" ? 1 : 0, voucher.Elements("ALLINVENTORYENTRIES.LIST").Count());
         invoice.TaxAllocations.Add(new OutboundTaxAllocation { Ledger = "Output GST", Rate = 5m, Amount = 5m });
         invoice.Total += 5m;
         Assert.Throws<InvalidOperationException>(() => builder.BuildOptionalCreate(invoice, "Tally-A"));
+    }
+
+    public static TheoryData<string, string, bool> ZeroTaxSupplies()
+    {
+        var cases = new TheoryData<string, string, bool>();
+        foreach (var treatment in new[] { "NON_GST", "NIL", "EXEMPT" })
+            foreach (var representation in new[] { "ACCOUNTING", "INVENTORY" })
+                foreach (var registered in new[] { true, false })
+                    cases.Add(treatment, representation, registered);
+        return cases;
     }
 
     [Fact]

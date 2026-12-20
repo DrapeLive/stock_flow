@@ -114,7 +114,7 @@ def _resolve_invoice_tax_rules(connection, lines, supplier_code, place_of_supply
     tax_rule_snapshots = []
     supplier = gst.gst_state_code(supplier_code)
     place = gst.gst_state_code(place_of_supply_code)
-    taxable = str(treatment or "").upper() not in {gst.TREATMENT_EXEMPT, gst.TREATMENT_NIL}
+    taxable = str(treatment or "").upper() not in gst.ZERO_TAX_TREATMENTS
     intra = bool(supplier and place and supplier == place)
     utgst = intra and place in gst.UTGST_STATE_CODES
 
@@ -174,7 +174,7 @@ def _resolve_invoice_tax_rules(connection, lines, supplier_code, place_of_supply
         if not taxable and (gst_rate or cess_rate):
             diagnostics.append(diagnostic(
                 "exempt_supply_tax_ledgers",
-                f"Exempt/nil invoice line {index + 1} has a non-zero tax rate.",
+                f"Zero-tax invoice line {index + 1} has a non-zero tax rate.",
                 "error",
                 "Confirm its GST treatment and approved rate.",
                 invoice_blocking=True,
@@ -1519,6 +1519,7 @@ def review_unsent_optional_bill_wise(invoice, actor, context):
 def _outbound_invoice_snapshot(invoice, connection, ledger, *, mapped_items=None, selected_sales_ledger=None,
                                selected_voucher_type=None, voucher_class=None, config_override=None):
     """Build the immutable, server-authoritative outbound invoice payload."""
+    from .gst import ZERO_TAX_TREATMENTS
     from .invoicing import group_invoice_items, applicable_tax_ledgers, money
     if invoice.approved_tally_snapshot:
         frozen = deepcopy(invoice.approved_tally_snapshot)
@@ -1597,7 +1598,7 @@ def _outbound_invoice_snapshot(invoice, connection, ledger, *, mapped_items=None
     if installed_evidence:
         config["accounting_voucher_verified"] = True
     independent_rule = config_override is not None and (
-        not invoice.customer.gst or invoice.gst_treatment in {"EXEMPT", "NIL"}
+        not invoice.customer.gst or invoice.gst_treatment in ZERO_TAX_TREATMENTS
     )
     pilot = None if independent_rule else installed_gst_item_pilot(connection, config, party_ledger=ledger)
     if (not pilot or voucher_class != pilot["voucher_class"]
@@ -2558,7 +2559,8 @@ def refresh_accounting_config_state(connection):
 
 
 def invoice_readiness(invoice, connection, ledger=None, *, mapped_items=None, include_snapshot=False,
-                      selected_sales_ledger=None, selected_voucher_type=None, voucher_class=None, config_override=None):
+                      selected_sales_ledger=None, selected_voucher_type=None, voucher_class=None, config_override=None,
+                      sales_rule=None):
     """Return structured readiness checklist for a specific invoice.
 
     Uses existing invoice validation plus accounting configuration readiness.
@@ -2571,6 +2573,8 @@ def invoice_readiness(invoice, connection, ledger=None, *, mapped_items=None, in
     snapshot = _outbound_invoice_snapshot(invoice, connection, ledger, mapped_items=mapped_items,
                                          selected_sales_ledger=selected_sales_ledger, selected_voucher_type=selected_voucher_type,
                                          voucher_class=voucher_class, config_override=config_override)
+    if sales_rule and not invoice.approved_tally_snapshot:
+        snapshot["sales_rule"] = sales_rule
     errors = set(invoice_validation_errors(snapshot))
     lines = snapshot.get("items") or []
     stock_ids = None

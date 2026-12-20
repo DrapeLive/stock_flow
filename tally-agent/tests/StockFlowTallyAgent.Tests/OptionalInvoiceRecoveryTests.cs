@@ -757,7 +757,17 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
         var conflict = await Assert.ThrowsAsync<InvalidOperationException>(
             () => XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, Exchange, default, native: true));
         Assert.Contains("GST registration differs", conflict.Message);
+        invoice.PartyLocation = new("India", "Kerala");
+        await XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, ManagedExchange, default,
+            native: true, reuseSetup: true);
         conflictingState.Remove();
+        response.Descendants("LEDGER").Single().Add(new XElement("LEDSTATENAME", "Kerala"));
+        await XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, ManagedExchange, default,
+            native: true, reuseSetup: true);
+        response.Descendants("LEDSTATENAME").Single().Value = "Maharashtra";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(
+            invoice, approved, company, ManagedExchange, default, native: true, reuseSetup: true));
+        response.Descendants("LEDSTATENAME").Single().Value = "Kerala";
         response.Descendants("PLACEOFSUPPLY").Single().Value = "Kerala";
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => XmlTallyDataSource.CheckOptionalInvoicePreflightAsync(invoice, approved, company, Exchange, default, native: true));

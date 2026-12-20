@@ -1243,6 +1243,22 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
         blocked = self._rule_readiness("verified-zero")
         self.assertFalse(blocked["ready"], blocked)
 
+    def test_registered_non_gst_selection_does_not_reuse_a_taxable_item_pilot(self):
+        from . import services
+
+        self._invoice_rule("27ABCDE1234F1Z0", rule_id="non-gst", supply="INTRASTATE",
+                           treatment="NON_GST", rate="0", tax_kinds=set())
+        Customer.objects.filter(pk=self.customer.pk).update(gst="27AAAAA0000A1Z2", gst_registration_type="REGULAR")
+        TallyLedger.objects.filter(pk=self.ledger.pk).update(gstin="27AAAAA0000A1Z2", gst_registration_type="REGULAR")
+        self.mapping.gst_rate = 0
+        self.mapping.save(update_fields=["gst_rate"])
+        self._import_rates(dict.fromkeys(("CGST", "SGST", "CESS"), "0"))
+        with mock.patch("apps.tally.services.installed_gst_item_pilot", wraps=services.installed_gst_item_pilot) as pilot:
+            result = self._rule_readiness("non-gst")
+        self.assertTrue(result["ready"], result["blocking"])
+        self.assertFalse(any("party_ledger" in call.kwargs for call in pilot.call_args_list))
+        self.assertEqual(result["invoice_snapshot"]["tax_allocations"], [])
+
     def test_recurring_gst_profile_binds_bill_wise_evidence_to_the_party_and_source(self):
         from .services import installed_gst_item_pilot
 
