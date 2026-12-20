@@ -2884,9 +2884,11 @@ class TallyRepo {
     required int groupId,
     bool includeNested = true,
     bool confirmChange = false,
+    String? workspace,
   }) async {
     final res = await ApiClient.dio.post<Map<String, dynamic>>(
       '/api/tally/assignments/',
+      options: workspace == null ? null : ApiClient.pinWorkspace(workspace),
       data: {
         'agent': agentId,
         'group': groupId,
@@ -2898,8 +2900,9 @@ class TallyRepo {
     return res.data ?? {};
   }
 
-  Future<void> removeGroupAssignment(int id) async {
-    await ApiClient.dio.delete('/api/tally/assignments/$id/');
+  Future<void> removeGroupAssignment(int id, {String? workspace}) async {
+    await ApiClient.dio.delete('/api/tally/assignments/$id/',
+        options: workspace == null ? null : ApiClient.pinWorkspace(workspace));
     await _refreshGroupAssignmentCaches();
   }
 

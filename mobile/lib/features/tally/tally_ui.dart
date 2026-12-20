@@ -466,11 +466,13 @@ class TallyConnectionDropdown extends StatelessWidget {
     required this.connections,
     required this.value,
     required this.onChanged,
+    this.prefixIcon,
   });
 
   final List<dynamic> connections;
   final int? value;
   final ValueChanged<int?>? onChanged;
+  final Widget? prefixIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -483,9 +485,12 @@ class TallyConnectionDropdown extends StatelessWidget {
       );
     }
     return DropdownButtonFormField<int>(
-      value: connections.any((c) => c['id'] == value) ? value : null,
+      initialValue: connections.any((c) => c['id'] == value) ? value : null,
       isExpanded: true,
-      decoration: const InputDecoration(labelText: 'Tally company'),
+      decoration: InputDecoration(
+        labelText: 'Tally company',
+        prefixIcon: prefixIcon,
+      ),
       items: connections
           .map(
             (c) => DropdownMenuItem<int>(
