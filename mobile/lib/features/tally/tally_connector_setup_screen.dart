@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/sync_signals.dart';
+import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
 import 'tally_ui.dart';
 
@@ -28,16 +31,23 @@ class _TallyConnectorSetupScreenState extends State<TallyConnectorSetupScreen> {
   String? _code;
   DateTime? _expiresAt;
   Timer? _expiryTimer;
+  List<Map> _devices = [];
+  bool _loadingDevices = false;
+  bool? _pairingExpanded;
+  String? _deviceError;
 
   @override
   void initState() {
     super.initState();
     ApiClient.commercialReadRevision.addListener(_reset);
+    SyncSignals.instance.tallyStatus.addListener(_loadDevices);
+    unawaited(_loadDevices());
   }
 
   @override
   void dispose() {
     ApiClient.commercialReadRevision.removeListener(_reset);
+    SyncSignals.instance.tallyStatus.removeListener(_loadDevices);
     _expiryTimer?.cancel();
     _device.dispose();
     super.dispose();
@@ -49,12 +59,47 @@ class _TallyConnectorSetupScreenState extends State<TallyConnectorSetupScreen> {
     _expiresAt = null;
   }
 
-  void _reset() => setState(() {
-        _device.clear();
-        _clearCode();
-        _busy = false;
-        _error = null;
-      });
+  void _reset() {
+    setState(() {
+      _device.clear();
+      _clearCode();
+      _busy = false;
+      _error = null;
+      _devices = [];
+      _deviceError = null;
+      _loadingDevices = false;
+    });
+    unawaited(_loadDevices());
+  }
+
+  Future<void> _loadDevices() async {
+    final workspace = ApiClient.workspace;
+    if (_loadingDevices ||
+        workspace == null ||
+        ApiClient.commercialRefreshPending) {
+      return;
+    }
+    final revision = ApiClient.commercialReadRevision.value;
+    setState(() => _loadingDevices = true);
+    try {
+      final devices = await repos.tally.connectedTallyDevices(workspace);
+      if (_current(revision)) {
+        setState(() {
+          _devices = devices;
+          _deviceError = null;
+        });
+      }
+    } catch (_) {
+      if (_current(revision)) {
+        setState(() {
+          _devices = [];
+          _deviceError = 'Could not check connected devices.';
+        });
+      }
+    } finally {
+      if (_current(revision)) setState(() => _loadingDevices = false);
+    }
+  }
 
   void _edit() => setState(() {
         _clearCode();
@@ -162,103 +207,329 @@ class _TallyConnectorSetupScreenState extends State<TallyConnectorSetupScreen> {
     }
   }
 
+  Future<void> _copyDevice(String device) async {
+    final revision = ApiClient.commercialReadRevision.value;
+    try {
+      await Clipboard.setData(ClipboardData(text: device));
+      if (mounted && _current(revision)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Device ID copied.')),
+        );
+      }
+    } on PlatformException {
+      if (mounted && _current(revision)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not copy the device ID.')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final ready =
         ApiClient.workspace != null && !ApiClient.commercialRefreshPending;
+    final expanded = _pairingExpanded ?? (!_loadingDevices && _devices.isEmpty);
     return TallyPage(
       title: 'Connect Windows connector',
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const TallyCard(
-            child: Text(
-              'In the Windows connector, open Setup and sign in with your '
-              'StockFlow administrator email and password. Use a pairing '
-              'code below if you need the alternate setup.',
-            ),
-          ),
-          const SizedBox(height: 12),
-          TallyCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const TallySectionTitle('1. Get the device ID from Windows'),
-                const Text(
-                  'On the PC running Tally, open Tally Connector → Setup. '
-                  'Find and select your company, then copy or type the device ID below.',
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _device,
-                  enabled: ready && !_busy,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  onChanged: (_) => _edit(),
-                  decoration: InputDecoration(
-                    labelText: 'Device ID from Windows',
-                    suffixIcon: IconButton(
-                      tooltip: 'Paste device ID',
-                      onPressed: ready && !_busy ? _pasteDeviceId : null,
-                      icon: const Icon(Icons.content_paste),
+      backgroundColor: AppColors.scaffold,
+      leading: BackButton(onPressed: () {
+        final router = GoRouter.maybeOf(context);
+        if (router != null && !router.canPop()) {
+          router.go('/admin/profile/tally');
+        } else {
+          Navigator.maybePop(context);
+        }
+      }),
+      body: RefreshIndicator(
+        onRefresh: _loadDevices,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(12),
+          children: [
+            if (_loadingDevices && _devices.isEmpty)
+              const LinearProgressIndicator(),
+            if (_deviceError != null)
+              ListTile(
+                title: Text(_deviceError!),
+                trailing: TextButton(
+                    onPressed: _loadDevices, child: const Text('Retry')),
+              ),
+            for (final device in _devices) ...[
+              _connectedDevice(device),
+              const SizedBox(height: 12),
+            ],
+            _windowsSignIn(),
+            const SizedBox(height: 12),
+            TallyCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Semantics(
+                    expanded: expanded,
+                    child: ListTile(
+                      minVerticalPadding: 12,
+                      leading: const TallyHubIcon(Icons.link, size: 36),
+                      title: const Text('Use a pairing code',
+                          style: TextStyle(fontWeight: FontWeight.w800)),
+                      subtitle: const Text('Alternative connection method'),
+                      trailing: Icon(
+                          expanded ? Icons.expand_less : Icons.expand_more,
+                          color: AppColors.primary),
+                      onTap: () => setState(() => _pairingExpanded = !expanded),
                     ),
                   ),
-                ),
-                const SizedBox(height: 20),
-                const TallySectionTitle('2. Create a pairing code'),
-                const Text(
-                    'The code lets this device verify the Tally company for your account.'),
-                const SizedBox(height: 10),
-                FilledButton(
-                  onPressed: ready && !_busy && _device.text.trim().isNotEmpty
-                      ? _createCode
-                      : null,
-                  child: Text(_busy
-                      ? 'Creating code…'
-                      : _code == null
-                          ? 'Create pairing code'
-                          : 'Create new code'),
-                ),
-                if (!ready)
-                  const TallyErrorBox(
-                      'Reconnect to your StockFlow workspace to create a code.'),
-                if (_error != null) TallyErrorBox(_error!),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          TallyCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const TallySectionTitle('3. Finish in Windows'),
-                if (_code case final code?) ...[
-                  Text(
-                    'This one-time code expires at ${TimeOfDay.fromDateTime(_expiresAt!.toLocal()).format(context)}. '
-                    'Keep it private.',
-                  ),
-                  const SizedBox(height: 8),
-                  SelectableText(
-                    code,
-                    style: const TextStyle(fontFamily: 'monospace'),
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: _copyCode,
-                    icon: const Icon(Icons.content_copy),
-                    label: const Text('Copy pairing code'),
-                  ),
-                  const SizedBox(height: 8),
+                  if (expanded) _pairingForm(ready),
                 ],
-                const Text(
-                  'On the PC, paste the code into Setup and choose Connect device. '
-                  'If the connector asks you to confirm the company, choose Confirm company.',
-                ),
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
+
+  Widget _windowsSignIn() => TallyCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const TallyHubIcon(Icons.desktop_windows_outlined),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Sign in on Windows', style: _heading(context)),
+                    const SizedBox(height: 4),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFEFE0),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: const Padding(
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        child: Text('Recommended',
+                            style: TextStyle(color: Color(0xFF9C3500))),
+                      ),
+                    ),
+                  ],
+                )),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const _SetupStep(1, 'Open Tally Connector',
+                'On the PC running Tally, open Setup.'),
+            const _SetupStep(2, 'Sign in',
+                'Use your StockFlow administrator email and password.'),
+            const _SetupStep(3, 'Confirm your company',
+                'Select your Tally company and complete setup on Windows.',
+                last: true),
+          ],
+        ),
+      );
+
+  Widget _connectedDevice(Map device) {
+    final id = tallyText(device['device_id'], '');
+    final seen =
+        DateTime.tryParse(tallyText(device['last_seen_at'], ''))?.toLocal();
+    final status = switch (device['status']) {
+      'ONLINE' => ('Online', AppColors.dispatchedFg, AppColors.dispatchedBg),
+      'PAUSED' => ('Paused', AppColors.pendingFg, AppColors.pendingBg),
+      'OFFLINE' => ('Offline', AppColors.grayFg, AppColors.grayBg),
+      _ => ('Status unavailable', AppColors.grayFg, AppColors.grayBg),
+    };
+    return TallyCard(
+        child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(children: [
+          const Icon(Icons.desktop_windows_outlined),
+          const SizedBox(width: 10),
+          Expanded(child: Text('Connected device', style: _heading(context))),
+        ]),
+        const SizedBox(height: 12),
+        OverflowBar(
+          alignment: MainAxisAlignment.spaceBetween,
+          spacing: 8,
+          overflowSpacing: 8,
+          overflowAlignment: OverflowBarAlignment.start,
+          children: [
+            Text(tallyText(device['name'], 'Windows connector'),
+                style: _heading(context)),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                  color: status.$3, borderRadius: BorderRadius.circular(16)),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                child: Text(status.$1,
+                    style: TextStyle(
+                        color: status.$2, fontWeight: FontWeight.w600)),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (_deviceId.hasMatch(id)) ...[
+          Row(children: [
+            const Expanded(child: Text('Device ID')),
+            Text('•••• ${id.substring(id.length - 4).toUpperCase()}'),
+            IconButton(
+              tooltip: 'Copy device ID',
+              icon: const Icon(Icons.copy_outlined, size: 18),
+              onPressed: () => _copyDevice(id),
+            ),
+          ]),
+          const Divider(height: 1),
+        ],
+        _deviceDetail('Company', tallyText(device['company'], 'Unavailable')),
+        const Divider(height: 1),
+        _deviceDetail(
+            'Connector version', tallyText(device['version'], 'Unavailable')),
+        const Divider(height: 1),
+        _deviceDetail(
+            'Last seen',
+            seen == null
+                ? 'Unavailable'
+                : '${MaterialLocalizations.of(context).formatShortDate(seen)} · ${TimeOfDay.fromDateTime(seen).format(context)}'),
+      ],
+    ));
+  }
+
+  Widget _deviceDetail(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(children: [
+          Expanded(child: Text(label)),
+          const SizedBox(width: 12),
+          Expanded(child: Text(value, textAlign: TextAlign.end)),
+        ]),
+      );
+
+  Widget _pairingForm(bool ready) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Device ID',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _device,
+              enabled: ready && !_busy,
+              autocorrect: false,
+              enableSuggestions: false,
+              onChanged: (_) => _edit(),
+              decoration: InputDecoration(
+                hintText: 'Enter device ID from Windows',
+                suffixIcon: IconButton(
+                  tooltip: 'Paste device ID',
+                  onPressed: ready && !_busy ? _pasteDeviceId : null,
+                  icon: const Icon(Icons.content_paste_outlined),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+                'Find the device ID in Windows Connector → Setup after selecting your company.'),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: ready && !_busy && _device.text.trim().isNotEmpty
+                  ? _createCode
+                  : null,
+              child: Text(_busy
+                  ? 'Creating code…'
+                  : _code == null
+                      ? 'Create pairing code'
+                      : 'Create new code'),
+            ),
+            if (!ready)
+              const TallyErrorBox(
+                  'Reconnect to your StockFlow workspace to create a code.'),
+            if (_error case final error?) TallyErrorBox(error),
+            const SizedBox(height: 10),
+            const Divider(),
+            const TallySectionTitle('Finish on Windows'),
+            if (_code case final code?) ...[
+              Text(
+                  'This one-time code expires at ${TimeOfDay.fromDateTime(_expiresAt!.toLocal()).format(context)}. Keep it private.'),
+              const SizedBox(height: 8),
+              SelectableText(code,
+                  style: const TextStyle(fontFamily: 'monospace')),
+              OutlinedButton.icon(
+                onPressed: _copyCode,
+                icon: const Icon(Icons.content_copy),
+                label: const Text('Copy pairing code'),
+              ),
+              const SizedBox(height: 8),
+            ],
+            const Text(
+                'Paste the pairing code into Setup, select Connect device, then confirm the company if prompted.'),
+          ],
+        ),
+      );
+}
+
+TextStyle? _heading(BuildContext context) => Theme.of(context)
+    .textTheme
+    .titleMedium
+    ?.copyWith(fontWeight: FontWeight.w800);
+
+class _SetupStep extends StatelessWidget {
+  const _SetupStep(this.number, this.title, this.description,
+      {this.last = false});
+
+  final int number;
+  final String title;
+  final String description;
+  final bool last;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+        children: [
+          if (!last)
+            const Positioned(
+              left: 14.5,
+              top: 28,
+              bottom: 0,
+              width: 1,
+              child: ColoredBox(color: AppColors.border),
+            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                alignment: Alignment.center,
+                decoration: const BoxDecoration(
+                    shape: BoxShape.circle, color: Color(0xFFFFEFE0)),
+                child: ExcludeSemantics(
+                    child: Text('$number',
+                        style: const TextStyle(
+                          color: Color(0xFF9C3500),
+                          fontWeight: FontWeight.w800,
+                        ))),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                  child: Padding(
+                padding: EdgeInsets.only(bottom: last ? 0 : 15),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: _heading(context)),
+                    const SizedBox(height: 3),
+                    Text(description),
+                  ],
+                ),
+              )),
+            ],
+          ),
+        ],
+      );
 }

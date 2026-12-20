@@ -2662,6 +2662,31 @@ class TallyRepo {
     return res.data ?? [];
   }
 
+  Future<List<Map>> connectedTallyDevices(String workspace) async {
+    final result = await ApiClient.getCommercial<dynamic>(
+      '/api/tally/connections/',
+      workspace: workspace,
+      queryParameters: {'view': 'connector'},
+    );
+    if (result.data case final Map data) {
+      return (data['devices'] as List? ?? []).whereType<Map>().toList();
+    }
+    // Earlier backends expose company-level connector observations in overview.
+    final overview = await ApiClient.getCommercial<Map<String, dynamic>>(
+      '/api/tally/overview/', workspace: workspace,
+    );
+    return [
+      for (final connection in (overview.data?['connections'] as List? ?? []).whereType<Map>())
+        if (connection['agent'] case final Map agent when agent['last_seen_at'] != null)
+          {
+            'company': connection['name'],
+            'name': agent['name'],
+            'last_seen_at': agent['last_seen_at'],
+            'status': 'UNKNOWN',
+          },
+    ];
+  }
+
   Future<Map<String, dynamic>> createDevicePairingCode({
     required String workspace,
     required int companyId,

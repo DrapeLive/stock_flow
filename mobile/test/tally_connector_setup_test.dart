@@ -16,6 +16,8 @@ void main() {
   setUp(() async {
     await resetTestInfra();
     ApiClient.setWorkspace(workspace);
+    mockGet('/api/tally/connections/',
+        query: {'view': 'connector'}, body: {'devices': []});
   });
 
   testWidgets('pastes a device ID and copies the code for the pinned workspace',
@@ -36,7 +38,7 @@ void main() {
     RequestOptions? request;
     ApiClient.dio.interceptors.add(
       InterceptorsWrapper(onRequest: (options, handler) {
-        request = options;
+        if (options.path == path) request = options;
         handler.next(options);
       }),
     );
@@ -55,23 +57,28 @@ void main() {
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(tester, const TallyConnectorSetupScreen(), container);
+    await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), code);
     await tester.pump();
+    await tester.ensureVisible(find.text('Create pairing code'));
     await tester.tap(find.text('Create pairing code'));
     await tester.pumpAndSettle();
     expect(find.text('Enter the device ID shown in Windows Setup.'),
         findsOneWidget);
     expect(request, isNull);
 
+    await tester.ensureVisible(find.byTooltip('Paste device ID'));
     await tester.tap(find.byTooltip('Paste device ID'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Create pairing code'));
     await tester.tap(find.text('Create pairing code'));
     await tester.pumpAndSettle();
     expect(request?.headers['X-StockFlow-Workspace'], workspace);
     expect(request?.headers['X-StockFlow-Commercial-Protocol'], '2');
     expect(find.text(code), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Copy pairing code'));
     await tester.tap(find.text('Copy pairing code'));
     await tester.pumpAndSettle();
     expect(copied, code);
@@ -103,8 +110,10 @@ void main() {
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(tester, const TallyConnectorSetupScreen(), container);
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), deviceId);
     await tester.pump();
+    await tester.ensureVisible(find.text('Create pairing code'));
     await tester.tap(find.text('Create pairing code'));
     await tester.pump();
     expect(find.text('Creating code…'), findsOneWidget);
@@ -113,5 +122,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(code), findsNothing);
     expect(find.text('Creating code…'), findsNothing);
+  });
+
+  testWidgets('shows the connected device and keeps pairing collapsed',
+      (tester) async {
+    useTallSurface(tester);
+    mockGet('/api/tally/connections/', query: {
+      'view': 'connector'
+    }, body: {
+      'devices': [
+        {
+          'name': 'Office connector',
+          'company': 'Test company',
+          'device_id': deviceId,
+          'version': '1.0.57',
+          'status': 'ONLINE',
+          'last_seen_at': '2026-12-21T01:00:00Z',
+        },
+      ],
+    });
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallyConnectorSetupScreen(), container);
+    await tester.pumpAndSettle();
+    expect(find.text('Connected device'), findsOneWidget);
+    expect(find.text('Office connector'), findsOneWidget);
+    expect(find.text('1.0.57'), findsOneWidget);
+    expect(find.text('Online'), findsOneWidget);
+    expect(find.text('•••• 3A9A'), findsOneWidget);
+    expect(find.text(deviceId), findsNothing);
+    expect(find.byType(TextField), findsNothing);
+    final pairing = find.text('Use a pairing code');
+    await tester.ensureVisible(pairing);
+    await tester.tap(pairing);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(TextField));
+    expect(find.byTooltip('Paste device ID'), findsOneWidget);
   });
 }

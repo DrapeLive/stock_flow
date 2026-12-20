@@ -1979,6 +1979,9 @@ class AdminConnectionListView(AccountingAdminWriteMixin, APIView):
 
         company = admin_company(request)
         context = self.read_context(request, company)
+        if request.query_params.get("view") == "connector":
+            return Response(_connector_devices(company, context),
+                            headers={"Cache-Control": "private, no-store"})
         connections = context.scope(TallyCompanyConnection.objects.filter(company=company)).select_related("agent")
         from . import company_onboarding
 
@@ -2012,6 +2015,32 @@ class AdminConnectionListView(AccountingAdminWriteMixin, APIView):
                 for connection in connections
             ]
         )
+
+
+def _connector_devices(company, context):
+    devices = []
+    for connection in operational_connections(company.pk, context=context).select_related("agent"):
+        agent = getattr(connection, "agent", None)
+        if (not agent or not agent.is_active or agent.revoked_at
+                or agent.is_preparation_only or not agent.token_hash):
+            continue
+        state = fleet.state_for(connection)
+        if state and not fleet.current_credential(state):
+            continue
+        installations = [entry["installation"] for entry in state.installations.values()
+                         if entry.get("installation") and entry.get("secret") and not entry.get("revoked")] if state else []
+        seen = connection.connector_last_seen_at or agent.last_seen_at
+        devices.append({
+            "company": connection.name,
+            "name": agent.machine_name or agent.name,
+            "device_id": installations[0] if len(installations) == 1 else None,
+            "version": agent.app_version,
+            "last_seen_at": seen,
+            "status": "PAUSED" if state and state.pause else "ONLINE" if (
+                connection.status == "CONNECTED" and seen and seen >= timezone.now() - timedelta(seconds=90)
+            ) else "OFFLINE" if seen else "UNKNOWN",
+        })
+    return {"devices": devices}
 
 
 class AdminConnectionDetailView(AccountingAdminWriteMixin, APIView):

@@ -1005,6 +1005,28 @@ class SyncFlowTests(TallyTestBase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
 
+class ConnectedDeviceSummaryTests(TallyTestBase):
+    def test_device_summary_is_admin_scoped_and_contains_only_display_fields(self):
+        seen = timezone.now()
+        self.connection.connector_last_seen_at = seen
+        self.connection.save(update_fields=["connector_last_seen_at"])
+        self.tally_agent.machine_name = "Office connector"
+        self.tally_agent.app_version = "1.0.57"
+        self.tally_agent.save(update_fields=["machine_name", "app_version"])
+        self.client.force_authenticate(self.admin)
+        path = "/api/tally/connections/?view=connector"
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data, {"devices": [{
+            "company": self.connection.name, "name": "Office connector", "device_id": None,
+            "version": "1.0.57", "last_seen_at": seen, "status": "ONLINE",
+        }]})
+        self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+
+        self.client.force_authenticate(self.agent_user)
+        self.assertEqual(self.client.get(path).status_code, 403)
+
+
 class GroupAssignmentTests(TallyTestBase):
     def setUp(self):
         super().setUp()
