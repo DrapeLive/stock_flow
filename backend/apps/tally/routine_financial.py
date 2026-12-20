@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from . import actual_financial as finance, ledger_outstandings
+from . import actual_financial as finance, ledger_outstandings, scheduling
 from .financial_baseline_review import (
     ROUTINE, ConnectedVerifierAuthority, _binding, last_routine_decision, routine_authority, routine_scope,
 )
@@ -396,7 +396,8 @@ def compile_live_observation(payload, intent, connection, scope, decision, check
     if not initial and not result["Vouchers"]:
         if result["VoucherCount"] != checkpoint.record_count or result["AffectedLedgers"]:
             raise ValidationError("A no-change observation cannot add coverage or balances.")
-        return {"no_change": True, **({"future_vouchers": deferred} if deferred else {})}
+        return {"no_change": True, "publication_id": checkpoint.publication_id,
+                **({"future_vouchers": deferred} if deferred else {})}
 
     capture = {"protocol": finance.PROTOCOL, "company_guid": result["Company"], "capture_type": finance.HISTORY,
                "transport": "XML", "completeness": "COMPLETE", "voucher_scope": finance.POSTED_MOVEMENTS,
@@ -425,6 +426,18 @@ def compile_live_observation(payload, intent, connection, scope, decision, check
                     "voucher_batches": len(batches), "voucher_count": len(rows)})}
     return {"authority": decision.pk, "start": start, "approval": approval,
             "batches": batches, "voucher_types": payload["voucher_types"]}
+
+
+def record_no_change_financial_coverage(window, terminal, observation, plan):
+    window["verified_financial_through"] = observation.get("to") or observation["To"]
+    deferred = plan.get("future_vouchers", [])
+    if deferred:
+        window["future_vouchers"] = deferred
+    terminal.scheduling[scheduling.FINANCIAL_RETRY] = {
+        "publication": plan["publication_id"],
+        "eligible_on": min((row["voucher_date"] for row in deferred), default=None),
+    }
+    terminal.save(update_fields=["scheduling"])
 
 
 def connector_action(state, owner, request):
@@ -501,10 +514,7 @@ def connector_action(state, owner, request):
             if plan.get("no_change") and request.data.get("finish_no_change") is True:
                 intent["finished"] = True
                 intent["no_change_receipt"] = {"digest": canonical_hash(envelope), "publication": checkpoint.publication_id}
-                observation = envelope["observation"]
-                window["verified_financial_through"] = observation.get("to") or observation["To"]
-                if plan.get("future_vouchers"):
-                    window["future_vouchers"] = plan["future_vouchers"]
+                record_no_change_financial_coverage(window, terminal, envelope["observation"], plan)
                 state.save(update_fields=["installations"])
                 return {"accepted": True, "no_change": True}
             intent["envelope"] = envelope
@@ -538,10 +548,7 @@ def connector_action(state, owner, request):
     intent["finished"] = True
     if plan.get("no_change"):
         if connected:
-            observation = intent["envelope"]["observation"]
-            window["verified_financial_through"] = observation.get("to") or observation["To"]
-            if plan.get("future_vouchers"):
-                window["future_vouchers"] = plan["future_vouchers"]
+            record_no_change_financial_coverage(window, terminal, intent["envelope"]["observation"], plan)
         intent.pop("envelope", None)
         state.save(update_fields=["installations"])
         return {"no_change": True}

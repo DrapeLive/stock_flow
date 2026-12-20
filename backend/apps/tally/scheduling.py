@@ -1,6 +1,6 @@
 """Due-work policy and the existing master request's provider/publication fence."""
 
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta
 from hashlib import sha256
 from secrets import compare_digest
 
@@ -30,6 +30,7 @@ TRANSIENT_READ_FAILURES = {"provider_unavailable", "backend_unavailable"}
 READ_FAILURES = TRANSIENT_READ_FAILURES | {
     "identity_mismatch", "malformed_evidence", "unsupported", "reference_changed", "verification_pending",
 }
+FINANCIAL_RETRY = "financial_retry"
 
 
 class WorkBlocked(APIException):
@@ -189,6 +190,29 @@ def active_provider_work(connection):
             or TallyLedgerSyncJob.objects.filter(unresolved, **filters).exists())
 
 
+def future_financial_due(connection, rows, revision, last_success, due):
+    earliest_attempt = last_success + timedelta(seconds=MINIMUM_SECONDS["master"])
+    if due <= earliest_attempt or timezone.localdate(due) == timezone.localdate(last_success):
+        return due
+    checkpoint = TallyFinancialCheckpoint.objects.filter(
+        connection=connection, workspace_revision=revision, publication__status="COMPLETED",
+        publication__snapshot__status="COMPLETE", publication__snapshot__reconciliation__movements_verified=True,
+    ).values_list("publication_id", "publication__snapshot__reconciliation__financial_capture__future_vouchers").first()
+    if not checkpoint:
+        return due
+    publication, deferred = checkpoint
+    observation = rows.filter(status="COMPLETED", **{
+        f"scheduling__{FINANCIAL_RETRY}__publication": publication,
+    }).order_by("-completed_at", "-pk").values_list(f"scheduling__{FINANCIAL_RETRY}", flat=True).first()
+    eligible_on = observation["eligible_on"] if observation is not None else min(
+        (row["voucher_date"] for row in deferred or []), default=None)
+    if not eligible_on:
+        return due
+    eligible_at = timezone.make_aware(datetime.combine(date.fromisoformat(eligible_on), time.min))
+    # Once a master pass has run on that date, it gets the normal retry interval if finance was held.
+    return min(due, max(eligible_at, earliest_attempt)) if eligible_at > last_success else due
+
+
 def master_diagnostics(connection, interval, now, *, lease=None, include_checkpoints=True):
     from .company_onboarding import governed
     from .ledger_outstandings import ATTEMPTS, BULK, PROGRESS
@@ -222,6 +246,7 @@ def master_diagnostics(connection, interval, now, *, lease=None, include_checkpo
         if outstanding_pending or not TallyFinancialCheckpoint.objects.filter(
                 connection=connection, workspace_revision=revision).exists():
             due = min(due, last_success + timedelta(seconds=MINIMUM_SECONDS["outstanding"]))
+        due = future_financial_due(connection, rows, revision, last_success, due)
     if lease:
         pending = "EXPIRED_HELD" if not lease.claim_expires_at or lease.claim_expires_at <= now else "RUNNING"
     else:

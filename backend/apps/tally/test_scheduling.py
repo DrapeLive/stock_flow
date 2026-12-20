@@ -1,7 +1,7 @@
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta
 from threading import Barrier
 from types import SimpleNamespace
 from unittest import mock, skipUnless
@@ -23,6 +23,30 @@ from .test_activation import ActivationFixture
 
 
 class SchedulePolicyTests(SimpleTestCase):
+    def test_verified_future_work_gets_one_accelerated_turn_at_the_accounting_date(self):
+        last = timezone.make_aware(datetime(2026, 12, 19, 23, 50))
+        cutoff = timezone.make_aware(datetime(2026, 12, 20))
+        normal = last + timedelta(minutes=30)
+        rows = mock.Mock()
+        receipt = rows.filter.return_value.order_by.return_value.values_list.return_value.first
+        receipt.return_value = None
+        with mock.patch.object(scheduling.TallyFinancialCheckpoint.objects, "filter") as checkpoints:
+            checkpoints.return_value.values_list.return_value.first.return_value = (
+                11, [{"voucher_date": "2026-12-20"}])
+            self.assertEqual(scheduling.future_financial_due(object(), rows, 5, last, normal), cutoff)
+            rows.filter.assert_called_once_with(status="COMPLETED", scheduling__financial_retry__publication=11)
+            # A more recent verified no-change read can withdraw a stale deferral in the publication.
+            receipt.return_value = {"eligible_on": None}
+            self.assertEqual(scheduling.future_financial_due(object(), rows, 5, last, normal), normal)
+            receipt.return_value = {"eligible_on": "2026-12-20"}
+            just_before_cutoff = cutoff - timedelta(minutes=1)
+            self.assertEqual(scheduling.future_financial_due(object(), rows, 5, just_before_cutoff, normal),
+                             cutoff + timedelta(minutes=4))
+            # A master pass on the eligible day gets the usual retry window even if finance was held.
+            normal_after_attempt = cutoff + timedelta(minutes=35)
+            self.assertEqual(scheduling.future_financial_due(object(), rows, 5, cutoff, normal_after_attempt),
+                             normal_after_attempt)
+
     def test_named_ledger_verification_resumes_at_the_normal_interval(self):
         completed = timezone.now()
         due = scheduling.next_due(360, completed, completed=completed, failure="verification_pending", attempt=25)

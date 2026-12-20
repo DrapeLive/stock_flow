@@ -1,7 +1,7 @@
 import os
 import json
 from copy import deepcopy
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from gzip import decompress
 from types import SimpleNamespace
@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from apps.business.test_phase_one_cutover import headers
 from apps.business.datasets import advance_workspace_revision, operating_context
-from . import actual_financial as actual, routine_financial
+from . import actual_financial as actual, routine_financial, scheduling
 from .contention_rehearsal import commit_while_held
 from .financial_capture import FINANCIAL
 from .models import (
@@ -82,6 +82,7 @@ class NativeSettlementEvidenceTests(SimpleTestCase):
 
         authority = SimpleNamespace(pk=7)
         checkpoint = SimpleNamespace(publication_id=11)
+        terminal = SimpleNamespace(scheduling={}, save=mock.Mock())
         intent = {"authority": authority.pk, "started_at": timezone.now().isoformat()}
         window = {routine_financial.CONNECTED: True, "verification_intent": intent}
         state = SimpleNamespace(connection=object(), connection_id=3, installations={"installation": {"window": window}},
@@ -91,16 +92,19 @@ class NativeSettlementEvidenceTests(SimpleTestCase):
         submit = SimpleNamespace(data={"action": "routine_finance_submit", "envelope": envelope,
                                        "finish_no_change": True}, auth=object())
         with mock.patch.object(actual, "require_actual", return_value=scope), mock.patch.object(
-            fleet, "published_window", return_value=object(),
+            fleet, "published_window", return_value=terminal,
         ), mock.patch.object(fleet, "require_window"), mock.patch.object(
             routine_financial, "company_authority", return_value=authority,
         ), mock.patch.object(routine_financial, "_checkpoint", return_value=checkpoint), mock.patch.object(
-            routine_financial, "connected_plan", return_value={"no_change": True},
+            routine_financial, "connected_plan", return_value={
+                "no_change": True, "publication_id": 11, "future_vouchers": [{"voucher_date": "2026-12-15"}]},
         ) as verify:
             for _ in range(2):
                 self.assertEqual(routine_financial.connector_action(state, "installation", submit),
                                  {"accepted": True, "no_change": True})
             verify.assert_called_once()
+            terminal.save.assert_called_once_with(update_fields=["scheduling"])
+            self.assertEqual(terminal.scheduling["financial_retry"], {"publication": 11, "eligible_on": "2026-12-15"})
             self.assertEqual(window["verified_financial_through"], "2026-12-14")
             self.assertTrue(intent["finished"])
             checkpoint.publication_id = 12
@@ -1497,6 +1501,18 @@ class ActualFinancialTests(ActivationFixture):
                 self.assertEqual(finalize_sync(run, actor=self.first.agent).status, "COMPLETED")
                 self.assertEqual(TallyVoucher.objects.filter(connection=self.first).count(), 2)
                 self.assertEqual(TallyFinancialCheckpoint.objects.get().cursor, 0)
+                if future:
+                    revision = self.scope["workspace_revision"]
+                    cutoff = timezone.make_aware(datetime(2026, 11, 2))
+                    last = cutoff - timedelta(minutes=10)
+                    normal = last + timedelta(minutes=30)
+                    requests = TallySyncRequest.objects.filter(connection=self.first, workspace_revision=revision)
+                    self.assertEqual(scheduling.future_financial_due(self.first, requests, revision, last, normal), cutoff)
+                    terminal = requests.create(company=self.brand, connection=self.first, workspace_revision=revision,
+                                               status="COMPLETED", completed_at=last, scheduling={"origin": "scheduled"})
+                    routine_financial.record_no_change_financial_coverage(
+                        {}, terminal, {"To": end}, {"publication_id": run.pk})
+                    self.assertEqual(scheduling.future_financial_due(self.first, requests, revision, last, normal), normal)
                 active = {row.external_id: row.evidence for row in actual.retained_financial_versions(
                     self.first.pk, self.scope["workspace_revision"], self.scope["epoch"])}
                 self.assertEqual(active[retained["voucher_guid"]]["alter_id"], retained["alter_id"])
