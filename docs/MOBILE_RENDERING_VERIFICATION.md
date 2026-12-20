@@ -38,3 +38,34 @@ An opt-in `PERF_LOG` profile build reports Flutter build and raster durations, t
 The candidate source commit is `c7707777`. The profile build reached the native library merge after compiling Flutter, then ran out of disk space. The Samsung stayed on debug build `0.2.113+148`. Profile measurements, slow-network and pagination device checks, and installed skeleton acceptance remain open.
 
 The storage review confirmed that the active Gradle home is redirected to D:. Removing seven archived Flutter engine copies from `D:/dev-cache/relocated-gradle-transform-cache` reclaimed 1.17 GiB on D:. The Android SDK manager could not find the two unused emulator images through the redirected SDK path. The workspace approval policy rejected recursive removal of the two image directories, and those packages remain available. The test database, Tally data, backups, keys and prior acceptance artifacts were preserved.
+
+## Samsung profile acceptance and layout correction
+
+Profile build `0.2.113+149` from `c7707777` built successfully after disk space became available. The arm64 APK SHA-256 was `20c11071553ed326f5120515fdd8da1d14f336d475769356e14a7809c82b5e51`. Package and signer verification preceded the in-place upgrade of the existing Samsung fixture.
+
+| Profile build 149 metric | Measurement |
+| --- | ---: |
+| Online cold Android launch, three runs | 807, 894, 937 ms |
+| Online first populated Inventory frame after state creation | 621, 635, 815 ms |
+| Retained Inventory read | 593, 614, 787 ms |
+| Inventory result preparation | 1.39, 1.28, 4.01 ms |
+| Offline first populated Inventory frame | 422 ms |
+| Build p95 across individual 120-frame batches | 0.605–5.198 ms |
+| Raster p95 across individual 120-frame batches | 2.449–5.475 ms |
+| Total frame span p95 across individual 120-frame batches | 5.328–16.505 ms |
+| Total frame spans over 16.67 ms and 8.33 ms | 19 and 57 of 2,880 |
+| Post-run process PSS point samples | 299–332 MiB |
+
+The frame batches include startup, Inventory navigation and repeated stock swipes. Frame-span counts measure budget violations and do not directly count dropped frames. The retained read dominated first content, and the 200 ms target remains unmet. These tests did not collect a comparable profile baseline from before the skeleton changes.
+
+With both radios disabled, the app cold-started and Inventory displayed 306 items with the last-synced notice. The recording showed no full stock-row placeholders before the retained items appeared, but Stock In, Stock Out and Ordered temporarily displayed zero. The notice cleared while rows stayed visible after reconnection, and the same process obtained a fresh WebSocket ticket (HTTP 200). Show more appended rows below the existing visible cards. The append completed too quickly to verify a painted pagination placeholder. Invoice Setup exercised a genuine online load with a 2.8-second overview request and displayed the old repeated-card placeholder before loading the form.
+
+Commit `2f762d67` changes the placeholders to match the layout of the corresponding screens. Inventory sizing follows the actual 52 px thumbnail and collapsed card. Invoice Setup and Sales Rules share their preferences and rules sections on both loading paths. Orders, lists for customers and agents, analytics, and financial and voucher surfaces use layouts that reflect their content. Inventory hides stock and order count badges until their data is available. The focused suite passed 71 cases with one feature-gated skip.
+
+Profile build `0.2.113+150` from `2f762d67` was signed and installed in place. The APK SHA-256 was `8908cf569908c9857967f19ea24eeabd8a0d50a3d079842d838b6db40ea08772`. Invoice Setup recordings from builds 149 and 150 show the revised preferences, rules, mapping, advanced section and footer. The revised placeholders were visible during the 2.55-second overview request and gave way to the existing live form. No invoice settings were changed.
+
+Build 150 cold-launched with airplane mode on and Wi-Fi off. Inventory showed 306 items with no transient zero stock or order counts and no full inventory skeleton while the authorized local read was pending. The first populated Inventory frame was submitted in 382 ms after state creation. A retained product image appeared offline. After reconnecting, the warning cleared and the same process obtained a fresh WebSocket ticket. Show more increased the displayed Stock In groups from 77 to 117 while the catalogue total stayed at 306. A warm visit to retained Orders and back to Inventory preserved the expanded list of 117 groups.
+
+Recordings and sampled frames are under `%LOCALAPPDATA%/StockFlow/mobile-rendering-profile`. Controlled network throttling, event-driven updates on every open screen, and full visual coverage of all changed layouts remain open. Frame budgets, warm navigation, search, image decoding, and peaks in memory and CPU still need controlled profiling. No accounting operations or company switching were performed during these device checks.
+
+The Customers tab and Imported Masters opened on the same fixture. The Imported Masters summary showed 1,423 customers, 228 stock items, 58 groups and eight units.
