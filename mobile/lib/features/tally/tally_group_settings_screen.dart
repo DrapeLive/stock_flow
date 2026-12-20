@@ -414,31 +414,39 @@ class _GroupAssignmentEditorState extends State<_GroupAssignmentEditor> {
                                 trailing: Icon(_agent == agent['id']
                                     ? Icons.check_circle
                                     : Icons.radio_button_unchecked),
-                                onTap: () => setState(() {
-                                  _agent = agent['id'] as int;
-                                  _error = null;
-                                }),
+                                onTap: () {
+                                  FocusScope.of(context).unfocus();
+                                  setState(() {
+                                    _agent = agent['id'] as int;
+                                    _error = null;
+                                  });
+                                },
                               ),
-                            if (_agent != null)
-                              CheckboxListTile(
-                                contentPadding: EdgeInsets.zero,
-                                value: _includeNested,
-                                onChanged: _saving
-                                    ? null
-                                    : (value) => setState(() {
-                                          _includeNested = value ?? false;
-                                          _error = null;
-                                        }),
-                                title: const Text('Include nested groups'),
-                              ),
-                            if (_agent != null && _replacing)
-                              const Text(
-                                  'Replacing the assignment changes who can access these customers. Historical orders keep their original owner.'),
                           ],
                         ),
                       ),
+                      if (_agent != null &&
+                          MediaQuery.viewInsetsOf(context).bottom == 0)
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: _includeNested,
+                          onChanged: _saving
+                              ? null
+                              : (value) => setState(() {
+                                    _includeNested = value ?? false;
+                                    _error = null;
+                                  }),
+                          title: const Text('Include nested groups'),
+                          subtitle: _replacing
+                              ? const Text(
+                                  'Replacing the assignment changes customer access. Historical orders keep their original owner.')
+                              : null,
+                        ),
                       FilledButton(
-                        onPressed: _saving || _agent == null || _group == null
+                        onPressed: _saving ||
+                                _agent == null ||
+                                _group == null ||
+                                MediaQuery.viewInsetsOf(context).bottom > 0
                             ? null
                             : _save,
                         child: Text(_saving

@@ -319,20 +319,37 @@ class _TallyAgentAssignmentScreenState
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                     child: Column(children: [
                       if (_connections.isNotEmpty) ...[
-                        TallyConnectionDropdown(
-                          key: ValueKey(_connectionId),
-                          connections: _connections,
-                          value: _connectionId,
-                          prefixIcon: const Icon(Icons.apartment_outlined,
-                              color: AppColors.primary),
-                          onChanged: _connections.length == 1
-                              ? null
-                              : (id) {
-                                  if (id != null) {
-                                    unawaited(_load(connectionId: id));
-                                  }
-                                },
-                        ),
+                        if (_connections.length == 1)
+                          InputDecorator(
+                            decoration: const InputDecoration(
+                              labelText: 'Tally company',
+                              prefixIcon: Icon(Icons.apartment_outlined,
+                                  color: AppColors.primary),
+                              filled: true,
+                              fillColor: AppColors.scaffold,
+                            ),
+                            child: Text(
+                              tallyText(
+                                  _connections.single['name'], 'Tally company'),
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                          )
+                        else
+                          TallyConnectionDropdown(
+                            key: ValueKey(_connectionId),
+                            connections: _connections,
+                            value: _connectionId,
+                            prefixIcon: const Icon(Icons.apartment_outlined,
+                                color: AppColors.primary),
+                            onChanged: (id) {
+                              if (id != null) {
+                                unawaited(_load(connectionId: id));
+                              }
+                            },
+                          ),
                         const SizedBox(height: 12),
                       ],
                       TextField(
@@ -390,7 +407,9 @@ class _TallyAgentAssignmentScreenState
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
                     child: Text('Groups',
-                        style: Theme.of(context).textTheme.titleSmall),
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            color: AppColors.grayFg,
+                            fontWeight: FontWeight.w600)),
                   ),
                 ),
                 SliverPadding(
@@ -446,6 +465,12 @@ class _TallyAgentAssignmentScreenState
                               ],
                             ),
                             trailing: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                side:
+                                    const BorderSide(color: AppColors.primary),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8)),
+                              ),
                               onPressed: () =>
                                   assigned ? _manage(group) : _assign(group),
                               child: Text(assigned ? 'Manage' : 'Assign'),

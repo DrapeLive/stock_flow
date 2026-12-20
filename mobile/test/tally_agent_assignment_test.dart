@@ -64,6 +64,8 @@ void main() {
           response = [
             {'id': 17, 'display_name': 'Reema', 'is_active': true},
             {'id': 18, 'display_name': 'Former agent', 'is_active': false},
+            for (var id = 30; id < 46; id++)
+              {'id': id, 'display_name': 'Test agent $id', 'is_active': true},
           ];
         case '/api/tally/assignments/':
           posts.add(request);
@@ -97,7 +99,9 @@ void main() {
         isNull);
     await tester.tap(find.text('Reema'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Include nested groups'));
+    final nestedOption = find.text('Include nested groups').hitTestable();
+    expect(nestedOption, findsOneWidget);
+    await tester.tap(nestedOption);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save assignment'));
     await tester.pumpAndSettle();
