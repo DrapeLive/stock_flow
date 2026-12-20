@@ -69,7 +69,7 @@ public partial class XmlTallyDataSource
     internal sealed record OpeningBill(string Reference, DateOnly Date, decimal Amount);
 
     internal static LedgerRevision? InactiveBillOpening(XElement row, string name, string identity, bool billWise = true,
-        IReadOnlyCollection<OpeningBill>? settledBills = null)
+        IReadOnlyCollection<OpeningBill>? settledBills = null, decimal? settledBalance = null)
     {
         if (!TryLedgerOpening(row, "OPENINGBALANCE", name, identity, out var opening)
             || row.Elements("ISBILLWISEON").Take(2).ToArray() is not [var tracked]
@@ -77,7 +77,8 @@ public partial class XmlTallyDataSource
             || row.Elements("STOCKFLOWOPENINGBILLCOUNT").Take(2).ToArray() is not [var count])
             return null;
         if (settledBills is null)
-            return opening == 0 && count.Value.Trim() == "0" ? ReadLedgerRevision(row) : null;
+            return (settledBalance is null || !billWise) && opening == (settledBalance ?? 0) && count.Value.Trim() == "0"
+                ? ReadLedgerRevision(row) : null;
         if (!billWise || settledBills.Count is 0 or > 1000 ||
             !int.TryParse(count.Value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var billCount)
             || billCount != settledBills.Count || opening != settledBills.Sum(bill => bill.Amount))

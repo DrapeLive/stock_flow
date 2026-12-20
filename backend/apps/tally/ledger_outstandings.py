@@ -99,11 +99,13 @@ def changed_party_ledgers(state, scope, checkpoint, since):
     return affected
 
 
-def inactive_ledgers(versions, count, start, end, candidates, *, settled=None, currency=None, allow_opening_bills=False):
+def inactive_ledgers(versions, count, start, end, candidates, *, settled=None, currency=None, allow_opening_bills=False,
+                     non_bill_movements=None):
     """Classify only complete history. The caller still needs stored opening evidence."""
     inactive = set(candidates)
     books = defaultdict(lambda: defaultdict(list))
     unusable = set()
+    movements = {}
     observed = 0
     for disposition, row in versions:
         observed += 1
@@ -115,10 +117,16 @@ def inactive_ledgers(versions, count, start, end, candidates, *, settled=None, c
             if settled is not None:
                 for posting in row["postings"]:
                     ledger = posting["ledger_guid"]
-                    if ledger not in candidates or ledger in unusable:
+                    if ledger not in candidates:
                         continue
                     allocations = posting.get("allocations", [])
                     posted_currency = posting.get("currency") or row.get("base_currency") or currency
+                    if non_bill_movements is not None:
+                        prior = movements.get(ledger, (start, Decimal(0)))
+                        movements[ledger] = (None if prior is None or posted_currency != currency or allocations
+                                             else (max(prior[0], row["voucher_date"]), prior[1] - Decimal(posting["amount"])))
+                    if ledger in unusable:
+                        continue
                     if (posted_currency != currency or not allocations
                             or any(not entry.get("bill_id") or not entry.get("bill_date")
                                    or entry["bill_date"] > row["voucher_date"]
@@ -138,6 +146,8 @@ def inactive_ledgers(versions, count, start, end, candidates, *, settled=None, c
             opening_bills = settlement_openings(bills, start)
             if opening_bills is not None:
                 settled[key] = (max(day for rows in bills.values() for _, day, _ in rows), opening_bills)
+    if non_bill_movements is not None:
+        non_bill_movements.update({key: movement for key, movement in movements.items() if movement is not None})
     return inactive
 
 
@@ -171,11 +181,11 @@ def fully_settled(rows):
                     and (item["bill_type"] != "Agst Ref" or amount * principal < 0) for item, day, amount in rows))
 
 
-def settled_zero_balances(state, scope, checkpoint, settled, revisions):
+def settled_zero_balances(state, scope, checkpoint, settled, revisions, *, non_bill=None):
     start, end = (checkpoint.source[key] for key in ("period_start", "period_end"))
     capture = "snapshot__reconciliation__financial_capture__"
     balances = TallyCustomerOutstanding.objects.filter(company_id=state.connection.company_id,
-        ledger__external_id__in=settled, snapshot__connection_id=state.connection_id,
+        ledger__external_id__in=settled.keys() | (non_bill or {}).keys(), snapshot__connection_id=state.connection_id,
         snapshot__sync_run__workspace_revision=state.workspace_revision,
         snapshot__sync_run__status__in=("COMPLETED", "SUPERSEDED"), currency=checkpoint.source["movement_currency"],
         snapshot__status__in=("COMPLETE", "SUPERSEDED"), snapshot__reconciliation__verified=True, **{
@@ -189,11 +199,15 @@ def settled_zero_balances(state, scope, checkpoint, settled, revisions):
     verified = set()
     older = {}
     for key, opening, closing, books_from, day, completed in balances:
-        last_posting, opening_bills = settled[key]
-        expected_opening = sum((Decimal(bill["amount"]) for bill in opening_bills), Decimal(0))
+        if key in settled:
+            last_posting, opening_bills = settled[key]
+            expected_opening = sum((Decimal(bill["amount"]) for bill in opening_bills), Decimal(0))
+        else:
+            last_posting, expected_opening = non_bill[key]
+            opening_bills = []
         if opening != format(expected_opening, ".2f") or closing != 0:
             continue
-        if opening_bills and (key not in revisions or books_from != start):
+        if (opening_bills or key not in settled) and (key not in revisions or books_from != start):
             continue
         if day == end:
             verified.add(key)
@@ -257,7 +271,8 @@ def latest_inactivity(requests):
 
 
 def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tracking=False, supports_inactive=False,
-          supports_non_bill_openings=False, supports_settled_opening_bills=False, revisions=None, change_driven=False):
+          supports_non_bill_openings=False, supports_settled_opening_bills=False, supports_non_bill_settlements=False,
+          revisions=None, change_driven=False):
     from .financial_capture import financial_ledger_authority
 
     master = TallyMasterCheckpoint.objects.filter(connection_id=state.connection_id, workspace_revision=state.workspace_revision,
@@ -332,35 +347,44 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
     inactive = set()
     settled = set()
     settled_openings = {}
+    non_bill_settlements = {}
     if supports_inactive:
         allow_opening_bills = supports_settled_opening_bills and not state.connection.successor_review_id
         # Cached membership is only an acceleration of an immutable verified history and catalog.
         cache_key = "tally:zero-proofs:" + canonical_hash([
-            3, bool(progress), allow_opening_bills, state.connection_id, state.workspace_revision, scope["epoch"],
+            4, bool(progress), allow_opening_bills, state.connection_id, state.workspace_revision, scope["epoch"],
             checkpoint.publication_id, checkpoint.record_count, master.digest, checkpoint.source["period_start"], checkpoint.source["period_end"],
         ])
         zero_history = cache.get(cache_key)
         if zero_history is None:
             versions = finance.retained_financial_versions(state.connection_id, state.workspace_revision, scope["epoch"])
             settled_history = {}
+            movements = {}
             inactive_history = inactive_ledgers(versions.filter(run__company_id=state.connection.company_id)
                 .values_list("disposition", "evidence").iterator(chunk_size=500), checkpoint.record_count,
                 checkpoint.source["period_start"], checkpoint.source["period_end"], records,
-                settled=settled_history if progress else None, currency=plan["currency"], allow_opening_bills=allow_opening_bills)
-            zero_history = inactive_history, settled_history
+                settled=settled_history if progress else None, currency=plan["currency"], allow_opening_bills=allow_opening_bills,
+                non_bill_movements=movements if progress else None)
+            zero_history = inactive_history, settled_history, movements
             cache.set(cache_key, zero_history, timeout=900)
-        inactive_history, settled_history = zero_history
+        inactive_history, settled_history, movements = zero_history
         inactive = {key for key in bill_candidates if key in inactive_history
                     and (tracking[key] is True or (supports_non_bill_openings and key in non_bill_parties))}
         settlements = {key: settled_history[key] for key in bill_candidates
                        if tracking[key] is True and key in settled_history}
-        if settlements:
-            settled = settled_zero_balances(state, scope, checkpoint, settlements, revisions or {})
-            for key in settled:
+        if supports_non_bill_openings and not state.connection.successor_review_id:
+            non_bill_settlements = {key: movement for key, movement in movements.items() if key in non_bill_parties
+                                    and (movement[1] == 0 or supports_non_bill_settlements)}
+        if settlements or non_bill_settlements:
+            settled = settled_zero_balances(state, scope, checkpoint, settlements, revisions or {}, non_bill=non_bill_settlements)
+            for key in settled & settlements.keys():
                 bills = settlements[key][1]
                 if bills:
                     amount = sum(Decimal(bill["amount"]) for bill in bills)
                     settled_openings[key] = {"opening_bills": bills, "opening_balance": format(amount, ".2f")}
+            for key in settled & non_bill_settlements.keys():
+                if opening := non_bill_settlements[key][1]:
+                    settled_openings[key] = {"opening_balance": format(opening, ".2f")}
         inactive.update(settled)
     inactivity = requests.filter(scheduling__ledger_inactivity__epoch=scope["epoch"],
                                  scheduling__ledger_inactivity__from=checkpoint.source["period_start"])
@@ -543,7 +567,8 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
             "inactive": {key: {"name": candidates[key]["name"], "prior": prior_inactive.get(key),
                                **({"revision": revisions[key]} if progress and key in revisions else {}),
                                **({"bill_wise": False} if key in non_bill_parties else {}),
-                               **({"basis": "SETTLED"} if key in settled else {}), **settled_openings.get(key, {})}
+                               **({"basis": "NON_BILL_SETTLED" if key in non_bill_settlements else "SETTLED"}
+                                  if key in settled else {}), **settled_openings.get(key, {})}
                          for key in sorted(inactive)},
             **({"bill_tracking": missing_tracking} if bulk and supports_tracking and missing_tracking else {}),
             "ledgers": {key: assignment(key) for key in selected},
@@ -585,6 +610,7 @@ def connector_action(state, scope, decision, terminal, window, request, checkpoi
                          supports_inactive=request.data.get("supports_inactive") is True,
                          supports_non_bill_openings=request.data.get("supports_non_bill_openings") is True,
                          supports_settled_opening_bills=request.data.get("supports_settled_opening_bills") is True,
+                         supports_non_bill_settlements=request.data.get("supports_non_bill_settlements") is True,
                          revisions=revisions,
                          change_driven=request.data.get("change_driven") is True)
             if PROGRESS in plan:
@@ -778,7 +804,7 @@ def publish_inactive(state, scope, terminal, checkpoint, plan, raw):
     blocked = conflicting_outstanding(state.connection.company_id, state.connection_id, state.workspace_revision,
                                       scope["epoch"], plan["as_of"], observations)
     eligible = eligible_carry_in_zeros(state.connection, observations.keys() - blocked)
-    verified = {key: {**observations[key], **({"basis": "SETTLED"} if assigned[key].get("basis") == "SETTLED" else {})}
+    verified = {key: {**observations[key], **({"basis": assigned[key]["basis"]} if "basis" in assigned[key] else {})}
                 for key in sorted(eligible)}
     acknowledge_progress(terminal, verified)
     save_inactive(state, terminal, checkpoint, scope["epoch"], plan, {**plan.get("carry_inactive", {}), **verified})

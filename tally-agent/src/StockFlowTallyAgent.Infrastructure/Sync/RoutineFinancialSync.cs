@@ -41,7 +41,7 @@ internal static class RoutineFinancialSync
         var plan = await backend.FleetAsync(settings, new
             { action = "ledger_outstandings_plan", supports_bulk = true, supports_bill_tracking = true, supports_inactive = true,
               supports_non_bill_openings = true, supports_settled_opening_bills = true, ledger_revisions = ledgerRevisions,
-              change_driven = true, after_plan = afterPlan }, ct);
+              supports_non_bill_settlements = true, change_driven = true, after_plan = afterPlan }, ct);
         if (plan.GetProperty("company_guid").GetGuid() != company || plan.GetProperty("epoch").GetGuid() != epoch)
             throw new InvalidDataException("The outstanding plan belongs to a different Tally company or source generation.");
         var ledgers = plan.GetProperty("ledgers").EnumerateObject().ToArray();
@@ -110,7 +110,7 @@ internal static class RoutineFinancialSync
                     if (prior.ValueKind == JsonValueKind.Object && revisions is not null
                         && revisions.TryGetValue(ledger.Name, out var revision)
                         && revision.AlterId == prior.GetProperty("revision").GetInt64()
-                        && !ledger.Value.TryGetProperty("opening_bills", out _))
+                        && !ledger.Value.TryGetProperty("opening_balance", out _))
                         observations.Add(ledger.Name, prior);
                     else
                         fresh.Add(ledger);
@@ -131,6 +131,10 @@ internal static class RoutineFinancialSync
                         {
                             var billWise = !ledger.Value.TryGetProperty("bill_wise", out var trackingMode) ||
                                 trackingMode.GetBoolean();
+                            var openingBalance = ledger.Value.TryGetProperty("opening_balance", out var plannedBalance)
+                                ? plannedBalance.GetString() : null;
+                            var settledBalance = !batch.IncludeBills && openingBalance is not null
+                                ? decimal.Parse(openingBalance, CultureInfo.InvariantCulture) : (decimal?)null;
                             var settledBills = batch.IncludeBills ? ledger.Value.GetProperty("opening_bills").EnumerateArray()
                                 .Select(bill => new XmlTallyDataSource.OpeningBill(bill.GetProperty("reference").GetString()!,
                                     bill.GetProperty("date").Deserialize<DateOnly>(),
@@ -138,15 +142,14 @@ internal static class RoutineFinancialSync
                                 .ToArray() : null;
                             if (!openings.TryGetValue(ledger.Name, out var opening)
                                 || XmlTallyDataSource.InactiveBillOpening(opening, ledger.Value.GetProperty("name").GetString()!,
-                                    ledger.Name, billWise, settledBills)
+                                    ledger.Name, billWise, settledBills, settledBalance)
                                     is not { } current
                                 || revisions?.GetValueOrDefault(ledger.Name) is { } expected && current != expected)
                                 continue;
                             var witness = opening.ToString(SaveOptions.DisableFormatting);
                             var sha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(witness))).ToLowerInvariant();
-                            observations[ledger.Name] = batch.IncludeBills ? new { revision = current.AlterId, sha256,
-                                opening_balance = settledBills!.Sum(bill => bill.Amount).ToString("F2", CultureInfo.InvariantCulture) }
-                                : new { revision = current.AlterId, sha256 };
+                            observations[ledger.Name] = openingBalance is null ? new { revision = current.AlterId, sha256 }
+                                : new { revision = current.AlterId, sha256, opening_balance = openingBalance };
                         }
                     }
                     catch (UnsupportedLedgerOutstandingReportException)

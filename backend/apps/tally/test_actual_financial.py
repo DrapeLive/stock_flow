@@ -782,6 +782,7 @@ class ActualFinancialTests(ActivationFixture):
     def test_non_bill_opening_requires_a_revised_ledger_and_complete_inactive_history(self):
         from rest_framework.exceptions import ValidationError
         from .ledger_outstandings import PLAN, basis, publish_inactive, verified_inactive
+        from .models import TallyCustomerOutstanding
 
         revision, epoch = (self.scope[key] for key in ("workspace_revision", "epoch"))
         inactive = self.ledger.external_id
@@ -789,10 +790,10 @@ class ActualFinancialTests(ActivationFixture):
         day = "2026-11-01"
         run = TallySyncRun.objects.create(company=self.brand, connection=self.first, agent=self.first.agent,
             workspace_revision=revision, source_snapshot_at=self.clock, completed_at=self.clock, status="COMPLETED")
-        TallyOutstandingSnapshot.objects.create(company=self.brand, connection=self.first, sync_run=run,
+        snapshot = TallyOutstandingSnapshot.objects.create(company=self.brand, connection=self.first, sync_run=run,
             snapshot_at=self.clock, status="COMPLETE", reconciliation={"movements_verified": True, "verified": True,
                 FINANCIAL: {"capture_type": actual.HISTORY, "source_epoch": epoch, "protocol": actual.PROTOCOL,
-                            "accounting_date": day, "transport": "XML"}})
+                            "accounting_date": day, "period_start": "2026-04-01", "transport": "XML"}})
         TallyMasterCheckpoint.objects.create(connection=self.first, workspace_revision=revision, component="ledgers",
             baseline=run, publication=run, source={"epoch": epoch}, cursor=0, digest="b" * 64,
             evidence={"records": {key: {"bill_wise": False} for key in (inactive, posted)}})
@@ -832,6 +833,21 @@ class ActualFinancialTests(ActivationFixture):
         self.assertEqual(publish_inactive(state, self.scope, terminal, checkpoint, plan,
             {inactive: {"revision": 4, "sha256": "c" * 64}})["verified"], [inactive])
         self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [inactive, posted])[0], {inactive: "0.00"})
+
+        ledger = self.first.ledgers.get(external_id=posted)
+        TallyCustomerOutstanding.objects.create(company=self.brand, snapshot=snapshot, ledger=ledger,
+            customer=ledger.customer, currency="INR", signed_balance=0, last_synced_at=self.clock,
+            source_evidence={"opening_balance": "100.00"})
+        self.assertNotIn(posted, basis(state, self.scope, checkpoint, {}, **options,
+                                      supports_non_bill_openings=True)["inactive"])
+        plan = basis(state, self.scope, checkpoint, {}, **options, supports_non_bill_openings=True,
+                     supports_non_bill_settlements=True)
+        self.assertEqual(plan["inactive"][posted]["basis"], "NON_BILL_SETTLED")
+        self.assertEqual(plan["inactive"][posted]["opening_balance"], "100.00")
+        self.assertFalse(plan["inactive"][posted]["bill_wise"])
+        self.assertNotIn("opening_bills", plan["inactive"][posted])
+        self.assertEqual(publish_inactive(state, self.scope, terminal, checkpoint, plan,
+            {posted: {"revision": 5, "sha256": "d" * 64, "opening_balance": "100.00"}})["verified"], [posted])
 
     def test_split_carry_in_zeros_require_verified_predecessor_gross_zero(self):
         from .ledger_outstandings import eligible_carry_in_zeros

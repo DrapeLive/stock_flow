@@ -196,7 +196,7 @@ def retained_supplier_rows(company, context, connection_id, population, selected
         if balance:
             overview["ledger_balance"] = SupplierPayablesView.balance_observation(balance)
         if native in zeros:
-            overview.update(availability="VERIFIED", coverage="COMPLETE", bill_tracking="BILL_WISE",
+            overview.update(availability="VERIFIED", coverage="COMPLETE",
                             verified_zero_bills=zero_source, source=zero_source,
                             ledger={"id": ledger.pk, "name": ledger.name, "currency": zero_source["currency"],
                                     **dict.fromkeys(AMOUNTS, "0.00")})
@@ -326,7 +326,8 @@ class SupplierPayablesView(FinancialReports, APIView):
             if ledger:
                 verified, source = verified_inactive(company, ledger.connection_id, context.provenance, [ledger.external_id])
                 if verified:
-                    scope = {**scope, "availability": "VERIFIED", "coverage": "COMPLETE", "bill_tracking": "BILL_WISE",
+                    scope = {**scope, "availability": "VERIFIED", "coverage": "COMPLETE",
+                             "bill_tracking": bill_tracking_mode(ledger.connection_id, context.provenance, ledger.external_id),
                              "source": source, "accounting_as_of": source["accounting_as_of"], "verified_zero_bills": source}
                     if part == "bills":
                         response = FinancialPagination()
