@@ -813,7 +813,10 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
                     .Select(rate => new XElement("RATEDETAILS.LIST", new XElement("GSTRATEDUTYHEAD", rate.Item1),
                         new XElement("GSTRATE", rate.Item2), new XElement("GSTRATEPERUNIT", "0"),
                         new XElement("GSTRATEVALUATIONTYPE", rate.Item1 == "Cess" ? "Not Applicable" : "Based on Value")));
-                var stock = Master("STOCKITEM", "Shirt", item, new XElement("BASEUNITS", "Nos"), new XElement("GSTHSNCODE", "62052000"),
+                XElement Hsn(string from, string code) => new("HSNDETAILS.LIST", new XElement("APPLICABLEFROM", from),
+                    new XElement("SRCOFHSNDETAILS", "Specify Details Here"), new XElement("HSNCODE", code));
+                var stock = Master("STOCKITEM", "Shirt", item, new XElement("BASEUNITS", "Nos"), new XElement("GSTHSNCODE", " Not Found"),
+                    Hsn("20260401", "62052000"), Hsn("20261213", "62053000"),
                     new XElement("ISBATCHWISEON", "No"), new XElement("CLOSINGBALANCE", "100 Nos"),
                     new XElement("GSTDETAILS.LIST", new XElement("APPLICABLEFROM", "20260401"),
                         new XElement("SRCOFGSTDETAILS", "Specify Details Here"), new XElement("TAXABILITY", "Taxable"),
@@ -848,6 +851,8 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
                             + "<ERRORS>0</ERRORS><CANCELLED>0</CANCELLED><EXCEPTIONS>0</EXCEPTIONS></RESPONSE>");
                     }
                     var name = document.Descendants("COLLECTION").Single().Attribute("NAME")!.Value;
+                    if (name == "StockFlowInvoiceStock" || name == "StockFlowInvoiceClosing" && request.Contains("BASEUNITS", StringComparison.OrdinalIgnoreCase))
+                        Assert.Contains("HSNDetails.LIST", request, StringComparison.OrdinalIgnoreCase);
                     XElement[] rows = name switch
                     {
                         "StockFlowInvoiceGodown" => [Master("GODOWN", "Main", depot)],
@@ -884,6 +889,9 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
                     var measured = counts[mode, phase];
                     duplicate = true;
                     await Assert.ThrowsAsync<InvalidOperationException>(Preflight);
+                    stock.Elements("HSNDETAILS.LIST").First().SetElementValue("HSNCODE", "62051000");
+                    await Assert.ThrowsAsync<InvalidOperationException>(() => XmlTallyDataSource.ReadOptionalImpactAsync(
+                        invoice, approved, company, Exchange, default, checkItemSettings: true));
                     counts[mode, phase] = measured;
                 }
             }

@@ -243,6 +243,8 @@ public partial class MainWindow : Window
                     schedule.CompleteInvoiceTurn();
                     return;
                 }
+                if (compatibility is null && settings.InstalledOptionalUpdateRequired)
+                    _dash.DisplayFleetStatus("Update the Windows connector. Queued invoices will resume automatically.");
                 if (!routineTurn && compatibility is null && settings.InstalledOptionalObservationRequested && schedule.IsDue(OptionalObservation, OptionalObservationInterval))
                 {
                     schedule.CompletePoll(OptionalObservation);

@@ -269,6 +269,8 @@ public sealed partial class TallyInvoiceSyncService
             StatusMessage = status == "OPTIONAL_PENDING" ? "Optional Sales invoice verified in Tally."
                 : report.TryGetProperty("company_unavailable", out var unavailable) && unavailable.ValueKind == JsonValueKind.True
                     ? "Open only the original Tally company, then review this unsent invoice before retrying."
+                : result.TryGetProperty("stopped_before_send", out var stopped) && stopped.ValueKind == JsonValueKind.True
+                    ? "Invoice was not sent. Review its setup in StockFlow before retrying."
                 : "Invoice held for review. Check the original outcome in Tally before sending more work.";
             return true;
         }

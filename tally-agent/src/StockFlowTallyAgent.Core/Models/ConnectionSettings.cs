@@ -57,6 +57,7 @@ public class ConnectionSettings
     [JsonIgnore] public bool ScheduledMasterRefreshDue { get; set; }
     [JsonIgnore] public bool InstalledOptionalSales { get; set; }
     [JsonIgnore] public bool InstalledOptionalRequested { get; set; }
+    [JsonIgnore] public bool InstalledOptionalUpdateRequired { get; set; }
     [JsonIgnore] public bool InstalledOptionalObservationRequested { get; set; }
     [JsonIgnore] public bool InterruptedOptionalObservation { get; set; }
     [JsonIgnore] public bool InvoiceSetupCheckRequested { get; set; }

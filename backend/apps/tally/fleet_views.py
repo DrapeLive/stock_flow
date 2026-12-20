@@ -343,5 +343,5 @@ class ConnectorFleetView(AccountingConnectorWriteMixin, APIView):
                 recheck_optional_invoice(job_id=job_id, connector=request.auth, scope=proof, installed=installed)
                 return Response({"authorized": True})
             job = report_optional_invoice(job_id=job_id, connector=request.auth, report=proof, installed=installed)
-            return Response({"status": job.status})
+            return Response({"status": job.status, **({"stopped_before_send": True} if job.error_code == "REHEARSAL_STOPPED" else {})})
         return Response(fleet.operate(state, owner, action, request.data))

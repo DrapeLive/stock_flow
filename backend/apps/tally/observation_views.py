@@ -138,7 +138,10 @@ class ConnectorWorkspaceView(APIView):
                     body["master_profile"] = approval.get("profile", "TALLY_XML_FULL_V1")
                     from .services import installed_optional_profile, installed_optional_requests, installed_optional_runtime
                     from .invoice_setup_verification import pending, verification_runtime
-                    from .optional_execution_authority import INSTALLED_OPTIONAL_CONTRACTS, ROUTINE_OPTIONAL_CONTRACTS
+                    from .optional_execution_authority import (
+                        INSTALLED_OPTIONAL_CONTRACTS, NATIVE_PARTY_LOCATION_CONTRACT, ROUTINE_OPTIONAL_CONTRACTS,
+                        releasable_send_requests,
+                    )
 
                     optional = installed_optional_profile(request.auth.connection)
                     optional_installation = optional.get("installation") if optional else None
@@ -161,20 +164,25 @@ class ConnectorWorkspaceView(APIView):
                         if owner == invoice_runtime["installation"]:
                             from .installed_regularization import SLOT as REGULARIZATION_SLOT, due_jobs
                             body["installed_optional_sales"] = True
-                            pending = installed_optional_requests(
-                                request.auth.connection, state.workspace_revision, contract=contract,
-                            ).filter(status__in=("QUEUED", "CLAIMED", "PROCESSING"))
-                            if invoice_runtime.get("controlled_review"):
-                                pending = pending.filter(
-                                    Q(status__in=("CLAIMED", "PROCESSING"))
-                                    | Q(invoice_snapshot__bill_allocation_policy="TALLY", invoice_snapshot__bill_allocations=[]))
-                            from .optional_execution_authority import releasable_send_requests
+                            def queued_sales(supported_contract):
+                                candidates = installed_optional_requests(
+                                    request.auth.connection, state.workspace_revision, contract=supported_contract,
+                                ).filter(status__in=("QUEUED", "CLAIMED", "PROCESSING"))
+                                if invoice_runtime.get("controlled_review"):
+                                    candidates = candidates.filter(
+                                        Q(status__in=("CLAIMED", "PROCESSING"))
+                                        | Q(invoice_snapshot__bill_allocation_policy="TALLY", invoice_snapshot__bill_allocations=[]))
+                                return candidates
 
                             body["installed_optional_requested"] = not state.pause and (
-                                pending.exists() or contract in ROUTINE_OPTIONAL_CONTRACTS and releasable_send_requests(
+                                queued_sales(contract).exists() or contract in ROUTINE_OPTIONAL_CONTRACTS and releasable_send_requests(
                                     request.auth.connection, context, contract=contract,
                                 ).exists()
                             )
+                            if not state.pause and not body["installed_optional_requested"] and contract != NATIVE_PARTY_LOCATION_CONTRACT:
+                                body["installed_optional_update_required"] = queued_sales(
+                                    NATIVE_PARTY_LOCATION_CONTRACT,
+                                ).filter(status="QUEUED").exists()
                             body["installed_optional_observation_requested"] = (
                                 not invoice_runtime.get("controlled_review") and not state.pause
                                 and not any(item.get("window") for item in state.installations.values())

@@ -192,6 +192,8 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
             && optional.ValueKind == JsonValueKind.True;
         pinned.InstalledOptionalRequested = pinned.InstalledOptionalSales
             && body.TryGetProperty("installed_optional_requested", out var requested) && requested.ValueKind == JsonValueKind.True;
+        pinned.InstalledOptionalUpdateRequired = pinned.InstalledOptionalSales
+            && body.TryGetProperty("installed_optional_update_required", out var update) && update.ValueKind == JsonValueKind.True;
         pinned.InstalledOptionalObservationRequested = pinned.InstalledOptionalSales
             && body.TryGetProperty("installed_optional_observation_requested", out var observation)
             && observation.ValueKind == JsonValueKind.True;

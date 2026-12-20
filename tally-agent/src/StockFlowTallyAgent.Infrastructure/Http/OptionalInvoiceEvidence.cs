@@ -352,6 +352,7 @@ public partial class XmlTallyDataSource
                 .GetProperty("stock_identity").GetString()!, company);
             string[] fields = ["Name", "GUID", "BaseUnits", "GSTHSNCode", "GSTDetails", "GSTApplicable", "IsNonGSTGoods",
                 "GSTDetails.StatewiseDetails.RateDetails.GSTRate", "GSTDetails.StatewiseDetails.RateDetails.GSTRatePerUnit"];
+            if (recurringGstInvoice) fields = [.. fields, "HSNDetails.LIST"];
             stockRequest = WithVoucherFilter(BuildCollectionRequest("StockFlowInvoiceStock", "StockItem", companyName,
                 verifyStockLocation ? [..fields, "IsBatchWiseOn"] : fields),
                 $"$GUID = \"{id}\"");
@@ -364,7 +365,9 @@ public partial class XmlTallyDataSource
             var stock = RequireMaster(stockRows, line.GetProperty("tally_stock_item_name").GetString(),
                 line.GetProperty("verified_tally_stock_identity").GetString(), company);
             if (UniqueField(stock, "BASEUNITS") != line.GetProperty("unit").GetString()
-                || invoice.GstTreatment != "NON_GST" && UniqueField(stock, "GSTHSNCODE") != line.GetProperty("hsn").GetString())
+                || invoice.GstTreatment != "NON_GST" &&
+                (recurringGstInvoice ? ExplicitInvoiceHsn(stock, invoice.InvoiceDate) : UniqueField(stock, "GSTHSNCODE"))
+                    != line.GetProperty("hsn").GetString())
                 throw new InvalidOperationException("The approved stock unit or HSN changed.");
             if (verifyStockLocation && UniqueField(stock, "ISBATCHWISEON") != "No")
                 throw new InvalidOperationException("The approved item batch-management setting changed.");
@@ -532,6 +535,15 @@ public partial class XmlTallyDataSource
         _ => value,
     };
 
+    private static string ExplicitInvoiceHsn(XElement stock, string invoiceDate)
+    {
+        var date = DateTime.ParseExact(invoiceDate, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var active = EffectiveInvoiceMasterHistory(stock, "HSNDETAILS.LIST", date);
+        if (active is null || DirectValue(active, "SRCOFHSNDETAILS") != "Specify Details Here")
+            throw new InvalidOperationException("Tally did not return an explicit HSN for the invoice date.");
+        return UniqueField(active, "HSNCODE");
+    }
+
     private static bool MatchesInvoiceClass(XElement voucher, string voucherClass) =>
         voucher.Elements("CLASSNAME").Count() <= 1 && (ObservationField(voucher, "CLASSNAME") ?? "") == voucherClass;
 
@@ -573,7 +585,7 @@ public partial class XmlTallyDataSource
         var line = approved.GetProperty("grouped_lines")[0];
         var id = MasterCaptureSync.RecordIdentity(line.GetProperty("verified_tally_stock_identity").GetString()!, company);
         var request = BuildCollectionRequest("StockFlowInvoiceClosing", "StockItem", invoice.TallyCompanyName,
-            checkItemSettings ? ["Name", "GUID", "ClosingBalance", "BaseUnits", "GSTHSNCode", "IsBatchWiseOn"]
+            checkItemSettings ? ["Name", "GUID", "ClosingBalance", "BaseUnits", "HSNDetails.LIST", "IsBatchWiseOn"]
                 : ["Name", "GUID", "ClosingBalance"]);
         var capture = await RehearseInvoiceExchange(invoice, company, WithVoucherFilter(request, $"$GUID = \"{id}\""),
             exchange, ct, native: true);
@@ -582,7 +594,7 @@ public partial class XmlTallyDataSource
             throw new InvalidOperationException("Tally did not return the configured invoice item's closing stock.");
         var item = RequireMaster(rows, line.GetProperty("tally_stock_item_name").GetString(), id, company);
         if (checkItemSettings && (UniqueField(item, "BASEUNITS") != line.GetProperty("unit").GetString()
-                || invoice.GstTreatment != "NON_GST" && UniqueField(item, "GSTHSNCODE") != line.GetProperty("hsn").GetString()
+                || invoice.GstTreatment != "NON_GST" && ExplicitInvoiceHsn(item, invoice.InvoiceDate) != line.GetProperty("hsn").GetString()
                 || UniqueField(item, "ISBATCHWISEON") != "No"))
             throw new InvalidOperationException("The approved item unit, HSN or batch setting changed.");
         var balance = UniqueField(item, "CLOSINGBALANCE");

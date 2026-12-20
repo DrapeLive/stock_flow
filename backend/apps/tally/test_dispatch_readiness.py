@@ -2197,6 +2197,20 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             })
             self.assertFalse(candidates("4").exists())
             self.assertTrue(candidates("5").exists())
+            TallyInvoiceSyncJob.objects.filter(pk=original_job.pk).update(invoice_snapshot={
+                **original_job.invoice_snapshot, "class_calculation": {"rounding_increment": "1"},
+                "party_location": {"country": "India", "state": "Kerala"},
+            })
+            for reported_contract in ("5", "6", "7"):
+                workspace = self.connector_api(self.token).get("/api/tally/connector/workspace/", **{
+                    **device_headers, "HTTP_X_TALLY_OPTIONAL_CONTRACT": reported_contract,
+                })
+                self.assertEqual(workspace.status_code, 200, workspace.data)
+                self.assertEqual(workspace.data["installed_optional_requested"], reported_contract == "7")
+                self.assertEqual(workspace.data.get("installed_optional_update_required", False), reported_contract != "7")
+            self.assertEqual(device_call("claim_optional_invoice", window).data, {"claim": None})
+            original_job.refresh_from_db(fields=["status", "attempt_count"])
+            self.assertEqual((original_job.status, original_job.attempt_count), ("QUEUED", 0))
             TallyInvoiceSyncJob.objects.filter(pk=original_job.pk).update(invoice_snapshot=original_job.invoice_snapshot)
             claimed = device_call("claim_optional_invoice", window)
             self.assertEqual(claimed.status_code, 200, claimed.data)
@@ -2443,7 +2457,7 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
                 existing_vouchers = TallyVoucher.objects.filter(connection=self.first).count()
                 for _ in range(2):
                     held = fleet_call("report_optional_invoice", {"proof": unavailable}, device=device, window=window, hosted=True)
-                    self.assertEqual(held.data, {"status": "NEEDS_REVIEW"})
+                    self.assertEqual(held.data, {"status": "NEEDS_REVIEW", "stopped_before_send": True})
                 job.refresh_from_db()
                 self.assertEqual(job.error_code, "REHEARSAL_STOPPED")
                 self.assertIn("enrolled Tally company", job.error_message)
