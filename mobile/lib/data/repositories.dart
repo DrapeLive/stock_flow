@@ -2326,13 +2326,14 @@ class TallyRepo {
       {};
 
   Future<void> saveSalesRule(int connectionId, Map<String, dynamic> rule,
-      {String? ruleId, bool preferences = false}) async {
+      {String? ruleId, bool preferences = false, String? workspace}) async {
     final path = '/api/tally/connections/$connectionId/sales-rules/';
+    final options = workspace == null ? null : ApiClient.pinWorkspace(workspace);
     if (ruleId != null || preferences) {
-      await ApiClient.dio
-          .patch(ruleId == null ? path : '$path$ruleId/', data: rule);
+      await ApiClient.dio.patch(ruleId == null ? path : '$path$ruleId/',
+          data: rule, options: options);
     } else {
-      await ApiClient.dio.post(path, data: rule);
+      await ApiClient.dio.post(path, data: rule, options: options);
     }
   }
 

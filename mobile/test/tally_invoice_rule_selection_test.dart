@@ -57,15 +57,21 @@ void main() {
     );
     dioAdapter.onGet(
       path,
-      (server) => server.replyCallback(200, (_) => {
-        ...preview(nonGstRule),
-        'ready': verified,
-        if (verified) ...{
-          'preview_digest': 'reviewed-preview',
-          'invoice': {'discount': '0.00', 'tax': '0.00', 'total': '100.00'},
-        } else
-          'class_check': {'status': 'REQUIRED', 'can_refresh': true},
-      }),
+      (server) => server.replyCallback(
+          200,
+          (_) => {
+                ...preview(nonGstRule),
+                'ready': verified,
+                if (verified) ...{
+                  'preview_digest': 'reviewed-preview',
+                  'invoice': {
+                    'discount': '0.00',
+                    'tax': '0.00',
+                    'total': '100.00'
+                  },
+                } else
+                  'class_check': {'status': 'REQUIRED', 'can_refresh': true},
+              }),
       queryParameters: {'sales_rule_id': 'non-gst'},
     );
 
@@ -92,13 +98,16 @@ void main() {
       isNotNull,
     );
     var prepared = false;
-    dioAdapter.onPost(path, (server) => server.replyCallback(200, (_) {
-      prepared = true;
-      return {'invoice_id': 10};
-    }), data: const JsonBody({
-      'sales_rule_id': 'non-gst',
-      'preview_digest': 'reviewed-preview',
-    }));
+    dioAdapter.onPost(
+        path,
+        (server) => server.replyCallback(200, (_) {
+              prepared = true;
+              return {'invoice_id': 10};
+            }),
+        data: const JsonBody({
+          'sales_rule_id': 'non-gst',
+          'preview_digest': 'reviewed-preview',
+        }));
     await tester.tap(find.widgetWithText(FilledButton, 'Prepare Invoice'));
     await tester.pumpAndSettle();
     expect(prepared, isTrue);
@@ -118,7 +127,7 @@ void main() {
       container,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add Sales rule'));
+    await tester.tap(find.text('Add sales rule'));
     await tester.pumpAndSettle();
     mockGet(path, body: {
       'catalog': {
@@ -130,14 +139,20 @@ void main() {
     });
     SyncSignals.instance.tallyConfiguration.value++;
     await tester.pumpAndSettle();
-    final picker = find.ancestor(
-      of: find.text('Sales voucher type (automatic numbering)'),
+    final picker = find.descendant(
+      of: find.byKey(const ValueKey('Sales voucher type')),
       matching: find.byWidgetPredicate((widget) => widget is FormField),
     );
     await tester.ensureVisible(picker);
     await tester.tap(picker);
     await tester.pumpAndSettle();
     expect(find.text('New Sales voucher'), findsOneWidget);
+    await tester.tap(find.text('New Sales voucher'));
+    await tester.pumpAndSettle();
+    ApiClient.setWorkspace('42:dataset:8@3');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('The active workspace changed'), findsOneWidget);
+    expect(find.text('Save rule'), findsNothing);
   });
 
   testWidgets('saves a Non-GST Sales rule with zero rate and no GST ledgers',
@@ -154,27 +169,28 @@ void main() {
     };
     mockGet(path, body: {'catalog': catalog, 'rules': []});
     var saves = 0;
+    const payload = JsonBody({
+      'name': 'Non-GST Sales rule',
+      'supply': 'INTRASTATE',
+      'treatment': 'NON_GST',
+      'rate': '0.00',
+      'sales_ledger_id': 8,
+      'voucher_type_id': 9,
+      'voucher_class': '',
+      'invoice_representation': 'ACCOUNTING',
+      'taxes': [],
+      'registration_id': null,
+      'starts_on': null,
+      'ends_on': null,
+      'enabled': true,
+    });
     dioAdapter.onPost(
       path,
-      (server) {
+      (server) => server.replyCallback(400, (_) {
         saves++;
-        server.reply(201, {});
-      },
-      data: const JsonBody({
-        'name': 'Non-GST Sales rule',
-        'supply': 'INTRASTATE',
-        'treatment': 'NON_GST',
-        'rate': '0.00',
-        'sales_ledger_id': 8,
-        'voucher_type_id': 9,
-        'voucher_class': '',
-        'invoice_representation': 'ACCOUNTING',
-        'taxes': [],
-        'registration_id': null,
-        'starts_on': null,
-        'ends_on': null,
-        'enabled': true,
+        return {'detail': 'Use a unique Sales rule name.'};
       }),
+      data: payload,
     );
     await pumpScreen(
       tester,
@@ -182,14 +198,18 @@ void main() {
       container,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add Sales rule'));
+    await tester.tap(find.text('Add sales rule'));
     await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Rule details'), findsOneWidget);
+    expect(find.text('GST settings'), findsOneWidget);
+    expect(find.text('Tally configuration'), findsOneWidget);
     await tester.enterText(
         find.byType(TextFormField).first, 'Non-GST Sales rule');
 
     Future<void> choose(String label, String option) async {
-      final field = find.ancestor(
-        of: find.text(label),
+      final field = find.descendant(
+        of: find.byKey(ValueKey(label)),
         matching: find.byWidgetPredicate((widget) => widget is FormField),
       );
       await tester.ensureVisible(field);
@@ -202,10 +222,24 @@ void main() {
     await choose('GST treatment', 'Non-GST');
     expect(find.text('Total GST rate (%)'), findsNothing);
     await choose('Invoice mode', 'Accounting Invoice');
-    await choose('Sales voucher type (automatic numbering)', 'Sales Voucher');
+    await choose('Sales voucher type', 'Sales Voucher');
     await choose('Sales ledger', 'Non-GST Ledger');
     await tester.tap(find.text('Save rule'));
     await tester.pumpAndSettle();
     expect(saves, 1);
+    expect(find.text('Use a unique Sales rule name.'), findsOneWidget);
+    expect(find.text('Non-GST Sales rule'), findsOneWidget);
+    dioAdapter.onPost(
+      path,
+      (server) => server.replyCallback(201, (_) {
+        saves++;
+        return {};
+      }),
+      data: payload,
+    );
+    await tester.tap(find.text('Save rule'));
+    await tester.pumpAndSettle();
+    expect(saves, 2);
+    expect(find.text('Sales rule saved'), findsOneWidget);
   });
 }
