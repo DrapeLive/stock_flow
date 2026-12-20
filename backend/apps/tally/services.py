@@ -3911,14 +3911,14 @@ def upsert_voucher_types(run, voucher_types):
 
 @transaction.atomic
 @transaction.atomic
-def upsert_gst_registrations(run, registrations):
+def upsert_gst_registrations(run, registrations, *, retain_incomplete=False):
     connection = run.connection
     now = timezone.now()
     received = 0
     for item in registrations:
         external_id = str(item.get("external_id") or "").strip()
         gstin = str(item.get("gstin") or "").strip().upper()
-        if not external_id or not gstin:
+        if not external_id or (not gstin and not retain_incomplete):
             continue
         obj = TallyGstRegistration.objects.filter(
             connection=connection, external_id=external_id
@@ -3933,7 +3933,7 @@ def upsert_gst_registrations(run, registrations):
             "is_active": bool(item.get("is_active", True)),
             "gstr1_periodicity": str(item.get("gstr1_periodicity") or "").strip(),
             "last_seen_at": now,
-            "verified_at": now,
+            "verified_at": now if gstin else None,
         }
         if obj is None:
             TallyGstRegistration.objects.create(

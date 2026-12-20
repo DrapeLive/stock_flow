@@ -652,7 +652,7 @@ def stage_page(run, actor, packet):
         return {"duplicate": False, "batch_index": index}
 
 
-def _record(component, entry, serializer, company_guid):
+def _record(component, entry, serializer, company_guid, *, retain_incomplete_gst=False):
     if not isinstance(entry, dict) or set(entry) - {"identity", "marker", "operation", "data"}:
         raise ValidationError("Invalid master record evidence.")
     identity = _master_identity(entry.get("identity"), company_guid)
@@ -679,7 +679,10 @@ def _record(component, entry, serializer, company_guid):
             raise ValidationError("Master GUID differs from the record identity.")
         data["guid"] = identity
     if component == "gst_registrations" and not data.get("gstin"):
-        raise ValidationError("GST registration identity lacks tax evidence.")
+        if not (retain_incomplete_gst and company_guid and raw.get("gstin") == ""
+                and type(raw.get("is_active")) is bool and data.get("state")
+                and data.get("registration_type") and data.get("effective_from")):
+            raise ValidationError("GST registration identity lacks tax evidence.")
     if component == "ledgers" and data["bills"]:
         raise ValidationError("Bill allocation changes require a separate financial capture.")
     if component == "stock_masters" and "gst_rates" in data:
@@ -690,7 +693,7 @@ def _record(component, entry, serializer, company_guid):
     return (marker, identity), operation, data, _hash(raw)
 
 
-def _component_result(component, spec, packets, old, company_guid, catalog_fields=None):
+def _component_result(component, spec, packets, old, company_guid, catalog_fields=None, *, retain_incomplete_gst=False):
     staged = [entry for packet in packets for entry in packet["records"]]
     if len(packets) != spec["pages"] or _hash(packets) != spec["digest"] or len(staged) != spec["records"]:
         raise ValidationError("Missing pages or inconsistent terminal master digest/count.")
@@ -702,7 +705,8 @@ def _component_result(component, spec, packets, old, company_guid, catalog_field
     if company_guid and component == "ledgers":
         serializer.fields["group_external_id"].allow_blank = True
     for raw in staged:
-        position, operation, data, transport = _record(component, raw, serializer, company_guid)
+        position, operation, data, transport = _record(component, raw, serializer, company_guid,
+                                                       retain_incomplete_gst=retain_incomplete_gst)
         marker, identity = position
         if (identity in seen or (previous is not None and position <= previous)
                 or (strategy == "NATIVE" and not spec["lower"] < marker <= spec["upper"])
@@ -922,7 +926,8 @@ def finalize_master(run, snapshot, actor):
                 raise ValidationError("Master identities differ from the observed provider census.")
         records[component], changes[component] = _component_result(
             component, spec, packets[component], old_records, company_guid,
-            CATALOG_FIELDS.get(component) if (catalog or routine) and not rich_catalog else None)
+            CATALOG_FIELDS.get(component) if (catalog or routine) and not rich_catalog else None,
+            retain_incomplete_gst=bool(rich_catalog))
         if contract.get("provider_census"):
             changes[component] = {key: row for key, row in changes[component].items()
                                   if old_records.get(key, {}).get("transport") != records[component][key]["transport"]}
@@ -956,8 +961,7 @@ def finalize_master(run, snapshot, actor):
     if approved and any(usable[key] != records[key].keys() for key in contract["components"]):
         raise ValidationError("The approved master detail contains an unresolved dependency.")
     full = all(spec["strategy"] == "FULL" for spec in contract["components"].values())
-    publishers = {"units": upsert_units, "voucher_types": upsert_voucher_types,
-                  "gst_registrations": upsert_gst_registrations}
+    publishers = {"units": upsert_units, "voucher_types": upsert_voucher_types}
     prior = {key: {value for value in row.evidence["records"] if value.replace("-", "") in row.evidence["usable"]}
              for key, row in checkpoints.items()}
     affected_ledgers = {}
@@ -986,6 +990,8 @@ def finalize_master(run, snapshot, actor):
                     upsert_groups(run, values, native_company=company_guid)
                 elif component == "stock_groups":
                     upsert_stock_groups(run, values, staged_master=True)
+                elif component == "gst_registrations":
+                    upsert_gst_registrations(run, values, retain_incomplete=bool(rich_catalog))
                 else:
                     publishers[component](run, values)
     if changed_groups:

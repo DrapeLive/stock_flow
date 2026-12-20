@@ -1577,7 +1577,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
         };
     }
 
-    internal IReadOnlyList<GstRegistration> ParseGstRegistrations(XDocument xml)
+    internal IReadOnlyList<GstRegistration> ParseGstRegistrations(XDocument xml, bool retainIncomplete = false)
     {
         var registrations = new List<GstRegistration>();
         var root = xml.Root;
@@ -1587,11 +1587,11 @@ public partial class XmlTallyDataSource : ITallyDataSource
                      string.Equals(e.Name.LocalName, "TAXUNIT", StringComparison.OrdinalIgnoreCase)))
         {
             var name = node.Attribute("NAME")?.Value ?? FirstValue(node, "NAME");
-            var gstin = node.Attribute("TAXREGISTRATION")?.Value?.Trim()
-                ?? FirstValue(node, "GSTREGNUMBER");
-            if (string.IsNullOrWhiteSpace(gstin) && LooksLikeGstin(name)) gstin = name;
+            var gstin = retainIncomplete ? ObservedTaxUnitGstin(node)
+                : node.Attribute("TAXREGISTRATION")?.Value?.Trim() ?? FirstValue(node, "GSTREGNUMBER");
+            if (!retainIncomplete && string.IsNullOrWhiteSpace(gstin) && LooksLikeGstin(name)) gstin = name;
             gstin = gstin?.Trim().ToUpperInvariant() ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(gstin)) continue;
+            if (gstin.Length == 0 && !retainIncomplete) continue;
 
             var taxUnitState = FirstValue(node, "STATENAME");
             var details = node.Descendants()

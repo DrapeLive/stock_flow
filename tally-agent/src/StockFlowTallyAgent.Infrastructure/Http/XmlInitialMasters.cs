@@ -34,7 +34,8 @@ public partial class XmlTallyDataSource
         var rawTaxUnits = ReadTaxIdentities(taxDocument);
         try
         {
-            InvoiceRegistrationUnits(MasterObjects(taxDocument, "TAXUNIT").ToArray(), company, allowEmpty: true);
+            InvoiceRegistrationUnits(MasterObjects(taxDocument, "TAXUNIT").ToArray(), company, allowEmpty: true,
+                retainIncomplete: true);
         }
         catch (InvalidDataException error) when (error.Data.Contains(InitialMasterProblemCode))
         {
@@ -65,7 +66,8 @@ public partial class XmlTallyDataSource
                 throw new InvalidDataException($"The {component.Replace('_', ' ')} count differs from Tally Statistics.");
             progress?.Report(new($"Verified {component.Replace('_', ' ')}", part.RecordCount, part.RecordCount));
         }, invoiceSetup: true, includeVoucherClasses: true, invoiceRegistrations: true, allowEmptyRegistrations: true,
-            includeLedgerRevisions: readLedgerRevisions, includeLedgerBillTracking: true);
+            includeLedgerRevisions: readLedgerRevisions, includeLedgerBillTracking: true,
+            retainIncompleteRegistrations: true);
 
         var after = await ReadCensus();
         var closing = ReadMasterStatistics(await ReadStatisticsAsync(endpoint, name, ct), labels);

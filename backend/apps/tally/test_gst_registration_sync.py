@@ -93,6 +93,23 @@ class GstRegistrationSyncTests(TallyTestBase):
         self.assertEqual(received, 0)
         self.assertEqual(TallyGstRegistration.objects.count(), 0)
 
+    def test_authorized_missing_gstin_clears_the_previous_verified_registration(self):
+        registration = self._create(effective_from=date.today())
+        values = {"external_id": registration.external_id, "gstin": "", "name": registration.name,
+                  "state": registration.state, "registration_type": registration.registration_type,
+                  "effective_from": registration.effective_from, "is_active": registration.is_active}
+        self.assertEqual(upsert_gst_registrations(self.run, [values], retain_incomplete=True), 1)
+        registration.refresh_from_db()
+        self.assertEqual(registration.gstin, "")
+        self.assertIsNone(registration.verified_at)
+        self.assertEqual(resolve_supplier_registration(self.connection, {})["gstin"], "")
+
+        self.assertEqual(upsert_gst_registrations(self.run, [{**values, "gstin": "32AAAFX2362C1ZP"}],
+                                                 retain_incomplete=True), 1)
+        registration.refresh_from_db()
+        self.assertIsNotNone(registration.verified_at)
+        self.assertEqual(resolve_supplier_registration(self.connection, {})["gstin"], "32AAAFX2362C1ZP")
+
     def test_resolver_prefers_verified_registration(self):
         self._create(effective_from=date.today())
         resolved = resolve_supplier_registration(self.connection, {})

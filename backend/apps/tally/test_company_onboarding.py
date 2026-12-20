@@ -112,6 +112,18 @@ class DurableOnboardingTests(TransactionTestCase):
     def test_enrolled_admin_authorizes_first_master_capture(self):
         self._first_master_capture()
 
+    @override_settings(TALLY_SYNTHETIC_LIFECYCLE_ENABLED=False)
+    def test_first_company_activates_without_a_gstin(self):
+        from .models import TallyGstRegistration
+        from .services import resolve_supplier_registration
+
+        company = self._first_master_capture(incomplete_gst=True)
+        observed = TallyGstRegistration.objects.get(connection=company)
+        self.assertEqual((observed.gstin, observed.registration_type, observed.is_active), ("", "Regular", True))
+        self.assertIsNone(observed.verified_at)
+        self.assertEqual(resolve_supplier_registration(company, {})["gstin"], "")
+        self.assertEqual(company.dataset.status, "ACTIVE")
+
     def test_interrupted_initial_refresh_is_recovered_by_the_enrolled_connector(self):
         self._first_master_capture(interrupt_before_master=True)
 
@@ -295,7 +307,7 @@ class DurableOnboardingTests(TransactionTestCase):
         self.assertNotEqual(self.post(self.admin, switch_url, archive_current=True,
                                      confirmation=preview.data["confirmation"]).status_code, 200)
 
-    def _first_master_capture(self, *, legacy=False, interrupt_before_master=False):
+    def _first_master_capture(self, *, legacy=False, interrupt_before_master=False, incomplete_gst=False):
         from .automatic_onboarding import STATISTICS
         from .master_sync import COMPONENTS
         from .scheduling import configured_intervals, master_diagnostics, synchronization_status
@@ -307,7 +319,7 @@ class DurableOnboardingTests(TransactionTestCase):
         session = self.admin.post("/api/auth/login/", {"email": self.admin_user.email, "password": password}, format="json")
         self.assertEqual(session.status_code, 200)
         self.admin.credentials(HTTP_AUTHORIZATION=f"Bearer {session.data['access']}")
-        actual_file = os.environ.get("STOCKFLOW_INSTALLED_MASTER_WIRE")
+        actual_file = None if incomplete_gst else os.environ.get("STOCKFLOW_INSTALLED_MASTER_WIRE")
         installed = json.loads(Path(actual_file).read_text(encoding="utf-8")) if actual_file else None
         company, connector, manifest, rows = self.enroll(
             installed["company"] if installed else "First connected books",
@@ -322,6 +334,12 @@ class DurableOnboardingTests(TransactionTestCase):
                         ("ledgers", ledger, {"name": "Fixture buyer", "group_external_id": group}),
                         ("voucher_types", voucher_type, {"name": "Journal", "guid": voucher_type}),
                     )}
+            if incomplete_gst:
+                tax_unit = f"{company.dataset_observed_guid}-00000003"
+                rows["gst_registrations"] = [{"identity": tax_unit, "marker": 0, "operation": "UPSERT", "data": {
+                    "external_id": tax_unit, "name": "GST Registration", "gstin": "", "state": "Kerala",
+                    "registration_type": "Regular", "effective_from": "2026-04-01", "is_active": True,
+                }}]
         self.assertTrue(self.admin.get(self.url(company, "onboarding/")).data["requested"])
         challenge = self.post(connector, self.prepared_url, action="claim").data["initial_probe"]["challenge"]
         problem = {"problem": "GST_REGISTRATION_INCOMPLETE", "observed_at": timezone.now().isoformat()}
@@ -352,7 +370,7 @@ class DurableOnboardingTests(TransactionTestCase):
             "components": {name: {"count": len(part), "digest": _hash(part),
                                   "census_sha256": _hash([row["identity"] for row in part])}
                            for name in COMPONENTS for part in (rows.get(name, []),)},
-            "tax_units": 0,
+            "tax_units": len(rows.get("gst_registrations", [])),
         }
         runtime = installed or manifest
         packet = {key: runtime[key] for key in ("endpoint", "data_directory", "provider_version")}
@@ -488,6 +506,7 @@ class DurableOnboardingTests(TransactionTestCase):
                 concurrent = connector.get(request_url, **next_headers)
                 self.assertEqual(concurrent.status_code, 200, concurrent.data)
                 self.assertIsNone(concurrent.data["request"])
+        return company
 
     def publish_installed_first_finance(self, company, work, financial, post):
         self.assertFalse(TallyFinancialCheckpoint.objects.filter(connection=company).exists())

@@ -348,7 +348,8 @@ class PreparedMasterConnectorView(APIView):
             spec = {"pages": len(component_pages), "records": len(entries), "digest": _hash(component_pages),
                     "strategy": "FULL", "lower": 0, "upper": 0}
             capture[component], changes[component] = _component_result(component, spec, component_pages, {},
-                run.connection.dataset_observed_guid, CATALOG_FIELDS.get(component) if invoice_setup and not installed else None)
+                run.connection.dataset_observed_guid, CATALOG_FIELDS.get(component) if invoice_setup and not installed else None,
+                retain_incomplete_gst=installed)
         usable = _dependencies(capture, run.connection.dataset_observed_guid, catalog=invoice_setup)
         if any(usable[key] != set(changes[key]) for key in changes):
             raise ValidationError("A master record lacks a verified dependency.")
@@ -364,7 +365,7 @@ class PreparedMasterConnectorView(APIView):
             upsert_stock_masters(run, list(changes["stock_masters"].values()), staged_master=True)
             models.extend(((TallyStockGroup, "stock_groups"), (TallyStockMaster, "stock_masters")))
         if "gst_registrations" in changes:
-            upsert_gst_registrations(run, changes["gst_registrations"].values())
+            upsert_gst_registrations(run, changes["gst_registrations"].values(), retain_incomplete=installed)
             models.append((TallyGstRegistration, "gst_registrations"))
         for model, key in models:
             if model.objects.filter(connection=run.connection).count() != scope["components"][key]["count"]:

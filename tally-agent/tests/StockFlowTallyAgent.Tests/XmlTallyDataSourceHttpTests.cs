@@ -433,6 +433,20 @@ public class XmlTallyDataSourceHttpTests
             [defaultUnit, incomplete], company, allowEmpty: true));
         Assert.Equal(XmlTallyDataSource.GstRegistrationIncomplete, error.Data[XmlTallyDataSource.InitialMasterProblemCode]);
 
+        Assert.Same(incomplete, Assert.Single(XmlTallyDataSource.InvoiceRegistrationUnits(
+            [defaultUnit, incomplete], company, allowEmpty: true, retainIncomplete: true)));
+        var export = new XDocument(new XElement("RESPONSE", incomplete));
+        Assert.Empty(_dataSource.ParseGstRegistrations(export));
+        var observed = Assert.Single(_dataSource.ParseGstRegistrations(export, retainIncomplete: true));
+        Assert.Equal("", observed.Gstin);
+        Assert.Equal("Regular", observed.RegistrationType);
+        Assert.True(observed.IsActive);
+
+        var malformed = new XElement(incomplete);
+        malformed.Add(new XElement("GSTREGNUMBER", "invalid"));
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.InvoiceRegistrationUnits(
+            [malformed], company, allowEmpty: true, retainIncomplete: true));
+
         incomplete.Add(new XElement("GSTREGNUMBER", "32ABCDE1234F1Z5"));
         Assert.Same(incomplete, Assert.Single(XmlTallyDataSource.InvoiceRegistrationUnits(
             [defaultUnit, incomplete], company, allowEmpty: true)));

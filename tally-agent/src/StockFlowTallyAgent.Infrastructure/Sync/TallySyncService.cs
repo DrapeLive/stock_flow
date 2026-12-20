@@ -400,7 +400,7 @@ public class TallySyncService
                 customersOnly: !invoiceSetup, progress: progress, catalog: invoiceSetup && !installed, invoiceSetup: invoiceSetup,
                 observeVoucherClasses: scope.TryGetProperty("observe_voucher_classes", out var observeClasses)
                     && observeClasses.ValueKind == JsonValueKind.True,
-                allowEmptyRegistrations: installed);
+                allowEmptyRegistrations: installed, retainIncompleteRegistrations: installed);
             if (!CanReadApprovedRuntime(settings, runtime))
                 throw new InvalidOperationException("The Tally source changed during the read.");
             await VerifySuccessorAsync(settings, source, endpoint, settings.CompanyName, company, ct);
@@ -697,7 +697,8 @@ public class TallySyncService
                 && observeClasses.ValueKind == JsonValueKind.True,
             refreshInvoiceCatalog: refreshInvoiceCatalog,
             customerStatistics: customerStatistics,
-            readLedgerRevisions: readLedgerRevisions, allowEmptyRegistrations: installed);
+            readLedgerRevisions: readLedgerRevisions, allowEmptyRegistrations: installed,
+            retainIncompleteRegistrations: installed);
         HashSet<string>? unchangedLedgers = null;
         if (namedLedgerFields.Count != 0)
         {

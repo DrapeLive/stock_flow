@@ -119,7 +119,8 @@ public partial class XmlTallyDataSource
         JsonElement reference, CancellationToken ct, bool customersOnly = false, IProgress<SyncProgress>? progress = null,
         bool catalog = false, bool invoiceSetup = false, bool ledgerAdditions = false, bool readBooksOpening = false,
         bool observeVoucherClasses = false, bool refreshInvoiceCatalog = false, bool customerStatistics = false,
-        bool readLedgerRevisions = false, bool allowEmptyRegistrations = false)
+        bool readLedgerRevisions = false, bool allowEmptyRegistrations = false,
+        bool retainIncompleteRegistrations = false)
     {
         if (customerStatistics && (!customersOnly || !ledgerAdditions))
             throw new InvalidDataException("Tally Statistics applies only to the qualified routine customer profile.");
@@ -182,7 +183,8 @@ public partial class XmlTallyDataSource
         }, customersOnly: customersOnly || ledgerAdditions && !readInvoiceCatalog, catalog: catalog, invoiceSetup: invoiceSetup,
             includeLedgerOpening: booksFrom is not null, includeVoucherClasses: observeVoucherClasses,
             invoiceRegistrations: invoiceRegistrations, includeLedgerRevisions: readLedgerRevisions,
-            allowEmptyRegistrations: allowEmptyRegistrations, includeLedgerBillTracking: allowEmptyRegistrations);
+            allowEmptyRegistrations: allowEmptyRegistrations, includeLedgerBillTracking: allowEmptyRegistrations,
+            retainIncompleteRegistrations: retainIncompleteRegistrations);
         if (catalogDiffers)
             foreach (var component in invoiceCatalog)
                 result.Remove(component);
@@ -615,7 +617,7 @@ public partial class XmlTallyDataSource
         Action<string, string>? onIncomplete = null, bool customersOnly = false, bool catalog = false,
         bool invoiceSetup = false, bool includeLedgerOpening = false, bool includeVoucherClasses = false,
         bool invoiceRegistrations = false, bool includeLedgerRevisions = false, bool allowEmptyRegistrations = false,
-        bool includeLedgerBillTracking = false)
+        bool includeLedgerBillTracking = false, bool retainIncompleteRegistrations = false)
     {
         var result = new Dictionary<string, MasterSourceComponent>();
         var requests = MasterRequests(name, includeLedgerOpening: includeLedgerOpening, includeLedgerRevisions: includeLedgerRevisions,
@@ -729,7 +731,8 @@ public partial class XmlTallyDataSource
         await Read("gst_registrations", "TAXUNIT", xml =>
             xml.Descendants("TAXUNIT").Select(node =>
             {
-                var rows = ParseGstRegistrations(new XDocument(new XElement("RESPONSE", new XElement(node))));
+                var rows = ParseGstRegistrations(new XDocument(new XElement("RESPONSE", new XElement(node))),
+                    retainIncomplete: retainIncompleteRegistrations);
                 if (rows.Count != 1 || node.Descendants().Count(detail => detail.Name.LocalName == "GSTREGISTRATIONDETAILS.LIST") > 1)
                     throw new InvalidDataException("A tax unit has missing or unsupported historical registration identity.");
                 if (invoiceRegistrations && (rows[0].EffectiveFrom is null || string.IsNullOrWhiteSpace(rows[0].State)
@@ -770,7 +773,7 @@ public partial class XmlTallyDataSource
                 ThrowIfTallyFailed(document);
                 var objects = MasterObjects(document, objectName).ToArray();
                 if (invoiceRegistrations && component == "gst_registrations")
-                    objects = InvoiceRegistrationUnits(objects, company, allowEmptyRegistrations);
+                    objects = InvoiceRegistrationUnits(objects, company, allowEmptyRegistrations, retainIncompleteRegistrations);
                 var xml = new XDocument(new XElement("RESPONSE", objects.Select(row => new XElement(row))));
                 var source = objects.Select(node => NativeIdentity(node, company)).ToList();
                 var rows = parse(xml);
@@ -820,7 +823,17 @@ public partial class XmlTallyDataSource
     internal const string InitialMasterProblemCode = "StockFlowInitialMasterProblem";
     internal const string GstRegistrationIncomplete = "GST_REGISTRATION_INCOMPLETE";
 
-    internal static XElement[] InvoiceRegistrationUnits(XElement[] units, Guid? company, bool allowEmpty = false)
+    private static string ObservedTaxUnitGstin(XElement unit)
+    {
+        var attribute = unit.Attribute("TAXREGISTRATION")?.Value.Trim() ?? "";
+        var field = DirectValue(unit, "GSTREGNUMBER");
+        if (attribute.Length > 0 && field.Length > 0 && !attribute.Equals(field, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The GST unit reports conflicting registration numbers.");
+        return attribute.Length > 0 ? attribute : field;
+    }
+
+    internal static XElement[] InvoiceRegistrationUnits(XElement[] units, Guid? company, bool allowEmpty = false,
+        bool retainIncomplete = false)
     {
         if (units.Select(unit => NativeIdentity(unit, company)).Distinct(StringComparer.Ordinal).Count() != units.Length)
             throw new InvalidDataException("The tax unit census contains duplicate identities.");
@@ -829,9 +842,10 @@ public partial class XmlTallyDataSource
         {
             if (string.Equals(DirectValue(unit, "USEDFOR"), "GST", StringComparison.OrdinalIgnoreCase))
             {
-                var registration = unit.Attribute("TAXREGISTRATION")?.Value ?? DirectValue(unit, "GSTREGNUMBER");
+                var registration = ObservedTaxUnitGstin(unit);
                 var detail = unit.Descendants("GSTREGISTRATIONDETAILS.LIST").SingleOrDefault();
-                if (!LooksLikeGstin(registration) || DirectValue(detail, "ISINACTIVE") is not ("Yes" or "No"))
+                if ((!LooksLikeGstin(registration) && !(retainIncomplete && registration.Length == 0))
+                    || DirectValue(detail, "ISINACTIVE") is not ("Yes" or "No"))
                     throw new InvalidDataException("The GST unit is missing its registration number or active status.")
                     { Data = { [InitialMasterProblemCode] = GstRegistrationIncomplete } };
                 registrations.Add(unit);

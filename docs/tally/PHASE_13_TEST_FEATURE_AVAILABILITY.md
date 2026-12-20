@@ -402,6 +402,14 @@ The guarded PostgreSQL onboarding test passed with a separate review login. It r
 
 The existing test API and worker were updated to `1fbdb3a2`, and the test HTTPS health check passed. The new company remained in preparation with its first import still pending. The staged 1.0.50 Windows test MSI has a valid test signature, the existing upgrade identity, the same test backend and SHA-256 `f642ad399c119f9c4d1978e418f5772aecdc528a2baa31e4027bcf7b66e7bafe`. Windows was still running 1.0.49 at verification. Live reporting of the specific blocker requires the 1.0.50 upgrade, and successful onboarding requires the company's correct GST configuration in Tally.
 
+### Connect and synchronize a company without a GSTIN
+
+The enrolled connector captures a GST tax unit with a blank GSTIN as an unverified observation. The normal source identity, registration history and complete master census checks still apply. A blank GSTIN no longer stops the initial master import or disqualifies the company from preparation. The same rule applies to later verified master imports. A company with no GST tax units continues to import with an empty registration census.
+
+If a previously verified GSTIN disappears on a later capture, StockFlow clears its verification. GST invoicing still requires the existing supplier registration and accounting checks. A corrected, fully verified registration becomes available through the normal master sync.
+
+Thirteen focused PostgreSQL tests passed, including first-company activation and the subsequent verified master publication with no GSTIN. The connector suite passed 150 focused tests. One installed-fixture test was skipped.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
