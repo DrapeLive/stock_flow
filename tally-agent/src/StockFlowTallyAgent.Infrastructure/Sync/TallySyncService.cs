@@ -170,10 +170,10 @@ public class TallySyncService
     public async Task<string[]> ReadSyncStatusAsync(ConnectionSettings settings, CancellationToken ct = default) =>
         (await ReadSyncOverviewAsync(settings, ct)).Evidence;
 
-    public async Task<(string[] Evidence, int? LedgerCount, DateTimeOffset? LastSync, string? RequestState)>
+    public async Task<(string[] Evidence, int? LedgerCount, DateTimeOffset? LastSync, string? RequestState, bool InitialFinancialPending)>
         ReadSyncOverviewAsync(ConnectionSettings settings, CancellationToken ct = default) =>
         _client is TallyBackendClient backend && !settings.PreparationOnly && !string.IsNullOrEmpty(settings.AuthToken)
-            ? await backend.ReadSyncOverviewAsync(settings, ct) : ([], null, null, null);
+            ? await backend.ReadSyncOverviewAsync(settings, ct) : ([], null, null, null, false);
 
     // ODBC's async APIs can execute synchronously. Keep the entire pipeline
     // off the caller's UI thread, including extraction and CPU-heavy mapping.

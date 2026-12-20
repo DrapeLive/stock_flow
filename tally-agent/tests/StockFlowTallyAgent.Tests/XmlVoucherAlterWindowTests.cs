@@ -52,6 +52,24 @@ public class XmlVoucherAlterWindowTests
     public XmlVoucherAlterWindowTests() => XmlTallyDataSource.ResetTestEndpoints();
 
     [Fact]
+    public async Task FinancialCensusRequestsTypedDatesAcrossFinancialYears()
+    {
+        var historical = Whole(1).Replace("20261031", "20250401");
+        var transport = new Transport(Collection(historical + Whole(2)));
+        var source = new XmlTallyDataSource(new HttpClient(transport));
+
+        var rows = await source.ReadTypedVoucherCensusAsync(Endpoint, "Fixture", Company, new(2025, 4, 1),
+            Date, ["Sales"], default);
+        var request = Assert.Single(transport.Requests);
+        var from = request.Descendants("SVFROMDATE").Single();
+        var to = request.Descendants("SVTODATE").Single();
+        Assert.Equal(("20250401", "Date"), (from.Value, from.Attribute("TYPE")?.Value));
+        Assert.Equal(("20261031", "Date"), (to.Value, to.Attribute("TYPE")?.Value));
+        Assert.Equal(new DateTime(2025, 4, 1), rows[1].Date);
+        Assert.Equal(Date, rows[2].Date);
+    }
+
+    [Fact]
     public void LedgerOutstandingsKeepReportOpeningAndOnAccountSeparate()
     {
         var report = XDocument.Parse("""
@@ -120,6 +138,8 @@ public class XmlVoucherAlterWindowTests
         var dates = bulk.Descendants("STATICVARIABLES").Single();
         Assert.Equal("20261031", dates.Element("SVFROMDATE")?.Value);
         Assert.Equal("20261101", dates.Element("SVTODATE")?.Value);
+        Assert.Equal("Date", dates.Element("SVFROMDATE")?.Attribute("TYPE")?.Value);
+        Assert.Equal("Date", dates.Element("SVTODATE")?.Attribute("TYPE")?.Value);
         Assert.Contains("$MasterID = 2 OR $MasterID = 3", bulk.Descendants("SYSTEM").Single().Value);
     }
 

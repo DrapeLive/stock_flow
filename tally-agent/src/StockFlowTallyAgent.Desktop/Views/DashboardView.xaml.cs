@@ -382,6 +382,8 @@ public partial class DashboardView : UserControl
                     SetState("Paused");
                 else if (sync.RequestState is "RUNNING" or "QUEUED")
                     SetState(sync.RequestState == "RUNNING" ? "Syncing" : "Queued");
+                else if (sync.InitialFinancialPending)
+                    SetState("Financial import pending");
                 else if (_publicationConfirmed)
                     SetState("Completed");
                 else if (sync.LastSync is not null && string.IsNullOrWhiteSpace(SyncReadinessText.Text))

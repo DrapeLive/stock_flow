@@ -149,6 +149,7 @@ public partial class XmlTallyDataSource
             observation: true);
         var ids = string.Join(" OR ", rows.Select(row => FormattableString.Invariant($"$MasterID = {row.MasterId}")));
         var xml = XDocument.Parse(WithVoucherFilter(request, ids));
+        SpecifyVoucherCollectionDates(xml);
         var collection = xml.Descendants("COLLECTION").Single();
         collection.Element("TYPE")!.Value = "Vouchers : VoucherType";
         collection.Elements("NATIVEMETHOD").Where(method => method.Value is "AllLedgerEntries" or "LedgerEntries"

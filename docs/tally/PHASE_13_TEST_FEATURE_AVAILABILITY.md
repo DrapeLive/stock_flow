@@ -426,6 +426,10 @@ Revision `18ab5c97` passed 10 focused PostgreSQL tests and 202 connector tests. 
 
 The installed 1.0.52 connector verified 2,813 voucher details from the live company. Its first financial publication stopped at the reserved Profit & Loss ledger. The native monthly report contained a calculated movement, while the complete staged voucher journal had no postings to that ledger. The next automatic attempt reused all staged voucher details. The new publication contract accepts an expressly held provider-calculated balance only for a verified reserved ledger with no posted vouchers. All actual posting ledgers still require exact closing evidence. A held balance produces no opening or closing amount and is recorded in the publication evidence.
 
+Revision `9d0ecf54` passed 10 focused PostgreSQL tests and 202 connector tests. The existing test API and worker were updated in place and HTTPS health passed. The installed 1.0.53 connector matched the signed package, SHA-256 `8bfeaab78785cc3e5e7ebfe8359ffa4abb2d407ef33b4b71618edb887edcda32`. The installed connector claimed scheduled request 143.
+
+The second installed retry exposed a separate incomplete census. The initial journal's 2,813 vouchers were all dated April through December 2026, while the verified source had prior-year vouchers and ledger movements. An exact same-company comparison returned no prior-year rows from the untyped Receipt and Payment collections. The same requests returned prior-year identities after adding Tally's `TYPE="Date"` attributes. The connector applies those attributes to the voucher census and compact detail requests. The existing dashboard reports pending first financial import separately from completed master synchronization.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

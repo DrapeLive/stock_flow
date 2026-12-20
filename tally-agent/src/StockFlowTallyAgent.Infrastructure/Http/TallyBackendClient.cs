@@ -334,24 +334,25 @@ public class TallyBackendClient : ITallySyncClient, ITallyInvoiceSyncClient, ITa
         }
     }
 
-    internal async Task<(string[] Evidence, int? LedgerCount, DateTimeOffset? LastSync, string? RequestState)>
+    internal async Task<(string[] Evidence, int? LedgerCount, DateTimeOffset? LastSync, string? RequestState, bool InitialFinancialPending)>
         ReadSyncOverviewAsync(ConnectionSettings settings, CancellationToken ct)
     {
         var scoped = await PinWorkspaceAsync(settings, ct);
-        if (scoped.CommercialWorkspace is null) return ([], null, null, null);
+        if (scoped.CommercialWorkspace is null) return ([], null, null, null, false);
         using var response = await GetAsync(scoped, Url(scoped, "/api/tally/connector/workspace/?sync_status=true"), ct, preferAgent: true);
         response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(Json, ct);
         var evidence = body.TryGetProperty("synchronization_status", out var lines) ? lines.Deserialize<string[]>() ?? [] : [];
         if (!body.TryGetProperty("sync_summary", out var summary) || summary.ValueKind != JsonValueKind.Object)
-            return (evidence, null, null, null);
+            return (evidence, null, null, null, false);
         return (evidence,
             summary.TryGetProperty("ledger_count", out var count) && count.ValueKind == JsonValueKind.Number
                 && count.TryGetInt32(out var ledgers) && ledgers >= 0 ? ledgers : null,
             summary.TryGetProperty("last_sync", out var stamp) && stamp.ValueKind == JsonValueKind.String
                 && stamp.TryGetDateTimeOffset(out var sync) ? sync : null,
             summary.TryGetProperty("request_state", out var state) && state.ValueKind == JsonValueKind.String
-                ? state.GetString() : null);
+                ? state.GetString() : null,
+            summary.TryGetProperty("initial_financial_pending", out var pending) && pending.ValueKind == JsonValueKind.True);
     }
 
     internal async Task<JsonElement> FleetAsync(ConnectionSettings settings, object body, CancellationToken ct)

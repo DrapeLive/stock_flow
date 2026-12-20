@@ -288,6 +288,9 @@ def master_diagnostics(connection, interval, now, *, lease=None, include_checkpo
     return result
 
 
+INITIAL_FINANCIAL_PENDING = "Vouchers and ledger balances · Initial financial synchronization pending"
+
+
 def synchronization_status(connection, master):
     """Human-readable current workspace evidence for the three existing status screens."""
     from .financial_capture import financial_snapshots
@@ -332,7 +335,7 @@ def synchronization_status(connection, master):
             elif (authority and connected.get("automatic_contract") == INSTALLED
                   and not TallyFinancialCheckpoint.objects.filter(connection=connection,
                       workspace_revision=connected["workspace_revision"]).exists()):
-                lines.append("Vouchers and ledger balances · Initial financial synchronization pending")
+                lines.append(INITIAL_FINANCIAL_PENDING)
             else:
                 lines.append("Vouchers and affected ledger balances · Awaiting verified financial baseline")
         else:

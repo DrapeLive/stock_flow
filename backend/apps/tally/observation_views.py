@@ -104,7 +104,7 @@ class ConnectorWorkspaceView(APIView):
         if request.query_params.get("sync_status") == "true" and isinstance(request.auth, TallyAgent):
             from .financial_capture import _registered_connector
             from .operating_scope import require_operational_connection
-            from .scheduling import claimed_work, master_diagnostics, synchronization_status
+            from .scheduling import INITIAL_FINANCIAL_PENDING, claimed_work, master_diagnostics, synchronization_status
 
             with commercial_operation(context.brand_id) as locked:
                 check_workspace(request, locked)
@@ -112,11 +112,13 @@ class ConnectorWorkspaceView(APIView):
                 _registered_connector(connection, request.auth)
                 fleet.connector_access(request)
                 master = master_diagnostics(connection, None, timezone.now(), lease=claimed_work(connection))
-                return Response({**locked.metadata(), "synchronization_status": synchronization_status(connection, master),
+                evidence = synchronization_status(connection, master)
+                return Response({**locked.metadata(), "synchronization_status": evidence,
                                  "sync_summary": {
                                      "ledger_count": TallyLedger.objects.filter(connection=connection, company_id=context.brand_id).count(),
                                      "last_sync": master["last_verified_success"],
                                      "request_state": master["request_state"],
+                                     "initial_financial_pending": INITIAL_FINANCIAL_PENDING in evidence,
                                  }},
                                 headers={"Cache-Control": "private, no-store"})
         if fleet.monitor_exists(context.brand_id):

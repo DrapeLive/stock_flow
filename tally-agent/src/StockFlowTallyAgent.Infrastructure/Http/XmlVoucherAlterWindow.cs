@@ -291,15 +291,24 @@ public partial class XmlTallyDataSource
             [("SVFROMDATE", from.ToString("yyyyMMdd", CultureInfo.InvariantCulture)),
              ("SVTODATE", to.ToString("yyyyMMdd", CultureInfo.InvariantCulture))],
             "GUID", "MasterID", "AlterID", "Date", "IsOptional", "IsCancelled");
+        var document = XDocument.Parse(request);
+        SpecifyVoucherCollectionDates(document);
         if (voucherType is null)
-            return request;
+            return document.ToString(SaveOptions.DisableFormatting);
         if (string.IsNullOrWhiteSpace(voucherType) || voucherType.Length > 256
             || voucherType.Any(c => char.IsControl(c) || c is '"' or '\\'))
             throw new InvalidDataException("The native voucher type cannot be represented in a child collection.");
-        var document = XDocument.Parse(request);
         document.Descendants("COLLECTION").Single().Add(new XElement("CHILDOF", $"\"{voucherType}\""),
             new XElement("NATIVEMETHOD", "VoucherTypeName"));
         return document.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static void SpecifyVoucherCollectionDates(XDocument request)
+    {
+        // Tally can otherwise use the current financial year's scope for the collection.
+        var variables = request.Descendants("STATICVARIABLES").Single();
+        variables.Element("SVFROMDATE")!.SetAttributeValue("TYPE", "Date");
+        variables.Element("SVTODATE")!.SetAttributeValue("TYPE", "Date");
     }
 
     internal static string BuildMasterAlterWindowRequest(string component, string companyName, Guid company, Guid epoch,
