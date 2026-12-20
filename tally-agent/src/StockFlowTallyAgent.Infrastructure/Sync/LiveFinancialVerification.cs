@@ -12,8 +12,7 @@ namespace StockFlowTallyAgent.Infrastructure.Sync;
 internal sealed record LiveFinancialBasis(Guid Company, Guid Epoch, Guid Publication, DateOnly From, DateOnly To,
     string Currency, IReadOnlyList<string> VoucherTypes, IReadOnlyDictionary<string, string> Ledgers,
     IReadOnlyList<JsonElement> Retained, IReadOnlyList<string>? InvoiceBackfill = null, bool Initial = false,
-    bool InitialPaged = false, IReadOnlyList<string>? AllocationBackfill = null,
-    IReadOnlyList<string>? ProviderCalculatedRoots = null);
+    bool InitialPaged = false, IReadOnlyList<string>? AllocationBackfill = null);
 
 internal sealed record LiveFinancialEvidence(Guid Company, Guid Epoch, Guid Publication, DateTimeOffset ObservedAt,
     DateOnly From, DateOnly To, string Currency, string CensusSha256, int VoucherCount,
@@ -345,8 +344,7 @@ internal static class LiveFinancialVerification
                     try
                     {
                         balance = witness ?? await source.ReadVerifiedLedgerMonthlySummaryAsync(endpoint, name, ledger, key,
-                            basis.From, basis.To, posted, ct, previous, candidate,
-                            verifyReportedOpenings: basis.ProviderCalculatedRoots?.Contains(key, StringComparer.Ordinal) == true);
+                            basis.From, basis.To, posted, ct, previous, candidate);
                     }
                     catch (InvalidDataException) when (posted.Count == 0 && reservedLedgers?.GetValueOrDefault(key) is { } reserved
                         && !XmlTallyDataSource.IsProviderHeld(endpoint))

@@ -420,7 +420,6 @@ class ActualFinancialTests(ActivationFixture):
             records = dict.fromkeys(ids, {})
             if component == "ledgers":
                 records[reserved.external_id] = {"root": True}
-                records[independently_observed.external_id] = {"root": True}
             TallyMasterCheckpoint.objects.create(connection=self.first, workspace_revision=revision, component=component,
                 baseline=master_run, publication=master_run, source={"epoch": self.scope["epoch"]}, cursor=0,
                 evidence={"records": records}, digest="a" * 64)
@@ -447,6 +446,7 @@ class ActualFinancialTests(ActivationFixture):
         balances[-1]["reported_openings"] = [{
             "period_start": today.replace(day=1).isoformat(), "amount": "2.00", "evidence_sha256": "b" * 64,
         }]
+        balances[-1]["whole_period_balance"] = {"opening": "0.00", "closing": "0.00", "evidence_sha256": "a" * 64}
         fields = ("voucher_guid", "master_id", "alter_id", "voucher_date", "voucher_type", "state")
         census = canonical_hash([[row[key] for key in fields] for row in rows])
         decision = SimpleNamespace(pk=99, details={"scope": {"company_guid": self.company},
@@ -469,6 +469,17 @@ class ActualFinancialTests(ActivationFixture):
         plan = routine_financial.connected_plan(payload, intent, self.first, self.scope, decision, None)
         serializer = SyncStartSerializer(data=plan["start"])
         serializer.is_valid(raise_exception=True)
+        for whole_period, message in (
+            (None, "independently verified full Trial Balance"),
+            ({**balances[-1]["whole_period_balance"], "closing": "2.00"}, "disagrees with the verified ledger history"),
+        ):
+            invalid_balances = deepcopy(balances)
+            invalid_balances[-1]["whole_period_balance"] = whole_period
+            with self.assertRaisesMessage(SyncConflict, message):
+                actual.reconcile_movement_balances(
+                    {**plan["start"]["financial_capture"], "initial": True, "movement_balances": invalid_balances},
+                    {}, [SimpleNamespace(evidence=rows[0])],
+                )
         with self.assertRaisesMessage(SyncConflict, "posted ledger is outside"):
             actual.reconcile_movement_balances(
                 {**plan["start"]["financial_capture"], "initial": True, "movement_balances": balances}, {},
@@ -525,6 +536,7 @@ class ActualFinancialTests(ActivationFixture):
         native_balance = run.snapshot.customer_outstandings.get(ledger=independently_observed)
         self.assertEqual(native_balance.signed_balance, 2)
         self.assertEqual(native_balance.source_evidence["reported_openings"], balances[-1]["reported_openings"])
+        self.assertEqual(native_balance.source_evidence["whole_period_balance"], balances[-1]["whole_period_balance"])
         self.assertEqual(run.voucher_versions.filter(evidence__accounting_effect="POSTED").count(), 1)
         params = {"entity": "voucher-summaries", "protocol": 2, "limit": 3}
         projected = self.admin_api().get("/api/sync/snapshot/", params, **headers(self.brand))

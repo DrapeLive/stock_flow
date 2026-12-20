@@ -625,11 +625,8 @@ def publish_vouchers(run, capture, ledger_rows=()):
         and cp.source == {**source, "period_end": cp.source.get("period_end")})
     if cp and cp.source != previous_scope and not extending:
         raise SyncConflict("A full financial publication cannot replace a different epoch, period or profile.")
-    reported_roots = provider_calculated_roots(run.connection_id, run.workspace_revision, capture["source_epoch"]) if any(
-        row.get("reported_openings") for row in capture.get("movement_balances", [])
-    ) else ()
     balances = reconcile_movement_balances(
-        capture, previous, rows.iterator(chunk_size=200) if paged else rows, reported_roots=reported_roots,
+        capture, previous, rows.iterator(chunk_size=200) if paged else rows,
     ) if delta or initial else {}
     movements_verified = bool(movement_currency or enriching or (cp and cp.publication.snapshot.reconciliation.get("movements_verified")))
     protected = list(_protected_references(run).values_list("external_id", "reference_number"))
@@ -794,7 +791,7 @@ def _paged_movement_census(rows):
     return count, digest.hexdigest()
 
 
-def reconcile_movement_balances(capture, previous, rows, *, reported_roots=()):
+def reconcile_movement_balances(capture, previous, rows):
     from .services import SyncConflict
 
     def posted(version):
@@ -843,22 +840,30 @@ def reconcile_movement_balances(capture, previous, rows, *, reported_roots=()):
         if len(report["months"]) != month_count:
             raise SyncConflict("The affected ledger monthly report is incomplete.")
         reported_openings = report.get("reported_openings", [])
+        whole_period = report.get("whole_period_balance")
+        if bool(reported_openings) != bool(whole_period):
+            raise SyncConflict("Separate period openings require an independently verified full Trial Balance.")
         period_openings = {}
         for observation in reported_openings:
             day = date.fromisoformat(observation["period_start"])
             month = (day.year - start.year) * 12 + day.month - start.month
-            if (ledger not in reported_roots or not start < day <= end or day.day != 1
-                    or month % 12 or month in period_openings):
-                raise SyncConflict("The reported opening is outside the verified reserved ledger or report period.")
+            if not start < day <= end or day.day != 1 or month % 12 or month in period_openings:
+                raise SyncConflict("The reported opening is outside the verified ledger report period.")
             period_openings[month] = Decimal(observation["amount"])
-        closing = Decimal(report["opening"])
+        books_opening = closing = unbroken_closing = Decimal(report["opening"])
         for month, observation in enumerate(report["months"]):
             debit, credit = (movements[ledger, month, debit] for debit in (True, False))
+            unbroken_closing += debit + credit
             closing = period_openings.get(month, closing) + debit + credit
             if tuple(Decimal(observation[key]) for key in ("debit", "credit", "closing")) != (debit, credit, closing):
                 raise SyncConflict("Retained and changed posted entries disagree with the reviewed monthly report.")
+        if whole_period and (Decimal(whole_period["opening"]), Decimal(whole_period["closing"])) != (
+            books_opening, unbroken_closing,
+        ):
+            raise SyncConflict("The full Trial Balance disagrees with the verified ledger history.")
         result[ledger] = {"ledger_guid": ledger, "opening_balance": report["opening"],
                           "amount": format(closing, ".2f"), "currency": capture["base_currency"],
                           "report_sha256": report["report_sha256"],
-                          **({"reported_openings": reported_openings} if reported_openings else {})}
+                          **({"reported_openings": reported_openings, "whole_period_balance": whole_period}
+                             if reported_openings else {})}
     return result
