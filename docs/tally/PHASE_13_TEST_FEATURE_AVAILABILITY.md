@@ -344,6 +344,8 @@ The scheduled outstanding planner can now request those opening details through 
 
 All 208 focused Windows connector tests and 14 guarded PostgreSQL tests passed. The test case covers rejecting mismatched opening details while preserving the ledger's signed opening balance after publication.
 
+The installed test API and worker advanced to `1db06025` with the same database and connector enrollment. The test-signed Windows MSI 1.0.47 was built and its signature and package identity verified. Its SHA-256 is `53658fba7fe8386a7d9051be632c5995657ecf18d95c83beb651fcfc62cb1038`. A read-only control used the signed payload's exact parser against the one-, two- and three-bill samples. All three matched, and all three refused a one-rupee mismatch. These controls made no publication or Tally write. Administrator installation followed by an ordinary scheduled run is required to count the additional coverage on the Samsung.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
