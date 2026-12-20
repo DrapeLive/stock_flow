@@ -679,6 +679,7 @@ class ActualFinancialTests(ActivationFixture):
         terminal.save(update_fields=["scheduling"])
         rerun = basis(state, scope, checkpoint, {}, revisions=dict.fromkeys(ledger_keys, 1))
         self.assertEqual(list(rerun["ledgers"]), [ledger_keys[-1]])
+        self.assertTrue(rerun["ledgers"][ledger_keys[-1]]["prefer_ledger_report"])
         changed_format = {**scope, "manual_customer_refresh": {"provider_version": "7.2"}}
         self.assertEqual(len(basis(state, changed_format, checkpoint, {}, revisions=marks)["ledgers"]), GROUPED_WINDOW_SIZE)
         # Recently published named bills must get a bounded first gross read. A
@@ -780,6 +781,7 @@ class ActualFinancialTests(ActivationFixture):
             self.assertEqual(eligible_carry_in_zeros(self.first, candidates), candidates)
 
     def test_change_driven_outstanding_persists_affected_work_without_rescanning_unrelated_ledgers(self):
+        from rest_framework.exceptions import ValidationError
         from .ledger_outstandings import ATTEMPTS, PLAN, PROGRESS, SUBMIT, connector_action, scoped_report_date
         from .scheduling import master_diagnostics
 
@@ -818,10 +820,17 @@ class ActualFinancialTests(ActivationFixture):
             resumed_window = {"verification_intent": {"finished": True}}
             resumed = request(without_revisions, resumed_request, resumed_window)
             self.assertEqual(resumed["ledgers"], first_plan["ledgers"])
+            following = {**without_revisions, "after_plan": resumed["sync_id"]}
+            with self.assertRaises(ValidationError):
+                request(following, resumed_request, resumed_window)
             request({"action": SUBMIT, "sync_id": resumed["sync_id"], "ledger": "group",
                      "attempts": dict.fromkeys(resumed["ledgers"], "UNAVAILABLE"), "reports": []},
                     resumed_request, resumed_window)
             self.assertEqual(set(request(without_revisions)["ledgers"]), set(ledgers) - set(resumed["ledgers"]) - {non_bill})
+            next_page = request(following, resumed_request, resumed_window)
+            self.assertEqual(resumed_request.scheduling[PROGRESS]["gross_capacity"], 2)
+            self.assertFalse(set(next_page["ledgers"]) & set(resumed["ledgers"]))
+            self.assertEqual(request(following, resumed_request, resumed_window)["sync_id"], next_page["sync_id"])
 
         terminal = TallySyncRequest.objects.create(company=self.brand, connection=self.first, workspace_revision=revision,
             status="COMPLETED", completed_at=timezone.now(), scheduling={ATTEMPTS: receipt})
@@ -848,14 +857,15 @@ class ActualFinancialTests(ActivationFixture):
             status="COMPLETED", completed_at=timezone.now())
         window = {"verification_intent": {"finished": True}}
         plan = request(plan_request, terminal, window)
-        self.assertEqual(set(plan["ledgers"]), {first, second})
+        self.assertEqual(set(plan["ledgers"]), {first, second, non_bill})
+        self.assertTrue(plan["ledgers"][non_bill]["prefer_ledger_report"])
         terminal.refresh_from_db()
-        self.assertEqual(set(terminal.scheduling[PROGRESS]["pending"]), {first, second})
+        self.assertEqual(set(terminal.scheduling[PROGRESS]["pending"]), {first, second, non_bill})
         request({"action": SUBMIT, "sync_id": plan["sync_id"], "ledger": "group",
                  "attempts": {first: "UNAVAILABLE"}, "reports": []}, terminal, window)
         after_restart = request(plan_request)
-        self.assertEqual(set(after_restart["ledgers"]), {second})
-        self.assertFalse(set(after_restart["ledgers"]) & {zero, unrelated, non_bill})
+        self.assertEqual(set(after_restart["ledgers"]), {second, non_bill})
+        self.assertFalse(set(after_restart["ledgers"]) & {zero, unrelated})
 
         completed = timezone.now() + timedelta(seconds=2)
         TallySyncRequest.objects.create(company=self.brand, connection=self.first, workspace_revision=revision,

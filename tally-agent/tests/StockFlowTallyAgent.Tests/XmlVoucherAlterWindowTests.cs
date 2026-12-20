@@ -68,6 +68,13 @@ public class XmlVoucherAlterWindowTests
         Assert.Equal(new OutstandingReportRow("On Account", asOf, 750m, 750m, null, null), rows[1]);
         Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.ReadOutstandingReport(report, asOf.AddDays(1)));
         Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.ReadOutstandingReport(new(new XElement("ENVELOPE")), asOf));
+        report.Root!.Elements("BILLCL").Last().Value = "";
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.ReadOutstandingReport(report, asOf, out _));
+        report.Root.Elements("BILLOP").Last().Value = "";
+        var partial = XmlTallyDataSource.ReadOutstandingReport(report, asOf, out var namedOnly);
+        Assert.True(namedOnly);
+        Assert.Equal(rows[0], Assert.Single(partial));
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.ReadOutstandingReport(report, asOf));
     }
 
     [Fact]

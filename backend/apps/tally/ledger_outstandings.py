@@ -263,7 +263,10 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
         ).values_list(f"scheduling__{BULK}__tracking", flat=True).first() or {}
     tracking = {key: records[key].get("bill_wise") if type(records[key].get("bill_wise")) is bool else tracked.get(key)
                 for key in candidates}
-    bill_candidates = {key for key in candidates if tracking[key] is not False}
+    # An open-item report can contain on-account balances even for a party
+    # without named bill tracking. Only target these with a proven revision.
+    non_bill_parties = {key for key in candidates if tracking[key] is False and key in (revisions or {})}
+    bill_candidates = {key for key in candidates if tracking[key] is not False} | non_bill_parties
     inactive = set()
     settled = set()
     if supports_inactive:
@@ -384,8 +387,9 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
     # A grouped named-bill publication can succeed without attempting a gross report.
     named_only = {key for key, prior in last_attempt.items()
                   if revisions is not None and prior.get("published") and prior.get("direct") == "SKIPPED"}
+    gross_budget = previous.get("gross_capacity", PAGE_SIZE) if progress else PAGE_SIZE
     first_gross = sorted((key for key in named_only if pending.get(key) == 2),
-                         key=lambda key: (last_attempt[key]["at"], key))[:PAGE_SIZE]
+                         key=lambda key: (last_attempt[key]["at"], key))[:gross_budget]
     # Backlog attempts survive closed or interrupted provider windows.
     untried = sorted(key for key, rank in pending.items() if rank == 2 and key not in last_attempt)
     retry = sorted(
@@ -404,7 +408,7 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
     first_gross_reads = set((
         [key for key in selected if key in named_only]
         + [key for key in selected if revisions is not None and key not in last_attempt]
-    )[:PAGE_SIZE])
+    )[:gross_budget])
     observed = TallyCustomerOutstanding.objects.filter(
         company_id=state.connection.company_id,
         snapshot__connection_id=state.connection_id, snapshot__sync_run__workspace_revision=state.workspace_revision,
@@ -435,10 +439,12 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
           .values_list("ledger__external_id", flat=True))
         richer.difference_update(urgent)
         # A failed targeted read must still retain any independently reported named bills.
-        bulk = {key: candidates[key]["name"] for key in pending if key not in richer}
+        bulk = {key: candidates[key]["name"] for key in pending if key not in richer and key not in non_bill_parties}
 
     def assignment(key):
-        ledger = {**candidates[key], "prefer_ledger_report": key in direct or key in discrepancies or key in first_gross_reads,
+        retry_gross = key in last_attempt and last_attempt[key].get("direct") in ("UNAVAILABLE", "UNSUPPORTED_FORMAT")
+        ledger = {**candidates[key], "prefer_ledger_report": (
+                      key in direct or key in discrepancies or key in first_gross_reads or key in non_bill_parties or retry_gross),
                   "probe_missing": revisions is not None or pending[key] < 2 or key not in last_attempt,
                   "retain_scoped": key in direct and pending[key] == 2}
         if revisions is not None:
@@ -455,6 +461,7 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
         progress["pending"] = {key: affected.get(key, latest.completed_at).isoformat() for key in urgent}
         # Plan creation precedes the provider reads. Confirm exhaustion on the next plan using committed receipts.
         progress["scan_pending"] = bool(backlog)
+        progress["gross_capacity"] = gross_budget
         if urgent:
             inactive.intersection_update(affected.keys() | set(urgent))
     return {**plan, "bulk": bulk, "ledger_digests": {key: candidates[key]["digest"] for key in bulk | dict.fromkeys(selected)},
@@ -472,6 +479,22 @@ def connector_action(state, scope, decision, terminal, window, request, checkpoi
         raise PermissionDenied("Ledger Outstandings requires the verified financial period and currency.")
     plan = window.get(PLAN)
     if request.data["action"] == PLAN:
+        previous_page = request.data.get("after_plan")
+        if previous_page and plan and previous_page != plan.get("after_plan"):
+            results = plan.get("results", {})
+            finished = set(results.get("inactive", {}).get("verified", []))
+            for result in results.values():
+                finished.update(result.get("attempted", {}))
+            if (previous_page != plan["sync_id"] or not plan.get(PROGRESS, {}).get("scan_pending")
+                    or not plan["ledgers"] or not plan["ledgers"].keys() <= finished
+                    or ("bulk" not in results and plan.get("bulk"))
+                    or ("inactive" not in results and plan.get("inactive"))
+                    or checkpoint.publication_id != plan["publication"]
+                    or timezone.now() > parse_datetime(plan["created_at"]) + timedelta(minutes=15)):
+                raise ValidationError("Continue only the fully acknowledged outstanding page at this checkpoint.")
+            plan = None
+        elif previous_page and not plan:
+            raise ValidationError("The previous outstanding page is outside this provider window.")
         if plan is None:
             intent = window.get("verification_intent") or {}
             if not intent.get("finished"):
@@ -491,9 +514,12 @@ def connector_action(state, scope, decision, terminal, window, request, checkpoi
                 if plan.get("carry_changed"):
                     save_inactive(state, terminal, checkpoint, scope["epoch"], plan, plan["carry_inactive"])
             window[PLAN] = plan
+            if previous_page:
+                plan["after_plan"] = previous_page
             state.save(update_fields=["installations"])
         return {key: plan[key] for key in ("sync_id", "from", "as_of", "company_guid", "epoch", "eligible",
                                          "bulk", "bill_tracking", "inactive", "currency", "batch_size") if key in plan} | {
+            "more_outstanding": bool(plan["ledgers"] and plan.get(PROGRESS, {}).get("scan_pending")),
             "ledgers": {key: {field: value for field, value in ledger.items() if field not in ("prior_amounts", "party")}
                         for key, ledger in plan["ledgers"].items()}}
     if (not plan or request.data.get("sync_id") != plan["sync_id"] or checkpoint.publication_id != plan["publication"]
@@ -618,6 +644,19 @@ def publish_group(state, scope, decision, terminal, actor, checkpoint, plan, raw
         "amounts": amounts.get(ledger, plan["ledgers"][ledger].get("prior_amounts")),
     } for ledger, outcome in statuses.items()}
     terminal.scheduling = {**terminal.scheduling, ATTEMPTS: {**terminal.scheduling.get(ATTEMPTS, {}), **attempts}}
+    if PROGRESS in terminal.scheduling:
+        # Measure end-to-end group latency on the server, including provider
+        # backpressure. Only durable group acknowledgements influence pacing.
+        progress = terminal.scheduling[PROGRESS]
+        observed = sum(outcome == "OBSERVED" for outcome in statuses.values())
+        started = parse_datetime(plan.get("last_group_at", plan["created_at"]))
+        elapsed = (parse_datetime(now) - started).total_seconds()
+        attempted_direct = any(outcome != "SKIPPED" for outcome in statuses.values())
+        if elapsed > 0 and attempted_direct:
+            previous_capacity = progress.get("gross_capacity", PAGE_SIZE)
+            capacity = int(5 * observed / elapsed) if observed else previous_capacity // 2
+            progress["gross_capacity"] = max(1, min(GROUPED_WINDOW_SIZE, previous_capacity * 2, capacity))
+        plan["last_group_at"] = now
     acknowledge_progress(terminal, statuses)
     terminal.save(update_fields=["scheduling"])
     results[key] = {"digest": digest, "ledgers": len(amounts), "published": len(rows), "publication": publication,

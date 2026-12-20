@@ -1,23 +1,23 @@
 # Graph Report - stock_flow  (2026-12-20)
 
 ## Corpus Check
-- 1470 files · ~2,643,698 words
+- 1470 files · ~2,644,538 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 1320 file(s) not represented in the graph (top: .dll 743, .gz 112, .so 98)
 
 ## Summary
-- 18726 nodes · 53062 edges · 527 communities (392 shown, 135 thin omitted)
+- 18727 nodes · 53065 edges · 543 communities (406 shown, 137 thin omitted)
 - Extraction: 89% EXTRACTED · 11% INFERRED · 0% AMBIGUOUS · INFERRED: 5634 edges (avg confidence: 0.91)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `f102cb1d`
+- Built from commit: `78ce6555`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - Debug/net8.0-windows/App.g.cs
-- package:dio/dio.dart
+- dispatch_readiness.py
 - Mobile Models & Domain Helpers
 - next
 - summary_screen.dart
@@ -33,17 +33,17 @@
 - customer_detail_screen.dart
 - orders/views.py
 - profile_screen.dart
-- StockMasterImportTests
+- .JuniorShirtReadsVerifiedCompanyUnitAndRawGstDetails
 - types/order.ts
 - shared/widgets.dart
 - cn
 - operating_context
-- Fixture
+- SqliteSettingsRepository
 - admin_company
 - catalogue_database.dart
 - Phase 9A financial capture and safe snapshot publication
 - phase13b3c_tdl_qualification.py
-- shared/widgets.dart
+- order_status_screen.dart
 - TextBlock
 - package.json
 - .Verify
@@ -55,20 +55,20 @@
 - Mobile Item Sync Store
 - ImagePreview.tsx
 - Mobile Hive Cache
-- dispatch_invoice_review_screen.dart
+- offline_order_history_device_test.dart
 - App
 - Phase 12B complete commercial workflow and recovery
 - analytics_screen.dart
 - 5. Exact test-deployment commands
 - lucide-react
-- SqliteSettingsRepository
-- dispatch_readiness.py
+- LedgerSyncJobResult
+- tally/services.py
 - agent_detail_screen.dart
 - StockFlow–Tally Phase 2C fresh-start migration report
 - items_screen.dart
 - Phase 4B.9E — GST Fix Deployment Result
 - CompoundLifecycleRehearsal
-- variant_form.dart
+- package:flutter/material.dart
 - App.xaml.cs
 - Phase 7C optional regularization and complete invoice synchronization
 - Phase 13 financial-year switching continuation
@@ -81,7 +81,7 @@
 - skipUnless
 - Phase 4B.3 - Test Deployment Preflight
 - Regressions
-- FakeHandler
+- StockMaster
 - ledger_mirror.dart
 - item_sync_service.dart
 - TallyCustomerWorkflowTests
@@ -93,13 +93,13 @@
 - Phase 8B verified correction, settlement and read-only recovery
 - catalogue_image_prefetch_device_test.dart
 - .CaptureAsync
-- tally_diagnostics_screen.dart
+- tally_rule_configuration_screen.dart
 - OutboundLedger
 - Phase 0 security and tenant isolation
 - Phase 4C.2 — Tally Accounting Configuration Investigation Report
 - diagnostic
-- sync_client.dart
-- Task
+- helpers.dart
+- Fact
 - StockFlow–Tally Phase 2D complete migration verification
 - Web Component Config
 - Phase 4B.9C — Deployment Dry-Run Result
@@ -138,7 +138,7 @@
 - push_service.dart
 - DraftTestBase
 - InitialCutoverTests
-- ConnectionSettings
+- Task
 - ArchivedItemPurgeTests
 - TallyConnectorApiKey
 - tally_sales_rules.dart
@@ -146,7 +146,7 @@
 - Phase R1.2N — Import Checklist & GO/NO-GO Criteria
 - outstanding_pages_device_test.dart
 - StockFlowTallyAgent.Core.Models
-- events.py
+- item_analytics_screen_test.dart
 - StockFlow ↔ TallyPrime Integration: Current Development Status Report
 - Web Size Constants
 - customer_ledger_screen.dart
@@ -183,7 +183,7 @@
 - get_auth_header
 - StockFlowTallyAgent.Core/Class1.cs
 - api_client.dart
-- CustomerViewSet
+- tally_financial_archive.dart
 - Phase 4B.9: Accounting Configuration & Stock-Master Mapping Readiness
 - StockFlow R1.1.1 Database & Migration Recovery Audit
 - StockFlow–Tally Phase 3D complete lifecycle verification
@@ -197,10 +197,10 @@
 - tally_imported_masters_screen.dart
 - Universal TallyPrime Connector — R0 Audit and Field Matrix
 - importlib
-- IsAdmin
+- RuleEngineTests
 - HealthProjection
 - Phase 4C.1 — Invoice Readiness Audit
-- summary_row_navigation_test.dart
+- native_protected_storage_test.dart
 - OptionalVoucherSyncTests
 - StockFlow–Tally Phase 5B ledger creation and verified readback
 - tally_settings_screen.dart
@@ -223,14 +223,14 @@
 - devDependencies
 - AdminDraftRejectTests
 - Phase 4B.9F — Customer GST Backfill Result
-- XmlTallyDataSourceTests
+- events.py
 - sync_signals.dart
 - data/repositories.dart
 - .make_draft
 - HistoricalOwnershipTests
 - Phase R1.2B — Local TallyPrime Verification Report
 - Phase R1.3E — Dispatch Readiness Report: Order 753 / INV-753-01
-- qualification_http.py
+- sync_store.dart
 - StockFlow Universal TallyPrime Connector — Corrected R1 Development Specification
 - StockFlow–Tally Phase 4B complete operating-mode verification
 - StockFlow Phase R1.1.2 — Database Identity & Migration Recovery Validation
@@ -249,7 +249,7 @@
 - Tally Optional Voucher Test Results
 - Phase 4C.4 — Accounting Validation Deployment and Configuration Preflight
 - PasswordRecoveryRequestTests
-- SyntheticVoucherHistory
+- active_scope
 - Phase R1.2T — Tally Invoice Accounting Blocker Resolution
 - OutboundInvoice
 - Phase R1.2H — Voucher numbering interpretation fix
@@ -258,15 +258,14 @@
 - canonical_hash
 - django_apps
 - Tally Invoice XML Verification
-- invoice_accounting_differences
+- ledger_document_store.dart
 - local_order_draft.dart
-- ProtectedFinancialVerifier.cs
 - Phase 6B full and partial dispatch enforcement verification report
 - AnalyticsKPITotalsTests
 - LedgerReadbackTests
 - formatters.dart
 - FleetTests
-- InvoiceVerificationPollingTests
+- tally_customer_mapping_screen.dart
 - offline_entitlement.dart
 - e2e_sync_check.py
 - Exact verification commands
@@ -280,18 +279,18 @@
 - django_urls
 - Exact commands
 - .setUp
-- local_qualification_only
+- formatters.dart
 - DeviceTokenEndpointTests
 - AgentSerializer
 - Phase 4B.9B — GST Import Deployment Preflight
-- PHASE_13_BATCH_6_INVOICE_CONTINUATION.md
+- String?
 - accounts/views.py
 - LedgerSyncJobTests
-- .ReestablishHealthAsync
+- .IsProviderHeld
 - Phase R1.2V — Tally End-to-End Data Integrity Audit
 - TallyManagementAudit
-- LedgerVoucherSync
-- recovery_limits.py
+- .CaptureAsync
+- .ImportVoucherAsync
 - _load_operating_context
 - Phase R1.2G — Local invoice readiness verification
 - FinancialRowSerializer
@@ -300,7 +299,7 @@
 - Phase R1.2Z — Tally Accounting Blocker Resolution
 - CommercialDatasetMigrationTests
 - InvoiceHttpPostgresTests
-- RuleEngineTests
+- TallyTaxLedgerRule
 - app_theme.dart
 - Phase R1.2N — Local Import Readiness Summary
 - SchedulingTests
@@ -308,7 +307,7 @@
 - Application
 - ProviderCompatibilityTests
 - OrderRowLockPostgresTests
-- Phase 4C.6 — Accounting Safety Verification Report
+- dispatch_invoice_review_screen.dart
 - PhaseZeroSecurityTests
 - TallyPrime Controlled Test-Company Validation Procedure
 - PHASE_12_COMPLETE_INTEGRATION_AND_PERFORMANCE_GAP_ANALYSIS.md
@@ -320,9 +319,9 @@
 - django_db
 - Phase 7 optional Sales synchronization gap analysis
 - UserAdmin
-- tally/services.py
+- outstanding_pages_device_test.dart
 - 0005_commercial_relationship_guards.py
-- TallyLedgerSerializer
+- Tally Fixes + Ledger-to-Customer Mapping - Progress Report
 - PHASE_13_PRODUCTION_MIGRATION_AND_PROVIDER_VERIFICATION_GAP_ANALYSIS.md
 - AccountingConfigSaveTests
 - StockFlow–Tally Phase 2B secure historical attribution executor
@@ -339,29 +338,29 @@
 - bulk-import/page.tsx
 - StockFlow–Tally Phase 5 customer synchronization gap analysis
 - CommercialEventMigrationTests
-- Phase R1.2P — Controlled Local Invoice Import: Pre-Import Preparation
+- variant_form.dart
 - Phase 13 — Production migration and provider verification gap analysis
-- accounts/tasks.py
+- widgets_smoke_test.dart
 - TallyInvoiceSyncJobSerializer
 - OrderEditBusinessScopeTests
 - Comprehensive product testing
-- RegisterDeviceTokenView
+- StockMasterImportTests
 - django_contrib
 - VoucherCaptureMigrationTests
 - TallyRegistrationKey
 - .test_diagnostic_snapshot_and_bounded_query_counts
 - Phase 13B.2 — Controlled native incremental lifecycle verification
-- StockFlow–Tally company lifecycle design
+- PHASE 3B — StockFlow–Tally Test Connectivity Status
 - InvoiceSerializer
 - XmlTallyDataSource
 - FinancialLifecycleTests
-- package:flutter/material.dart
+- data/repositories.dart
 - Phase 4B.8: Balance Backfill — Stage 4 Result
 - Phase 7A — Optional Sales approval and job preparation
-- Phase R1.1 Stabilization Report
+- Phase 13 final optimization verification
 - 12D. Incremental synchronization and large-scale data verification
 - synthetic_attribution_sql.py
-- now
+- CustomerViewSet
 - .RunLoopback
 - P08 reconnect performance
 - Automatic and incremental synchronization follow-up
@@ -371,93 +370,106 @@
 - Phase 13A — Final release readiness and performance remediation
 - FinancialCaptureMigrationTests
 - Batch 4 feasibility decision · 18 December 2026
-- .test_prepared_ledger_sync_shares_queue_and_preserves_operational_workspace
-- SyncRequestResult
+- Phase R1.2P — Controlled Local Invoice Import: Pre-Import Preparation
+- invoice_setup_verification.py
 - TallyConnectorKeySerializer
-- _legacy_impact_evidence
+- IsAdmin
 - CustomerDirectoryTests
 - TestRunner
 - Phase 4B.1 — Importer & Connector Diagnosis
 - MainActivity.kt
 - R12XIntegrityTests
 - Phase 4B.6 Connector Registration and First Master-Data Import
-- .request
-- Phase R1.3C — Import investigation and correct NO_GST_TEST preview
+- tally_stock_master_configuration_screen.dart
+- .is_active
 - _ledger_progress
+- Phase 12C complete lifecycle and security verification
 - Phase R1.2I — GST Registration Sync
 - 5.1 Django Backend Tests
 - ImporterDiagnosticsTests
 - UserControl
 - P02 offline financial backfill
-- scripts
+- Phase 12D1 — Incremental master synchronization
 - 0006_accounting_projection_guards.py
 - Phase R1.2X — Complete Tally Invoice Synchronization and Fix Remaining Issues
 - Phase R1.2J — Stock-Neutral Invoice Safety Gate (Django-side)
 - TallyLedger
-- Persistent test feature availability
+- qualification_http.py
 - TallyStockMasterConfigurationSerializer
 - Phase 13C — Separately authorized isolated backup migration rehearsal
-- Phase R1.2C — Junior Shirt HSN Sync Readiness
+- order_status_packing_test.dart
 - .test_inventory_endpoint_block_survives_patch_without_explicit_flag
 - Phase R1.2W — Final Offline Invoice Integrity Verification
 - PHASE_12_COMPLETE_INTEGRATION_AND_PERFORMANCE_GAP_ANALYSIS.md
 - DatasetConcurrencyTests
-- 1. Corrections in this pass
+- Phase 12D2 — Incremental accounting and financial synchronization
 - .dispatch_order
+- invoice_accounting_differences
 - read_sources
 - S06 native protected storage migration
 - Verification Tasks Completed
-- applicable_tax_ledgers
+- diagnostic
 - OrderItemSerializer
-- measure_test.dart
+- AdminStockGroupListView
 - ImporterDiagnosticsTests
-- package:go_router/go_router.dart
+- .test_logout_rejects_access_even_when_rotation_finishes_after_revocation
 - OptionalVoucherSyncTests
+- Phase 13B.2 — Native incremental capability and separately authorized controlled changes
 - Phase 4B.6 First Master Import Result
+- _order_company
 - P03 offline outstanding bills pagination
-- Phase 6 category mapping and dispatch readiness gap analysis
+- StockFlow–Tally company lifecycle design
 - AdminNonDraftActionTests
-- Proposed initial commercial migration runbook
+- InvoiceVerificationPollingTests
 - Phase 13B — Manual testing and installed-provider qualification
 - Phase 4B.9A — GST Import & Invoice Readiness Fix
+- BackendHttpError
 - Command
 - OrderSnapshotAfterPurgeAPITests
 - Phase R1.2F — Juniour Shirt HSN extraction and local refresh
 - OptionalReferenceRepairTests
-- Order
+- app_config.dart
 - CreateItemSerializer
-- TallyGroupAssignmentSerializer
+- atomic
 - Install-FinancialVerifier.ps1
-- frontend/AGENTS.md
+- recovery_limits.py
+- resolve_supplier_registration
 - 2. Issues Discovered and Fixed
+- StockFlow–Tally Phase 4B complete operating-mode verification
 - measure
 - PHASE_13_P05_OFFLINE_REFERENCE_DATA.md
 - TallyBackendClient.cs
 - Tally ↔︎ Customer Mapping & Outstanding Amounts Visibility Proposal
 - 4. Regression Tests Added
-- Tally company identity read-only verification plan
+- 1. Corrections in this pass
 - analyze_historical_ownership
 - StockFlow–Tally Phase 2 — Proposed historical attribution
 - DirectoryLabelTests
-- Proposed controlled Optional Sales verification
-- Phase 4: StockFlow–TallyPrime Integration Validation Report
+- scripts
+- accounts/tasks.py
 - 5.1 Django Backend Tests
-- ItemSerializer
+- RegisterDeviceTokenView
+- Phase R1.1 Stabilization Report
+- Phase 2B secure attribution executor design
 - Summary of Changes
 - FactAttribute
+- now
 - TextBox
 - AgentRegistrationTests
 - Offline and realtime laptop verification
 - purge_threshold
-- InvoiceSetupEvidenceTests
-- Phase R1.3E — New dispatch readiness (no import)
-- Proposed controlled Tally ledger verification
+- .race
+- tally_diagnostics_test.dart
+- .test_prepared_ledger_sync_shares_queue_and_preserves_operational_workspace
+- Proposed initial commercial migration runbook
 - P14 automatic provider detection and compatibility
 - Phase 13B.0 — Manual testing environment and provider qualification preparation
 - 2. Changes by Area
-- customer_post_delete
+- Tally company identity read-only verification plan
+- TallyLedgerSerializer
 - PasswordBox
 - CheckBox
+- ItemSerializer
 - 13 December 2026 — INV-30-01 Regular acceptance and company-wide native named bills
 - types/item.ts
 - .test_reporting_lock_and_pagination_at_two_sizes
@@ -466,6 +478,8 @@
 - Border
 - 3. Database Migrations
 - 8. Final GO/NO-GO Verdict
+- frontend/AGENTS.md
+- @visibleForTesting
 - Expander
 - 0028_voucher_inventory_capability_nullable.py
 - AdminDraftRetrieveTests
@@ -532,11 +546,11 @@
 - **Order Edit Reservation Cycle** — backend_apps_orders_views_starteditview, backend_apps_orders_views_saveeditview, backend_apps_orders_views_orderviewset_cancel_edit, backend_apps_orders_views_return_stock_for_item, backend_apps_orders_models_order [INFERRED 0.90]
 - **Order Placement Stock Transaction** — backend_apps_orders_views_placeorderview, backend_apps_orders_views_stock_shortages, backend_apps_orders_views_deduct_stock_for_item, backend_apps_items_models_itemvariantsize, backend_apps_orders_models_orderitem, backend_apps_items_signals_update_item_stock_status [INFERRED 0.95]
 
-## Communities (527 total, 135 thin omitted)
+## Communities (543 total, 137 thin omitted)
 
-### Community 1 - "package:dio/dio.dart"
-Cohesion: 0.04
-Nodes (28): container, invoice, main, workspace, main, code, deviceId, main (+20 more)
+### Community 1 - "dispatch_readiness.py"
+Cohesion: 0.06
+Nodes (71): governed_connections(), run(), _approved_voucher_classes(), _catalog_invoice_hold(), _catalog_no_gst_stock_proof(), _catalog_stock_proof(), _catalog_voucher_filter(), _check_accounting() (+63 more)
 
 ### Community 2 - "Mobile Models & Domain Helpers"
 Cohesion: 0.01
@@ -552,27 +566,27 @@ Nodes (59): _breakdownRow, cmp, _compareNumeric, ComputedSummary, computeSummary
 
 ### Community 5 - "Mobile Dashboard Screens"
 Cohesion: 0.01
-Nodes (131): _acceptDraft, _actingDrafts, activeCount, AdminTab, _agentDropdown, _agentFilter, _agents, _applyFilters (+123 more)
+Nodes (153): PasswordField, _PasswordFieldState, _acceptDraft, _actingDrafts, activeCount, AdminTab, _agentDropdown, _agentFilter (+145 more)
 
 ### Community 6 - "tally_invoice_preparation_screen.dart"
-Cohesion: 0.03
-Nodes (59): _amount, _applyClass, build, _changeQuantity, _checking, _classes, _configurationChanged, _confirmedRule (+51 more)
+Cohesion: 0.04
+Nodes (52): _amount, _applyClass, build, _changeQuantity, _checking, _classes, _configurationChanged, _confirmedRule (+44 more)
 
 ### Community 7 - "tally/views.py"
-Cohesion: 0.04
-Nodes (67): CustomerLedgerStatementView, CustomerVoucherDocumentView, financial_totals(), FinancialReports, published_movement_versions(), ActualLedgerBalanceBatchInput, AgentRegistrationSerializer, FinancialBatchSerializer (+59 more)
+Cohesion: 0.05
+Nodes (56): CustomerLedgerStatementView, CustomerVoucherDocumentView, financial_totals(), FinancialReports, published_movement_versions(), ActualLedgerBalanceBatchInput, AgentRegistrationSerializer, InitialMovementBalanceBatchInput (+48 more)
 
 ### Community 8 - "TallyTestBase"
-Cohesion: 0.08
-Nodes (17): run_timeout(), assert_no_nullable_side_lock(), PostgresLockingRegressionTests, AuthorizationTests, BalanceNormalizationTests, FinalizeSyncTests, LedgerHierarchyClassificationTests, StaleRunSweepTests (+9 more)
+Cohesion: 0.09
+Nodes (14): run_timeout(), AuthorizationTests, BalanceNormalizationTests, FinalizeSyncTests, LedgerHierarchyClassificationTests, StaleRunSweepTests, StartSyncTests, SyncFlowTests (+6 more)
 
 ### Community 9 - "Mobile Repository Layer"
 Cohesion: 0.01
 Nodes (194): acceptDraft, accountingReadiness, active, addItem, agent, AgentRepo, agents, allVariants (+186 more)
 
 ### Community 10 - "SyncConsumer"
-Cohesion: 0.14
-Nodes (5): _cursor(), _live_identity(), _origin_allowed(), SyncConsumer, credential_group()
+Cohesion: 0.15
+Nodes (4): _cursor(), _live_identity(), _origin_allowed(), SyncConsumer
 
 ### Community 11 - "tally_accounting_screen.dart"
 Cohesion: 0.03
@@ -584,7 +598,7 @@ Nodes (81): _goBack, _select, _messageScaffold, _addItem, build, _cardDecoration
 
 ### Community 14 - "customer_detail_screen.dart"
 Cohesion: 0.02
-Nodes (103): _body, _deleteAgent, _saveDetails, build, _addressCtrl, _agent, _agents, _avatar (+95 more)
+Nodes (124): _body, _deleteAgent, _saveDetails, AgentNewScreen, _AgentNewScreenState, build, _contactCtrl, createState (+116 more)
 
 ### Community 15 - "orders/views.py"
 Cohesion: 0.02
@@ -592,11 +606,11 @@ Nodes (244): GET /orders/9/invoice (Invoive), POST /orders/1/add-item/ (Add Item
 
 ### Community 16 - "profile_screen.dart"
 Cohesion: 0.03
-Nodes (52): routeObserver, initState, _login, _handleDelete, initState, build, _Action, _actionCard (+44 more)
+Nodes (50): routeObserver, initState, _login, _handleDelete, initState, build, _Action, _actionCard (+42 more)
 
-### Community 17 - "StockMasterImportTests"
-Cohesion: 0.11
-Nodes (16): 1. Live Tally Response Contains the HSN, 2. Prior Export Was Stale / Different Request, 3. Parser Already Handles Live Structure Correctly, 4. Fix Applied, 5. Test Results, Conclusion, Detailed Findings, Files Modified (+8 more)
+### Community 17 - ".JuniorShirtReadsVerifiedCompanyUnitAndRawGstDetails"
+Cohesion: 0.07
+Nodes (25): 1. Live Tally Response Contains the HSN, 2. Prior Export Was Stale / Different Request, 3. Parser Already Handles Live Structure Correctly, 5. Test Results, Conclusion, Detailed Findings, Phase R1.2N — HSN Extraction Root Cause Report, Remaining Blockers (+17 more)
 
 ### Community 18 - "types/order.ts"
 Cohesion: 0.05
@@ -604,7 +618,7 @@ Nodes (60): Page(), InvoicePage(), urlToDataUrl(), OrderItemRowProps, SavedOrder
 
 ### Community 19 - "shared/widgets.dart"
 Cohesion: 0.01
-Nodes (214): AuthAlert, AuthBranding, AuthCard, AuthSubmitButton, autofocus, build, children, controller (+206 more)
+Nodes (235): AuthAlert, AuthBranding, AuthCard, AuthSubmitButton, autofocus, build, children, controller (+227 more)
 
 ### Community 20 - "cn"
 Cohesion: 0.05
@@ -614,13 +628,13 @@ Nodes (67): ForgotPassword(), Status, classifyError(), ERROR_MESSAGES, ErrorType
 Cohesion: 0.02
 Nodes (103): operating_context(), canonical_digest(), current(), DeviceToken, PushSubscription, _eligible_recipient(), _get_fcm_app(), send_fcm_to_user() (+95 more)
 
-### Community 22 - "Fixture"
+### Community 22 - "SqliteSettingsRepository"
 Cohesion: 0.04
-Nodes (50): LedgerSyncJobResult, BrandId, ClaimAttempt, ConnectionId, CustomerName, Found, JobId, JobType (+42 more)
+Nodes (35): IFileLogger, LogFilePath, SyncLogEntry, Action, Id, Message, RecordCount, Success (+27 more)
 
 ### Community 23 - "admin_company"
 Cohesion: 0.04
-Nodes (45): CustomerSalesPreferenceView, TallyScheduleView, CustomerGroupsView, CustomerMigrationRollbackView, CustomerMigrationView, AdminDevicePairingView, DiagnosticAcknowledgmentView, DiagnosticIncidentView (+37 more)
+Nodes (44): CustomerSalesPreferenceView, TallyScheduleView, CustomerGroupsView, CustomerMigrationRollbackView, CustomerMigrationView, AdminDevicePairingView, DiagnosticAcknowledgmentView, DiagnosticIncidentView (+36 more)
 
 ### Community 24 - "catalogue_database.dart"
 Cohesion: 0.03
@@ -634,9 +648,9 @@ Nodes (28): 10. Company identity and scope, 11. Snapshot publication and rollbac
 Cohesion: 0.40
 Nodes (9): compare(), day_book(), deleted_voucher_control(), deletion_identities(), envelope(), prepare(), read_xml(), synthetic_reference() (+1 more)
 
-### Community 27 - "shared/widgets.dart"
+### Community 27 - "order_status_screen.dart"
 Cohesion: 0.02
-Nodes (117): PasswordField, _PasswordFieldState, _CustomerPickerSheet, _CustomerPickerSheetState, action, appImageDecodeSide, AppToast, _avatarPalette (+109 more)
+Nodes (82): active, activeTab, _anyItemPacked, archiveDataset, bg, border, busy, color (+74 more)
 
 ### Community 28 - "TextBlock"
 Cohesion: 0.16
@@ -647,8 +661,8 @@ Cohesion: 0.03
 Nodes (58): QRScanModal(), QRScanModalProps, AssignedItemsPDF(), AssignedItemsPDFProps, PDFVariant, styles, totalStock(), variantPieces() (+50 more)
 
 ### Community 30 - ".Verify"
-Cohesion: 0.08
-Nodes (11): LocalTallyDiscovery, LocalTallyInventory, LocalTallyResult, HasAmbiguousCompany, Listener, ProcessEntry, ProcessIdentity, TallyCompanyFolderRequiredException (+3 more)
+Cohesion: 0.07
+Nodes (15): Multi-company and connector sign-in, Multi-company connector and financial isolation follow-up, CustomerRefreshRuntime, TallySuccessorRuntime, LocalTallyDiscovery, Listener, ProcessEntry, ProcessIdentity (+7 more)
 
 ### Community 31 - "Phase 0B regression stabilization"
 Cohesion: 0.09
@@ -659,16 +673,16 @@ Cohesion: 0.07
 Nodes (29): 10. Mocked import response handling, 11. Verified voucher readback, 12. Atomic backend association, 13. Durable connector execution journal, 14. SQLite upgrade and DPAPI protection, 15. Crash recovery matrix, 16. Report replay, 17. Existing ledger journal compatibility (+21 more)
 
 ### Community 33 - "IReadOnlyList"
-Cohesion: 0.01
-Nodes (154): .NET 8 Agent Connector (`tally-agent/`), 3.1 Confirmed defects (agent side), 5.1 Metadata vs full-detail split, 5.2 Default bulk sync, 5.3 Date filters and company scoping, 5. Voucher Export Changes, 8. Remaining Limitations, 1. Executive Summary (+146 more)
+Cohesion: 0.02
+Nodes (97): .NET 8 Agent Connector (`tally-agent/`), 2.2 Blocker 2: Sales Ledger Classification Invalid, CompanyInfo, Address, Email, Gstin, Guid, Name (+89 more)
 
 ### Community 35 - "package:flutter_test/flutter_test.dart"
-Cohesion: 0.01
-Nodes (143): _Row, StockFlowButton, customerName, draftOrderJson, draftsBody, expiresIn, main, agent (+135 more)
+Cohesion: 0.02
+Nodes (69): StockFlowButton, customerName, draftOrderJson, draftsBody, expiresIn, main, _analyticsPayload, container (+61 more)
 
 ### Community 36 - "Mobile Item Sync Store"
-Cohesion: 0.03
-Nodes (53): Delta Sync with Checksum Reconcile, beginRefresh, _box, clearBusinessData, cursor, hasSeen, instance, markSeen (+45 more)
+Cohesion: 0.06
+Nodes (33): Delta Sync with Checksum Reconcile, adoptServerTime, applyStockRow, applyStockRows, archiveAfterDays, archiveCutoff, _box, check (+25 more)
 
 ### Community 37 - "ImagePreview.tsx"
 Cohesion: 0.07
@@ -676,11 +690,11 @@ Nodes (43): AdminAnalyticsPage(), analyticsEvents, AnalyticsRead, initialRange()
 
 ### Community 38 - "Mobile Hive Cache"
 Cohesion: 0.03
-Nodes (68): AppCache, cacheBox, cacheBoxName, _cacheLog, clearAll, clearCompatibilityData, clearDecodedImages, clearImageFiles (+60 more)
+Nodes (62): AppCache, cacheBox, cacheBoxName, _cacheLog, clearAll, clearCompatibilityData, clearDecodedImages, clearImageFiles (+54 more)
 
-### Community 39 - "dispatch_invoice_review_screen.dart"
-Cohesion: 0.05
-Nodes (37): SyncClient, ItemSyncService, _approve, build, _busy, _checkingSendStatus, _checkSendStatus, createState (+29 more)
+### Community 39 - "offline_order_history_device_test.dart"
+Cohesion: 0.03
+Nodes (63): ServerEvidence, _FixtureSession, _Traffic, actual, _archives, build, bytes, _cents (+55 more)
 
 ### Community 40 - "App"
 Cohesion: 0.06
@@ -702,17 +716,17 @@ Nodes (30): 1. Files changed, 2. Registration bug fix, 3. Company identity verif
 Cohesion: 0.06
 Nodes (60): CustomerRequirementsPage(), EditOrderPage(), QRPrintPage(), getAvailableSizeRanges(), getSizeGroupStock(), PriceCheckScannerPage(), EditProductDetailPage(), ProductHeader() (+52 more)
 
-### Community 45 - "SqliteSettingsRepository"
-Cohesion: 0.03
-Nodes (62): Multi-company and connector sign-in, Multi-company connector and financial isolation follow-up, IFileLogger, LogFilePath, ISettingsRepository, SyncLogEntry, Action, Id (+54 more)
+### Community 45 - "LedgerSyncJobResult"
+Cohesion: 0.06
+Nodes (35): ITallyLedgerSyncClient, LedgerSyncJobResult, BrandId, ClaimAttempt, ConnectionId, CustomerName, Found, JobId (+27 more)
 
-### Community 46 - "dispatch_readiness.py"
-Cohesion: 0.05
-Nodes (88): active_scope(), enabled(), governed_connections(), run(), _approved_voucher_classes(), _catalog_invoice_hold(), _catalog_no_gst_stock_proof(), _catalog_stock_proof() (+80 more)
+### Community 46 - "tally/services.py"
+Cohesion: 0.01
+Nodes (264): batch_customer_publication_changes(), initial_sync_status(), master_record_id(), publish_customers(), _publish_customers(), _uncertain_outbound_candidates(), _approval_facts(), verified_gst_class_tax_ledgers() (+256 more)
 
 ### Community 47 - "agent_detail_screen.dart"
-Cohesion: 0.02
-Nodes (91): _agent, AgentDetailScreen, _AgentDetailScreenState, agentId, agentName, _agents, _allVariants, _AssignScanSheet (+83 more)
+Cohesion: 0.03
+Nodes (70): _agent, AgentDetailScreen, _AgentDetailScreenState, agentId, agentName, _agents, _allVariants, _AssignScanSheet (+62 more)
 
 ### Community 48 - "StockFlow–Tally Phase 2C fresh-start migration report"
 Cohesion: 0.07
@@ -720,7 +734,7 @@ Nodes (29): 10. Migration readiness service, 11. Destination preparation, 12. Cl
 
 ### Community 49 - "items_screen.dart"
 Cohesion: 0.02
-Nodes (83): active, _body, _catalogueExpiry, _catalogueRead, _catalogueSearch, _categories, _category, _CategoryPickerSheet (+75 more)
+Nodes (81): active, _body, _catalogueExpiry, _catalogueRead, _catalogueSearch, _categories, _category, _CategoryPickerSheet (+73 more)
 
 ### Community 50 - "Phase 4B.9E — GST Fix Deployment Result"
 Cohesion: 0.17
@@ -730,12 +744,12 @@ Nodes (10): 1. Deployment Summary, 2. Pre-Backfill Verification, 3. Backfill Dry
 Cohesion: 0.09
 Nodes (5): send(), retire(), unrelated_request(), send(), reads()
 
-### Community 52 - "variant_form.dart"
-Cohesion: 0.05
-Nodes (38): build, ColorVariantDraft, _CommonBadge, commonName, commonPrice, commonType, copyWith, createState (+30 more)
+### Community 52 - "package:flutter/material.dart"
+Cohesion: 0.01
+Nodes (133): build, StockFlowApp, routerProvider, from, OrderStatus, statusBadgeColors, statusBarColor, unknown (+125 more)
 
 ### Community 53 - "App.xaml.cs"
-Cohesion: 0.09
+Cohesion: 0.10
 Nodes (7): StockFlowTallyAgent.Infrastructure, StockFlowTallyAgent.Desktop.Services, NavigationService, WindowsStartup, Command, ExecutablePath, Class1
 
 ### Community 54 - "Phase 7C optional regularization and complete invoice synchronization"
@@ -764,7 +778,7 @@ Nodes (70): accountingFilename, accountingMap, accountingMoney, AccountingPdfAct
 
 ### Community 60 - "item_edit_screen.dart"
 Cohesion: 0.02
-Nodes (108): _avatarBlock, backendId, build, _buildGroups, capitalized, _categories, _category, _confirmDeletePin (+100 more)
+Nodes (109): _avatarBlock, backendId, build, _buildGroups, capitalized, _categories, _category, _confirmDeletePin (+101 more)
 
 ### Community 61 - "tally_sync_control_test.dart"
 Cohesion: 0.06
@@ -782,9 +796,9 @@ Nodes (13): diagnostics(), Agent identity reconciliation, Backend deployment sta
 Cohesion: 0.06
 Nodes (33): Broad PostgreSQL, Broad SQLite, Browser Vitest, TypeScript and lint, Changes and reuse, Combined extraction and upload, Financial and migration acceptance, Financial, invoice and four existing Windows bridges, Financial reports, Brand lock and retained evidence (+25 more)
 
-### Community 65 - "FakeHandler"
-Cohesion: 0.16
-Nodes (9): BackendErrorReader, FakeHandler, Calls, LastApiKey, LastAuthorization, LastContentType, LastRequestBody, LastRequestUri (+1 more)
+### Community 65 - "StockMaster"
+Cohesion: 0.06
+Nodes (42): 1. Executive Summary, 2.4 Blocker 4: GST Rate Unverified, 2.1 GST Correctness (Structured, Effective-Dated, Conflict-Detecting), 3.2 .NET Agent Connector, 4.3 .NET Agent Connector, StockGroup, Depth, ExternalId (+34 more)
 
 ### Community 66 - "ledger_mirror.dart"
 Cohesion: 0.04
@@ -792,7 +806,7 @@ Nodes (40): _background, clear, _database, discardLegacyDatabase, _documentKey, 
 
 ### Community 67 - "item_sync_service.dart"
 Cohesion: 0.02
-Nodes (63): attach, _attached, _bootstrap, _connectivity, _delta, detach, didChangeAppLifecycleState, _handleFailure (+55 more)
+Nodes (100): _adoptWorkspace, _apply, _attempt, _catchUp, _catchUpTimer, _catchUpTo, _catchUpWork, _company (+92 more)
 
 ### Community 69 - "Exact commands"
 Cohesion: 0.06
@@ -819,16 +833,16 @@ Cohesion: 0.08
 Nodes (26): 10. Replacement connector recovery, 11. Retired connection and historical limitations, 12. Unknown outcome protections, 13. Missing and conflicting voucher handling, 14. Switching-readiness behavior, 15. Administrator workflow and notifications, 16. Physical and historical preservation, 17. PostgreSQL concurrency and rollback (+18 more)
 
 ### Community 75 - "catalogue_image_prefetch_device_test.dart"
-Cohesion: 0.03
-Nodes (76): ServerEvidence, ack, _bodies, build, bytes, _cache, _control, deadline (+68 more)
+Cohesion: 0.06
+Nodes (34): ack, _bodies, build, bytes, _cache, _control, deadline, delete (+26 more)
 
 ### Community 76 - ".CaptureAsync"
-Cohesion: 0.05
-Nodes (36): Bulk ledger extraction and final fresh import · 13 December 2026, Voucher, AlterId, Date, ExternalId, IsCancelled, IsOptional, LedgerEntries (+28 more)
+Cohesion: 0.06
+Nodes (33): Voucher, AlterId, Date, ExternalId, IsCancelled, IsOptional, LedgerEntries, Narration (+25 more)
 
-### Community 77 - "tally_diagnostics_screen.dart"
-Cohesion: 0.05
-Nodes (42): build, _buildDetail, _buildList, createState, _current, _detail, dispose, _error (+34 more)
+### Community 77 - "tally_rule_configuration_screen.dart"
+Cohesion: 0.10
+Nodes (20): build, connectionId, _connections, _createMappingRule, createState, _createTaxRule, _error, initState (+12 more)
 
 ### Community 78 - "OutboundLedger"
 Cohesion: 0.13
@@ -843,16 +857,16 @@ Cohesion: 0.09
 Nodes (22): 1. Summary, 2. Environment & Write Gates (Recap), 3. Current Configuration (Connection 2), 4.1 Misclassified sales ledger — BLOCKER, 4.2 Voucher numbering reports `Default` — BLOCKER, 4.3 No GST tax ledgers configured — BLOCKER, 4.5 Dispatch invoice remains AWAITING_REVIEW, 4. Root-Cause Findings (+14 more)
 
 ### Community 81 - "diagnostic"
-Cohesion: 0.04
-Nodes (52): _propagate_customer_fields_from_ledger(), diagnostic(), classify_supply(), gst_state_code(), gst_state_name(), normalize_gst_registration_type(), validate_customer_gst(), validate_state_and_gstin() (+44 more)
+Cohesion: 0.06
+Nodes (36): _propagate_customer_fields_from_ledger(), classify_supply(), gst_state_code(), gst_state_name(), normalize_gst_registration_type(), validate_customer_gst(), validate_state_and_gstin(), eligible_rules() (+28 more)
 
-### Community 82 - "sync_client.dart"
-Cohesion: 0.03
-Nodes (62): _adoptWorkspace, _apply, _attempt, _catchUp, _catchUpTimer, _catchUpTo, _catchUpWork, _company (+54 more)
-
-### Community 83 - "Task"
+### Community 82 - "helpers.dart"
 Cohesion: 0.02
-Nodes (54): 1. Connector connectivity status, Existing Coverage (Phase 4C.6), 7. XML Dry Run, Illustrative XML (not generated; shows what is required), Result: BLOCKED — the builder throws before producing XML, CompanyMismatchException, ActualName, ExpectedName (+46 more)
+Nodes (67): main, container, invoice, main, workspace, main, accept, duration (+59 more)
+
+### Community 83 - "Fact"
+Cohesion: 0.03
+Nodes (23): 1. Connector connectivity status, CompanyMismatchException, ActualName, ExpectedName, CompanyNotFoundException, BackendErrorReader, ConnectorBackendOrigin, BackendErrorReaderTests (+15 more)
 
 ### Community 84 - "StockFlow–Tally Phase 2D complete migration verification"
 Cohesion: 0.07
@@ -871,12 +885,12 @@ Cohesion: 0.11
 Nodes (18): compilerOptions, allowJs, esModuleInterop, incremental, isolatedModules, jsx, lib, module (+10 more)
 
 ### Community 88 - "catalogue_image_cache.dart"
-Cohesion: 0.04
-Nodes (50): seedSessionForTest, accessRevision, _active, _background, _blockedOwner, _cancel, CatalogueImageCache, _channel (+42 more)
+Cohesion: 0.03
+Nodes (59): enabled, end, FirstContentTiming, isRunning, log, Perf, _releaseEnabled, _scheduled (+51 more)
 
 ### Community 89 - ".envelope"
-Cohesion: 0.15
-Nodes (13): rows(), current_master_run(), stage(), capture(), selective_capture(), MasterSyncFixture, MasterSyncTests, protected() (+5 more)
+Cohesion: 0.11
+Nodes (17): rows(), actual_profile_allowed(), actual_scope(), local_qualification_only(), current_master_run(), stage(), capture(), selective_capture() (+9 more)
 
 ### Community 90 - "StockFlow–Tally Phase 1C — Dataset-aware queries, authorization and realtime isolation"
 Cohesion: 0.08
@@ -887,8 +901,8 @@ Cohesion: 0.07
 Nodes (28): 10. Historical connection retention, 11. Credential lifecycle findings, 12. Switching readiness service, 13. Order blocker matrix, 14. Invoice blocker matrix, 15. Customer and accounting blocker matrix, 16. Connector and background-work blockers, 17. Outstanding balance policy (+20 more)
 
 ### Community 92 - "OFFLINE_REALTIME_RELEASE_GATES.md"
-Cohesion: 0.04
-Nodes (46): Connector and verification, Controlled offline and realtime follow-up, Financial report performance, Retained records and screens, Connected recovery, Financial storage and authorization, Offline and realtime surface coverage, 17 December 2026 — Installed invoice preparation repair (+38 more)
+Cohesion: 0.05
+Nodes (35): Connector and verification, Controlled offline and realtime follow-up, Financial report performance, Retained records and screens, Connected recovery, Financial storage and authorization, Offline and realtime surface coverage, Cause and scope (+27 more)
 
 ### Community 93 - "CustomerListAdminTests"
 Cohesion: 0.19
@@ -903,8 +917,8 @@ Cohesion: 0.08
 Nodes (26): 10. HSN and GST validation, 11. Sales ledger and voucher type configuration, 12. Tally stock deduction authorization, 13. Invoice line grouping, 14. Offline and freshness policy options, 15. Same-company restoration, 16. Readiness reason codes, 17. PostgreSQL integrity and concurrency (+18 more)
 
 ### Community 96 - "@immutable"
-Cohesion: 0.06
-Nodes (34): Agent, AgentAnalyticsRow, AgentAnalyticsSummary, AgentItemVariant, AgentUser, AnalyticsData, AnalyticsKpis, AssignedItem (+26 more)
+Cohesion: 0.05
+Nodes (38): POST /auth/login/ (Login), Agent, AgentAnalyticsRow, AgentAnalyticsSummary, AgentItemVariant, AgentUser, AnalyticsData, AnalyticsKpis (+30 more)
 
 ### Community 97 - "Phase 4B.9C — Deployment Dry-Run Result"
 Cohesion: 0.09
@@ -923,7 +937,7 @@ Cohesion: 0.20
 Nodes (5): headers(), ActualFinancialTests, hold_publication(), options(), add()
 
 ### Community 101 - "item_categories_screen.dart"
-Cohesion: 0.06
+Cohesion: 0.07
 Nodes (29): _categoryField, _addCard, _addCategory, _body, build, _busyId, _cancelEdit, _categories (+21 more)
 
 ### Community 102 - "StockFlowTallyAgent.Infrastructure.csproj"
@@ -955,16 +969,16 @@ Cohesion: 0.18
 Nodes (9): drive_orders(), edit(), pack_and_dispatch(), reserve(), parallel(), worker(), post(), FinancialCaptureTests (+1 more)
 
 ### Community 109 - "SettingsView"
-Cohesion: 0.03
-Nodes (15): MainWindow, IsBusy, ToolbarDestination, IsSyncInProgress, PollManualCustomerRequests, DashboardView, CanStartWork, IsBusy (+7 more)
+Cohesion: 0.02
+Nodes (48): ISettingsRepository, MainWindow, IsBusy, ToolbarDestination, IsSyncInProgress, PollManualCustomerRequests, DashboardView, CanStartWork (+40 more)
 
 ### Community 110 - "FinancialReportingTests"
 Cohesion: 0.07
 Nodes (24): commit_while_held(), hold(), signal(), create(), post(), reserve(), reserve(), FinancialReportingTests (+16 more)
 
 ### Community 111 - "TallyConnectorApiKey"
-Cohesion: 0.15
-Nodes (6): CompanyLifecycleTests, start_second(), trace(), lifecycle_commit(), request(), place_order()
+Cohesion: 0.21
+Nodes (3): CompanyLifecycleTests, lifecycle_commit(), place_order()
 
 ### Community 112 - "enqueue_dispatch_invoice"
 Cohesion: 0.06
@@ -979,8 +993,8 @@ Cohesion: 0.10
 Nodes (20): PUT /items/2/ (Update 1 order), GET /items/size-ranges/ (Size Range), DELETE /items/1/ (Delete Item), POST /items/ (Register Items), PATCH /items/2/ (Partial Update), PUT /items/2/ (Update 1 item), GET /items/by-qr/ (Fetch With QR), GET /items/ (Show All Items) (+12 more)
 
 ### Community 115 - "tally_data_viewer_screen.dart"
-Cohesion: 0.01
-Nodes (196): build, build, build, _autoMatch, build, connectionId, createState, _customerSearch (+188 more)
+Cohesion: 0.02
+Nodes (115): build, build, build, _agents, build, _buildConnectionSelector, _buildGroupsTab, _buildInvoiceSyncTab (+107 more)
 
 ### Community 116 - "Phase R1.3F — Queued Invoice Verification"
 Cohesion: 0.07
@@ -991,8 +1005,8 @@ Cohesion: 0.02
 Nodes (142): AccountingConnection, AccountingPreferences(), save(), Config, LookupProps, MasterChoice(), Option, Page (+134 more)
 
 ### Community 118 - "customer_ledger_document_test.dart"
-Cohesion: 0.06
-Nodes (24): _business, _capture, _customer, files, getTemporaryPath, _iconFont, _invoice, _item (+16 more)
+Cohesion: 0.04
+Nodes (30): finish, _ImageLoad, main, picture, _pixel, recorder, _business, _capture (+22 more)
 
 ### Community 120 - "push_service.dart"
 Cohesion: 0.07
@@ -1006,9 +1020,9 @@ Nodes (6): AdminDraftEndToEndTests, AnalyticsAgentBreakdownTests, AnalyticsDraft
 Cohesion: 0.13
 Nodes (9): execute_synthetic_initial_cutover(), admin_client(), InitialCutoverTests, foreign_write(), visible_from_another_session(), inventory_event(), count_query(), PauseMigrationTests (+1 more)
 
-### Community 123 - "ConnectionSettings"
+### Community 123 - "Task"
 Cohesion: 0.02
-Nodes (124): ITallyInvoiceSyncClient, ITallyLedgerSyncClient, ITallySyncClient, SyncRegistrationResult, AgentIdentifier, Message, Success, Token (+116 more)
+Nodes (106): ITallyDataSource, ITallyInvoiceSyncClient, ITallySyncClient, SyncRegistrationResult, AgentIdentifier, Message, Success, Token (+98 more)
 
 ### Community 124 - "ArchivedItemPurgeTests"
 Cohesion: 0.12
@@ -1019,8 +1033,8 @@ Cohesion: 0.06
 Nodes (20): TallyConnectorApiKey, Meta, competing_recovery(), LifecycleVerificationTests, activate_after_observation(), refresh_mock_ledger(), redirect(), OperatingModeTests (+12 more)
 
 ### Community 126 - "tally_sales_rules.dart"
-Cohesion: 0.03
-Nodes (61): build, catalog, _chooseClass, _class, _classes, connectionId, createState, _date (+53 more)
+Cohesion: 0.05
+Nodes (39): build, catalog, _chooseClass, _class, _classes, connectionId, createState, _date (+31 more)
 
 ### Community 127 - "Stock Flow Mobile (Android Admin App)"
 Cohesion: 0.25
@@ -1031,20 +1045,20 @@ Cohesion: 0.11
 Nodes (17): Artifacts, Authorization Request, Connector Dry-Run (To Implement), Dry-Run Validation (Non-Writing), During-Import Gates (Live Import Only), Environment, Flag Configuration, GO/NO-GO Decision Matrix (+9 more)
 
 ### Community 130 - "outstanding_pages_device_test.dart"
-Cohesion: 0.02
-Nodes (135): bytes, deadline, delete, disconnect, documents, downloaded, fetch, flag (+127 more)
+Cohesion: 0.03
+Nodes (73): bytes, deadline, delete, disconnect, documents, downloaded, fetch, flag (+65 more)
 
 ### Community 131 - "StockFlowTallyAgent.Core.Models"
 Cohesion: 0.09
-Nodes (11): StockFlowTallyAgent.Tests, StockFlowTallyAgent.Core.Models, StockFlowTallyAgent.Infrastructure.Logging, StockFlowTallyAgent.Core.Interfaces, StockFlowTallyAgent.Infrastructure.Data, StockFlowTallyAgent.Infrastructure.Sync, StockFlowTallyAgent.Infrastructure.Odbc, StockFlowTallyAgent.Infrastructure.Http (+3 more)
+Nodes (10): StockFlowTallyAgent.Tests, StockFlowTallyAgent.Core.Models, StockFlowTallyAgent.Infrastructure.Logging, StockFlowTallyAgent.Core.Interfaces, StockFlowTallyAgent.Infrastructure.Data, StockFlowTallyAgent.Infrastructure.Sync, StockFlowTallyAgent.Infrastructure.Http, OptionalInvoiceReceipt (+2 more)
 
-### Community 132 - "events.py"
-Cohesion: 0.05
-Nodes (25): _identity(), agent_group_name(), _append_changes(), audience_groups(), company_key(), event_payload(), group_name(), publish_change() (+17 more)
+### Community 132 - "item_analytics_screen_test.dart"
+Cohesion: 0.06
+Nodes (16): _item, main, name, price, type, _wrap, item, main (+8 more)
 
 ### Community 133 - "StockFlow ↔ TallyPrime Integration: Current Development Status Report"
-Cohesion: 0.08
-Nodes (23): 1. Inbound Sync (Tally → StockFlow), 2. Outbound Invoice (StockFlow → Tally), 3. Customer Identity & Migration, A. Component Inventory & Maturity Assessment, B. Migration Health & Schema Status, Blocking Issues (require manual action before import), C. End-to-End Workflow Traceability, D. Business Requirements Coverage (+15 more)
+Cohesion: 0.06
+Nodes (28): 1. Inbound Sync (Tally → StockFlow), 2. Outbound Invoice (StockFlow → Tally), 3. Customer Identity & Migration, A. Component Inventory & Maturity Assessment, B. Migration Health & Schema Status, Blocking Issues (require manual action before import), C. End-to-End Workflow Traceability, D. Business Requirements Coverage (+20 more)
 
 ### Community 135 - "customer_ledger_screen.dart"
 Cohesion: 0.02
@@ -1063,8 +1077,8 @@ Cohesion: 0.08
 Nodes (25): 10. Immutable decision and replay behavior, 11. Fresh evidence and correction prerequisites, 12. Credential replacement and recovery limitations, 13. Missing and unknown outcome protections, 14. Switching readiness, 15. Tenant and historical isolation, 16. Admin presentation and notifications, 17. PostgreSQL concurrency and rollback (+17 more)
 
 ### Community 142 - "tally_sync_control.dart"
-Cohesion: 0.04
-Nodes (52): _assigned, _clearGroups, _connectionId, _connections, createState, dispose, _error, _expiry (+44 more)
+Cohesion: 0.06
+Nodes (34): _active, build, _check, compact, connection, createState, didUpdateWidget, dispose (+26 more)
 
 ### Community 144 - "StockFlow / XL Apparals: Tally-managed customer workflow"
 Cohesion: 0.20
@@ -1091,8 +1105,8 @@ Cohesion: 0.09
 Nodes (5): AdminPerformCreateTests, get_auth_header(), OrderEditFlowTests, PatchGuardTests, UnpackedOrderItemsSuccessTests
 
 ### Community 182 - "SalesRulesTests"
-Cohesion: 0.10
-Nodes (14): _current_sales_rule(), preferred_rule_id(), resolve(), RuleInput, SalesRulesView, rule(), SalesRulesTests, 1. Junior Shirt HSN — audit result: HSN is genuinely absent in Tally (+6 more)
+Cohesion: 0.08
+Nodes (20): _current_sales_rule(), preferred_rule_id(), resolve(), RuleInput, SalesRulesView, rule(), SalesRulesTests, 1. Junior Shirt HSN — audit result: HSN is genuinely absent in Tally (+12 more)
 
 ### Community 183 - "tally_customer_administration.dart"
 Cohesion: 0.09
@@ -1147,12 +1161,12 @@ Cohesion: 0.14
 Nodes (6): AdminDraftItemLookupTests, CustomerRequirementsAPITestBase, CustomerRequirementsIsolationTests, CustomerRequirementsSuccessTests, get_auth_header(), _make_order_item()
 
 ### Community 200 - "api_client.dart"
-Cohesion: 0.03
-Nodes (50): ApiClient, ApiException, _authenticationGeneration, catalogueImageHeaders, commercialReadRevision, _commercialRefreshPending, data, dio (+42 more)
+Cohesion: 0.06
+Nodes (28): ApiClient, ApiException, _authenticationGeneration, catalogueImageHeaders, commercialReadRevision, _commercialRefreshPending, data, dio (+20 more)
 
-### Community 203 - "CustomerViewSet"
-Cohesion: 0.11
-Nodes (10): GET /customers/ (Show All Customers), PATCH /customers/2/ (Partial Update), PUT /customers/2/ (Update 1Customer), DELETE /customers/2/ (Delete Admin), POST /customers/ (Register Customers), GET /customers/1 (Show 1 customers), bulk_import_customers(), _customer_admin_company() (+2 more)
+### Community 203 - "tally_financial_archive.dart"
+Cohesion: 0.06
+Nodes (31): _startAdd, _openBundle, _ArchivePage, _ArchivePageState, _bill, build, _capture, _component (+23 more)
 
 ### Community 204 - "Phase 4B.9: Accounting Configuration & Stock-Master Mapping Readiness"
 Cohesion: 0.15
@@ -1191,8 +1205,8 @@ Cohesion: 0.09
 Nodes (21): 10. Inventory Configuration, 11. Updated Invoice Preview, 12. Automated Test Results, 13. Remaining Blockers, 14. Final GO/NO-GO Verdict, 1. Preflight Safety Results, 2. Explicit Live-Probe Approval Record, 3. Exact Requests Performed (+13 more)
 
 ### Community 220 - "tally_imported_masters_screen.dart"
-Cohesion: 0.03
-Nodes (63): _agents, _connections, createState, _CustomerAdminPage, _CustomerAdminPageState, dispose, _error, initState (+55 more)
+Cohesion: 0.02
+Nodes (82): _assigned, _clearGroups, _connectionId, _connections, createState, dispose, _error, _expiry (+74 more)
 
 ### Community 221 - "Universal TallyPrime Connector — R0 Audit and Field Matrix"
 Cohesion: 0.12
@@ -1202,29 +1216,29 @@ Nodes (15): 1. Executive summary, 2.1 Connections, 2.2 Runtime safety gates, 2.3
 Cohesion: 0.06
 Nodes (15): Migration, Migration, Migration, Migration, Migration, Migration, Migration, Migration (+7 more)
 
-### Community 223 - "IsAdmin"
+### Community 223 - "RuleEngineTests"
 Cohesion: 0.12
-Nodes (6): IsAdmin, AdminSerializer, Meta, AdminViewSet, ItemCategoryViewSet, ItemVariantViewSet
+Nodes (7): _compute_snapshot_hash(), _evaluate_match_condition(), _evaluate_tax_rule(), resolve_mapping_rules(), resolve_tax_ledger_rules(), resolve_voucher_type(), RuleEngineTests
 
 ### Community 224 - "HealthProjection"
-Cohesion: 0.18
-Nodes (12): HealthProjection, duplicate(), report(), invoice(), ledger_accounting_conflicts(), country(), text(), tally_gst_registration_type() (+4 more)
+Cohesion: 0.20
+Nodes (6): HealthProjection, duplicate(), report(), invoice(), synchronization_status(), first_gst_rate_conflict()
 
 ### Community 225 - "Phase 4C.1 — Invoice Readiness Audit"
 Cohesion: 0.12
 Nodes (14): 10. Existing Orders, 11. Backup & Image Status, 12. GO/NO-GO for Test Invoice Write, 1. Environment Identity, 2. Write Gate Status, 3. Current Configuration (Connection 2), 6. Ledgers (Connection 2), 7. Voucher Types (Connection 2) (+6 more)
 
-### Community 226 - "summary_row_navigation_test.dart"
+### Community 226 - "native_protected_storage_test.dart"
 Cohesion: 0.12
-Nodes (14): container, lastEditLocation, main, manyStockEntries, mockItemOneFor, names, null, pumpAndSettle (+6 more)
+Nodes (14): failures, fixture, keychain, main, messenger, paths, pendingWrite, _replacement (+6 more)
 
 ### Community 227 - "OptionalVoucherSyncTests"
 Cohesion: 0.24
 Nodes (7): OptionalVoucherSyncTests, Phase R1.3N — Optional Sales Voucher Synchronization, Requirement 5 — live neutrality procedure (requires explicit approval), Requirement → Implementation → Evidence, Tests added, Verdict, Verification results
 
 ### Community 229 - "StockFlow–Tally Phase 5B ledger creation and verified readback"
-Cohesion: 0.07
-Nodes (28): 10. Duplicate detection, 11. XML construction, 12. Mocked import response handling, 13. Verified readback, 14. Unknown outcome handling, 15. Atomic customer-ledger association, 16. Customer status semantics, 17. Inbound publication compatibility (+20 more)
+Cohesion: 0.06
+Nodes (33): Approval record, Immediate stop conditions, Proposed controlled Tally ledger verification, Stage 1. Separately authorized read-only checks, Stage 2. Proposed one-ledger write rehearsal, 10. Duplicate detection, 11. XML construction, 12. Mocked import response handling (+25 more)
 
 ### Community 230 - "tally_settings_screen.dart"
 Cohesion: 0.05
@@ -1235,16 +1249,16 @@ Cohesion: 0.33
 Nodes (5): Dispatched orders to Tally invoices, Issues corrected, Mobile workflow, Primary research, Rollout and limits
 
 ### Community 232 - "_outbound_invoice_snapshot"
-Cohesion: 0.06
-Nodes (12): classify_invoice_gst(), _compute_snapshot_hash(), freeze_invoice_gst(), _outbound_invoice_snapshot(), _tax_ledger_names(), AccountingSafetyTests, GstClassificationTests, Regression Test Suite (+4 more)
+Cohesion: 0.05
+Nodes (24): classify_invoice_gst(), freeze_invoice_gst(), _outbound_invoice_snapshot(), _tax_ledger_names(), AccountingSafetyTests, GstClassificationTests, Finding, Finding (+16 more)
 
 ### Community 233 - "helpers.dart"
 Cohesion: 0.04
-Nodes (48): agentDetailJson, agentJson, analyticsJson, asSyncItem, binding, clearItemSync, clearSync, compact (+40 more)
+Nodes (47): agentDetailJson, agentJson, analyticsJson, asSyncItem, binding, clearItemSync, clearSync, compact (+39 more)
 
 ### Community 234 - "make_admin"
-Cohesion: 0.09
-Nodes (8): AdminBusinessTests, BrowserSessionTests, ConcurrentRefreshTests, get_auth_header(), HostedCommercialLoginTests, make_admin(), RotatingSessionTests, VerifyPinTests
+Cohesion: 0.14
+Nodes (6): AdminBusinessTests, BrowserSessionTests, get_auth_header(), HostedCommercialLoginTests, make_admin(), VerifyPinTests
 
 ### Community 235 - "Phase R1.0 — TallyPrime Sales Invoice Capability Verification"
 Cohesion: 0.06
@@ -1259,8 +1273,8 @@ Cohesion: 0.07
 Nodes (26): 10. Duplicate-Voucher Check, 11. XML Preview (Regenerated, Not Submitted), 12. Full Readiness Diagnostics, 13. Safety Measures Confirmed, 14. Final Verdict, 15. Approval Required Before Import (Unchanged from R1.2P Section 12), 16. Conclusion, 1. Scope & Explicit Boundaries (+18 more)
 
 ### Community 238 - "StockFlow–Tally Phase 5A customer creation and ledger snapshot report"
-Cohesion: 0.08
-Nodes (21): CustomerSerializer, Meta, 10. Workspace revision, tenant and dataset guards, 13. XML builder changes, 14. Contact and deferred fields, 15. Phase 0 write-hold and status semantics, 16. Idempotency and duplicate safeguards, 17. Files changed (+13 more)
+Cohesion: 0.07
+Nodes (28): CustomerSerializer, Meta, ledger_accounting_conflicts(), country(), text(), tally_gst_registration_type(), 6. Outbound ledger snapshot gap, 10. Workspace revision, tenant and dataset guards (+20 more)
 
 ### Community 239 - "UserControl"
 Cohesion: 0.08
@@ -1283,8 +1297,8 @@ Cohesion: 0.11
 Nodes (18): 1. Connect Rule Engine to Approval Flow, 2. Implement Rule-Based Tax Ledger Selection, 3. Generate Additive Migration 0032, 4. Admin UI Components, 5. Enhanced Diagnostics, 6. Webhook Integration, 7. Batch Operations, Dependencies (+10 more)
 
 ### Community 244 - "sync/signals.py"
-Cohesion: 0.16
-Nodes (37): _accounting_configuration(), accounting_mapping_changed(), accounting_preferences_changed(), agent_account_before_save(), agent_account_updated(), agent_item_post_delete(), agent_item_post_save(), agent_post_delete() (+29 more)
+Cohesion: 0.19
+Nodes (28): _accounting_configuration(), accounting_mapping_changed(), accounting_preferences_changed(), agent_account_before_save(), agent_account_updated(), agent_item_post_delete(), agent_item_post_save(), agent_post_delete() (+20 more)
 
 ### Community 245 - "Window"
 Cohesion: 0.08
@@ -1302,13 +1316,17 @@ Nodes (20): devDependencies, eslint, eslint-config-next, fake-indexeddb, jsdom, 
 Cohesion: 0.14
 Nodes (13): 1. Pre-Apply Verification ✅, 2. Apply Execution, 3. Post-Apply Verification ✅, 4. Rollback Options, 5. Remaining Items, 6. GO/NO-GO — Invoice-Readiness Validation, Dry-run re-check, Field values (+5 more)
 
+### Community 252 - "events.py"
+Cohesion: 0.05
+Nodes (25): _identity(), agent_group_name(), _append_changes(), audience_groups(), company_key(), event_payload(), group_name(), publish_change() (+17 more)
+
 ### Community 253 - "sync_signals.dart"
 Cohesion: 0.11
 Nodes (15): agents, catalogue, categories, customers, financial, instance, invoice, orderDetails (+7 more)
 
 ### Community 254 - "data/repositories.dart"
 Cohesion: 0.02
-Nodes (86): kGentsSizes, kKidsSizes, kSizeRangePieceCount, kSizeRangeToSizes, null, pieceCountFor, singleSizeRangeFor, _startAdd (+78 more)
+Nodes (133): kGentsSizes, kKidsSizes, kSizeRangePieceCount, kSizeRangeToSizes, null, pieceCountFor, singleSizeRangeFor, _agents (+125 more)
 
 ### Community 255 - ".make_draft"
 Cohesion: 0.10
@@ -1322,17 +1340,17 @@ Nodes (9): 1. Test environment and identity, 2. Read-only accounting-master find
 Cohesion: 0.09
 Nodes (22): 1. Executive Summary, 2. Order & Invoice Details Verified, 3. Blockers Detail, 4. Connector Failure-Report HTTP 400 Diagnosis, 5. Write-Gate Settings (Unchanged), 6. Regression Test Results, 7. Pre-Import Checklist, 8. Exact Resolution Sequence (+14 more)
 
-### Community 259 - "qualification_http.py"
-Cohesion: 0.21
-Nodes (9): HTTPJWTAuthentication, agent_assignment_write(), _commercial_actor(), _commercial_route(), _hosted_review(), invoice_workflow_write(), middleware(), _object_body() (+1 more)
+### Community 259 - "sync_store.dart"
+Cohesion: 0.07
+Nodes (20): beginRefresh, _box, clearBusinessData, cursor, hasSeen, instance, markSeen, _metaKey (+12 more)
 
 ### Community 260 - "StockFlow Universal TallyPrime Connector — Corrected R1 Development Specification"
 Cohesion: 0.07
-Nodes (27): 10. Flutter UX specification, 11. Manual/automatic import policy, 12.1 Unit/integration tests (no Tally writes), 12.2 Isolated Tally test-company matrix (**requires separate authorization**), 12.3 Exit criteria, 12. Test matrix and acceptance criteria, 13. Phase-by-phase implementation, 14. Operational observability and rollback (+19 more)
+Nodes (26): 10. Flutter UX specification, 11. Manual/automatic import policy, 12.1 Unit/integration tests (no Tally writes), 12.2 Isolated Tally test-company matrix (**requires separate authorization**), 12.3 Exit criteria, 12. Test matrix and acceptance criteria, 13. Phase-by-phase implementation, 14. Operational observability and rollback (+18 more)
 
 ### Community 261 - "StockFlow–Tally Phase 4B complete operating-mode verification"
-Cohesion: 0.07
-Nodes (29): graphify, Phase Progress, R1.3 — Tally Invoice Sync Safety Fixes ✅ COMPLETE, 10. Backend regression results, 11. Client and connector regression results, 12. Files added or changed, 13. Acceptance checklist, 1. Executive summary (+21 more)
+Cohesion: 0.12
+Nodes (17): graphify, Phase Progress, R1.3 — Tally Invoice Sync Safety Fixes ✅ COMPLETE, 7. Dashboard and outstanding snapshot boundary, 1. Django Test SSL Redirects, 2. Voucher Numbering — Missing NUMBERINGMETHOD, 3. Stock Freshness Tracking, Deployment Prerequisites (+9 more)
 
 ### Community 262 - "StockFlow Phase R1.1.2 — Database Identity & Migration Recovery Validation"
 Cohesion: 0.07
@@ -1348,7 +1366,7 @@ Nodes (5): IsAgent, IsSuperuser, BrandSerializer, Meta, BrandViewSet
 
 ### Community 265 - "Phase 9B voucher and bill-wise synchronization"
 Cohesion: 0.04
-Nodes (55): Coordination, recovery and drain, Performance evidence and limits, Phase 10 connector scheduling and performance gap analysis, Phase 10A scheduling and coordination, Phase 10B fleet coordination, Proposed installed-provider capability and performance verification, Proposed Phase 10 subphases, Scheduling and capability before Phase 10A (+47 more)
+Nodes (47): Configuration and due work, Independent audit, Migration and modified files, Operation and capability contract, Phase 10A configurable scheduling and lease coordination, Phase 10B readiness and production holds, Regression commands, Regression results (+39 more)
 
 ### Community 266 - "Phase 4B.5 Controlled Local Test Deployment Report"
 Cohesion: 0.13
@@ -1367,8 +1385,8 @@ Cohesion: 0.11
 Nodes (19): 10. Related evidence and source contracts, 1. Product contract, 2. Evidence states, 3. Required coverage and current gaps, 4. Mandatory release gate register, 5. Performance criteria and measurement boundaries, 6. Installed acceptance matrix, 7. Evidence required to close a gate (+11 more)
 
 ### Community 270 - "PostgresLockingRegressionTests"
-Cohesion: 0.12
-Nodes (13): master_publication(), ConcurrentFinalizePostgresTests, do_fail(), do_finalize(), make_finalize(), call(), run(), B. Test Results — Complete (+5 more)
+Cohesion: 0.08
+Nodes (17): master_publication(), assert_no_nullable_side_lock(), ConcurrentFinalizePostgresTests, do_fail(), do_finalize(), make_finalize(), call(), PostgresLockingRegressionTests (+9 more)
 
 ### Community 271 - "cropModal.tsx"
 Cohesion: 0.19
@@ -1398,13 +1416,17 @@ Nodes (20): 10.1 Eligible sales ledgers (connection 2), 10.2 Sales voucher numbe
 Cohesion: 0.13
 Nodes (10): bearer(), ConcurrentPasswordResetTests, check(), attempt(), link(), login(), PasswordRecoveryBrowserTests, PasswordRecoveryCredentialTests (+2 more)
 
+### Community 278 - "active_scope"
+Cohesion: 0.09
+Nodes (38): active_scope(), enabled(), _observed_dispatch_vouchers(), _partial_dispatch_checkpoints(), stockflow_only_dispatch_available(), approved_runtime(), current(), dispatch_choices() (+30 more)
+
 ### Community 279 - "Phase R1.2T — Tally Invoice Accounting Blocker Resolution"
 Cohesion: 0.09
 Nodes (20): 2.1 Blocker 1: Voucher Numbering Unverified, 2.3 Blocker 3: `tally_stock_deduction_not_allowed`, 2.5 Additional Readiness: Customer Ledger Classification, 2. Root Cause Analysis, 3. Concurrency and Safety, 4.2 Django Backend, 4.3 Tests, 4. Files Changed (+12 more)
 
 ### Community 280 - "OutboundInvoice"
-Cohesion: 0.03
-Nodes (62): H. Task 6 — E-invoicing / IRN, 4.2 .NET agent, 4. Verified code-level findings, InvoiceSyncJobResult, ClaimAttempt, Found, Invoice, InvoiceNumber (+54 more)
+Cohesion: 0.02
+Nodes (105): H. Task 6 — E-invoicing / IRN, Existing Coverage (Phase 4C.6), 7. XML Dry Run, Illustrative XML (not generated; shows what is required), Result: BLOCKED — the builder throws before producing XML, 4.2 .NET agent, 4. Verified code-level findings, InvoiceSyncJobResult (+97 more)
 
 ### Community 281 - "Phase R1.2H — Voucher numbering interpretation fix"
 Cohesion: 0.20
@@ -1430,17 +1452,13 @@ Nodes (11): AccountsConfig, AdminsConfig, AgentsConfig, BusinessConfig, Customer
 Cohesion: 0.33
 Nodes (5): Automated XML checks, Local XML endpoint checks, Not verified, R1.2C Junior Shirt HSN trace, Tally Invoice XML Verification
 
-### Community 287 - "invoice_accounting_differences"
-Cohesion: 0.19
-Nodes (10): _compare_rows(), shares_identity(), _equivalent(), _inventory_row(), invoice_accounting_differences(), add(), _retained_row(), _safe() (+2 more)
+### Community 287 - "ledger_document_store.dart"
+Cohesion: 0.07
+Nodes (24): add, availability, _BoundedChunks, _bytes, chunkBytes, _chunks, _chunksPerRead, close (+16 more)
 
 ### Community 288 - "local_order_draft.dart"
-Cohesion: 0.03
-Nodes (68): customer, _data, fields, items, _key, lease, _lines, LocalOrderDraft (+60 more)
-
-### Community 291 - "ProtectedFinancialVerifier.cs"
-Cohesion: 0.08
-Nodes (9): FinancialAmount, BackendHttpError, ContentType, Detail, IsHtml, Message, Operation, ReasonPhrase (+1 more)
+Cohesion: 0.02
+Nodes (83): indexed, isOrderItemFullyPacked, sortOrderItemsUnpackedFirst, totalPieces, customer, _data, fields, items (+75 more)
 
 ### Community 293 - "Phase 6B full and partial dispatch enforcement verification report"
 Cohesion: 0.08
@@ -1452,19 +1470,19 @@ Nodes (3): ledger_snapshot_digest(), LedgerReadbackTests, submit()
 
 ### Community 296 - "formatters.dart"
 Cohesion: 0.03
-Nodes (60): code, customerGstinIsOptional, customerStateCode, gstin, null, validateCustomerGstin, base, counter (+52 more)
+Nodes (58): code, customerGstinIsOptional, customerStateCode, gstin, null, validateCustomerGstin, base, counter (+50 more)
 
 ### Community 297 - "FleetTests"
 Cohesion: 0.19
 Nodes (4): FleetTests, issue(), switch(), recover()
 
-### Community 298 - "InvoiceVerificationPollingTests"
-Cohesion: 0.15
-Nodes (4): _saved_shipment_setup(), _shared_invoice_setup(), InvoiceVerificationPollingTests, connector_finishes()
+### Community 298 - "tally_customer_mapping_screen.dart"
+Cohesion: 0.08
+Nodes (25): _autoMatch, build, connectionId, createState, _customerSearch, _data, didUpdateWidget, dispose (+17 more)
 
 ### Community 299 - "offline_entitlement.dart"
 Cohesion: 0.04
-Nodes (48): add, availability, _BoundedChunks, _bytes, chunkBytes, _chunks, _chunksPerRead, close (+40 more)
+Nodes (45): accept, accessDeadline, authority, _catalogueKey, _catalogueMac, _claims, _clock, device (+37 more)
 
 ### Community 300 - "e2e_sync_check.py"
 Cohesion: 0.13
@@ -1479,8 +1497,8 @@ Cohesion: 0.08
 Nodes (24): 10. Graph component design, 11. Dataset destination planning, 12. Manifest format and digest calculation, 13. Stale-manifest detection, 14. Read-only transaction verification, 15. Synthetic manifest examples, 16. Preservation evidence, 17. Cutover blocker classification (+16 more)
 
 ### Community 304 - "Universal TallyPrime Connector — R1 Implementation Plan"
-Cohesion: 0.07
-Nodes (26): 10. Acceptance criteria, 11. Risks and mitigations, 12. Open decisions, 13. Authorization request, 1. Goal, 2. Non-goals for R1, 3. Design principles, 4.2 Optional voucher lifecycle (+18 more)
+Cohesion: 0.10
+Nodes (19): 10. Acceptance criteria, 11. Risks and mitigations, 12. Open decisions, 13. Authorization request, 1. Goal, 2. Non-goals for R1, 3. Design principles, 6. .NET agent changes (+11 more)
 
 ### Community 307 - "Phase 4C.8 — Final Invoice Readiness and XML Dry Run"
 Cohesion: 0.11
@@ -1502,9 +1520,9 @@ Nodes (24): Authorization, navigation and concurrency, Broad PostgreSQL, Broad S
 Cohesion: 0.06
 Nodes (6): auto_link_ledgers(), normalize_gstin(), CategoryStockMappingTests, GroupedLineTraceabilityTests, BrandlessAgentVisibilityTests, TallyManagementStage2Tests
 
-### Community 313 - "local_qualification_only"
-Cohesion: 0.30
-Nodes (4): actual_profile_allowed(), actual_scope(), local_qualification_only(), HostedCustomerQualificationTests
+### Community 313 - "formatters.dart"
+Cohesion: 0.09
+Nodes (18): activeFilterCount, _apiDate, archiveCountdownLabel, count, date, _displayDate, formatDate, formatDateShort (+10 more)
 
 ### Community 314 - "DeviceTokenEndpointTests"
 Cohesion: 0.09
@@ -1518,17 +1536,17 @@ Nodes (11): IsAdminOrSelfAgent, AgentItemListSerializer, AgentSerializer, Meta, 
 Cohesion: 0.10
 Nodes (20): 10. Remaining Work / Risks, 11. Approval Request, 2. Defects Fixed, 3. Migration Drift Check ✅, 4. Database & Container Status, 5. Write Gates Verification ✅, 6. Backup / Rollback Strategy, 7. Backfill Command Verification ✅ (+12 more)
 
-### Community 317 - "PHASE_13_BATCH_6_INVOICE_CONTINUATION.md"
-Cohesion: 0.17
-Nodes (9): Batch 6 accounting readiness and GST history, Committed data and archived source, Corrected readiness checks, Verification and installed blockers, Durable master continuation, Focused regressions, Installed evidence and timing, P14A installed provider compatibility (+1 more)
+### Community 317 - "String?"
+Cohesion: 0.04
+Nodes (44): QrLabel, _buildPdf, _category, createState, _error, _fabric, initState, _itemName (+36 more)
 
 ### Community 318 - "accounts/views.py"
 Cohesion: 0.11
 Nodes (26): active_access(), clear_browser_session(), credentials_current(), login_refresh(), require_browser_session(), revoke_access(), revoke_browser_cookie(), rotate_refresh() (+18 more)
 
-### Community 322 - ".ReestablishHealthAsync"
-Cohesion: 0.10
-Nodes (18): 10. Verdict, 1. Executive Summary, 2.1 Connector source, 2.2 Tests, 2.3 Backend probe scripts (manual verification only), 2. Files Changed, 3.2 Root-cause hypotheses (not confirmed — Tally-native), 3. Root-Cause Hypotheses Versus Confirmed Defects (+10 more)
+### Community 322 - ".IsProviderHeld"
+Cohesion: 0.06
+Nodes (31): 10. Verdict, 1. Executive Summary, 2.1 Connector source, 2.2 Tests, 2.3 Backend probe scripts (manual verification only), 2. Files Changed, 3.2 Root-cause hypotheses (not confirmed — Tally-native), 3. Root-Cause Hypotheses Versus Confirmed Defects (+23 more)
 
 ### Community 326 - "Phase R1.2V — Tally End-to-End Data Integrity Audit"
 Cohesion: 0.09
@@ -1538,9 +1556,13 @@ Nodes (21): TallyGstRateSerializer, Meta, 10. Final GO/NO-GO Verdict, 1. Executi
 Cohesion: 0.03
 Nodes (147): commercial_operation(), activate_destination(), authorize_activation_recovery(), _current_activation(), _destination(), destination_readiness(), _indexed(), _invalid_operational_customers() (+139 more)
 
-### Community 329 - "recovery_limits.py"
-Cohesion: 0.22
-Nodes (5): admit_recovery(), recovery_origin(), UserCreateSerializer, Meta, notify_credentials_reset()
+### Community 328 - ".CaptureAsync"
+Cohesion: 0.04
+Nodes (40): Adaptive pacing and installed lifecycle follow-up · 13 December 2026, Bulk ledger extraction and final fresh import · 13 December 2026, 3. Field matrix, FinancialAmount, TallyVoucherReadBack, VoucherType, ExternalId, Guid (+32 more)
+
+### Community 329 - ".ImportVoucherAsync"
+Cohesion: 0.10
+Nodes (25): AdminInvoiceSyncRetryView, AdminInvoiceTestImportView, ConnectorInvoiceJobReportView, ConnectorInvoiceJobView, C. Task 1 — Pipeline walkthrough, J. Task 8 — Reconciliation & retry safety, 2. Test company identity, 3. Master data readiness (+17 more)
 
 ### Community 330 - "_load_operating_context"
 Cohesion: 0.29
@@ -1570,9 +1592,9 @@ Nodes (3): CommercialRelationshipMigrationTests, CommercialDatasetMigrationTests
 Cohesion: 0.20
 Nodes (9): 1. Tally process, endpoint, and timeout, 2. Educational Mode and company period, 3. Fresh read-only backend state: protected invoice, 4. Duplicate protection on disposable PostgreSQL, 5. Claimed-state HTTP reporting, 6. Test company and master preflight, 7. Test data, commands, changes, results, 8. Authorization gate and final verdict (+1 more)
 
-### Community 338 - "RuleEngineTests"
-Cohesion: 0.05
-Nodes (32): priority(), TallyMappingRule, Meta, TallyTaxLedgerRule, Meta, _evaluate_match_condition(), _evaluate_tax_rule(), resolve_mapping_rules() (+24 more)
+### Community 338 - "TallyTaxLedgerRule"
+Cohesion: 0.10
+Nodes (18): TallyMappingRule, Meta, TallyTaxLedgerRule, Meta, 1. Feature Flags (settings.py:42-47), 3. Diagnostics (diagnostics.py), 4. Services (services.py:2210-2420), 7. Migration (migrations/0030_add_rule_models_v2.py) (+10 more)
 
 ### Community 339 - "app_theme.dart"
 Cohesion: 0.08
@@ -1583,8 +1605,8 @@ Cohesion: 0.14
 Nodes (13): Artifacts, Authorization Request Template, Baseline Captured, Completed Items ✅, Conditional GO Criteria, Dry-Run Path Implemented, Environment Verification, Flutter Tests for `tally_stock_deduction_allowed` Flag (+5 more)
 
 ### Community 346 - "WorkBlocked"
-Cohesion: 0.05
-Nodes (71): require_synthetic(), governed(), approve_replacement(), audit(), clean(), completion(), current_credential(), enroll() (+63 more)
+Cohesion: 0.06
+Nodes (67): require_synthetic(), governed(), approve_replacement(), audit(), clean(), completion(), current_credential(), enroll() (+59 more)
 
 ### Community 347 - "Application"
 Cohesion: 0.20
@@ -1594,17 +1616,13 @@ Nodes (11): IsDropDownOpen, Application, PART_Popup, PickerFocus, Surface, Thumb
 Cohesion: 0.26
 Nodes (3): read_runtime(), require_current_publication(), ProviderCompatibilityTests
 
-### Community 350 - "Phase 4C.6 — Accounting Safety Verification Report"
-Cohesion: 0.14
-Nodes (13): Finding, Finding, Finding, GO / NO-GO Verdict, Invoice #10 Data, Open Risks (Pre-Write), Phase 4C.6 — Accounting Safety Verification Report, Scope (+5 more)
+### Community 350 - "dispatch_invoice_review_screen.dart"
+Cohesion: 0.05
+Nodes (35): _approve, build, _busy, _checkingSendStatus, _checkSendStatus, createState, didChangeAppLifecycleState, DispatchInvoiceReviewScreen (+27 more)
 
 ### Community 352 - "TallyPrime Controlled Test-Company Validation Procedure"
 Cohesion: 0.20
 Nodes (9): 0. Prerequisites, 1. Configure the test connection (backend), 2. Gate checks (must fail before the gate is opened), 3. Ledger masters — XML contract validation (TEST_IMPORT), 4. Sales voucher — XML contract validation (TEST_IMPORT), 5. Lease & unknown-outcome drills, 6. Statutory XML audit — known gaps and live-verification list, 7. Sign-off (+1 more)
-
-### Community 353 - "PHASE_12_COMPLETE_INTEGRATION_AND_PERFORMANCE_GAP_ANALYSIS.md"
-Cohesion: 0.15
-Nodes (7): Phase 2B disposable PostgreSQL privilege matrix, Atomic execution and graph validation, Authorization prerequisites, Database authorization boundary, Idempotency, evidence and recovery, Phase 2B secure attribution executor design, Phase 8 invoice reconciliation gap analysis
 
 ### Community 354 - "Shared client synchronization contract"
 Cohesion: 0.08
@@ -1631,16 +1649,16 @@ Cohesion: 0.01
 Nodes (136): Migration, Migration, Migration, Migration, Migration, Migration, Migration, Migration (+128 more)
 
 ### Community 360 - "Phase 7 optional Sales synchronization gap analysis"
-Cohesion: 0.25
-Nodes (8): Deferred work and live verification, Foundation carried forward, Implemented and corrected in Phase 7C, Implemented in Phase 7A, Phase 7 optional Sales synchronization gap analysis, Readiness status, Scope, Source-supported Phase 7 requirements
+Cohesion: 0.13
+Nodes (14): Approval record, Proposed accountant correction and separately authorized read-only verification, Proposed accountant regularization and separately authorized read-only observation, Proposed controlled Optional Sales verification, Proposed read-only stage, Proposed, separately authorized one-voucher stage, Deferred work and live verification, Foundation carried forward (+6 more)
 
-### Community 362 - "tally/services.py"
-Cohesion: 0.01
-Nodes (264): batch_customer_publication_changes(), initial_sync_status(), master_record_id(), publish_customers(), _publish_customers(), _uncertain_outbound_candidates(), _approval_facts(), verified_gst_class_tax_ledgers() (+256 more)
+### Community 362 - "outstanding_pages_device_test.dart"
+Cohesion: 0.05
+Nodes (37): aging, bodyBytes, build, _cents, _control, _customer, data, deadline (+29 more)
 
-### Community 364 - "TallyLedgerSerializer"
-Cohesion: 0.06
-Nodes (26): TallyCustomerMappingSerializer, Meta, TallyLedgerSerializer, Meta, CustomerListWithOutstandingView, CustomerMappingListView, CustomerOutstandingView, LedgerLinkView (+18 more)
+### Community 364 - "Tally Fixes + Ledger-to-Customer Mapping - Progress Report"
+Cohesion: 0.18
+Nodes (10): 1a. OdbcTallyDataSource.TestConnectionAsync (`tally-agent/.../Odbc/OdbcTallyDataSource.cs`), 1b. sweep_stale_runs (`backend/apps/tally/services.py`), Auto-Link Service (`backend/apps/tally/services.py`), Model Changes (`backend/apps/tally/models.py`), Part 1: Two Fixes (Backend + Tally Agent), Part 2: Ledger-to-Customer Mapping Design, Part 3: Mobile Admin (Not Implemented Per Rules), Tally Fixes + Ledger-to-Customer Mapping - Progress Report (+2 more)
 
 ### Community 365 - "PHASE_13_PRODUCTION_MIGRATION_AND_PROVIDER_VERIFICATION_GAP_ANALYSIS.md"
 Cohesion: 0.05
@@ -1671,20 +1689,16 @@ Cohesion: 0.17
 Nodes (16): downgrade(), Migration, upgrade(), Migration, restore_archive_grants(), Migration, update_archive_function(), Migration (+8 more)
 
 ### Community 374 - "11 December 2026 — Trusted connector financial synchronization"
-Cohesion: 0.07
-Nodes (27): 11 December 2026 — Trusted connector financial synchronization, 12 December 2026 — Bounded outstanding fallback and resumable refresh, 12 December 2026 — Bulk outstanding publication, 12 December 2026 — Company-wide financial coverage follow-up, 12 December 2026 — Original voucher details across transaction types, 12 December 2026 — Partial invoices, original Tally invoices and installed financial follow-up, 12 December 2026 — Posted voucher and bill allocation acceptance, 12 December 2026 — Provider recovery and installed detail backfill (+19 more)
-
-### Community 375 - ".ConnectWithFallbackAsync"
-Cohesion: 0.10
-Nodes (6): BackendHttpTransport, ConnectorPollSchedule, CanConnect, RoutineSyncHasTurn, BackendHttpTransportTests, ConnectorPollScheduleTests
+Cohesion: 0.08
+Nodes (26): 11 December 2026 — Trusted connector financial synchronization, 12 December 2026 — Bounded outstanding fallback and resumable refresh, 12 December 2026 — Bulk outstanding publication, 12 December 2026 — Company-wide financial coverage follow-up, 12 December 2026 — Original voucher details across transaction types, 12 December 2026 — Partial invoices, original Tally invoices and installed financial follow-up, 12 December 2026 — Posted voucher and bill allocation acceptance, 12 December 2026 — Provider recovery and installed detail backfill (+18 more)
 
 ### Community 376 - "NativeSettlementEvidenceTests"
 Cohesion: 0.17
 Nodes (5): fully_settled(), inactive_ledgers(), NativeSettlementEvidenceTests, classify(), candidates()
 
 ### Community 377 - "Batch 6 installed invoice continuation"
-Cohesion: 0.13
-Nodes (15): B. Corrections and regressions, Batch 6 installed invoice continuation, C. Provider and financial continuation, D. Accounting and GST, E. Installed invoice acceptance, F. Historical performance control, G. Acceptance and next actions, H. Supported backend change on 18 December 2026 (+7 more)
+Cohesion: 0.10
+Nodes (19): Batch 6 accounting readiness and GST history, Committed data and archived source, Corrected readiness checks, Verification and installed blockers, B. Corrections and regressions, Batch 6 installed invoice continuation, C. Provider and financial continuation, D. Accounting and GST (+11 more)
 
 ### Community 378 - "bulk-import/page.tsx"
 Cohesion: 0.15
@@ -1694,29 +1708,29 @@ Nodes (17): BackendError, BulkImportPage(), ColumnDef, COLUMNS, CustomerRow, Edi
 Cohesion: 0.22
 Nodes (9): 10. Decision, 1. Executive summary, 2. Scope and constraints, 4. Customer publication boundary, 5. Customer create/update wiring gap, 7. Connector and XML risks, 8. Minimal implementation shape, 9. Validation performed (+1 more)
 
-### Community 381 - "Phase R1.2P — Controlled Local Invoice Import: Pre-Import Preparation"
-Cohesion: 0.09
-Nodes (21): 11. Known Gaps & Open Items, 12. Approval Required Before Import, 13. Final Verdict, 1. Scope & Explicit Boundaries, 2. Company Identity Verification, 3. Stock Item Identification, 4. Ledger Configuration Status, 5. GST Rate & Classification Determination (+13 more)
+### Community 381 - "variant_form.dart"
+Cohesion: 0.05
+Nodes (38): build, ColorVariantDraft, _CommonBadge, commonName, commonPrice, commonType, copyWith, createState (+30 more)
 
 ### Community 382 - "Phase 13 — Production migration and provider verification gap analysis"
 Cohesion: 0.17
 Nodes (12): Automated verification, Capacity and commercial progress, Changes and migration requirements, Completed synthetic overlap, Dedicated product testing checklist, Development completion and product testing handoff, Isolated test builds, Launch and reset the disposable stack (+4 more)
 
-### Community 383 - "accounts/tasks.py"
-Cohesion: 0.25
-Nodes (3): PasswordResetToken, Meta, send_password_recovery()
+### Community 383 - "widgets_smoke_test.dart"
+Cohesion: 0.07
+Nodes (14): _analyticsPayload, container, _kpiTiles, main, container, editCartMarker, main, pendingOrder (+6 more)
 
 ### Community 384 - "TallyInvoiceSyncJobSerializer"
-Cohesion: 0.04
-Nodes (43): InvoiceReviewDecisionSerializer, managed_invoice_intent(), _owned_job_actions(), TallyInvoiceSyncJobSerializer, Meta, TallyLedgerSyncJobSerializer, Meta, ledger_create_job_findings() (+35 more)
+Cohesion: 0.05
+Nodes (30): InvoiceReviewDecisionSerializer, managed_invoice_intent(), _owned_job_actions(), PendingTallyInvoiceSerializer, Meta, TallyInvoiceSyncJobSerializer, Meta, TallyLedgerSyncJobSerializer (+22 more)
 
 ### Community 386 - "Comprehensive product testing"
 Cohesion: 0.09
 Nodes (23): Android company review and workspace switching, Automatic onboarding and client status, Automatic Optional invoice eligibility, Bill-wise customer preparation, Company Sales rules and standard invoice setup, Comprehensive product testing, Controlled mobile-to-Tally import of INV-6-01, Customer invoice workflow follow-up (+15 more)
 
-### Community 387 - "RegisterDeviceTokenView"
-Cohesion: 0.28
-Nodes (3): RegisterDeviceTokenView, SaveSubscriptionView, UnregisterDeviceTokenView
+### Community 387 - "StockMasterImportTests"
+Cohesion: 0.18
+Nodes (4): 4. Fix Applied, Files Modified, Proven cause and trace, StockMasterImportTests
 
 ### Community 388 - "django_contrib"
 Cohesion: 0.11
@@ -1734,9 +1748,9 @@ Nodes (8): advance(), revoke(), valid_hsn(), read_during_change(), hold(), read(
 Cohesion: 0.12
 Nodes (17): Controlled changes and affected identities, Controlled lifecycle results and gaps, Installed synthetic execution on 6 December, Interrupted window and provider limits, Offline evidence and installed capability, Outstanding, stock and performance, Phase 13B.2 — Controlled native incremental lifecycle verification, Phase 13B.2C hybrid synchronization qualification (+9 more)
 
-### Community 393 - "StockFlow–Tally company lifecycle design"
-Cohesion: 0.22
-Nodes (9): Identity and ownership, Implemented in Phase 3A, Implemented in Phase 3B for synthetic rehearsal, Implemented in Phase 3C for synthetic rehearsal, Phase 4A standalone lifecycle extension, Remaining dependencies, StockFlow–Tally company lifecycle design, Synthetic before-and-after example (+1 more)
+### Community 393 - "PHASE 3B — StockFlow–Tally Test Connectivity Status"
+Cohesion: 0.18
+Nodes (10): 1. Actual backend environment identity, 2. Effective write flags, 3. TallyPrime connectivity, 4. Company identity verification, 5. Connector authentication, 6. Master data readiness, 7. Default stock item configuration, 8. Remaining blockers (in order) (+2 more)
 
 ### Community 394 - "InvoiceSerializer"
 Cohesion: 0.17
@@ -1744,15 +1758,15 @@ Nodes (4): InvoiceSerializer, Meta, SimpleBrandSerializer, Meta
 
 ### Community 395 - "XmlTallyDataSource"
 Cohesion: 0.03
-Nodes (43): 4.1 Reproduction, 4.2 Why it fails silently, 4.3 Secondary gaps confirmed, 4. Finding A — Stock masters are never imported (root cause proven), 8. Remediation plan, risks, and exit criteria, Tally agent, 13 December 2026 — Installed Optional readback and recovery for INV-30-01, Connector (.NET) (+35 more)
+Nodes (45): 4.1 Reproduction, 4.2 Why it fails silently, 4.3 Secondary gaps confirmed, 4. Finding A — Stock masters are never imported (root cause proven), 8. Remediation plan, risks, and exit criteria, Tally agent, 13 December 2026 — Installed Optional readback and recovery for INV-30-01, Connector (.NET) (+37 more)
 
 ### Community 396 - "FinancialLifecycleTests"
 Cohesion: 0.20
 Nodes (4): FinancialLifecycleTests, revoke(), deliver_during_restore(), restore_with_delayed_report()
 
-### Community 397 - "package:flutter/material.dart"
-Cohesion: 0.01
-Nodes (148): build, StockFlowApp, routerProvider, indexed, isOrderItemFullyPacked, sortOrderItemsUnpackedFirst, totalPieces, from (+140 more)
+### Community 397 - "data/repositories.dart"
+Cohesion: 0.02
+Nodes (139): AgentAnalyticsScreen, _AgentAnalyticsScreenState, ItemAnalyticsScreen, _ItemAnalyticsScreenState, build, createState, dispose, _email (+131 more)
 
 ### Community 398 - "Phase 4B.8: Balance Backfill — Stage 4 Result"
 Cohesion: 0.15
@@ -1762,9 +1776,9 @@ Nodes (12): Backfilled Stock Master Data, Balance semantics verified, Connector 
 Cohesion: 0.07
 Nodes (27): 10. Immutable approval evidence, 11. Manual and automatic approval, 12. Manual and automatic import, 13. Durable job preparation, 14. Historical invoice safety, 15. Unknown outcome protection, 16. Grouping and accounting conservation, 17. Workspace and credential safety (+19 more)
 
-### Community 400 - "Phase R1.1 Stabilization Report"
-Cohesion: 0.25
-Nodes (7): Corrected implementation items, Findings, GO/NO-GO, Migration history and database state, Phase R1.1 Stabilization Report, Remaining blockers, Verification
+### Community 400 - "Phase 13 final optimization verification"
+Cohesion: 0.18
+Nodes (11): 17 December 2026 — Installed invoice preparation repair, App-to-Tally invoice follow-up · 16 December 2026, Changes and fixture, Gate results and configuration, Measurements and installed controls, Phase 13 final optimization verification, Realtime coverage, Release status (+3 more)
 
 ### Community 401 - "12D. Incremental synchronization and large-scale data verification"
 Cohesion: 0.17
@@ -1774,13 +1788,13 @@ Nodes (12): 12A. Measure and remediate contention, 12B. Rehearse commercial work
 Cohesion: 0.21
 Nodes (6): control_schema(), execution_sql(), root_guards(), source_tables(), lifecycle_sql(), install_disposable_sql()
 
-### Community 403 - "now"
-Cohesion: 0.33
-Nodes (5): RequestTrace, now(), record(), _ensure_group(), _ensure_group()
+### Community 403 - "CustomerViewSet"
+Cohesion: 0.11
+Nodes (10): GET /customers/ (Show All Customers), PATCH /customers/2/ (Partial Update), PUT /customers/2/ (Update 1Customer), DELETE /customers/2/ (Delete Admin), POST /customers/ (Register Customers), GET /customers/1 (Show 1 customers), bulk_import_customers(), _customer_admin_company() (+2 more)
 
 ### Community 404 - ".RunLoopback"
-Cohesion: 0.13
-Nodes (12): SyntheticAccountingPage, SyntheticAccountingSync, SyntheticAccountingWindow, BridgeFixture, FixtureSource, HybridBridgeEvidence, LoopbackTransport, FinalizeResponsesDropped (+4 more)
+Cohesion: 0.10
+Nodes (15): SyntheticFinancialCapture, SyntheticVoucherHistory, SyntheticAccountingPage, SyntheticAccountingSync, SyntheticAccountingWindow, BridgeFixture, FixtureSource, HybridBridgeEvidence (+7 more)
 
 ### Community 405 - "P08 reconnect performance"
 Cohesion: 0.17
@@ -1799,8 +1813,8 @@ Cohesion: 0.67
 Nodes (3): browser_session_cache_control(), middleware(), protect()
 
 ### Community 410 - "tally/urls.py"
-Cohesion: 0.07
-Nodes (51): AdminTallyHealthView, _bearer_token(), TallyAgentAuthentication, TallyApiKeyAuthentication, AdminFleetView, ConnectorFleetView, ConnectorWorkspaceView, AccountingConnectorWriteMixin (+43 more)
+Cohesion: 0.06
+Nodes (55): AdminTallyHealthView, _bearer_token(), TallyAgentAuthentication, TallyApiKeyAuthentication, AdminFleetView, ConnectorFleetView, ConnectorWorkspaceView, AccountingConnectorWriteMixin (+47 more)
 
 ### Community 411 - "Phase 13A — Final release readiness and performance remediation"
 Cohesion: 0.20
@@ -1810,21 +1824,21 @@ Nodes (10): Financial reporting, Large-scale verification and larger-environment
 Cohesion: 0.20
 Nodes (9): Batch 4 feasibility decision · 18 December 2026, Browser security boundary, Candidate design for review, Existing contracts and the missing boundary, Focused evidence, Implemented browser protections, P09 web financial storage, Verification and release decision (+1 more)
 
-### Community 414 - ".test_prepared_ledger_sync_shares_queue_and_preserves_operational_workspace"
-Cohesion: 0.47
-Nodes (3): assign(), switch(), switch_headers()
+### Community 414 - "Phase R1.2P — Controlled Local Invoice Import: Pre-Import Preparation"
+Cohesion: 0.09
+Nodes (21): 11. Known Gaps & Open Items, 12. Approval Required Before Import, 13. Final Verdict, 1. Scope & Explicit Boundaries, 2. Company Identity Verification, 3. Stock Item Identification, 4. Ledger Configuration Status, 5. GST Rate & Classification Determination (+13 more)
 
-### Community 415 - "SyncRequestResult"
-Cohesion: 0.33
-Nodes (6): SyncRequestResult, Found, Lease, Message, RequestId, Status
+### Community 415 - "invoice_setup_verification.py"
+Cohesion: 0.05
+Nodes (33): customer_association_ready(), _active(), CustomerLedgerConflict, _identity(), seal_shipment_preparation(), _sending_requirements(), shipment_invoice_preview(), shipment_rounding() (+25 more)
 
 ### Community 416 - "TallyConnectorKeySerializer"
 Cohesion: 0.29
 Nodes (7): TallyConnectorKeyCreateSerializer, TallyConnectorKeySerializer, Meta, _admin_connector_key(), AdminConnectorKeyRevokeView, AdminConnectorKeyRotateView, AdminConnectorKeyView
 
-### Community 417 - "_legacy_impact_evidence"
-Cohesion: 0.60
-Nodes (4): _legacy_impact_evidence(), field(), observations(), rows()
+### Community 417 - "IsAdmin"
+Cohesion: 0.12
+Nodes (6): IsAdmin, AdminSerializer, Meta, AdminViewSet, ItemCategoryViewSet, ItemVariantViewSet
 
 ### Community 420 - "Phase 4B.1 — Importer & Connector Diagnosis"
 Cohesion: 0.25
@@ -1834,9 +1848,17 @@ Nodes (7): 1. Purpose and scope, 2. Environment and evidence sources, 5. Finding
 Cohesion: 0.25
 Nodes (7): Phase 4B.6 Connector Registration and First Master-Data Import, Rollback, Scope and Safety, Stage 1 - Preflight (COMPLETED), Stage 2 - Provision and Register (COMPLETED), Stage 3 - Scope Verification (COMPLETED), Stage 4 - Controlled Master-Data Import (COMPLETED)
 
-### Community 425 - "Phase R1.3C — Import investigation and correct NO_GST_TEST preview"
-Cohesion: 0.29
-Nodes (6): 1. Root cause findings: voucher date, 2. Code changes and previously identified safeguards, 4. Tests, 6. Inventory and reconciliation safety, 7. Remaining blockers and GO/NO-GO, Phase R1.3C — Import investigation and correct NO_GST_TEST preview
+### Community 424 - "tally_stock_master_configuration_screen.dart"
+Cohesion: 0.11
+Nodes (19): _autoMatch, build, _categories, connectionId, _connections, createState, _edit, _ensureLookups (+11 more)
+
+### Community 425 - ".is_active"
+Cohesion: 0.14
+Nodes (15): priority(), 2. Models (models.py), 2. Corrections to the uploaded R1 plan, 6.1 `TallyMappingRule` (new, connection scoped), 6.2 `TallySalesLedgerAllocationRule` (new, or equivalent normalized subtable), 6.3 `TallyTaxLedgerRule` (new), 6.4 Optional voucher and read-back fields, 6.5 Approval snapshot and immutable identity (+7 more)
+
+### Community 427 - "Phase 12C complete lifecycle and security verification"
+Cohesion: 0.22
+Nodes (9): Archived authority and delayed work, Compound A → B → A → standalone, Confirmed restoration defect, Historical attribution and initial cutover, Independent audit and reuse, Negative retirement branch and exact drain, Phase 12C complete lifecycle and security verification, Regression and reproduction (+1 more)
 
 ### Community 428 - "Phase R1.2I — GST Registration Sync"
 Cohesion: 0.09
@@ -1854,9 +1876,9 @@ Nodes (15): ImporterAttributionTests, ImporterDiagnosticsTests, Backend, Changes
 Cohesion: 0.12
 Nodes (16): AdminSignInButton, CancelBackendButton, CompanyDirectoryButton, ConfirmButton, ConnectorLogsButton, CopyDeviceButton, DiscoverButton, EditBackendButton (+8 more)
 
-### Community 433 - "scripts"
-Cohesion: 0.20
-Nodes (10): scripts, build, dev, lint, local, mobile, start, test (+2 more)
+### Community 433 - "Phase 12D1 — Incremental master synchronization"
+Cohesion: 0.22
+Nodes (9): Executed commands, Files and regression scope, Matched PostgreSQL master workloads, Phase 12D1 — Incremental master synchronization, Phase 12D2 prerequisites and plan, Provider contract, Regression results, Source audit and reuse (+1 more)
 
 ### Community 434 - "0006_accounting_projection_guards.py"
 Cohesion: 0.38
@@ -1874,21 +1896,21 @@ Nodes (13): 1. Diagnostic code added, 2. Readiness blocker wired into service la
 Cohesion: 0.02
 Nodes (125): Command, Agent, AgentItem, Meta, AgentItemSerializer, Meta, VariantColorSerializer, VariantSizeRangeSerializer (+117 more)
 
-### Community 438 - "Persistent test feature availability"
-Cohesion: 0.15
-Nodes (11): Operator-approved self-signed test upgrade, S07 Windows connector publisher signing, Background synchronization follow-up, Commercial product, Configuration decisions pending, Persistent test feature availability, Realtime, offline and security, Tally and company isolation (+3 more)
+### Community 438 - "qualification_http.py"
+Cohesion: 0.21
+Nodes (9): HTTPJWTAuthentication, agent_assignment_write(), _commercial_actor(), _commercial_route(), _hosted_review(), invoice_workflow_write(), middleware(), _object_body() (+1 more)
 
 ### Community 439 - "TallyStockMasterConfigurationSerializer"
-Cohesion: 0.26
+Cohesion: 0.29
 Nodes (6): TallyStockMasterConfigurationSerializer, Meta, AdminStockMasterConfigurationDetailView, AdminStockMasterConfigurationView, AdminStockMasterVerifyView, Task 3 — Mapping workflow audit
 
 ### Community 440 - "Phase 13C — Separately authorized isolated backup migration rehearsal"
 Cohesion: 0.05
 Nodes (39): 11 December 2026 — Checkpoint-bound financial publication, 11 December 2026 — Financial sync through the approved company connection, 11 December 2026 — Live financial verifier and Windows provisioning, 11 December 2026 — Reusable authority for routine movement deltas, 11 December 2026 — Unified Windows connector installer, 11 December 2026 — Voucher detail and ledger reconciliation follow-up, 13 December 2026 — Automatic verification of inactive ledger outstanding, 13 December 2026 — Installed invoice timing and pickup correction (+31 more)
 
-### Community 441 - "Phase R1.2C — Junior Shirt HSN Sync Readiness"
-Cohesion: 0.25
-Nodes (7): Fix delivered, Identity and source, Invoice readiness, Live local re-import result, Phase R1.2C — Junior Shirt HSN Sync Readiness, Root cause, Verification
+### Community 441 - "order_status_packing_test.dart"
+Cohesion: 0.12
+Nodes (12): container, _dy, _itemBJson, _itemEntryA, _itemEntryB, main, order, _packedOrderJson (+4 more)
 
 ### Community 442 - ".test_inventory_endpoint_block_survives_patch_without_explicit_flag"
 Cohesion: 0.17
@@ -1899,20 +1921,24 @@ Cohesion: 0.12
 Nodes (16): 1. Executive Summary, 3. Data-Flow Trace (GST), 4.1 Django Backend, 4.2 Migrations, 4.3 Tests, 4. Files Changed, 5.2 .NET Agent Tests, 5.3 Migrations (+8 more)
 
 ### Community 444 - "PHASE_12_COMPLETE_INTEGRATION_AND_PERFORMANCE_GAP_ANALYSIS.md"
-Cohesion: 0.05
-Nodes (44): Independent Phase 10A audit, Installation inventory, Migration and files modified, Operator diagnostics, Pause and work admission, Phase 10B fleet pause, positive drain and controlled recovery, Phase 10C prerequisites and production holds, Positive acknowledgment and recovery (+36 more)
+Cohesion: 0.08
+Nodes (25): Coordination, recovery and drain, Performance evidence and limits, Phase 10 connector scheduling and performance gap analysis, Phase 10A scheduling and coordination, Phase 10B fleet coordination, Proposed installed-provider capability and performance verification, Proposed Phase 10 subphases, Scheduling and capability before Phase 10A (+17 more)
 
 ### Community 445 - "DatasetConcurrencyTests"
 Cohesion: 0.22
 Nodes (4): establish(), DatasetConcurrencyTests, prepare(), insert()
 
-### Community 446 - "1. Corrections in this pass"
-Cohesion: 0.20
-Nodes (10): 1. Corrections in this pass, 3. Confirmed remaining release blockers, 4. Continue on the Windows laptop, A. Protect a replacement draft from an old browser tab, C. Detect pruning during a backend change-feed read, D. Deliver customer removals to the previously authorized agent, E. Keep a customer publication atomic with its durable events, F. Keep native HTTP synchronization alive after a ticket 503 (+2 more)
+### Community 446 - "Phase 12D2 — Incremental accounting and financial synchronization"
+Cohesion: 0.22
+Nodes (9): Accounting, publication and recovery, Executed results, Performance and release gates, Phase 12D2 — Incremental accounting and financial synchronization, Provider contract and coverage, Real Windows loopback, Regression and reproduction, Schema and migration (+1 more)
 
 ### Community 447 - ".dispatch_order"
-Cohesion: 0.11
-Nodes (14): _dispatch_invoice_selections(), _invoice_preparation_totals(), _preparation_digest(), _readiness_blocker_response(), _shipment_invoice_quantities(), _stockflow_dispatch_record(), dispatch_freshness_policy(), master_publication_id() (+6 more)
+Cohesion: 0.20
+Nodes (11): _dispatch_invoice_selections(), _invoice_preparation_totals(), _preparation_digest(), _readiness_blocker_response(), _shipment_invoice_quantities(), _stockflow_dispatch_record(), master_publication_id(), order_selection() (+3 more)
+
+### Community 448 - "invoice_accounting_differences"
+Cohesion: 0.19
+Nodes (10): _compare_rows(), shares_identity(), _equivalent(), _inventory_row(), invoice_accounting_differences(), add(), _retained_row(), _safe() (+2 more)
 
 ### Community 449 - "read_sources"
 Cohesion: 0.20
@@ -1926,81 +1952,93 @@ Nodes (3): Offline entitlement boundary, S06 native protected storage migration,
 Cohesion: 0.09
 Nodes (14): auto_configure_accounting(), refresh_accounting_config_state(), AutoAccountingConfigTests, RefreshConfigStateTests, 1. Fixed Broken Module-Level Tests (test_auto_config.py), 2. Completed TallyStockDeductionAllowed Data Pipeline, 3. Sales Ledger Dropdown Population Verified, 4. XML Emission Structure Verified (TallySalesVoucherXmlBuilder.cs) (+6 more)
 
-### Community 452 - "applicable_tax_ledgers"
-Cohesion: 0.06
-Nodes (32): applicable_tax_ledgers(), 1. Actual backend environment identity, 2. Effective write flags, 3. TallyPrime connectivity, 4. Company identity verification, 5. Connector authentication, 6. Master data readiness, 7. Default stock item configuration (+24 more)
+### Community 452 - "diagnostic"
+Cohesion: 0.05
+Nodes (32): diagnostic(), applicable_tax_ledgers(), add(), add(), add(), _compute_snapshot_hash(), customer_ledger_classification(), _evaluate_match_condition() (+24 more)
 
-### Community 454 - "measure_test.dart"
-Cohesion: 0.14
-Nodes (11): _busyCount, deadline, main, navLabel, pump, _pumpUntil, sw, _tabTtc (+3 more)
+### Community 454 - "AdminStockGroupListView"
+Cohesion: 0.13
+Nodes (11): TallyStockGroupSerializer, Meta, TallyStockMasterSerializer, Meta, TallyUnitOfMeasureSerializer, Meta, AdminStockGroupListView, AdminStockMasterListView (+3 more)
 
 ### Community 455 - "ImporterDiagnosticsTests"
 Cohesion: 0.22
 Nodes (8): Diagnostics contract, GO / NO-GO, Next phase, Phase 4B.2 — Importer Fix Report, Residual risks / not verified, Root causes addressed, Safety constraints honored, Verification
 
-### Community 456 - "package:go_router/go_router.dart"
-Cohesion: 0.01
-Nodes (185): AgentAnalyticsScreen, _AgentAnalyticsScreenState, AnalyticsDateRangeBar, _AnalyticsDateRangeBarState, _appliedFrom, _appliedTo, _apply, _applying (+177 more)
-
 ### Community 457 - "OptionalVoucherSyncTests"
-Cohesion: 0.13
-Nodes (15): 20 December invoice pickup and pre-send HSN validation, 20 December receivables coverage and mobile summary, Adding a second company from Windows Setup, Archive and Activate on the restored backend, Automatic recovery and outstanding continuation, Exact company selection and automatic read recovery, First switch from the restored workspace, Incremental financial accounting cutoff (+7 more)
+Cohesion: 0.07
+Nodes (26): Operator-approved self-signed test upgrade, S07 Windows connector publisher signing, 20 December invoice pickup and pre-send HSN validation, 20 December receivables coverage and mobile summary, Adding a second company from Windows Setup, Archive and Activate on the restored backend, Automatic recovery and outstanding continuation, Background synchronization follow-up (+18 more)
+
+### Community 458 - "Phase 13B.2 — Native incremental capability and separately authorized controlled changes"
+Cohesion: 0.25
+Nodes (8): Authorization and isolated verification prerequisites, Authorized controlled synthetic lifecycle plan, Candidate bounded XML contract, Installed investigation status, Installed read-only qualification procedure, Offline adapter and background worker, Phase 13B.2 — Native incremental capability and separately authorized controlled changes, Qualification worksheet for each installed profile
 
 ### Community 459 - "Phase 4B.6 First Master Import Result"
 Cohesion: 0.12
 Nodes (17): order(), Current Database State After Deployment, 10. Recommendation, 1. Safety Verification Results, 2. Sync Request and Run IDs, 3. Connection and Agent Attribution, 4. Imported Master-Data Counts (run 104), 5. Stock-Master Verification (+9 more)
 
-### Community 462 - "Phase 6 category mapping and dispatch readiness gap analysis"
-Cohesion: 0.40
-Nodes (5): Closed Phase 6B items, Closed Phase 6C items, Implemented foundation and remaining gaps, Phase 6 category mapping and dispatch readiness gap analysis, Remaining production work
+### Community 460 - "_order_company"
+Cohesion: 0.26
+Nodes (13): dispatch_post_delete(), dispatch_post_save(), invoice_execution_changed(), invoice_review_changed(), _order_company(), _order_history_business_changed(), order_history_log_saved(), order_item_post_delete() (+5 more)
 
-### Community 464 - "Proposed initial commercial migration runbook"
-Cohesion: 0.33
-Nodes (6): Authorize and prepare, Execute and verify, Pause and approve, Production decision gates, Proposed initial commercial migration runbook, Recover
+### Community 462 - "StockFlow–Tally company lifecycle design"
+Cohesion: 0.13
+Nodes (14): Identity and ownership, Implemented in Phase 3A, Implemented in Phase 3B for synthetic rehearsal, Implemented in Phase 3C for synthetic rehearsal, Phase 4A standalone lifecycle extension, Remaining dependencies, StockFlow–Tally company lifecycle design, Synthetic before-and-after example (+6 more)
+
+### Community 464 - "InvoiceVerificationPollingTests"
+Cohesion: 0.15
+Nodes (4): _saved_shipment_setup(), _shared_invoice_setup(), InvoiceVerificationPollingTests, connector_finishes()
 
 ### Community 465 - "Phase 13B — Manual testing and installed-provider qualification"
-Cohesion: 0.11
-Nodes (19): Actual financial qualification, Authorization and isolated verification prerequisites, Authorized controlled synthetic lifecycle plan, Candidate bounded XML contract, Customer ledger creation and Optional Sales, Installed investigation status, Installed read-only qualification procedure, Offline adapter and background worker (+11 more)
+Cohesion: 0.18
+Nodes (11): Actual financial qualification, Customer ledger creation and Optional Sales, Phase 13B.0 — Manual testing environment preparation, Phase 13B.1 — Installed-provider read-only qualification and full baseline, Phase 13B.1A — Automatic discovery and simplified setup, Phase 13B.3 — Verified actual-provider integration and commercial independence, Phase 13B.3A — Accounting performance and routine provider qualification, Phase 13B.3B — Installed coverage and commercial latency (+3 more)
 
 ### Community 466 - "Phase 4B.9A — GST Import & Invoice Readiness Fix"
 Cohesion: 0.17
 Nodes (11): 2. Idempotent Backfill Command, 3. Invoice/GST Readiness Verification (Already Correct — No Code Change Needed), Backfill Command Output Example, Changes Made, Files Modified, Implementation Details, Next Steps (Phase 4B.10+), Phase 4B.9A — GST Import & Invoice Readiness Fix (+3 more)
 
+### Community 467 - "BackendHttpError"
+Cohesion: 0.25
+Nodes (8): BackendHttpError, ContentType, Detail, IsHtml, Message, Operation, ReasonPhrase, StatusCode
+
 ### Community 470 - "Phase R1.2F — Juniour Shirt HSN extraction and local refresh"
 Cohesion: 0.40
 Nodes (4): Changes and verification, Extraction improvement, Phase R1.2F — Juniour Shirt HSN extraction and local refresh, Verified local result
 
-### Community 472 - "Order"
-Cohesion: 0.50
-Nodes (4): POST /auth/login/ (Login), Order, JWT JSON API Contract, Stock Flow Three-Tier Architecture
+### Community 472 - "app_config.dart"
+Cohesion: 0.15
+Nodes (10): AppConfig, baseUrl, catalogueImageUrl, localCatalogue, localDirectory, localFinancial, localOrders, mediaDomain (+2 more)
 
-### Community 474 - "TallyGroupAssignmentSerializer"
-Cohesion: 0.13
-Nodes (14): assignment_conflicts(), TallyGroupAssignmentSerializer, Meta, TallyGroupSerializer, Meta, sync_customers_from_ledgers(), AdminAssignmentBulkView, AdminAssignmentDetailView (+6 more)
+### Community 474 - "atomic"
+Cohesion: 0.14
+Nodes (13): assignment_conflicts(), TallyGroupAssignmentSerializer, Meta, TallyGroupSerializer, Meta, sync_customers_from_ledgers(), AdminAssignmentBulkView, AdminAssignmentView (+5 more)
 
-### Community 477 - "frontend/AGENTS.md"
-Cohesion: 0.40
-Nodes (3): Architecture, Commands, Conventions
+### Community 476 - "recovery_limits.py"
+Cohesion: 0.20
+Nodes (6): admit_recovery(), recovery_origin(), UserCreateSerializer, Meta, credential_group(), notify_credentials_reset()
 
 ### Community 478 - "2. Issues Discovered and Fixed"
 Cohesion: 0.29
 Nodes (7): 2.1 GST Rate Resolution (Independent CGST/SGST/IGST), 2.2 Customer Ledger Classification (Blocking), 2.3 GST Sync Atomicity, 2.4 GST Conflict Detection (Overlapping Effective-Date Intervals), 2.5 Stock Deduction Authorization (Fail-Closed), 2.6 Connector Reliability, 2. Issues Discovered and Fixed
+
+### Community 479 - "StockFlow–Tally Phase 4B complete operating-mode verification"
+Cohesion: 0.17
+Nodes (12): 10. Backend regression results, 11. Client and connector regression results, 12. Files added or changed, 13. Acceptance checklist, 1. Executive summary, 2. Scope and constraints, 3. Ponytail reuse assessment, 5. Standalone operation verification (+4 more)
 
 ### Community 481 - "PHASE_13_P05_OFFLINE_REFERENCE_DATA.md"
 Cohesion: 0.50
 Nodes (3): Isolated acceptance, P05 offline reference data, Samsung measurements
 
 ### Community 482 - "TallyBackendClient.cs"
-Cohesion: 0.15
-Nodes (11): CompanyIdentityChallenge, ConnectorContextResult, BusinessName, Message, Success, ConnectorMapResult, BusinessName, CompanyName (+3 more)
+Cohesion: 0.11
+Nodes (12): StockFlowTallyAgent.Infrastructure.Odbc, CompanyIdentityChallenge, ConnectorContextResult, BusinessName, Message, Success, ConnectorMapResult, BusinessName (+4 more)
 
 ### Community 483 - "Tally ↔︎ Customer Mapping & Outstanding Amounts Visibility Proposal"
 Cohesion: 0.33
 Nodes (5): 1. Ledger → Customer Mapping, 2. Outstanding Amounts Visibility, Naming conventions to support, Suggested approach, Tally ↔︎ Customer Mapping & Outstanding Amounts Visibility Proposal
 
-### Community 485 - "Tally company identity read-only verification plan"
-Cohesion: 0.33
-Nodes (6): Authorization and setup, Expected evidence, Procedure after authorization, Safety boundaries, Stop conditions, Tally company identity read-only verification plan
+### Community 485 - "1. Corrections in this pass"
+Cohesion: 0.20
+Nodes (10): 1. Corrections in this pass, 3. Confirmed remaining release blockers, 4. Continue on the Windows laptop, A. Protect a replacement draft from an old browser tab, C. Detect pruning during a backend change-feed read, D. Deliver customer removals to the previously authorized agent, E. Keep a customer publication atomic with its durable events, F. Keep native HTTP synchronization alive after a ticket 503 (+2 more)
 
 ### Community 486 - "analyze_historical_ownership"
 Cohesion: 0.33
@@ -2010,17 +2048,33 @@ Nodes (3): analyze_historical_ownership(), validate_historical_manifest(), 5. An
 Cohesion: 0.29
 Nodes (7): Dry run and approval, Evidence and attribution order, Idempotency and recovery, Proposed execution boundary, Scope and prerequisites, StockFlow–Tally Phase 2 — Proposed historical attribution, Trusted company observation and restore prerequisites
 
-### Community 489 - "Proposed controlled Optional Sales verification"
-Cohesion: 0.33
-Nodes (6): Approval record, Proposed accountant correction and separately authorized read-only verification, Proposed accountant regularization and separately authorized read-only observation, Proposed controlled Optional Sales verification, Proposed read-only stage, Proposed, separately authorized one-voucher stage
+### Community 489 - "scripts"
+Cohesion: 0.20
+Nodes (10): scripts, build, dev, lint, local, mobile, start, test (+2 more)
 
-### Community 490 - "Phase 4: StockFlow–TallyPrime Integration Validation Report"
-Cohesion: 0.33
-Nodes (5): 13-Item Validation Checklist, Artifacts, Exact Blockers to First Test Invoice, Phase 4: StockFlow–TallyPrime Integration Validation Report, Test-Company Invoice Authorization Recommendation
+### Community 490 - "accounts/tasks.py"
+Cohesion: 0.25
+Nodes (3): PasswordResetToken, Meta, send_password_recovery()
+
+### Community 492 - "RegisterDeviceTokenView"
+Cohesion: 0.28
+Nodes (3): RegisterDeviceTokenView, SaveSubscriptionView, UnregisterDeviceTokenView
+
+### Community 493 - "Phase R1.1 Stabilization Report"
+Cohesion: 0.25
+Nodes (7): Corrected implementation items, Findings, GO/NO-GO, Migration history and database state, Phase R1.1 Stabilization Report, Remaining blockers, Verification
+
+### Community 494 - "Phase 2B secure attribution executor design"
+Cohesion: 0.40
+Nodes (5): Atomic execution and graph validation, Authorization prerequisites, Database authorization boundary, Idempotency, evidence and recovery, Phase 2B secure attribution executor design
 
 ### Community 495 - "Summary of Changes"
-Cohesion: 0.20
-Nodes (9): AdminAccountingReadinessView, 1. Poll query fix — `_snapshot_references_stale_masters` guard (`views.py`), 2. Snapshot staleness guard in enqueue (`services.py`), 3. Poll endpoint actor fix for agent credentials (`views.py`), Deployment Note, Phase R1.3L — Final Safety Fixes, Summary of Changes, Task Completeness (+1 more)
+Cohesion: 0.25
+Nodes (7): 1. Poll query fix — `_snapshot_references_stale_masters` guard (`views.py`), 2. Snapshot staleness guard in enqueue (`services.py`), 3. Poll endpoint actor fix for agent credentials (`views.py`), Deployment Note, Phase R1.3L — Final Safety Fixes, Summary of Changes, Test Results
+
+### Community 497 - "now"
+Cohesion: 0.33
+Nodes (5): RequestTrace, now(), record(), _ensure_group(), _ensure_group()
 
 ### Community 498 - "TextBox"
 Cohesion: 0.20
@@ -2030,17 +2084,21 @@ Nodes (8): AdminEmailBox, BackendUrlBox, CompanyNameBox, DeviceIdBox, DsnBox, Sy
 Cohesion: 0.13
 Nodes (15): 17 December follow-up during Tally downtime, Automated checks, Dependency propagation, Eight-hour native entitlement and incremental renewal, Follow-up · 16 December 2026, Implemented and verified, Installed acceptance, Installed Analytics and Inventory follow-up (+7 more)
 
-### Community 502 - "InvoiceSetupEvidenceTests"
-Cohesion: 0.05
-Nodes (46): customer_association_ready(), _active(), _config_digest(), _current_party(), CustomerLedgerConflict, _durable_expectations(), _expectations(), _expectations_current() (+38 more)
+### Community 502 - ".race"
+Cohesion: 0.29
+Nodes (3): start_second(), trace(), request()
 
-### Community 504 - "Phase R1.3E — New dispatch readiness (no import)"
-Cohesion: 0.25
-Nodes (6): Connector and duplicate preflight, Local TallyPrime readiness (read-only), Phase R1.3E — New dispatch readiness (no import), Read-only StockFlow lookup, Tests and remaining blockers, XML, import response and voucher
+### Community 503 - "tally_diagnostics_test.dart"
+Cohesion: 0.29
+Nodes (5): finding, id, main, metadata, scope
 
-### Community 505 - "Proposed controlled Tally ledger verification"
-Cohesion: 0.40
-Nodes (5): Approval record, Immediate stop conditions, Proposed controlled Tally ledger verification, Stage 1. Separately authorized read-only checks, Stage 2. Proposed one-ledger write rehearsal
+### Community 504 - ".test_prepared_ledger_sync_shares_queue_and_preserves_operational_workspace"
+Cohesion: 0.47
+Nodes (3): assign(), switch(), switch_headers()
+
+### Community 505 - "Proposed initial commercial migration runbook"
+Cohesion: 0.33
+Nodes (6): Authorize and prepare, Execute and verify, Pause and approve, Production decision gates, Proposed initial commercial migration runbook, Recover
 
 ### Community 508 - "P14 automatic provider detection and compatibility"
 Cohesion: 0.33
@@ -2054,9 +2112,13 @@ Nodes (10): Installed provider qualification worksheet, Launch or rebuild the de
 Cohesion: 0.40
 Nodes (5): 2.1 Intra-State GST Calculation (CGST/SGST Resolved Independently), 2.2 Customer Ledger Classification Blocking, 2.3 GST Sync Atomicity, 2.4 GST Conflict Detection (Overlapping Effective-Date Intervals), 2. Changes by Area
 
-### Community 511 - "customer_post_delete"
-Cohesion: 0.67
-Nodes (4): _customer_company(), customer_post_delete(), customer_post_save(), _customer_scope()
+### Community 511 - "Tally company identity read-only verification plan"
+Cohesion: 0.33
+Nodes (6): Authorization and setup, Expected evidence, Procedure after authorization, Safety boundaries, Stop conditions, Tally company identity read-only verification plan
+
+### Community 512 - "TallyLedgerSerializer"
+Cohesion: 0.16
+Nodes (7): TallyCustomerMappingSerializer, Meta, TallyLedgerSerializer, Meta, CustomerMappingListView, LedgerLinkView, LedgerUnlinkView
 
 ### Community 513 - "PasswordBox"
 Cohesion: 0.29
@@ -2086,6 +2148,14 @@ Nodes (4): 0037_tally_gst_rate.py (New), 0038_tally_stock_deduction_authorizatio
 Cohesion: 0.50
 Nodes (4): 8. Final GO/NO-GO Verdict, **Code correctness: PASS** — All 270 tests pass (86 Django + 174 .NET + 1 env-gated skip). GST data flows end-to-end with independent CGST/SGST/IGST resolution, conflict detection, and fail-closed behavior., **Code-level completeness: ALL DONE** — No further code changes are required. All blocking issues from R1.2S and R1.2T that could be fixed in code have been resolved., **Operational readiness: BLOCKED** — Four evidence items require live Tally verification and admin action before the first TEST_IMPORT can be authorized (see Section 7).
 
+### Community 525 - "frontend/AGENTS.md"
+Cohesion: 0.40
+Nodes (3): Architecture, Commands, Conventions
+
+### Community 526 - "@visibleForTesting"
+Cohesion: 0.50
+Nodes (3): seedSessionForTest, waitForIdle, productPrefetchUrl
+
 ### Community 527 - "Expander"
 Cohesion: 0.50
 Nodes (4): AdvancedSettings, ManualPairing, SupportSettings, Expander
@@ -2095,8 +2165,8 @@ Cohesion: 0.67
 Nodes (3): PairingForm, TestRegistrationPanel, StackPanel
 
 ### Community 544 - "P10 standalone PWA preparation"
-Cohesion: 0.15
-Nodes (11): Batch 5 installed coverage, Confirmed gaps and changes, Focused evidence, P07 application-wide realtime synchronization, Surface review, Batch 3 cold launch, Batch 4 installed environment · 18 December 2026, Batch 5 operator-approved certificate scope · 18 December 2026 (+3 more)
+Cohesion: 0.11
+Nodes (16): Batch 5 installed coverage, Confirmed gaps and changes, Focused evidence, P07 application-wide realtime synchronization, Surface review, Batch 3 cold launch, Batch 4 installed environment · 18 December 2026, Batch 5 operator-approved certificate scope · 18 December 2026 (+8 more)
 
 ### Community 546 - "P14B GST history and accounting readiness"
 Cohesion: 0.40
@@ -2105,21 +2175,21 @@ Nodes (4): Accounting readiness, GST history, P14B GST history and accounting re
 ## Knowledge Gaps
 - **4471 isolated node(s):** `stock_flow_backend`, `date-fns`, `react-dom`, `sharp`, `web-push` (+4466 more)
   These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 8997 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **135 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **137 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `A. Existing engine and installed baseline` connect `.dispatch_order` to `tally/services.py`, `dispatch_readiness.py`, `Task`, `captureCommercialWorkspace`, `Batch 6 installed invoice continuation`, `ConnectionSettings`, `canonical_hash`, `DispatchInvoiceSerializer`?**
-  _High betweenness centrality (0.097) - this node is a cross-community bridge._
+- **Why does `A. Existing engine and installed baseline` connect `.dispatch_order` to `dispatch_readiness.py`, `tally/services.py`, `captureCommercialWorkspace`, `SqliteSettingsRepository`, `OutboundInvoice`, `Batch 6 installed invoice continuation`, `canonical_hash`, `DispatchInvoiceSerializer`?**
+  _High betweenness centrality (0.099) - this node is a cross-community bridge._
 - **Are the 82 inferred relationships involving `XmlTallyDataSource` (e.g. with `.NET 8 Agent Connector (`tally-agent/`)` and `C. Task 1 — Pipeline walkthrough`) actually correct?**
   _`XmlTallyDataSource` has 82 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `stock_flow_backend`, `date-fns`, `react-dom` to the rest of the system?**
   _4471 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `package:dio/dio.dart` be split into smaller, more focused modules?**
-  _Cohesion score 0.04343971631205674 - nodes in this community are weakly interconnected._
+- **Should `dispatch_readiness.py` be split into smaller, more focused modules?**
+  _Cohesion score 0.05643564356435644 - nodes in this community are weakly interconnected._
 - **Why does `TallyInvoicePreparation()` connect `captureCommercialWorkspace` to `types/order.ts`, `PageLoading`, `toastError`, `.dispatch_order`?**
-  _High betweenness centrality (0.087) - this node is a cross-community bridge._
+  _High betweenness centrality (0.089) - this node is a cross-community bridge._
 - **Are the 34 inferred relationships involving `ConnectionSettings` (e.g. with `1. Connector connectivity status` and `Stage 3 - Scope Verification (COMPLETED)`) actually correct?**
   _`ConnectionSettings` has 34 INFERRED edges - model-reasoned connections that need verification._
 - **Should `Mobile Models & Domain Helpers` be split into smaller, more focused modules?**

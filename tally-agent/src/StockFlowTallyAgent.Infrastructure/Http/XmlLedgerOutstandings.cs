@@ -277,7 +277,7 @@ public partial class XmlTallyDataSource
         {
             report = await PostXmlAsync(endpoint, reportRequest.ToString(SaveOptions.DisableFormatting), ct,
                 outstandingReport: true, diagnosticOperation: "ledger-outstanding", allowEmptyReport: true);
-            try { rows = ReadOutstandingReport(report, asOf); }
+            try { rows = ReadOutstandingReport(report, asOf, out namedBillsOnly); }
             catch (InvalidDataException ex) { throw new UnsupportedLedgerOutstandingReportException(ex); }
         }
         catch (UnsupportedLedgerOutstandingReportException ex) when (nativeBillFallback &&
@@ -378,6 +378,14 @@ public partial class XmlTallyDataSource
 
     internal static IReadOnlyList<OutstandingReportRow> ReadOutstandingReport(XDocument report, DateOnly asOf)
     {
+        var rows = ReadOutstandingReport(report, asOf, out var namedOnly);
+        if (namedOnly) throw new InvalidDataException("The on-account amount is unavailable.");
+        return rows;
+    }
+
+    internal static IReadOnlyList<OutstandingReportRow> ReadOutstandingReport(XDocument report, DateOnly asOf, out bool namedOnly)
+    {
+        namedOnly = false;
         // This export supplies report rows, not native bill identities or an all-ledger zero census.
         var fields = report.Root?.Name == "ENVELOPE" ? report.Root.Elements().ToArray() : [];
         if (report.Root?.Name == "ENVELOPE" && fields.Length == 0)
@@ -405,12 +413,22 @@ public partial class XmlTallyDataSource
                 throw new InvalidDataException("Ledger Outstandings dates disagree with the requested accounting date.");
             var pending = FinancialAmount.Parse(block[2].Value).Value;
             var opening = FinancialAmount.Parse(block[1].Value).Value;
+            if (reference.Value.Trim().Equals("On Account", StringComparison.OrdinalIgnoreCase)
+                && dueDate is null && days is null && string.IsNullOrWhiteSpace(block[1].Value)
+                && string.IsNullOrWhiteSpace(block[2].Value))
+            {
+                namedOnly = true;
+                continue;
+            }
             if (pending is null || decimal.Round(pending.Value, 2) != pending.Value
                 || (opening is null && !string.IsNullOrWhiteSpace(block[1].Value)))
                 throw new InvalidDataException("Ledger Outstandings returned unsupported monetary evidence.");
             rows.Add(new(reference.Value.Trim(), billDate, opening, pending.Value, dueDate, days));
         }
-        return rows;
+        if (!namedOnly) return rows;
+        var named = rows.Where(row => !row.Reference.Equals("On Account", StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (named.Length == 0) throw new InvalidDataException("The report supplied no verified named amounts.");
+        return named;
     }
 
     private static DateOnly? OutstandingDate(string value)

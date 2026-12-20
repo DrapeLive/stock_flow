@@ -28,8 +28,10 @@ internal static class RoutineFinancialSync
 
     internal static async Task<string> PublishLedgerOutstandingsAsync(TallyBackendClient backend, ConnectionSettings settings,
         XmlTallyDataSource source, string endpoint, string name, Guid company, Guid epoch, CustomerRefreshRuntime runtime,
-        CancellationToken ct, IProgress<SyncProgress>? progress, IReadOnlyDictionary<string, LedgerRevision>? revisions)
+        CancellationToken ct, IProgress<SyncProgress>? progress, IReadOnlyDictionary<string, LedgerRevision>? revisions,
+        Guid? afterPlan = null, Stopwatch? continuationTime = null, int remainingPages = 3)
     {
+        continuationTime ??= Stopwatch.StartNew();
         const string deferred = " Remaining outstanding checks will continue after pending invoices.";
         var lastPriorityCheck = Stopwatch.StartNew();
         var timing = Stopwatch.StartNew();
@@ -38,7 +40,7 @@ internal static class RoutineFinancialSync
             : new Dictionary<string, long>();
         var plan = await backend.FleetAsync(settings, new
             { action = "ledger_outstandings_plan", supports_bulk = true, supports_bill_tracking = true, supports_inactive = true,
-              ledger_revisions = ledgerRevisions, change_driven = true }, ct);
+              ledger_revisions = ledgerRevisions, change_driven = true, after_plan = afterPlan }, ct);
         if (plan.GetProperty("company_guid").GetGuid() != company || plan.GetProperty("epoch").GetGuid() != epoch)
             throw new InvalidDataException("The outstanding plan belongs to a different Tally company or source generation.");
         var ledgers = plan.GetProperty("ledgers").EnumerateObject().ToArray();
@@ -227,7 +229,11 @@ internal static class RoutineFinancialSync
                         var scoped = await source.ReadLedgerOutstandingsAsync(endpoint, name, company,
                             ledger.Value.GetProperty("name").GetString()!, ledger.Name, from, asOf, ct,
                             nativeBillFallback: native is null, observedRevision: observedRevision, expectedRevision: expectedRevision);
-                        report = XmlTallyDataSource.WithNativeBillEvidence(scoped, report);
+                        if (scoped.NamedBillsOnly && ledger.Value.TryGetProperty("retain_scoped", out var retainGross)
+                            && retainGross.GetBoolean())
+                            report = null;
+                        else
+                            report = scoped.NamedBillsOnly ? report ?? scoped : XmlTallyDataSource.WithNativeBillEvidence(scoped, report);
                         outcome = scoped.NamedBillsOnly ? "UNAVAILABLE" : "OBSERVED";
                     }
                     catch (UnsupportedLedgerOutstandingReportException ex)
@@ -285,8 +291,17 @@ internal static class RoutineFinancialSync
                 foreach (var (identity, revision) in observedRevisions) checkedRevisions.Add(identity, revision);
             }
         }
-        return bulkStatus + (attempted == 0 ? "" :
+        var summary = bulkStatus + (attempted == 0 ? "" :
             $" Outstanding observed for {observed:N0} of {attempted:N0} targeted ledgers. {published:N0} updated.");
+        if (attempted > 0 && remainingPages > 1 && continuationTime.Elapsed < TimeSpan.FromSeconds(20)
+            && plan.TryGetProperty("more_outstanding", out var more) && more.GetBoolean()
+            && !await InvoiceHasPriorityAsync(backend, settings, ct))
+        {
+            TallyRuntimeDirectory.Verify(new Uri(endpoint), runtime.DataDirectory, runtime.ProviderVersion);
+            return summary + await PublishLedgerOutstandingsAsync(backend, settings, source, endpoint, name, company,
+                epoch, runtime, ct, progress, revisions, plan.GetProperty("sync_id").GetGuid(), continuationTime, remainingPages - 1);
+        }
+        return summary;
 
         async Task<bool> ShouldYieldAsync()
         {
