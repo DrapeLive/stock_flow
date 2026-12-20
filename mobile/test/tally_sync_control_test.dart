@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http_mock_adapter/http_mock_adapter.dart';
 import 'package:stock_flow_admin/features/tally/tally_sync_control.dart';
+import 'package:stock_flow_admin/features/tally/tally_sync_status_screen.dart';
 
 import 'helpers.dart';
 
@@ -86,6 +87,42 @@ void main() {
       data: Matchers.any,
     );
   }
+
+  testWidgets('shows financial updates under the existing master schedule',
+      (tester) async {
+    useTallSurface(tester);
+    mockGet('/api/tally/connections/', body: [connection()]);
+    mockGet('/api/tally/sync-requests/', query: {
+      'connection': 41,
+      'page': 1,
+      'page_size': 10,
+    }, body: {
+      'results': [],
+      'components': {
+        'voucher_history': {
+          'scheduled_with': 'master',
+          'automatic': true,
+          'records': 240,
+        },
+      },
+    });
+    mockGet('/api/tally/sync-runs/',
+        query: {'connection': 41, 'page': 1, 'page_size': 20},
+        body: {'results': []});
+    mockGet('/api/tally/connections/41/schedule/', body: {
+      'minimums': {'master': 300},
+      'intervals': {'master': 1800},
+    });
+    await pumpScreen(tester, const TallySyncStatusScreen(), container);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('240 records · Runs with scheduled master sync'),
+        findsOneWidget);
+    expect(find.text('Financial updates follow the master sync schedule.'),
+        findsOneWidget);
+    expect(
+        find.textContaining('awaiting provider qualification'), findsNothing);
+  });
 
   Future<void> pumpControl(WidgetTester tester, {bool compact = false}) async {
     useTallSurface(tester);

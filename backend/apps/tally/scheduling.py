@@ -85,8 +85,16 @@ def configured_intervals(context):
 
 def component_diagnostics(connection, context, master):
     from . import actual_financial, financial_capture
+    from .automatic_onboarding import INSTALLED
+    from .company_onboarding import active_scope
     from .models import TallyOutstandingSnapshot
+    from .routine_financial import company_authority
 
+    scope = active_scope(connection)
+    scheduled_with_master = (scope and scope.get("automatic_contract") == INSTALLED
+                             and scope.get("workspace_revision") == context.provenance
+                             and company_authority(connection, scope) is not None)
+    automatic = master["effective_interval_seconds"] is not None
     result = {"master": {
         "state": master["request_state"], "last_success": master["last_verified_success"],
         "interval_seconds": master["effective_interval_seconds"], "changes": master.get("change_counts"),
@@ -107,12 +115,16 @@ def component_diagnostics(connection, context, master):
                 reconciliation__financial_capture__initial_paged=True, reconciliation__movements_verified=True)
             eligible = eligible | initial.filter(published | Q(status="SUPERSEDED", sync_run__status="SUPERSEDED"))
         row = eligible.select_related("sync_run").order_by("-snapshot_at", "-pk").first()
-        scope = row.reconciliation["financial_capture"] if row else {}
-        result[key] = {"state": "VERIFIED_SNAPSHOT" if row else "UNAVAILABLE", "automatic": False,
-                       "last_success": row.completed_at if row else None, "as_of": scope.get("accounting_date"),
+        capture = row.reconciliation["financial_capture"] if row else {}
+        result[key] = {"state": "VERIFIED_SNAPSHOT" if row else "UNAVAILABLE",
+                       "last_success": row.completed_at if row else None, "as_of": capture.get("accounting_date"),
                        "records": (row.reconciliation.get("voucher_count", row.sync_run.total_voucher_count)
                                    if key == "voucher_history"
                                    else row.sync_run.total_ledger_count) if row else None}
+        if scheduled_with_master:
+            result[key].update(scheduled_with="master", automatic=automatic)
+        else:
+            result[key]["automatic"] = False
     return result
 
 

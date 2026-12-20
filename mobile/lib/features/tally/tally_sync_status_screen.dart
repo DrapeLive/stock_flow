@@ -116,6 +116,9 @@ class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
     final minimums = _schedule['minimums'] as Map? ?? const {};
     final intervals = _schedule['intervals'] as Map? ?? const {};
     final master = _requests['scheduling'] as Map? ?? const {};
+    final components = _requests['components'] as Map? ?? const {};
+    final financialFollowsMaster = components.values
+        .any((item) => item is Map && item['scheduled_with'] == 'master');
     final maximum = _schedule['maximum'] as int?;
     final operations = _scheduleLabels.keys.where(minimums.containsKey);
     final nextDue = master['next_due_at'];
@@ -174,8 +177,9 @@ class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
                 child: Text(_savingSchedule ? 'Saving…' : 'Save sync settings'),
               ),
             ],
-            if (operations.isNotEmpty &&
-                operations.every((operation) => operation == 'master'))
+            if (financialFollowsMaster)
+              const Text('Financial updates follow the master sync schedule.')
+            else if (operations.length == 1 && operations.first == 'master')
               const Text(
                   'Automatic accounting sync is awaiting provider qualification.'),
           ],
@@ -216,7 +220,11 @@ class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
                       ])
                         if (counts[name] case final int count)
                           '${tallyCount(count)} $label',
-                    if (component['automatic'] == false)
+                    if (component['scheduled_with'] == 'master')
+                      component['automatic'] == true
+                          ? 'Runs with scheduled master sync'
+                          : 'Scheduled master sync is off'
+                    else if (component['automatic'] == false)
                       'Routine sync awaiting qualification',
                   ].join(' · ')),
                 ),
@@ -265,7 +273,8 @@ class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
                   if (_error != null) TallyErrorBox(_error!),
                   ValueListenableBuilder(
                     valueListenable: ApiClient.commercialReadRevision,
-                    builder: (context, revision, child) => ValueListenableBuilder(
+                    builder: (context, revision, child) =>
+                        ValueListenableBuilder(
                       valueListenable: repos.tally.ledgerHistoryStatus,
                       builder: (context, status, child) {
                         if (status == null ||

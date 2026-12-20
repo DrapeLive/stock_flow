@@ -92,6 +92,24 @@ class SchedulingTests(ActivationFixture):
     claim_url = "/api/tally/connector/sync-requests/"
     admin_url = "/api/tally/sync-requests/"
 
+    def test_financial_status_shares_the_authorized_master_schedule(self):
+        from .automatic_onboarding import INSTALLED
+
+        context = operating_context(self.brand.pk)
+        scope = {"automatic_contract": INSTALLED, "workspace_revision": context.provenance}
+        now = timezone.now()
+        with (mock.patch("apps.tally.company_onboarding.active_scope", return_value=scope),
+              mock.patch("apps.tally.routine_financial.company_authority", return_value=object()) as authority):
+            for interval, qualified in ((900, True), (None, True), (900, False)):
+                with self.subTest(interval=interval, qualified=qualified):
+                    if not qualified:
+                        authority.return_value = None
+                    master = scheduling.master_diagnostics(self.first, interval, now, include_checkpoints=False)
+                    status = scheduling.component_diagnostics(self.first, context, master)
+                    for component in ("voucher_history", "ledger_balance", "outstanding"):
+                        self.assertEqual(status[component].get("scheduled_with"), "master" if qualified else None)
+                        self.assertIs(status[component]["automatic"], qualified and interval is not None)
+
     def test_master_status_preserves_last_good_and_independent_balance_coverage(self):
         now = timezone.now()
         scope = {"company": self.brand, "connection": self.first, "workspace_revision": 1}
