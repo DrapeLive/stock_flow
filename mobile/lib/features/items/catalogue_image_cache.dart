@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/api/api_client.dart';
 import '../../core/cache/app_cache.dart';
 import '../../core/config/app_config.dart';
+import '../../core/sync/offline_entitlement.dart';
 import '../../data/catalogue_database.dart';
 import 'catalogue_sync.dart';
 
@@ -28,6 +29,8 @@ typedef ImageCoverage = ({
 enum _State { ready, unavailable, failed, lowStorage }
 
 typedef _Result = ({_State state, File? file, int bytes});
+typedef CataloguePhoto = ({File file, int deadline});
+typedef _RecentPhoto = ({CataloguePhoto photo, OfflineSession? authority, int expiresAtTick});
 
 class _ImageJob {
   _ImageJob(this.owner, this.url, this.epoch);
@@ -40,7 +43,9 @@ class _ImageJob {
 /// Retains the display versions from the committed catalogue in app-private
 /// storage. The temporary browsing cache can still evict its own entries.
 class CatalogueImageCache {
-  CatalogueImageCache._();
+  CatalogueImageCache._() {
+    _store.imageAccessRevision.addListener(_invalidatePhotos);
+  }
   static final instance = CatalogueImageCache._();
   static bool get enabled =>
       AppConfig.localCatalogue &&
@@ -69,6 +74,8 @@ class CatalogueImageCache {
   final _visible = Queue<_ImageJob>();
   final _background = Queue<_ImageJob>();
   final _jobs = <(String, String), _ImageJob>{};
+  final _recentPhotos = <(String, String), _RecentPhoto>{};
+  final _elapsed = Stopwatch()..start();
   var _active = 0;
   var _visibleBurst = 0;
   var _epoch = 0;
@@ -81,6 +88,7 @@ class CatalogueImageCache {
   DateTime? _retryImagesAt;
   Timer? _expiry;
   int? _deadline;
+  Future<Directory>? _root;
 
   @visibleForTesting
   Future<int> Function()? storageProbe;
@@ -98,8 +106,15 @@ class CatalogueImageCache {
     }
   }
 
-  Future<Directory> _directory() async => Directory(
-      '${(await getApplicationSupportDirectory()).path}/catalogue-images');
+  Future<Directory> _directory() async {
+    try {
+      return await (_root ??= getApplicationSupportDirectory().then(
+          (root) => Directory('${root.path}/catalogue-images')));
+    } catch (_) {
+      _root = null;
+      rethrow;
+    }
+  }
 
   static String fileKey(String owner, String url) =>
       sha256.convert(utf8.encode(jsonEncode([owner, url]))).toString();
@@ -108,6 +123,11 @@ class CatalogueImageCache {
       epoch == _epoch &&
       _blockedOwner != owner &&
       CatalogueSync.retainedOwner() == owner;
+
+  void _invalidatePhotos() {
+    _recentPhotos.clear();
+    accessRevision.value++;
+  }
 
   void suspendAuthorization() {
     _blockedOwner = CatalogueSync.retainedOwner();
@@ -124,7 +144,7 @@ class CatalogueImageCache {
         DateTime.fromMillisecondsSinceEpoch(deadline)
             .difference(DateTime.now()), () {
       coverage.value = null;
-      accessRevision.value++;
+      _invalidatePhotos();
     });
     if (wasExpired) accessRevision.value++;
   }
@@ -166,7 +186,6 @@ class CatalogueImageCache {
     if (_authorizedImages != authorization) {
       _authorizedImages = authorization;
       coverage.value = null;
-      accessRevision.value++;
     }
     // Stock-only deltas advance the catalogue cursor without changing any
     // image references. Reuse the last census for the same image revision.
@@ -246,35 +265,86 @@ class CatalogueImageCache {
     }
   }
 
-  Future<({File file, int deadline})?> visible(String url) async {
+  CataloguePhoto? retainedPhoto(String owner, List<String> urls) {
+    if (!_current(owner, _epoch)) return null;
+    final authority = OfflineEntitlement.authority(AppCache.sessionGet('access'));
+    if (authority == null) return null;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final url in urls) {
+      final key = (owner, url);
+      final entry = _recentPhotos.remove(key);
+      if (entry != null && entry.authority == authority &&
+          entry.expiresAtTick > _elapsed.elapsedMilliseconds &&
+          entry.photo.deadline > now) {
+        _recentPhotos[key] = entry;
+        return entry.photo;
+      }
+    }
+    return null;
+  }
+
+  CataloguePhoto? _remember(String owner, String url, File file, int deadline,
+      OfflineSession? authority) {
+    final remaining = deadline - DateTime.now().millisecondsSinceEpoch;
+    if (remaining <= 0) return null;
+    final photo = (file: file, deadline: deadline);
+    if (authority == null) return photo;
+    final key = (owner, url);
+    _recentPhotos.remove(key);
+    _recentPhotos[key] = (photo: photo, authority: authority,
+        expiresAtTick: _elapsed.elapsedMilliseconds + remaining);
+    if (_recentPhotos.length > 256) _recentPhotos.remove(_recentPhotos.keys.first);
+    return photo;
+  }
+
+  static bool _recentlyMissing(Map<String, Object?>? version) =>
+      version?['hash'] == null && version?['checked_at'] is int &&
+      DateTime.now().millisecondsSinceEpoch - (version!['checked_at'] as int) <
+          const Duration(minutes: 30).inMilliseconds;
+
+  Future<CataloguePhoto?> visible(String url) => firstVisible([url]);
+
+  Future<CataloguePhoto?> firstVisible(List<String> urls) async {
     if (!enabled ||
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
       return null;
     }
     final owner = CatalogueSync.retainedOwner();
     if (owner == null) return null;
+    final ready = retainedPhoto(owner, urls);
+    if (ready != null) return ready;
     final epoch = _epoch;
-    final before = await _store.imageDeadline(owner, url);
-    if (before == null || !_current(owner, epoch)) return null;
-    _lease(before);
+    final access = _store.imageAccessRevision.value;
+    final authority = OfflineEntitlement.authority(AppCache.sessionGet('access'));
+    bool current() => _current(owner, epoch) &&
+        _store.imageAccessRevision.value == access &&
+        OfflineEntitlement.authority(AppCache.sessionGet('access')) == authority;
+    final candidates = await _store.authorizedImages(owner, urls);
+    if (candidates == null || !current()) return null;
+    _lease(candidates.deadline);
     final directory = await _directory();
-    final cached = File('${directory.path}/${fileKey(owner, url)}');
-    final version = await _store.imageVersion(owner, url);
-    // A stored thumbnail can render immediately while both download slots
-    // are busy. It still has to belong to the current authorized projection.
-    if (version?['hash'] is String &&
-        await cached.exists() && await cached.length() == version?['bytes']) {
-      final deadline = await _store.imageDeadline(owner, url);
-      return deadline != null && _current(owner, epoch)
-          ? (file: cached, deadline: deadline)
-          : null;
+    for (final url in urls) {
+      final version = candidates.versions[url];
+      if (version?['hash'] is! String) continue;
+      final cached = File('${directory.path}/${fileKey(owner, url)}');
+      if (await cached.exists() && await cached.length() == version?['bytes']) {
+        return current()
+            ? _remember(owner, url, cached, candidates.deadline, authority)
+            : null;
+      }
     }
-    final result = await _obtain(owner, url, epoch, foreground: true);
-    final deadline = await _store.imageDeadline(owner, url);
-    final file = result.file;
-    return file != null && deadline != null && _current(owner, epoch)
-        ? (file: file, deadline: deadline)
-        : null;
+    for (final url in urls) {
+      if (!current()) return null;
+      final version = candidates.versions[url];
+      if (version == null || _recentlyMissing(version)) continue;
+      final result = await _obtain(owner, url, epoch, foreground: true);
+      final file = result.file;
+      if (file == null) continue;
+      final deadline = await _store.imageDeadline(owner, url);
+      if (deadline == null || !current()) return null;
+      return _remember(owner, url, file, deadline, authority);
+    }
+    return null;
   }
 
   Future<_Result> _obtain(String owner, String url, int epoch,
@@ -288,7 +358,11 @@ class CatalogueImageCache {
       return existing.done.future;
     }
     final job = _jobs[key] = _ImageJob(owner, url, epoch);
-    (foreground ? _visible : _background).addLast(job);
+    if (foreground) {
+      _visible.addFirst(job);
+    } else {
+      _background.addLast(job);
+    }
     _dispatch();
     return job.done.future;
   }
@@ -336,11 +410,7 @@ class CatalogueImageCache {
         }
         return (state: _State.ready, file: file, bytes: size);
       }
-      if (version?['hash'] == null &&
-          version != null &&
-          DateTime.now().millisecondsSinceEpoch -
-                  (version['checked_at'] as int) <
-              const Duration(minutes: 30).inMilliseconds) return _missing;
+      if (_recentlyMissing(version)) return _missing;
 
       final free = await (storageProbe?.call() ??
           _channel
@@ -456,7 +526,7 @@ class CatalogueImageCache {
     _expiry?.cancel();
     _deadline = null;
     coverage.value = null;
-    accessRevision.value++;
+    _invalidatePhotos();
     final pending = [for (final job in _jobs.values) job.done.future];
     for (final queue in [_visible, _background]) {
       while (queue.isNotEmpty) {

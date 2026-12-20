@@ -47,15 +47,18 @@ void main() {
       await sync.synchronize(owner, (_) {});
       final initialMs = sw.elapsedMilliseconds;
       sw.reset();
-      final first = (await store.read(owner))!;
+      final first = (await store.read(owner, includeTotal: true))!;
       final warmMs = sw.elapsedMilliseconds;
       expect(first.rows, hasLength(80));
       expect(first.more, isTrue);
+      expect(first.total, greaterThan(first.rows.length));
       final row = first.rows.first;
       final id = row['id'];
       final qr = ((row['variants'] as List).first as Map)['qr_code'] as String;
       sw.reset();
-      expect((await store.read(owner, qr: qr))!.rows.single['id'], id);
+      final matched = (await store.read(owner, qr: qr, includeTotal: true))!;
+      expect(matched.rows.single['id'], id);
+      expect(matched.total, first.total);
       final qrMs = sw.elapsedMilliseconds;
       final renamed =
           'Catalogue changed on device ${DateTime.now().millisecondsSinceEpoch}';

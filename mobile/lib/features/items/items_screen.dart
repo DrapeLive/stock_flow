@@ -81,6 +81,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   bool _hasMoreCatalogue = false;
   bool _hasRetainedCatalogue = false;
   bool _loadingMore = false;
+  int? _catalogueTotal;
   (int, String)? _cataloguePublication;
   (StockTab, String, String, String)? _catalogueQuery;
   String? _displayedCatalogueOwner;
@@ -156,6 +157,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       if (mounted) {
         setState(() {
           _items = const [];
+          _catalogueTotal = null;
           _hasMoreCatalogue = false;
           _hasRetainedCatalogue = false;
           _loadingMore = false;
@@ -173,6 +175,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     final items = append ? [..._items] : <ItemStockEntry>[];
     var before = items.lastOrNull?.id ?? (1 << 62);
     var publication = append ? _cataloguePublication : null;
+    var catalogueTotal = append ? _catalogueTotal : null;
     var groups = _orderGroups;
     var matches = items.where((item) => _matchesStockTab(item, tab, groups, qr)).length;
     var more = false;
@@ -181,11 +184,13 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       do {
         final cached = await CatalogueDatabase.instance.read(owner,
             limit: publication == null ? 2 * _pageSize : _pageSize,
+            includeTotal: catalogueTotal == null,
             before: before, search: search, qr: qr,
             category: category);
         if (!current()) return;
         if (cached == null) {
           items.clear();
+          catalogueTotal = null;
           expiry = null;
           break;
         }
@@ -199,6 +204,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
           return;
         }
         publication = readPublication;
+        catalogueTotal ??= cached.total;
         if (expiry == null) {
           final options = jsonDecode(cached.state['options'] as String)
               as Map<String, dynamic>;
@@ -217,15 +223,20 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       try {
         final live = await repos.item.liveStockList();
         items..clear()..addAll(live);
+        catalogueTotal = live.length;
       } catch (_) {
         items.clear();
+        catalogueTotal = null;
       }
       expiry = null;
       more = false;
     }
     if (!current()) return;
     final retained = expiry != null && expiry > DateTime.now().millisecondsSinceEpoch;
-    if (expiry != null && !retained) items.clear();
+    if (expiry != null && !retained) {
+      items.clear();
+      catalogueTotal = null;
+    }
     _catalogueExpiry?.cancel();
     if (retained) {
       _catalogueExpiry = Timer(
@@ -234,6 +245,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
         if (!mounted) return;
         setState(() {
           _items = const [];
+          _catalogueTotal = null;
           _hasRetainedCatalogue = false;
         });
         unawaited(_readCatalogue());
@@ -242,6 +254,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     setState(() {
       _displayedCatalogueOwner = owner;
       _items = items;
+      _catalogueTotal = catalogueTotal;
       _cataloguePublication = retained ? publication : null;
       _catalogueQuery = retained ? query : null;
       _orderGroups = groups;
@@ -518,6 +531,12 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     if (AppConfig.localCatalogue) ref.watch(sessionProvider);
     final filtered = _filteredItems;
     final ordered = _filteredOrdered;
+    final catalogueOwner = _hasRetainedCatalogue
+        ? CatalogueSync.retainedOwner()
+        : CatalogueSync.owner();
+    final totalItems = !AppConfig.localCatalogue
+        ? _items.length
+        : _displayedCatalogueOwner == catalogueOwner ? _catalogueTotal : null;
 
     return AdminScaffold(
       activePath: '/admin/items',
@@ -529,7 +548,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
             padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
             child: Row(
               children: [
-                Text(_hasMoreCatalogue ? 'Items loaded' : 'Total Items',
+                const Text('Total Items',
                     style: TextStyle(fontSize: 12, color: Color(0xFF9CA3AF))),
                 const SizedBox(width: 8),
                 Container(
@@ -541,7 +560,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                     border: Border.all(
                         color: AppColors.primary.withValues(alpha: 0.2)),
                   ),
-                  child: Text('${_items.length}',
+                  child: Text(totalItems?.toString() ?? '—',
                       style: const TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,

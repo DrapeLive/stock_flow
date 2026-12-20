@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -671,7 +670,9 @@ class _ScopedCataloguePhoto extends StatelessWidget {
       final owner = CatalogueSync.retainedOwner();
       if (owner == null) return placeholder;
       return _RetainedCataloguePhoto(
-          key: ValueKey((owner, photos.join('\n'), CatalogueImageCache.instance.accessRevision.value)),
+          key: ValueKey((owner, photos.join('\n'),
+            CatalogueImageCache.instance.accessRevision.value,
+            ApiClient.commercialReadRevision.value)),
           owner: owner, photos: photos, fit: fit, decodeSide: decodeSide, placeholder: placeholder);
     },
   );
@@ -691,7 +692,8 @@ class _RetainedCataloguePhoto extends StatefulWidget {
 }
 
 class _RetainedCataloguePhotoState extends State<_RetainedCataloguePhoto> {
-  Future<({File file, int deadline})?>? _image;
+  Future<CataloguePhoto?>? _image;
+  CataloguePhoto? _initialPhoto;
   StreamSubscription<(String, String)>? _savedPhotos;
   bool _pending = false;
   bool _hasImage = false;
@@ -699,8 +701,11 @@ class _RetainedCataloguePhotoState extends State<_RetainedCataloguePhoto> {
   @override
   void initState() {
     super.initState();
-    _image = _load();
-    _savedPhotos = CatalogueImageCache.instance.savedPhotos.listen((photo) {
+    final cache = CatalogueImageCache.instance;
+    _initialPhoto = cache.retainedPhoto(widget.owner, widget.photos);
+    _hasImage = _initialPhoto != null;
+    if (!_hasImage) _image = _load();
+    _savedPhotos = cache.savedPhotos.listen((photo) {
       if (mounted && !_pending && !_hasImage && photo.$1 == widget.owner &&
           widget.photos.contains(photo.$2)) {
         setState(() => _image = _load());
@@ -708,19 +713,13 @@ class _RetainedCataloguePhotoState extends State<_RetainedCataloguePhoto> {
     });
   }
 
-  Future<({File file, int deadline})?> _load() async {
+  Future<CataloguePhoto?> _load() async {
     _pending = true;
     try {
-      for (final url in widget.photos) {
-        if (!mounted || CatalogueSync.retainedOwner() != widget.owner) break;
-        final result = await CatalogueImageCache.instance.visible(url)
-            .catchError((Object _) => null);
-        if (result != null) {
-          _hasImage = true;
-          return result;
-        }
-      }
-      return null;
+      final result = await CatalogueImageCache.instance.firstVisible(widget.photos)
+          .catchError((Object _) => null);
+      _hasImage = result != null;
+      return result;
     } finally {
       _pending = false;
     }
@@ -733,8 +732,9 @@ class _RetainedCataloguePhotoState extends State<_RetainedCataloguePhoto> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<({File file, int deadline})?>(
+  Widget build(BuildContext context) => FutureBuilder<CataloguePhoto?>(
     future: _image,
+    initialData: _initialPhoto,
     builder: (context, snapshot) {
       final image = snapshot.data;
       if (image == null || image.deadline <= DateTime.now().millisecondsSinceEpoch) {

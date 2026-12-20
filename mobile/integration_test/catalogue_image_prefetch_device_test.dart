@@ -272,6 +272,9 @@ void main() {
     final offlineMs = await _paint(tester, unopened);
     await tester.runAsync(() async {
       expect(traffic.requests, isEmpty);
+      for (final url in unopened) {
+        expect(_cache.retainedPhoto(owner, [url]), isNotNull);
+      }
       debugPrint('P04_PREVIOUSLY_UNOPENED ${jsonEncode({
             'render_ms': offlineMs,
             'images': unopened.length
@@ -292,6 +295,7 @@ void main() {
       expect(traffic.requests, [replaced]);
       expect(traffic.bytes, _bodies(changed)[replaced]['bytes']);
       expect(await _file(root, owner, obsolete).exists(), isFalse);
+      expect(_cache.retainedPhoto(owner, [obsolete]), isNull);
       expect(await _cache.visible(obsolete), isNull);
       await _verify(root, owner, changed);
       debugPrint('P04_REPLACED ${jsonEncode({

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart' as cipher;
@@ -17,6 +18,7 @@ class CatalogueDatabase {
   static final instance = CatalogueDatabase._();
   static final directory = CatalogueDatabase._(encrypted: true);
   final bool encrypted;
+  final imageAccessRevision = ValueNotifier(0);
   Future<Database>? _opening;
 
   static Future<Database> openProtectedStore() => directory._db();
@@ -180,6 +182,31 @@ class CatalogueDatabase {
     final rows = await (await _db()).query('catalogue_image_versions',
         where: 'owner = ? AND url = ?', whereArgs: [owner, url]);
     return rows.firstOrNull;
+  }
+
+  Future<({int deadline, Map<String, Map<String, Object?>> versions})?>
+      authorizedImages(String owner, List<String> urls) async {
+    final db = await _db();
+    return db.transaction((tx) async {
+      final saved = await state(owner, tx);
+      final deadline = await _readDeadline(saved);
+      if (deadline == null) return null;
+      final versions = <String, Map<String, Object?>>{};
+      for (var offset = 0; offset < urls.length; offset += 100) {
+        final page = urls.skip(offset).take(100).toList();
+        final rows = await tx.rawQuery(
+            'SELECT DISTINCT r.url, v.hash, v.bytes, v.checked_at '
+            'FROM catalogue_image_refs r LEFT JOIN catalogue_image_versions v '
+            'ON r.owner = v.owner AND r.url = v.url '
+            'WHERE r.owner = ? AND r.slot = ? '
+            'AND r.url IN (${page.map((_) => '?').join(',')})',
+            [owner, saved!['slot'], ...page]);
+        for (final row in rows) {
+          versions[row['url'] as String] = row;
+        }
+      }
+      return (deadline: deadline, versions: versions);
+    });
   }
 
   Future<void> saveImageVersion(String owner, String url, String? hash, int bytes) async {
@@ -744,9 +771,10 @@ class CatalogueDatabase {
         : now + remaining;
   }
 
-  Future<({List<CatalogueRow> rows, bool more, Map<String, Object?> state})?>
+  Future<({List<CatalogueRow> rows, bool more, int? total, Map<String, Object?> state})?>
       read(String owner,
           {int limit = 80,
+          bool includeTotal = false,
           int before = 1 << 62,
           int? id,
           String search = '',
@@ -762,19 +790,23 @@ class CatalogueDatabase {
       final cutoff = time +
           (saved['server_offset'] as int) -
           Duration(days: saved['archive_days'] as int).inMilliseconds;
+      const active = 'owner = ? AND slot = ? AND (archived_at IS NULL OR archived_at > ?)';
+      final scope = [owner, saved['slot'], cutoff];
+      final total = includeTotal
+          ? Sqflite.firstIntValue(await tx.rawQuery(
+              'SELECT COUNT(*) FROM catalogue_items WHERE $active', scope))
+          : null;
       final rows = await tx.query('catalogue_items',
           columns: ['payload'],
           where:
-              'owner = ? AND slot = ? AND id < ? AND (archived_at IS NULL OR archived_at > ?)'
+              '$active AND id < ?'
               '${id == null ? '' : ' AND id = ?'}'
               '${search.isEmpty ? '' : ' AND instr(name, ?) > 0'}'
               '${category.isEmpty ? '' : ' AND category = ?'}'
               '${qr.isEmpty ? '' : ' AND id = (SELECT item FROM catalogue_qr WHERE owner = ? AND slot = ? AND qr = ?)'}',
           whereArgs: [
-            owner,
-            saved['slot'],
+            ...scope,
             before,
-            cutoff,
             if (id != null) id,
             if (search.isNotEmpty) search.toLowerCase(),
             if (category.isNotEmpty) category,
@@ -788,6 +820,7 @@ class CatalogueDatabase {
             .map((row) => jsonDecode(row['payload'] as String) as CatalogueRow)
             .toList(),
         more: rows.length > limit,
+        total: total,
         state: saved
       );
     });
@@ -836,7 +869,7 @@ class CatalogueDatabase {
     String? detailOwner,
   }) async {
     final db = await _db();
-    await db.transaction((tx) async {
+    final imageAccessChanged = await db.transaction((tx) async {
       if (!current()) throw StateError('Catalogue session changed.');
       final saved = await state(owner, tx);
       if (previous != null &&
@@ -987,7 +1020,9 @@ class CatalogueDatabase {
       }
       await batch.commit(noResult: true);
       if (!current()) throw StateError('Catalogue session changed.');
+      return checkpoint != null && imagesChanged;
     });
+    if (imageAccessChanged) imageAccessRevision.value++;
   }
 
   Future<void> clear([String? owner]) => _clear(owner, purgeDrafts: false);
@@ -1018,5 +1053,6 @@ class CatalogueDatabase {
             where: 'owner = ?', whereArgs: ['customer:$owner']);
       }
     });
+    if (!encrypted) imageAccessRevision.value++;
   }
 }
