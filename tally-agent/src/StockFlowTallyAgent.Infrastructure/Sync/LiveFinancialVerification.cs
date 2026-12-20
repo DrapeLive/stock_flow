@@ -17,7 +17,9 @@ internal sealed record LiveFinancialBasis(Guid Company, Guid Epoch, Guid Publica
 internal sealed record LiveFinancialEvidence(Guid Company, Guid Epoch, Guid Publication, DateTimeOffset ObservedAt,
     DateOnly From, DateOnly To, string Currency, string CensusSha256, int VoucherCount,
     IReadOnlyList<JsonElement> Vouchers, IReadOnlyList<ReviewedLedgerBalance> AffectedLedgers,
-    string ReferenceSha256, IReadOnlyList<FutureFinancialVoucher> FutureVouchers);
+    string ReferenceSha256, IReadOnlyList<FutureFinancialVoucher> FutureVouchers,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyDictionary<string, string>? ProviderCalculatedLedgers = null);
 
 internal sealed record FutureFinancialVoucher(
     [property: JsonPropertyName("voucher_guid")] string VoucherGuid,
@@ -272,6 +274,7 @@ internal static class LiveFinancialVerification
         var reconciled = 0;
         var groupedCount = 0;
         var inactiveCount = 0;
+        var providerCalculated = new Dictionary<string, string>(StringComparer.Ordinal);
         try
         {
             var verifiedMasters = pages is not null && masters is not null
@@ -282,10 +285,14 @@ internal static class LiveFinancialVerification
                 if (XmlTallyDataSource.ReconcileLedgerGroupBalance(report.Row, report.Group, key,
                         basis.From, basis.To, InitialPosted(key)) is { } balance)
                     grouped.Add(key, balance);
-            var ordinaryLedgers = verifiedMasters?.Components.GetValueOrDefault("ledgers")?.SourcePages
-                .SelectMany(page => page.Records)
+            var verifiedLedgerRows = verifiedMasters?.Components.GetValueOrDefault("ledgers")?.SourcePages
+                .SelectMany(page => page.Records).ToArray();
+            var ordinaryLedgers = verifiedLedgerRows?
                 .Where(row => row.GetProperty("data").GetProperty("group_external_id").GetString() is { Length: > 0 })
                 .Select(row => row.GetProperty("identity").GetString()!).ToHashSet(StringComparer.Ordinal);
+            var reservedLedgers = verifiedLedgerRows?
+                .Where(row => row.GetProperty("data").GetProperty("group_external_id").GetString() == "")
+                .ToDictionary(row => row.GetProperty("identity").GetString()!, StringComparer.Ordinal);
             if (ordinaryLedgers is not null)
             {
                 // Only a verified books-period census can independently establish no posted movements.
@@ -333,8 +340,25 @@ internal static class LiveFinancialVerification
                         witness = XmlTallyDataSource.ReconcileLedgerGroupBalance(report.Row, report.Group, key,
                             basis.From, basis.To, posted, ledger, candidate);
                     if (witness is not null) groupedCount++;
-                    var balance = witness ?? await source.ReadVerifiedLedgerMonthlySummaryAsync(endpoint, name, ledger, key,
-                        basis.From, basis.To, posted, ct, previous, candidate);
+                    ReviewedLedgerBalance balance;
+                    try
+                    {
+                        balance = witness ?? await source.ReadVerifiedLedgerMonthlySummaryAsync(endpoint, name, ledger, key,
+                            basis.From, basis.To, posted, ct, previous, candidate);
+                    }
+                    catch (InvalidDataException) when (posted.Count == 0 && reservedLedgers?.GetValueOrDefault(key) is { } reserved
+                        && !XmlTallyDataSource.IsProviderHeld(endpoint))
+                    {
+                        // The verified master marks Tally's reserved primary ledger. Its calculated P&L
+                        // report can contain period entries outside the complete posted voucher census.
+                        var digest = MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(new
+                        {
+                            basis.Company, basis.Epoch, basis.From, basis.To, census, reserved
+                        }));
+                        providerCalculated.Add(key, digest);
+                        evidence.Add(digest);
+                        continue;
+                    }
                     if (pages is null) balances.Add(balance);
                     else pages.AddBalance(balance);
                     evidence.Add(balance.report_sha256);
@@ -353,7 +377,9 @@ internal static class LiveFinancialVerification
             throw;
         }
         source.QualificationLog?.Info($"Ledger balances reconciled: {groupedCount - inactiveCount} from bulk reports, {inactiveCount} from explicit books openings and verified posting coverage, {reconciled - groupedCount} from exact ledger reads.");
-        pages?.Finish(opening.Count, affected.Count);
+        if (providerCalculated.Count != 0)
+            source.QualificationLog?.Info($"Provider-calculated balance held for {providerCalculated.Count} unposted reserved ledger(s).");
+        pages?.Finish(opening.Count, affected.Count - providerCalculated.Count);
         // Only a publication needs the second census to bracket its independent detail and balance reports.
         if (changes.Count != 0 || basis.Initial)
         {
@@ -377,7 +403,8 @@ internal static class LiveFinancialVerification
         if (future.Length != 0)
             evidence.Add(MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(future)));
         return new(basis.Company, basis.Epoch, basis.Publication, DateTimeOffset.UtcNow, basis.From, basis.To, basis.Currency,
-            census, opening.Count, changes, balances, MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(evidence)), future);
+            census, opening.Count, changes, balances, MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(evidence)), future,
+            providerCalculated.Count == 0 ? null : providerCalculated);
 
         bool HistoricalBudgetUsed() => backfillClock.Elapsed >= TimeSpan.FromMinutes(4) || backfillBytes >= backfillByteLimit;
 

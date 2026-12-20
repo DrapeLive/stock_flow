@@ -382,13 +382,15 @@ internal static class RoutineFinancialSync
         var evidence = await LiveFinancialVerification.CaptureAsync(source, endpoint, name, runtime, basis, ct, progress, pages, masters);
         var voucherDigests = pages?.Vouchers().Select(page => MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(page))).ToArray();
         var ledgerDigests = pages?.Ledgers().Select(page => MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(page))).ToArray();
+        var balanceCount = basis.Ledgers.Count - (evidence.ProviderCalculatedLedgers?.Count ?? 0);
         object observation = pages is null ? evidence : new
         {
             evidence.Company, evidence.Epoch, evidence.Publication, evidence.ObservedAt, evidence.From, evidence.To,
             evidence.Currency, evidence.CensusSha256, evidence.VoucherCount, evidence.ReferenceSha256,
-            VoucherBatches = voucherDigests!.Length, LedgerCount = basis.Ledgers.Count, LedgerBatches = ledgerDigests!.Length,
+            VoucherBatches = voucherDigests!.Length, LedgerCount = balanceCount, LedgerBatches = ledgerDigests!.Length,
             VoucherDigests = voucherDigests,
-            LedgerDigests = ledgerDigests
+            LedgerDigests = ledgerDigests,
+            ProviderCalculatedLedgers = evidence.ProviderCalculatedLedgers
         };
         var payload = new
         {

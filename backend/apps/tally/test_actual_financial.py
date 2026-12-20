@@ -401,6 +401,8 @@ class ActualFinancialTests(ActivationFixture):
         self.check_initial_connected_finance(True, reactivation=True)
 
     def test_initial_finance_stages_and_replays_multi_year_books_above_the_single_packet_limits(self):
+        from rest_framework.exceptions import ValidationError
+
         revision = self.scope["workspace_revision"]
         voucher_type = TallyVoucherType.objects.create(company=self.brand, connection=self.first,
             external_id=self.company + "-00000010", name="Journal")
@@ -408,14 +410,18 @@ class ActualFinancialTests(ActivationFixture):
             workspace_revision=revision, source_snapshot_at=self.clock, status="COMPLETED")
         extra = TallyLedger.objects.bulk_create([
             TallyLedger(company=self.brand, connection=self.first, name=f"Test ledger {key}",
-                        external_id=f"{self.company}-{key:08x}") for key in range(200, 299)
+                        external_id=f"{self.company}-{key:08x}") for key in range(200, 300)
         ])
-        ledgers = [self.ledger, self.counter, *extra]
-        for component, ids in (("ledgers", [ledger.external_id for ledger in ledgers]),
+        reserved = extra[-1]
+        ledgers = [self.ledger, self.counter, *extra[:-1]]
+        for component, ids in (("ledgers", [ledger.external_id for ledger in [*ledgers, reserved]]),
                                ("voucher_types", [voucher_type.external_id])):
+            records = dict.fromkeys(ids, {})
+            if component == "ledgers":
+                records[reserved.external_id] = {"root": True}
             TallyMasterCheckpoint.objects.create(connection=self.first, workspace_revision=revision, component=component,
                 baseline=master_run, publication=master_run, source={"epoch": self.scope["epoch"]}, cursor=0,
-                evidence={"records": dict.fromkeys(ids, {})}, digest="a" * 64)
+                evidence={"records": records}, digest="a" * 64)
         today = timezone.localdate()
         books_from = today.replace(year=today.year - 1, day=1)
         voucher = {**self.voucher_row(), "voucher_date": today.isoformat(), "state": "OPTIONAL",
@@ -448,10 +454,22 @@ class ActualFinancialTests(ActivationFixture):
                                    "To": today.isoformat(), "Currency": "INR", "VoucherCount": 1001, "VoucherBatches": 11,
                                    "LedgerCount": 101, "LedgerBatches": 2, "CensusSha256": census, "ReferenceSha256": "b" * 64,
                                    "VoucherDigests": [canonical_hash(rows[index:index + 100]) for index in range(0, len(rows), 100)],
-                                   "LedgerDigests": [canonical_hash(balances[:100]), canonical_hash(balances[100:])]}}
+                                   "LedgerDigests": [canonical_hash(balances[:100]), canonical_hash(balances[100:])],
+                                   "ProviderCalculatedLedgers": {reserved.external_id: "c" * 64}}}
+        invalid = deepcopy(payload)
+        invalid["observation"]["ProviderCalculatedLedgers"] = {self.ledger.external_id: "c" * 64}
+        with self.assertRaisesMessage(ValidationError, "exact verified reserved ledger scope"):
+            routine_financial.connected_plan(invalid, intent, self.first, self.scope, decision, None)
         plan = routine_financial.connected_plan(payload, intent, self.first, self.scope, decision, None)
         serializer = SyncStartSerializer(data=plan["start"])
         serializer.is_valid(raise_exception=True)
+        with self.assertRaisesMessage(SyncConflict, "posted ledger is outside"):
+            actual.reconcile_movement_balances(
+                {**plan["start"]["financial_capture"], "initial": True, "movement_balances": balances}, {},
+                [SimpleNamespace(evidence={**rows[0], "postings": [
+                    {**rows[0]["postings"][0], "ledger_guid": reserved.external_id},
+                ]})],
+            )
         fragmented = deepcopy(payload)
         fragmented["observation"].update(VoucherBatches=1001, VoucherDigests=[canonical_hash([row]) for row in rows])
         self.assertEqual(routine_financial.connected_plan(fragmented, intent, self.first, self.scope, decision, None)
@@ -495,6 +513,7 @@ class ActualFinancialTests(ActivationFixture):
         self.assertEqual(checkpoint.source["period_start"], books_from.isoformat())
         self.assertTrue(run.voucher_versions.filter(evidence__voucher_date=books_from.isoformat()).exists())
         self.assertEqual(run.snapshot.customer_outstandings.count(), 101)
+        self.assertFalse(run.snapshot.customer_outstandings.filter(ledger=reserved).exists())
         self.assertEqual(run.snapshot.customer_outstandings.get(ledger=self.ledger).signed_balance, -25)
         self.assertEqual(run.snapshot.customer_outstandings.exclude(signed_balance=0).count(), 2)
         self.assertEqual(run.voucher_versions.filter(evidence__accounting_effect="POSTED").count(), 1)

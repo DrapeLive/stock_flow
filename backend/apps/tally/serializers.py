@@ -96,6 +96,9 @@ class FinancialCaptureSerializer(serializers.Serializer):
     incremental = serializers.DictField(required=False)
     movement_base = serializers.UUIDField(required=False)
     movement_balances = MovementLedgerSerializer(many=True, max_length=100, required=False)
+    provider_calculated_ledgers = serializers.DictField(
+        child=serializers.RegexField(r"\A[0-9a-f]{64}\Z"), allow_empty=False, required=False,
+    )
     future_vouchers = FutureFinancialVoucherSerializer(many=True, min_length=1, max_length=12, required=False)
     period_start = serializers.DateField(required=False)
     period_end = serializers.DateField(required=False)

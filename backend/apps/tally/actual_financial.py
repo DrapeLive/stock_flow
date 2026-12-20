@@ -18,7 +18,7 @@ from .connection_lifecycle import master_record_id
 from .master_sync import require_actual
 from .models import (
     TallyBillOutstanding, TallyCustomerOutstanding, TallyFinancialCheckpoint, TallyInvoiceSyncJob,
-    TallyLedger, TallyOutstandingSnapshot, TallySyncBatch, TallySyncRun, TallyVoucherVersion,
+    TallyLedger, TallyMasterCheckpoint, TallyOutstandingSnapshot, TallySyncBatch, TallySyncRun, TallyVoucherVersion,
 )
 
 
@@ -112,6 +112,7 @@ def check_manifest(data, capture, approval):
         or (movement_scope and kind != HISTORY) or requires_base != ("base_currency" in capture)
         or (delta and (movement_scope != POSTED_MOVEMENTS or end != as_of or voucher_count > 1000))
         or ("future_vouchers" in capture and not delta)
+        or ("provider_calculated_ledgers" in capture and not paged)
         or (delta or (initial and not paged)) != ("movement_balances" in capture)
         or (paged and (not initial or not ledger_batches or not 0 < ledger_count <= 100000))
         or (initial and (delta or movement_scope != POSTED_MOVEMENTS or end != as_of or (not paged and voucher_count > 1000)))
@@ -447,6 +448,13 @@ def _stage_initial_balances(run, snapshot, capture, payload):
     return {"duplicate": False, "batch_index": payload["batch_index"]}
 
 
+def provider_calculated_roots(connection_id, workspace_revision, epoch):
+    records = TallyMasterCheckpoint.objects.filter(connection_id=connection_id, workspace_revision=workspace_revision,
+        source__epoch=epoch, component="ledgers", recovery_reason="",
+    ).values_list("evidence__records", flat=True).first() or {}
+    return {key for key, row in records.items() if row.get("root") is True}
+
+
 def verify_receipts(run, capture):
     from .services import SyncConflict
 
@@ -581,8 +589,13 @@ def publish_vouchers(run, capture, ledger_rows=()):
             census = _movement_census({}, rows)
         unknown = (rows.filter(evidence__accounting_effect="UNKNOWN").exists() if paged else
                    any(row.evidence["accounting_effect"] == "UNKNOWN" for row in rows))
+        held_balances = set(capture.get("provider_calculated_ledgers", {}))
+        if held_balances and not held_balances <= provider_calculated_roots(
+                run.connection_id, run.workspace_revision, capture["source_epoch"]):
+            raise SyncConflict("Only verified reserved ledgers can have provider-calculated balances.")
+        covered = {row["ledger_guid"] for row in capture["movement_balances"]}
         if (cp or previous or census != capture["envelope_sha256"]
-                or {row["ledger_guid"] for row in capture["movement_balances"]} != expected
+                or held_balances & covered or covered | held_balances != expected
                 or unknown):
             raise SyncConflict("Initial finance must match a new complete voucher and ledger scope.")
     if paged:
@@ -750,6 +763,8 @@ def publish_vouchers(run, capture, ledger_rows=()):
     return {"voucher_count": count, "held_count": held, "replayed_count": outcomes["REPLAY"],
             "movements_verified": movements_verified, "allocation_evidence_held": bool(movement_currency),
             "outstanding_affected": sorted(outstanding_affected),
+            **({"provider_calculated_balance_held": len(capture["provider_calculated_ledgers"])}
+               if "provider_calculated_ledgers" in capture else {}),
             **({"reconciled_movement_ledgers": len(balances)} if delta or initial else {})}
 
 

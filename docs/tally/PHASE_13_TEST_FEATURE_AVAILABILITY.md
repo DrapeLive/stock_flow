@@ -424,6 +424,8 @@ The financial import uses the verified Tally books opening and the current accou
 
 Revision `18ab5c97` passed 10 focused PostgreSQL tests and 202 connector tests. The existing test API and worker were updated in place and HTTPS health passed. The signed 1.0.52 connector test MSI has SHA-256 `bb2fd0a79479360a6fb0663981ce20189dddb1a5fcfb23161215e6bf6d8e2a5c`. The first live multi-year publication and the Samsung screen refresh require the installed connector upgrade and its scheduled import.
 
+The installed 1.0.52 connector verified 2,813 voucher details from the live company. Its first financial publication stopped at the reserved Profit & Loss ledger. The native monthly report contained a calculated movement, while the complete staged voucher journal had no postings to that ledger. The next automatic attempt reused all staged voucher details. The new publication contract accepts an expressly held provider-calculated balance only for a verified reserved ledger with no posted vouchers. All actual posting ledgers still require exact closing evidence. A held balance produces no opening or closing amount and is recorded in the publication evidence.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

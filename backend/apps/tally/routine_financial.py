@@ -238,7 +238,8 @@ def paged_initial_plan(payload, intent, connection, scope, decision):
               "ReferenceSha256", "VoucherCount", "VoucherBatches", "LedgerCount", "LedgerBatches",
               "VoucherDigests", "LedgerDigests"}
     if (set(payload) != {"authority", "connection", "request", "nonce", "observation", "voucher_types"}
-            or set(observed) != fields or payload["authority"] != decision.pk or payload["connection"] != connection.pk
+            or set(observed) - {"ProviderCalculatedLedgers"} != fields
+            or payload["authority"] != decision.pk or payload["connection"] != connection.pk
             or payload["request"] != intent["request"] or payload["nonce"] != intent["nonce"]
             or payload["voucher_types"] != basis["VoucherTypes"]
             or observed["Company"] != basis["Company"] or observed["Epoch"] != basis["Epoch"]
@@ -255,7 +256,14 @@ def paged_initial_plan(payload, intent, connection, scope, decision):
     if any(type(count) is not int for count in counts):
         raise ValidationError("Supply explicit voucher and ledger batch counts.")
     vouchers, voucher_batches, ledgers, ledger_batches = counts
-    if (ledgers != len(basis["Ledgers"]) or not 0 <= vouchers <= 100000
+    calculated = observed.get("ProviderCalculatedLedgers")
+    if calculated is not None and (
+            not isinstance(calculated, dict) or not calculated
+            or not set(calculated) <= finance.provider_calculated_roots(connection.pk, scope["workspace_revision"], scope["epoch"])
+            or not set(calculated) <= basis["Ledgers"].keys()
+            or any(not isinstance(value, str) or not fullmatch(r"[0-9a-f]{64}", value) for value in calculated.values())):
+        raise ValidationError("Provider-calculated balances require an exact verified reserved ledger scope.")
+    if (ledgers != len(basis["Ledgers"]) - len(calculated or {}) or not 0 <= vouchers <= 100000
             or not (vouchers + 99) // 100 <= voucher_batches <= vouchers
             or not (ledgers + 99) // 100 <= ledger_batches <= ledgers
             or not fullmatch(r"[0-9a-f]{64}", observed["ReferenceSha256"])):
@@ -268,6 +276,8 @@ def paged_initial_plan(payload, intent, connection, scope, decision):
                "transport": "XML", "completeness": "COMPLETE", "period_start": observed["From"],
                "period_end": observed["To"], "accounting_date": observed["To"], "base_currency": observed["Currency"],
                "voucher_scope": finance.POSTED_MOVEMENTS, "envelope_sha256": observed["CensusSha256"]}
+    if calculated:
+        capture["provider_calculated_ledgers"] = calculated
     serializer = SyncStartSerializer(data={
         "sync_id": intent["sync_id"], "tally_company_identifier": observed["Company"], "source_snapshot_at": stamp,
         "expected_batches": ledger_batches, "total_ledger_count": ledgers, "expected_voucher_batches": voucher_batches,
