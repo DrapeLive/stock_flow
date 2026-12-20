@@ -432,6 +432,7 @@ def _preview(context, destination, scopes, actor_id):
 
 def _switch_guidance(context, destination, preview):
     """Explain which work can be performed before the administrator can switch."""
+    from .automatic_onboarding import initial_problem
     from .company_onboarding import _technical, enabled, installation
 
     codes = {row["code"] for row in preview["blockers"]}
@@ -453,13 +454,15 @@ def _switch_guidance(context, destination, preview):
     if technical is None:
         message = "Connect and verify this exact Tally company in the Windows connector."
     elif enabled():
-        state, _ = installation(technical)
+        state, owner = installation(technical)
         if state is None:
             message = "Open the Windows connector to resume this company's device setup and first verified sync."
         elif preview.get("initial_sync"):
             message = "Keep the Windows connector open until its verified ledger import finishes."
+        elif problem := initial_problem(technical, context.revision, state, owner):
+            message = problem["detail"]
         else:
-            message = "Open Company details to check authorization and start the first verified sync."
+            message = "Keep this company selected and open in Tally. The enrolled connector checks and starts the first import automatically."
     elif prepared_scope(context.brand_id, technical.pk):
         message = "Keep the Windows connector open for the first authorized ledger sync."
     else:

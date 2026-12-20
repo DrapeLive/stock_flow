@@ -214,6 +214,8 @@ public class TallySyncService
     }
 
     private const string ReviewPreparedCompany = "Waiting for initial import authorization. If this persists, check the device enrollment in Tally Integration.";
+    private const string ReviewGstRegistration = "Check this company's GST registration in TallyPrime (F11). " +
+        "Save the correct GST setup and keep the connector open. The import retries automatically.";
 
     private static PreparationFolder PreparedFolder(ConnectionSettings settings) =>
         new(settings.BackendUrl, settings.FleetInstallation, settings.PairedCompanyIdentifier ?? settings.TallyCompanyIdentifier,
@@ -243,6 +245,9 @@ public class TallySyncService
                 enrollment_device = settings.FleetInstallation is null
                     ? (_settings as SqliteSettingsRepository)?.GetAccountingInstallation() : null
             }, ct);
+            if (status.TryGetProperty("initial_problem", out var problem) && problem.ValueKind == JsonValueKind.Object
+                && problem.TryGetProperty("code", out var code) && code.GetString() == XmlTallyDataSource.GstRegistrationIncomplete)
+                return (false, "GST setup needs attention", ReviewGstRegistration);
             if (status.GetProperty("enabled").GetBoolean() && status.TryGetProperty("initial_automatic", out var automatic)
                 && automatic.ValueKind == JsonValueKind.True)
                 return (true, "Initial synchronization", "The connector checks the open company folder and starts the import automatically.");
@@ -315,8 +320,33 @@ public class TallySyncService
                 var runtime = ReadInitialRuntime(new Uri(endpoint), identity.CompanyNumber,
                     settings.InitialCompanyDirectory);
                 _preparationFolderHold = null;
-                var (capture, evidence) = await source.ReadInitialMastersAsync(endpoint, name, company,
-                    probe.GetProperty("epoch").GetGuid(), runtime, ct, progress);
+                MasterSourceWindow capture;
+                JsonElement evidence;
+                try
+                {
+                    (capture, evidence) = await source.ReadInitialMastersAsync(endpoint, name, company,
+                        probe.GetProperty("epoch").GetGuid(), runtime, ct, progress);
+                }
+                catch (InvalidDataException error) when (error.Data[XmlTallyDataSource.InitialMasterProblemCode]
+                    is XmlTallyDataSource.GstRegistrationIncomplete)
+                {
+                    _preparationFolderHold = new(PreparedFolder(settings), "GST setup needs attention",
+                        ReviewGstRegistration, DateTimeOffset.UtcNow.AddMinutes(1));
+                    try
+                    {
+                        await backend.PreparedMastersAsync(settings, new
+                        {
+                            action = "initial_blocked", challenge = probe.GetProperty("challenge").GetString(),
+                            problem = XmlTallyDataSource.GstRegistrationIncomplete, observed_at = DateTimeOffset.UtcNow,
+                        }, ct);
+                    }
+                    catch (Exception reportError) when (!ct.IsCancellationRequested &&
+                        reportError is HttpRequestException or PreparedMasterVerificationPendingException)
+                    {
+                        _logger.Info($"Could not share the initial import problem ({reportError.GetType().Name}).");
+                    }
+                    return ReviewGstRegistration;
+                }
                 await backend.PreparedMastersAsync(settings, new
                 {
                     action = "initial_evidence", challenge = probe.GetProperty("challenge").GetString(),

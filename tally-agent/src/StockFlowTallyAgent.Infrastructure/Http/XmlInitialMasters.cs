@@ -28,24 +28,35 @@ public partial class XmlTallyDataSource
             throw new InvalidDataException("Initial masters require the enrolled company generation.");
         var timing = Stopwatch.StartNew();
         var (openingCompany, multipleAtStart) = await CheckCompany();
+        var taxDocument = await PostXmlAsync(endpoint, BuildTaxUnitCollectionRequest(name), ct,
+            diagnosticOperation: "master-detail-gst_registrations");
+        ThrowIfTallyFailed(taxDocument);
+        var rawTaxUnits = ReadTaxIdentities(taxDocument);
+        try
+        {
+            InvoiceRegistrationUnits(MasterObjects(taxDocument, "TAXUNIT").ToArray(), company, allowEmpty: true);
+        }
+        catch (InvalidDataException error) when (error.Data.Contains(InitialMasterProblemCode))
+        {
+            await CheckCompany();
+            throw;
+        }
         var labels = InitialMasterScopes.Select(scope => scope.Statistic).Where(label => label.Length != 0).ToArray();
         var statistics = ReadMasterStatistics(await ReadStatisticsAsync(endpoint, name, ct), labels);
         var before = await ReadCensus();
         if (multipleAtStart)
             RequireCompanyOwnedInitialMasterIdentities(company, before.Values.SelectMany(identities => identities));
-        var rawTaxUnits = Array.Empty<string>();
         var revisions = new Dictionary<string, LedgerRevision>(StringComparer.Ordinal);
         Dictionary<string, Dictionary<string, JsonElement?>>? classes = null;
         var captured = await NormalizeMastersAsync(name, company, async (component, request) =>
         {
             ct.ThrowIfCancellationRequested();
+            if (component == "gst_registrations") return taxDocument;
             var document = await PostXmlAsync(endpoint, request, ct, diagnosticOperation: $"master-detail-{component}");
             if (readLedgerRevisions && component == "ledgers")
                 AddMasterLedgerRevisions(document, company, revisions);
             if (component == "voucher_types")
                 classes = ReadSalesVoucherClasses(document, company);
-            if (component == "gst_registrations")
-                rawTaxUnits = ReadTaxIdentities(document);
             return document;
         }, (component, part) =>
         {

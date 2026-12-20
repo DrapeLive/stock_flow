@@ -416,6 +416,28 @@ public class XmlTallyDataSourceHttpTests
             .GetProperty("identity").GetString());
     }
 
+    [Fact]
+    public void InitialImportDistinguishesAnIncompleteGstRegistrationFromNoGstRegistration()
+    {
+        var company = Guid.NewGuid();
+        var defaultUnit = XElement.Parse($"<TAXUNIT><GUID>{company:D}-00000001</GUID></TAXUNIT>");
+        var incomplete = XElement.Parse($"""
+            <TAXUNIT><GUID>{company:D}-00000002</GUID><USEDFOR>GST</USEDFOR>
+                <GSTREGISTRATIONDETAILS.LIST><FROMDATE>20260401</FROMDATE><REGISTRATIONTYPE>Regular</REGISTRATIONTYPE>
+                    <ISINACTIVE>No</ISINACTIVE><STATE>Kerala</STATE></GSTREGISTRATIONDETAILS.LIST>
+            </TAXUNIT>
+            """);
+
+        Assert.Empty(XmlTallyDataSource.InvoiceRegistrationUnits([defaultUnit], company, allowEmpty: true));
+        var error = Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.InvoiceRegistrationUnits(
+            [defaultUnit, incomplete], company, allowEmpty: true));
+        Assert.Equal(XmlTallyDataSource.GstRegistrationIncomplete, error.Data[XmlTallyDataSource.InitialMasterProblemCode]);
+
+        incomplete.Add(new XElement("GSTREGNUMBER", "32ABCDE1234F1Z5"));
+        Assert.Same(incomplete, Assert.Single(XmlTallyDataSource.InvoiceRegistrationUnits(
+            [defaultUnit, incomplete], company, allowEmpty: true)));
+    }
+
     [Theory]
     [InlineData("http://localhost:9000")]
     [InlineData("http://192.0.2.1:9000")]

@@ -324,6 +324,24 @@ class DurableOnboardingTests(TransactionTestCase):
                     )}
         self.assertTrue(self.admin.get(self.url(company, "onboarding/")).data["requested"])
         challenge = self.post(connector, self.prepared_url, action="claim").data["initial_probe"]["challenge"]
+        problem = {"problem": "GST_REGISTRATION_INCOMPLETE", "observed_at": timezone.now().isoformat()}
+        wrong = self.post(connector, self.prepared_url, action="initial_blocked", challenge="invalid", **problem)
+        self.assertEqual(wrong.status_code, 400, wrong.data)
+        unsupported = self.post(connector, self.prepared_url, action="initial_blocked", challenge=challenge,
+                                **{**problem, "problem": "unrecognized"})
+        self.assertEqual(unsupported.status_code, 400, unsupported.data)
+        for _ in range(2):
+            blocked = self.post(connector, self.prepared_url, action="initial_blocked", challenge=challenge, **problem)
+            self.assertEqual(blocked.status_code, 200, blocked.data)
+        status = self.post(connector, self.prepared_url, action="status")
+        self.assertEqual(status.data["initial_problem"]["code"], problem["problem"])
+        self.assertEqual(TallyManagementAudit.objects.filter(connection=company, action="YEAR_INITIAL_MASTER_BLOCKED").count(), 1)
+        self.assertFalse(TallySyncRequest.objects.filter(connection=company).exists())
+        if not legacy:
+            preview = self.admin.get(self.url(company))
+            self.assertEqual(preview.status_code, 200, preview.data)
+            self.assertIn("GST Registration Details", preview.data["blocker_guidance"]["VERIFIED_LEDGER_SYNC_REQUIRED"])
+            self.assertFalse(preview.data.get("can_pause_for_switch"))
         window = str(uuid4())
         pages = installed["pages"] if installed else [
             {"window": window, "component": name, "page": 0, "lower": 0, "upper": 0,
@@ -344,6 +362,8 @@ class DurableOnboardingTests(TransactionTestCase):
                                    **{**packet, "proof": invalid}).status_code, 400)
         result = self.post(connector, self.prepared_url, action="initial_evidence", **packet)
         self.assertEqual(result.status_code, 200, result.data)
+        status = self.post(connector, self.prepared_url, action="status")
+        self.assertNotIn("initial_problem", status.data)
         claim = self.post(connector, self.prepared_url, action="claim")
         self.assertEqual(claim.status_code, 200, claim.data)
         lease = {key: claim.data[key] for key in ("request", "claim")}

@@ -137,7 +137,9 @@ class PreparedMasterConnectorView(APIView):
         if not isinstance(request.data, dict):
             raise ValidationError("Expected a prepared master request.")
         action = request.data.get("action")
-        from .automatic_onboarding import INSTALLED, advance, initial_request, seal_initial_capture
+        from .automatic_onboarding import (
+            INSTALLED, advance, initial_problem, initial_request, record_initial_problem, seal_initial_capture,
+        )
 
         if (action in ("status", "claim") and request.data.get("enrollment_device")
                 and not request.headers.get("X-Tally-Installation") and not request.headers.get("X-Tally-Installation-Key")):
@@ -160,12 +162,15 @@ class PreparedMasterConnectorView(APIView):
                     activate_empty_initial(technical, preparation.actor_id, context.revision)
                     if company_onboarding.active_scope(technical):
                         return Response({"enabled": True, "active": True, "request": None})
-        if action == "initial_evidence":
+        if action in ("initial_evidence", "initial_blocked"):
             with commercial_operation(agent.company.pk) as context:
                 technical = company_onboarding._technical(agent.company.pk, agent.connection.dataset_id)
                 current = initial_request(technical, request, context) if technical and technical.agent.pk == agent.pk else None
                 if not current:
                     raise PermissionDenied("Use the current authorized installation for first master synchronization.")
+                if action == "initial_blocked":
+                    record_initial_problem(technical, current, request.data)
+                    return Response({"accepted": True}, headers={"Cache-Control": "private, no-store"})
                 actor, details = seal_initial_capture(technical, current, request.data)
             company_onboarding.record_decision(agent.company.pk, technical.pk, actor, company_onboarding.PREPARE, details)
             return Response({"accepted": True})
@@ -176,8 +181,10 @@ class PreparedMasterConnectorView(APIView):
                     technical = company_onboarding._technical(agent.company.pk, agent.connection.dataset_id)
                     current = initial_request(technical, request, context) if technical and technical.agent.pk == agent.pk else None
                     if current:
+                        state, owner, _, probe = current
                         return Response({"enabled": True, "initial_automatic": True,
-                            "request": None, "initial_probe": {**current[3], "challenge": signing.dumps(current[3], salt=INSTALLED)}})
+                            "initial_problem": initial_problem(technical, context.revision, state, owner),
+                            "request": None, "initial_probe": {**probe, "challenge": signing.dumps(probe, salt=INSTALLED)}})
                 if (action == "fail" and agent.is_preparation_only and company_onboarding.governed(agent.connection_id)):
                     technical = agent.connection
                     self.require_installation(technical, request)

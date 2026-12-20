@@ -817,7 +817,10 @@ public partial class XmlTallyDataSource
         document.Descendants(objectName).Where(node => node.Parent?.Name != "CMPINFO" || node.HasAttributes
             || node.HasElements || !node.Value.Trim().All(char.IsAsciiDigit));
 
-    private static XElement[] InvoiceRegistrationUnits(XElement[] units, Guid? company, bool allowEmpty = false)
+    internal const string InitialMasterProblemCode = "StockFlowInitialMasterProblem";
+    internal const string GstRegistrationIncomplete = "GST_REGISTRATION_INCOMPLETE";
+
+    internal static XElement[] InvoiceRegistrationUnits(XElement[] units, Guid? company, bool allowEmpty = false)
     {
         if (units.Select(unit => NativeIdentity(unit, company)).Distinct(StringComparer.Ordinal).Count() != units.Length)
             throw new InvalidDataException("The tax unit census contains duplicate identities.");
@@ -829,7 +832,8 @@ public partial class XmlTallyDataSource
                 var registration = unit.Attribute("TAXREGISTRATION")?.Value ?? DirectValue(unit, "GSTREGNUMBER");
                 var detail = unit.Descendants("GSTREGISTRATIONDETAILS.LIST").SingleOrDefault();
                 if (!LooksLikeGstin(registration) || DirectValue(detail, "ISINACTIVE") is not ("Yes" or "No"))
-                    throw new InvalidDataException("The GST unit is missing its registration number or active status.");
+                    throw new InvalidDataException("The GST unit is missing its registration number or active status.")
+                    { Data = { [InitialMasterProblemCode] = GstRegistrationIncomplete } };
                 registrations.Add(unit);
                 continue;
             }

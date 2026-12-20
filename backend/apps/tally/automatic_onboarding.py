@@ -23,6 +23,14 @@ from .models import TallyManagementAudit, TallySyncRequest, TallySyncRun
 
 CONTRACT = "SYNTHETIC_XML_CUSTOMER_ONBOARDING_V1"
 INSTALLED = "TALLY_XML_INITIAL_MASTERS_V1"
+INITIAL_BLOCKED = "YEAR_INITIAL_MASTER_BLOCKED"
+INITIAL_PROBLEMS = {
+    "GST_REGISTRATION_INCOMPLETE": (
+        "The initial import stopped because the company's GST registration in Tally is incomplete. "
+        "Check the GST Registration Details in TallyPrime Company Features (F11). "
+        "Save the company's correct GST setup and keep the connector open. It will retry automatically."
+    ),
+}
 STATISTICS = {"ledger_groups": "Groups", "ledgers": "Ledgers", "stock_groups": "Stock Groups",
               "stock_masters": "Stock Items", "units": "Units", "voucher_types": "Voucher Types"}
 
@@ -82,17 +90,49 @@ def initial_request(technical, request, context):
                                   "epoch": str(epoch), "installation": key, "request": approval.pk}
 
 
-def seal_initial_capture(technical, current, submitted):
-    state, key, approval, scope = current
+def _check_initial_challenge(scope, submitted):
     try:
         token = signing.loads(submitted.get("challenge", ""), salt=INSTALLED, max_age=900)
-        proof = submitted["proof"]
         observed = parse_datetime(submitted["observed_at"])
     except (KeyError, TypeError, ValueError, signing.BadSignature) as error:
         raise ValidationError("Use a fresh initial master observation from the enrolled connector.") from error
     now = timezone.now()
     if token != scope or not observed or timezone.is_naive(observed) or not now - timedelta(minutes=15) <= observed <= now:
         raise ValidationError("The initial observation no longer matches the authorized company.")
+
+
+def record_initial_problem(technical, current, submitted):
+    state, key, approval, scope = current
+    _check_initial_challenge(scope, submitted)
+    code = submitted.get("problem")
+    if not isinstance(code, str) or code not in INITIAL_PROBLEMS:
+        raise ValidationError("Use a supported initial master problem code.")
+    _, created = authority._events(technical).get_or_create(action=INITIAL_BLOCKED, actor_id=approval.actor_id,
+        company_id=technical.company_id, connection=technical, details={"source_revision": state.workspace_revision,
+            "request": approval.pk, "installation": key, "code": code})
+    if created:
+        record_change(technical.company_id, "tally_status", technical.pk, "updated", "administrators",
+                      dataset_id=operating_context(technical.company_id).dataset_id)
+
+
+def initial_problem(technical, revision, state, key):
+    if not state or state.workspace_revision != revision or technical.dataset.status != "PREPARING":
+        return None
+    requested = authority._events(technical).filter(action=authority.REQUEST, details__source_revision=revision
+                                                   ).order_by("-pk").first()
+    if not requested:
+        return None
+    problem = authority._events(technical).filter(action=INITIAL_BLOCKED, details__request=requested.pk,
+        details__source_revision=revision, details__installation=key).order_by("-pk").first()
+    if problem and (code := problem.details.get("code")) in INITIAL_PROBLEMS:
+        return {"code": code, "detail": INITIAL_PROBLEMS[code]}
+    return None
+
+
+def seal_initial_capture(technical, current, submitted):
+    state, key, approval, scope = current
+    _check_initial_challenge(scope, submitted)
+    proof = submitted.get("proof")
     components = verified_catalog(proof)
     runtime = {name: submitted.get(name) for name in ("endpoint", "data_directory", "provider_version", "provider_edition")}
     reference = authority._scope(technical, {**runtime, **scope, "profile": ACTUAL_SETUP, "evidence_digest": _hash(proof),

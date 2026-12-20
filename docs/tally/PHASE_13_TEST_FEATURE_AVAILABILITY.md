@@ -392,6 +392,14 @@ Three focused PostgreSQL regressions passed, including both switching directions
 
 The existing test API and worker were updated to `ff242dc7`. The active company had zero queued, claimed or processing invoice jobs. Its live switch preview returned zero pending invoices and only `FLEET_DRAIN_REQUIRED` as a blocker. The Samsung on build `0.2.113+143` showed zero pending invoices and zero unresolved Optional vouchers with the existing five verified Optional invoices retained. Screenshot `switch-optional-readiness-143-samsung.png` in the `application-local-first` qualification directory has SHA-256 `9da9010f0bf5c4c2a05d090ddfac9e66d383c7b755479aa186b61148c246e743`. The outgoing company stayed active during verification.
 
+### Initial import blocked by company GST settings
+
+The connector enrolled the target company but stopped its first master capture before publishing. A bounded native read matched the enrolled source identity before and after the read. Tally returned an active Regular GST registration with a state and effective date and an empty GSTIN. The outgoing company’s retirement pause was separate from the destination’s failed import. The captured test source remained unchanged.
+
+The connector now checks the GST units before the larger master collections and reuses that response during a successful import. After verifying the same runtime again, it reports an incomplete registration through the existing signed onboarding challenge. The response omits GSTINs and provider XML. The Windows status and the existing switch readiness guidance explain the Tally correction. The connector retries automatically, and successful initial evidence removes the reported blocker. The verified master import, destination qualification, drain and switch confirmation remain required.
+
+The guarded PostgreSQL onboarding test passed with a separate review login. It rejected an invalid challenge and unsupported reason, deduplicated repeated reports, and completed the normal preparation after corrected evidence. The focused connector run passed 146 tests with one installed-fixture skip. It distinguished a genuinely empty registration census from an active Regular registration with a missing number.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
