@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/config/app_config.dart';
+import '../../core/sync/sync_client.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/perf.dart';
@@ -13,6 +17,7 @@ import '../../providers.dart';
 import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
+import '../items/item_sync_service.dart';
 import 'order_flow_utils.dart';
 
 /// Step 4 - choose variant + size group + quantity, then add or update the
@@ -52,6 +57,9 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
   int _read = 0;
   List<OrderItem> _draftItems = const [];
   bool _lastKnownStock = false;
+  bool _usingRetainedItem = false;
+  bool _verifyItemAccess = false;
+  Timer? _stockLease;
   final _scope = ApiClient.commercialReadRevision;
 
   bool get _isLocal => OrderDraftSession.localFor(widget.customerId) != null;
@@ -62,6 +70,14 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
     Perf.start('oitem');
     _load();
     SyncSignals.instance.catalogue.addListener(_onStockChanged);
+    ItemSyncService.instance.revision.addListener(_onCataloguePublished);
+    CatalogueSync.directory.directoryRevision
+        .addListener(_onCustomerAccessChanged);
+    ref.listenManual(connectivityProvider, (before, after) {
+      if (after.valueOrNull != before?.valueOrNull && _usingRetainedItem) {
+        _load(refresh: true, readOrder: false);
+      }
+    });
     SyncSignals.instance.orderDetails.addListener(_onOrderChanged);
     _scope.addListener(_onScopeChanged);
   }
@@ -69,15 +85,33 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
   @override
   void dispose() {
     SyncSignals.instance.catalogue.removeListener(_onStockChanged);
+    ItemSyncService.instance.revision.removeListener(_onCataloguePublished);
+    CatalogueSync.directory.directoryRevision
+        .removeListener(_onCustomerAccessChanged);
     SyncSignals.instance.orderDetails.removeListener(_onOrderChanged);
     _scope.removeListener(_onScopeChanged);
+    _stockLease?.cancel();
     super.dispose();
   }
 
   void _onScopeChanged() {
-    if (!_isLocal) return;
-    setState(() => _data = null);
+    _stockLease?.cancel();
+    setState(() {
+      _data = null;
+      _order = null;
+      _draftItems = const [];
+    });
     _load(refresh: true);
+  }
+
+  void _onCataloguePublished() {
+    if (AppConfig.localCatalogue && !_verifyItemAccess) {
+      _load(refresh: true, readOrder: false);
+    }
+  }
+
+  void _onCustomerAccessChanged() {
+    if (_isLocal) _load(refresh: true, readOrder: false);
   }
 
   void _onOrderChanged() {
@@ -90,26 +124,48 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
   void _onStockChanged() {
     final data = _data;
     final changes = SyncSignals.instance.catalogue.value;
-    if (changes.isEmpty ||
+    final affected = changes.isEmpty ||
         data == null ||
         changes.any((change) => switch (change.entity) {
-              'item' || 'catalogue_access' => change.entityId == data.id,
+              'item' => change.entityId == data.id,
+              'catalogue_access' =>
+                change.entityId == null || change.entityId == data.id,
+              'agent_item' => true,
               'item_variant' =>
                 data.variants.any((variant) => variant.id == change.entityId),
               'inventory' => data.variants.any((variant) =>
                   variant.sizes.any((size) => size.id == change.entityId)),
               _ => false,
-            })) {
-      _load(refresh: true);
+            });
+    if (!affected) return;
+    if (AppConfig.localCatalogue && _usingRetainedItem) {
+      if (changes.isEmpty ||
+          changes.any((change) =>
+              change.entity == 'catalogue_access' ||
+              change.entity == 'agent_item' ||
+              (change.isRemoval && change.entity != 'inventory'))) {
+        // An in-flight catalogue download may precede the access event.
+        // Revalidate this open selection directly before showing it again.
+        _verifyItemAccess = true;
+        setState(() {
+          _data = null;
+          _loading = true;
+        });
+        _load(refresh: true, readOrder: false);
+      }
+      return;
     }
+    _load(refresh: true, readOrder: false);
   }
 
-  Future<void> _load({bool refresh = false}) async {
+  Future<void> _load({bool refresh = false, bool readOrder = true}) async {
     final read = ++_read;
     final revision = ApiClient.commercialReadRevision.value;
     final orderId = OrderDraftSession.orderId;
     final local = OrderDraftSession.localFor(widget.customerId);
-    if (orderId == null && local == null) {
+    if ((orderId == null ||
+            OrderDraftSession.customerId != widget.customerId) &&
+        local == null) {
       setState(() {
         _loading = false;
         _error = 'Order session not found. Please restart the order.';
@@ -124,59 +180,54 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
       Map<String, dynamic>? sizeRanges;
       List<ItemStockEntry> stockItems = const [];
       var lastKnown = false;
+      final offline = ref.read(connectivityProvider).valueOrNull == false;
       final draftItems = await local?.items() ?? const <OrderItem>[];
-      try {
-        if (local != null &&
-            ref.read(connectivityProvider).valueOrNull == false) {
-          lastKnown = true;
-        } else {
-          final results = await Future.wait<Object?>([
-            hasQr ? repos.item.byQr(widget.qr) : Future<ItemQR?>.value(null),
-            if (orderId != null)
-              repos.order.getOne(orderId)
-            else
-              Future.value(null),
-            repos.item.sizeRanges(),
-            hasQr
-                ? Future<List<ItemStockEntry>>.value(const [])
-                : repos.item.liveStockList(itemId: widget.itemId),
-          ]);
-          resolved = results[0] as ItemQR?;
-          order = results[1] as Order?;
-          sizeRanges = results[2] as Map<String, dynamic>;
-          stockItems = results[3] as List<ItemStockEntry>;
+      final retained = _verifyItemAccess
+          ? null
+          : await retainedOrderItem(qr: widget.qr, itemId: widget.itemId);
+      if (!mounted ||
+          read != _read ||
+          revision != ApiClient.commercialReadRevision.value ||
+          ApiClient.commercialRefreshPending) return;
+      if (retained != null) {
+        resolved = retained.item;
+        sizeRanges = retained.options;
+        lastKnown = offline || !SyncClient.instance.isConnected;
+        if (orderId != null) {
+          order = readOrder || _order?.id != orderId
+              ? await repos.order.getOne(orderId)
+              : _order;
         }
-      } catch (error) {
-        if (local == null || ApiClient.mapError(error).statusCode != null)
-          rethrow;
-        lastKnown = true;
-      }
-      if (lastKnown && local != null) {
-        sizeRanges = await CatalogueSync.instance.retainedOptions();
-        stockItems = await local.products(qr: widget.qr, id: widget.itemId);
-        if (stockItems.firstOrNull case final ItemStockEntry entry when hasQr) {
-          resolved = ItemQR(
-            id: entry.id,
-            name: entry.name,
-            type: entry.type,
-            price: entry.price,
-            variants: entry.variants,
-            matchedVariantId: entry.variants
-                .where(
-                    (v) => v.qrCode?.toLowerCase() == widget.qr.toLowerCase())
-                .firstOrNull
-                ?.id,
-          );
+      } else {
+        if (offline && local != null) {
+          throw Exception(
+              'This item is not saved on this device. Reconnect to sync it.');
         }
+        final results = await Future.wait<Object?>([
+          hasQr ? repos.item.byQr(widget.qr) : Future<ItemQR?>.value(null),
+          if (orderId != null)
+            repos.order.getOne(orderId)
+          else
+            Future.value(null),
+          repos.item.sizeRanges(),
+          hasQr
+              ? Future<List<ItemStockEntry>>.value(const [])
+              : repos.item.liveStockList(itemId: widget.itemId),
+        ]);
+        resolved = results[0] as ItemQR?;
+        order = results[1] as Order?;
+        sizeRanges = results[2] as Map<String, dynamic>;
+        stockItems = results[3] as List<ItemStockEntry>;
       }
       if (!mounted ||
           read != _read ||
-          revision != ApiClient.commercialReadRevision.value) return;
+          revision != ApiClient.commercialReadRevision.value ||
+          ApiClient.commercialRefreshPending) return;
 
       ItemQR? data = resolved;
       ItemVariantQR? variant;
 
-      if (widget.itemId != null) {
+      if (widget.itemId != null && data == null) {
         final matches = [
           for (final entry in stockItems)
             if (entry.id == widget.itemId) entry,
@@ -218,12 +269,21 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
               ? RegExp(r'^\d').hasMatch(group)
               : group.contains(',')));
 
+      _stockLease?.cancel();
+      if (retained != null) {
+        final remaining =
+            retained.expiresAt - DateTime.now().millisecondsSinceEpoch;
+        if (remaining <= 0)
+          throw Exception('Reconnect to refresh item availability.');
+        _stockLease = Timer(Duration(milliseconds: remaining), _onScopeChanged);
+      }
       setState(() {
         final hadSelection = _data != null;
         _data = data;
         _order = order;
         _draftItems = draftItems;
         _lastKnownStock = lastKnown;
+        _usingRetainedItem = retained != null;
         _orderGroups = groups;
         final selectedId = _selectedVariant?.id;
         _selectedVariant = refresh && hadSelection
@@ -236,7 +296,7 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
         _notAssigned = false;
       });
       Perf.end('oitem', 'TTC');
-      if (!refresh) {
+      if (!refresh || _selectedSizeGroup == null) {
         _autoSelectSizeGroup();
       } else if (_selectedSizeGroup case final String group) {
         final available = _availableStock(group);

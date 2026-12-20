@@ -58,13 +58,26 @@ import '../../features/users/users_screen.dart';
 import '../../providers.dart';
 import 'route_observer.dart';
 
-/// Production of the app's [GoRouter]. Mirrors the role guard in
-/// `proxy.ts` / `AuthContext` — unauthenticated users land on `/login`,
-/// authenticated users are pushed to `/admin`.
+// Agents use the same commercial screens. Only these shared routes are
+// available to them, including customer-scoped voucher documents.
+const _agentRoutes = {
+  '/admin', '/admin/users', '/admin/items', '/admin/profile',
+  '/admin/users/customers/:id',
+  '/admin/order/new', '/admin/order/new/:id', '/admin/order/new/:id/scan',
+  '/admin/order/new/:id/search', '/admin/order/new/:id/pick/:itemId',
+  '/admin/order/new/:id/item/:qr', '/admin/order/status/:id',
+  '/admin/order/status/:id/edit',
+};
+
+int? _positiveId(String? value) {
+  final id = int.tryParse(value ?? '');
+  return id != null && id > 0 ? id : null;
+}
+
 final routerProvider = Provider<GoRouter>((ref) {
   final refreshListenable = ValueNotifier<int>(0);
   ref.listen(
-    sessionProvider.select((s) => s != null),
+    sessionProvider.select((s) => s?.user.role),
     (_, __) => refreshListenable.value++,
     fireImmediately: true,
   );
@@ -80,6 +93,21 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (!loggedIn && location != '/login') return '/login';
       if (loggedIn && (location == '/login' || location == '/')) {
         return '/admin';
+      }
+      if (session?.user.role == 'AGENT') {
+        final route = state.fullPath;
+        final query = state.uri.queryParameters;
+        final scopedLedger = _positiveId(query['ledger']) != null &&
+            _positiveId(query['customer']) != null;
+        final customerFinancialRoute = scopedLedger &&
+            (route == '/admin/tally/ledger' ||
+                (route == '/admin/tally/voucher/:id' &&
+                    _positiveId(query['version']) != null));
+        if ((!_agentRoutes.contains(route) && !customerFinancialRoute) ||
+            (route == '/admin/profile' && query['tab'] != null &&
+                query['tab'] != 'profile')) {
+          return '/admin';
+        }
       }
       if ((location == tallyConnectorSetupPath ||
               location == tallyWorkspacesPath ||
@@ -239,6 +267,15 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/admin/tally/ledger',
         builder: (c, s) {
+          if (ref.read(sessionProvider)?.user.role == 'AGENT') {
+            final query = s.uri.queryParameters;
+            return TallyFinancialDetailScope(
+              child: TallyLedgerDetailScreen(ledger: {
+                'id': _positiveId(query['ledger']),
+                'expected_customer_id': _positiveId(query['customer']),
+              }),
+            );
+          }
           final extra = s.extra as Map<String, dynamic>? ?? {};
           return TallyFinancialDetailScope(
             child: TallyLedgerDetailScreen(

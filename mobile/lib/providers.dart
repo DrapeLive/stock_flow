@@ -15,6 +15,7 @@ import 'data/repositories.dart';
 import 'features/items/item_sync_service.dart';
 import 'features/items/catalogue_image_cache.dart';
 import 'features/items/catalogue_sync.dart';
+import 'features/orders/order_flow_utils.dart';
 import 'models/models.dart';
 
 /// Auth session held in platform secure storage and cleared on logout or 401.
@@ -253,6 +254,7 @@ class SessionController extends Notifier<Session?> {
   }
 
   Future<void> _clearCatalogue() async {
+    OrderDraftSession.clear();
     ItemSyncService.instance.detach();
     CatalogueSync.instance.onAuthorizationChanged = null;
     CatalogueSync.instance.onInvalidated = null;

@@ -12,7 +12,7 @@ import 'widgets.dart';
 // (Settings tab omitted: superuser-only).
 // ---------------------------------------------------------------------------
 
-class AdminNavBar extends StatelessWidget {
+class AdminNavBar extends ConsumerWidget {
   const AdminNavBar({super.key, required this.activePath});
   final String activePath;
 
@@ -22,6 +22,14 @@ class AdminNavBar extends StatelessWidget {
     (label: 'Stats', path: '/admin/analytics', icon: Icons.bar_chart, iconActive: Icons.bar_chart),
     (label: 'Stock', path: '/admin/items', icon: Icons.inventory_2_outlined, iconActive: Icons.inventory_2),
   ];
+  static const _agentTabs = [
+    (label: 'Customers', path: '/admin/users', icon: Icons.people_outline,
+      iconActive: Icons.people),
+    (label: 'Orders', path: '/admin', icon: Icons.local_shipping_outlined,
+      iconActive: Icons.local_shipping),
+    (label: 'Items', path: '/admin/items', icon: Icons.inventory_2_outlined,
+      iconActive: Icons.inventory_2),
+  ];
 
   bool _isActive(String path) {
     if (path == '/admin') return activePath == '/admin';
@@ -29,7 +37,8 @@ class AdminNavBar extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isAgent = ref.watch(sessionProvider.select((s) => s?.user.role == 'AGENT'));
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -56,7 +65,7 @@ child: Container(
           ),
           child: Row(
             children: [
-              for (final tab in _tabs)
+              for (final tab in isAgent ? _agentTabs : _tabs)
                 Expanded(
                   child: InkWell(
                     onTap: () => context.go(tab.path),

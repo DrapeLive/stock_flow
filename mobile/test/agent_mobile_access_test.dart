@@ -1,0 +1,82 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/core/cache/app_cache.dart';
+import 'package:stock_flow_admin/core/router/app_router.dart';
+import 'package:stock_flow_admin/data/repositories.dart';
+import 'package:stock_flow_admin/features/tally/customer_ledger_screen.dart';
+import 'package:stock_flow_admin/models/models.dart';
+
+import 'helpers.dart';
+
+void main() {
+  setUp(resetTestInfra);
+
+  test('login accepts the agent role without granting administrator access',
+      () async {
+    mockPost('/api/auth/login/', body: {
+      'user_id': 8,
+      'role': 'AGENT',
+      'brand_id': 4,
+      'access': 'agent-access',
+      'refresh': 'agent-refresh',
+    });
+    final session = await repos.auth.login('agent', 'fixture-password');
+    expect(session.user.id, 8);
+    expect(session.user.role, 'AGENT');
+    expect(session.user.brandId, 4);
+    expect(session.user.isSuperuser, isFalse);
+  });
+
+  testWidgets(
+      'agent navigation shares order and customer screens and guards admin routes',
+      (tester) async {
+    AppCache.seedSessionForTest({
+      'access': 'agent-access',
+      'refresh': 'agent-refresh',
+      'user': const AuthUser(id: 8, role: 'AGENT', brandId: 4).toJson(),
+    });
+    ApiClient.setToken('agent-access');
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    final router = container.read(routerProvider);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('CUSTOMERS'), findsOneWidget);
+    expect(find.text('ORDERS'), findsOneWidget);
+    expect(find.text('ITEMS'), findsOneWidget);
+    expect(find.text('STATS'), findsNothing);
+    await tester.tap(find.text('CUSTOMERS'));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/admin/users');
+    expect(find.text('Agents'), findsNothing);
+    expect(find.text('Add Customer'), findsNothing);
+    for (final path in [
+      '/admin/users/agents/1',
+      '/admin/items/edit/3',
+      '/admin/profile?tab=settings',
+      '/admin/profile/tally/accounting',
+      '/admin/tally/ledger?ledger=3',
+      '/admin/tally/voucher/2?ledger=3&version=1',
+      '/admin/invoice/7',
+    ]) {
+      router.go(path);
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/admin',
+          reason: path);
+    }
+    router.push('/admin/tally/ledger?ledger=3&customer=2');
+    await tester.pumpAndSettle();
+    final ledger =
+        tester.widget<CustomerLedgerScreen>(find.byType(CustomerLedgerScreen));
+    expect(ledger.ledgerId, 3);
+    expect(ledger.customerId, 2);
+  });
+}

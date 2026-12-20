@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/config/app_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/perf.dart';
@@ -105,11 +106,15 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       _displayedCatalogueOwner == CatalogueSync.retainedOwner();
 
   List<ItemStockEntry> _itemRows = const [];
-  List<ItemStockEntry> get _items => !AppConfig.localCatalogue ||
-          _displayedCatalogueOwner == (_hasRetainedCatalogue
-              ? CatalogueSync.retainedOwner() : CatalogueSync.owner())
-      ? _itemRows
-      : const [];
+  List<ItemStockEntry> get _items {
+    if (!AppConfig.localCatalogue && !CatalogueSync.isAgent) return _itemRows;
+    final owner = _hasRetainedCatalogue
+        ? CatalogueSync.retainedOwner()
+        : CatalogueSync.owner();
+    return owner != null && owner == _displayedCatalogueOwner
+        ? _itemRows
+        : const [];
+  }
   set _items(List<ItemStockEntry> rows) => _itemRows = rows;
   List<UnpackedItem> _unpacked = const [];
   Map<String, List<String>> _orderGroups = const {};
@@ -118,7 +123,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   void initState() {
     super.initState();
     Perf.start('items');
-    ItemSyncService.instance.attach();
+    if (AppConfig.localCatalogue || !CatalogueSync.isAgent) {
+      ItemSyncService.instance.attach();
+    }
     ItemSyncService.instance.revision.addListener(_onStoreChanged);
     _load();
   }
@@ -138,6 +145,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       unawaited(_readCatalogue());
       return;
     }
+    if (CatalogueSync.isAgent) return;
     setState(() {
       _items = ItemStore.instance.entries();
       _loading = false;
@@ -305,6 +313,24 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     // round only brightens detail in the background.
     if (AppConfig.localCatalogue) {
       await _readCatalogue();
+    } else if (CatalogueSync.isAgent) {
+      final revision = ApiClient.commercialReadRevision.value;
+      try {
+        final visible = await repos.item.liveStockList();
+        if (!mounted || revision != ApiClient.commercialReadRevision.value) return;
+        setState(() {
+          _displayedCatalogueOwner = CatalogueSync.owner();
+          _items = visible;
+          _loading = false;
+        });
+      } catch (error) {
+        if (!mounted || revision != ApiClient.commercialReadRevision.value) return;
+        setState(() {
+          _loading = false;
+          _error = ApiClient.mapError(error).message;
+        });
+        return;
+      }
     } else {
       _items = ItemStore.instance.entries();
       Perf.end('items', 'TTC');
@@ -313,7 +339,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     if (_checkingInitialCatalogue) {
       setState(() => _checkingInitialCatalogue = false);
     }
-    unawaited(ItemSyncService.instance.refreshIfNeeded());
+    if (AppConfig.localCatalogue || !CatalogueSync.isAgent) {
+      unawaited(ItemSyncService.instance.refreshIfNeeded());
+    }
     try {
       final results = await Future.wait([
         repos.order.unpacked(),
@@ -345,7 +373,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   /// Pull-to-refresh / retry: re-reads live data and forces a sync round.
   Future<void> _refresh() async {
     await _load();
-    ItemSyncService.instance.trigger(force: true);
+    if (AppConfig.localCatalogue || !CatalogueSync.isAgent) {
+      ItemSyncService.instance.trigger(force: true);
+    }
   }
 
   List<String> _groupsFor(String itemType) =>
@@ -519,6 +549,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   @override
   Widget build(BuildContext context) {
     if (_items.isNotEmpty) _firstContent.submit('inventory', context);
+    final isAgent = ref.watch(sessionProvider.select((s) => s?.user.role == 'AGENT'));
     if (AppConfig.localCatalogue) ref.watch(sessionProvider);
     final filtered =
         _tab == StockTab.ordered ? const <ItemStockEntry>[] : _filteredItems;
@@ -535,7 +566,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
 
     return AdminScaffold(
       activePath: '/admin/items',
-      title: 'Inventory',
+      title: isAgent ? 'Items' : 'Inventory',
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -562,7 +593,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                           color: AppColors.primary)),
                 ),
                 const Spacer(),
-                StockFlowButton(
+                if (!isAgent) StockFlowButton(
                   label: 'Add',
                   icon: const Icon(Icons.add, size: 16, color: Colors.white),
                   onPressed: () => context.push('/admin/items/new'),
@@ -765,6 +796,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   }
 
   Widget _stockList(List<ItemStockEntry> filtered) {
+    final isAgent = CatalogueSync.isAgent;
     if (filtered.isEmpty && !_hasMoreCatalogue) {
       return CartListChildren(children: [
         _emptyBox(
@@ -831,10 +863,10 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                 _expanded.add(item.id);
               }
             }),
-            onEdit: () => context.push('/admin/items/edit/${item.id}'),
-            onPrintAll: () =>
+            onEdit: isAgent ? null : () => context.push('/admin/items/edit/${item.id}'),
+            onPrintAll: isAgent ? null : () =>
                 context.push('/admin/items/qr-print?item=${item.id}'),
-            onPrintQR: (qr) =>
+            onPrintQR: isAgent ? null : (qr) =>
                 context.push('/admin/items/qr/${Uri.encodeComponent(qr)}'),
           ),
         );
@@ -1155,9 +1187,9 @@ class _ItemCardView extends StatelessWidget {
   final List<String> orderGroups;
   final bool expanded;
   final VoidCallback onToggle;
-  final VoidCallback onEdit;
-  final VoidCallback onPrintAll;
-  final void Function(String qr) onPrintQR;
+  final VoidCallback? onEdit;
+  final VoidCallback? onPrintAll;
+  final void Function(String qr)? onPrintQR;
 
   bool get _itemOut => itemOutOfStock(
         variantSizes: item.variants.map((v) => v.sizes).toList(),
@@ -1255,7 +1287,7 @@ class _ItemCardView extends StatelessWidget {
                       ],
                     ),
                   ),
-                  IconButton(
+                  if (onEdit != null) IconButton(
                     onPressed: onEdit,
                     visualDensity: VisualDensity.compact,
                     style: IconButton.styleFrom(
@@ -1264,8 +1296,8 @@ class _ItemCardView extends StatelessWidget {
                     ),
                     icon: const Icon(Icons.edit_outlined, size: 15),
                   ),
-                  const SizedBox(width: 6),
-                  IconButton(
+                  if (onPrintAll != null) const SizedBox(width: 6),
+                  if (onPrintAll != null) IconButton(
                     onPressed: onPrintAll,
                     visualDensity: VisualDensity.compact,
                     style: IconButton.styleFrom(
@@ -1319,7 +1351,7 @@ class _VariantCardView extends StatelessWidget {
   final int index;
   final String itemType;
   final List<String> orderGroups;
-  final void Function(String qr) onPrintQR;
+  final void Function(String qr)? onPrintQR;
 
   @override
   Widget build(BuildContext context) {
@@ -1388,12 +1420,12 @@ class _VariantCardView extends StatelessWidget {
               ],
             ),
           ),
-          if ((variant.qrCode ?? '').isNotEmpty)
+          if (onPrintQR != null && (variant.qrCode ?? '').isNotEmpty)
             Align(
               alignment: Alignment.bottomRight,
               child: InkWell(
                 borderRadius: BorderRadius.circular(8),
-                onTap: () => onPrintQR(variant.qrCode!),
+                onTap: () => onPrintQR!(variant.qrCode!),
                 child: Container(
                   padding: const EdgeInsets.all(7),
                   decoration: BoxDecoration(

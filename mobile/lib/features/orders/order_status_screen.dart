@@ -118,7 +118,8 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
       .any((item) => (item.packedQuantity ?? 0) >= (item.pieceCount ?? 1));
 
   bool get _isDeletable =>
-      _order?.status == 'PENDING' || _order?.status == 'PACKED';
+      !CatalogueSync.isAgent &&
+      (_order?.status == 'PENDING' || _order?.status == 'PACKED');
 
   bool get _isEditable =>
       _order?.status == 'PENDING' || _order?.status == 'PACKED';
@@ -371,7 +372,8 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
 
   Future<void> _loadInvoiceSync(Order order) async {
     final invoiceId = order.dispatchInvoiceId;
-    if (invoiceId == null || ApiClient.commercialRefreshPending) return;
+    if (invoiceId == null || CatalogueSync.isAgent ||
+        ApiClient.commercialRefreshPending) return;
     final revision = ApiClient.commercialReadRevision.value;
     final read = _read;
     final invoiceRead = (invoiceId, read, revision);
@@ -1413,12 +1415,14 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                   isPackingMode: _packingMode,
                   busy: _packingBusy,
                   onTogglePackingMode:
-                      saved == null ? _togglePackingMode : null,
+                      saved == null && !CatalogueSync.isAgent
+                          ? _togglePackingMode
+                          : null,
                 ),
                 ...shownItems.map(
                   (item) => _OrderItemRowView(
                     item: item,
-                    isPacking: saved == null &&
+                    isPacking: saved == null && !CatalogueSync.isAgent &&
                         _packingMode &&
                         _tab == _OrderTab.packing,
                     onTogglePacked: () {
@@ -1442,7 +1446,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: saved == null
+      bottomNavigationBar: saved == null && !CatalogueSync.isAgent
           ? ValueListenableBuilder(
               valueListenable: _invoiceSyncJob,
               builder: (context, invoice, child) => _footer(order, invoice))

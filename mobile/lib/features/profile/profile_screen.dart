@@ -46,7 +46,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     super.initState();
     ApiClient.commercialReadRevision.addListener(_clearOrderArchives);
     CatalogueSync.orders.directoryRevision.addListener(_refreshOrderArchives);
-    if (['profile', 'settings', 'archives'].contains(widget.initialTab)) {
+    if (ref.read(sessionProvider)?.user.role != 'AGENT' &&
+        ['profile', 'settings', 'archives'].contains(widget.initialTab)) {
       _tab = widget.initialTab;
     }
     _loadProfile();
@@ -166,6 +167,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final sessionUser = ref.watch(sessionProvider.select((s) => s?.user));
     final user =
         _profile ?? sessionUser ?? const AuthUser(id: 0, role: 'UNKNOWN');
+    final profileOnly = sessionUser?.role == 'AGENT';
 
     final displayName = (user.displayName?.isNotEmpty ?? false)
         ? user.displayName!
@@ -178,9 +180,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            _header(user, displayName),
+            _header(user, displayName, profileOnly: profileOnly),
             Expanded(
-              child: _tab == 'profile'
+              child: profileOnly || _tab == 'profile'
                   ? _profileTab(user, displayName)
                   : _tab == 'settings'
                       ? _settingsTab()
@@ -192,7 +194,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
-  Widget _header(AuthUser user, String displayName) {
+  Widget _header(AuthUser user, String displayName, {required bool profileOnly}) {
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -228,14 +230,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   color: AppColors.primary.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(999),
                 ),
-                child: const Row(
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.verified_user_outlined,
+                    const Icon(Icons.verified_user_outlined,
                         size: 12, color: AppColors.primary),
-                    SizedBox(width: 3),
-                    Text('ADMIN',
-                        style: TextStyle(
+                    const SizedBox(width: 3),
+                    Text(profileOnly ? 'AGENT' : 'ADMIN',
+                        style: const TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w900,
                             letterSpacing: 0.8,
@@ -245,8 +247,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Container(
+          if (!profileOnly) const SizedBox(height: 10),
+          if (!profileOnly) Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
               color: const Color(0xFFF3F4F6),
@@ -338,7 +340,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        _actionCard([
+        if (user.role != 'AGENT') _actionCard([
           _Action(
             icon: Icons.upload_outlined,
             iconColor: const Color(0xFF6366F1),
@@ -348,7 +350,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ]),
         const SizedBox(height: 12),
-        _actionCard([
+        if (user.role != 'AGENT') _actionCard([
           _Action(
             icon: Icons.insert_drive_file_outlined,
             iconColor: const Color(0xFF6366F1),

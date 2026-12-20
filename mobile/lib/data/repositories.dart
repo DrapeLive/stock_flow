@@ -72,8 +72,7 @@ final Repositories repos = Repositories();
 // ---------------------------------------------------------------------------
 
 class AuthRepo {
-  /// Mirrors `authApi.login`. Accepts email or username; only ADMIN sessions
-  /// are allowed into this app.
+  /// Accepts the administrator and agent accounts supported by StockFlow.
   Future<Session> login(String login, String password) async {
     try {
       final res = await ApiClient.dio.post<Map<String, dynamic>>(
@@ -87,8 +86,8 @@ class AuthRepo {
       );
       final data = res.data ?? const <String, dynamic>{};
       final role = data['role']?.toString().toUpperCase() ?? '';
-      if (role != 'ADMIN') {
-        throw ApiException('Only admin accounts can use this app.');
+      if (!const {'ADMIN', 'AGENT'}.contains(role)) {
+        throw ApiException('Sign in with a StockFlow administrator or agent account.');
       }
       final user = AuthUser(
         id: (data['user_id'] as num?)?.toInt() ?? 0,

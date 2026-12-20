@@ -444,6 +444,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   }
 
   Widget _body() {
+    final isAgent = ref.watch(sessionProvider.select((s) => s?.user.role == 'AGENT'));
     if (_customer case final Customer saved when _retained) {
       return ListView(
         children: [
@@ -469,6 +470,12 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           if (saved.agentName?.isNotEmpty == true)
             ListTile(title: const Text('Agent'), subtitle: Text(saved.agentName!)),
           TallyFinancialPanel(customerId: saved.id),
+          if (CatalogueSync.ordersEnabled)
+            StockFlowButton(
+              label: 'Create order',
+              onPressed: () =>
+                  context.push('/admin/order/new?customer=${saved.id}'),
+            ),
           if (CatalogueSync.ordersEnabled) ..._historyWidgets(),
         ],
       );
@@ -501,8 +508,9 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                 ),
               ),
             ),
-            IconButton(
-              onPressed: _isEditing
+            if (!isAgent)
+              IconButton(
+                onPressed: _isEditing
                   ? () {
                       setState(() => _isEditing = false);
                       if (_customerRefreshPending) _onCustomersPublished();
@@ -516,15 +524,16 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                 color: AppColors.heading,
               ),
             ),
-            IconButton(
-              onPressed: _saving ? null : _delete,
+            if (!isAgent)
+              IconButton(
+                onPressed: _saving ? null : _delete,
               icon: const Icon(Icons.delete_outline,
                   size: 20, color: Color(0xFFDC2626)),
             ),
           ],
         ),
         Expanded(
-          child: _isEditing ? _editForm() : _viewMode(),
+          child: _isEditing && !isAgent ? _editForm() : _viewMode(),
         ),
       ],
     );
@@ -593,13 +602,19 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           OutlinedButton.icon(
             icon: const Icon(Icons.receipt_long_outlined),
             label: const Text('Open Tally ledger'),
-            onPressed: () => context.push('/admin/tally/ledger', extra: {
+            onPressed: () {
+              if (CatalogueSync.isAgent) {
+                context.push('/admin/tally/ledger?ledger=$id&customer=${c.id}');
+                return;
+              }
+              context.push('/admin/tally/ledger', extra: {
               'ledger': {
                 'id': id,
                 'name': c.name,
                 'expected_customer_id': c.id
               },
-            }),
+              });
+            },
           ),
         TallyFinancialPanel(
             key: ValueKey(widget.customerId), customerId: widget.customerId),

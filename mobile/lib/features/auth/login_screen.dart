@@ -62,8 +62,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _errorSub = '';
       _warn = false;
     } else if (msg.toLowerCase().contains('admin')) {
-      _errorTitle = 'Admin access only';
-      _errorSub = 'Only admin accounts can use this app for now.';
+      _errorTitle = 'StockFlow account required';
+      _errorSub = 'Use your administrator or agent account.';
       _warn = true;
     } else {
       _errorTitle = 'Sign-in failed';

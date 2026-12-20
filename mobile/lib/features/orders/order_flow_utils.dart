@@ -2,9 +2,56 @@
 /// web app's `orderFlow.ts` and `[qr]/utils.ts`.
 library;
 
+import 'dart:convert';
+
+import '../../core/api/api_client.dart';
+import '../../core/config/app_config.dart';
 import '../../core/utils/piece_counts.dart';
+import '../../data/catalogue_database.dart';
 import '../../models/models.dart';
+import '../items/catalogue_sync.dart';
 import 'local_order_draft.dart';
+
+/// Reads the item and size options from one authorized catalogue publication.
+Future<({ItemQR item, Map<String, dynamic>? options, int expiresAt})?>
+    retainedOrderItem({String qr = '', int? itemId}) async {
+  if (!AppConfig.localCatalogue ||
+      ApiClient.commercialRefreshPending ||
+      (qr.isEmpty && itemId == null)) return null;
+  final owner = CatalogueSync.retainedOwner();
+  if (owner == null) return null;
+  final revision = ApiClient.commercialReadRevision.value;
+  final result = await CatalogueDatabase.instance
+      .read(owner, limit: 1, id: itemId, qr: qr)
+      .catchError((Object _) => null);
+  if (result == null ||
+      result.rows.isEmpty ||
+      CatalogueSync.retainedOwner() != owner ||
+      revision != ApiClient.commercialReadRevision.value ||
+      ApiClient.commercialRefreshPending) return null;
+  final expiresAt = result.state['expires_at'] as int;
+  if (expiresAt <= DateTime.now().millisecondsSinceEpoch) return null;
+  final entry = ItemStockEntry.fromJson(result.rows.single);
+  final variant = qr.isEmpty
+      ? entry.variants.firstOrNull
+      : entry.variants
+          .where((v) => v.qrCode?.toLowerCase() == qr.toLowerCase())
+          .firstOrNull;
+  if (qr.isNotEmpty && variant == null) return null;
+  final options = result.state['options'];
+  return (
+    item: ItemQR(
+        id: entry.id,
+        name: entry.name,
+        type: entry.type,
+        price: entry.price,
+        variants: entry.variants,
+        matchedVariantId: variant?.id),
+    options:
+        options is String ? jsonDecode(options) as Map<String, dynamic> : null,
+    expiresAt: expiresAt,
+  );
+}
 
 /// Active draft shared by the existing cart, scanner and item picker.
 class OrderDraftSession {

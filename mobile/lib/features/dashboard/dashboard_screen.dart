@@ -584,10 +584,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     Paginated<Order>? agentDrafts;
     Paginated<Order>? ownDrafts;
     Object? loadError;
-    try {
-      agentDrafts = await repos.order.getAdminDrafts();
-    } catch (e) {
-      loadError = e;
+    if (!CatalogueSync.isAgent) {
+      try {
+        agentDrafts = await repos.order.getAdminDrafts();
+      } catch (e) {
+        loadError = e;
+      }
     }
     try {
       ownDrafts = await repos.order.getOwnDrafts();

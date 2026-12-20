@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/api/api_client.dart';
 import '../../data/repositories.dart';
 import '../../shared/scan_beep.dart';
 import '../../shared/widgets.dart';
@@ -35,31 +36,42 @@ class _OrderCreateScannerScreenState
 
   Future<void> _validate(String qr) async {
     setState(() => _busy = true);
+    final revision = ApiClient.commercialReadRevision.value;
+    var navigating = false;
+    bool current() =>
+        mounted &&
+        !ApiClient.commercialRefreshPending &&
+        revision == ApiClient.commercialReadRevision.value;
     try {
       final local = OrderDraftSession.localFor(widget.customerId);
       if (local != null) {
         await local.requireAccess();
-        if (mounted)
-          context.pushReplacement(
-            '/admin/order/new/${widget.customerId}/item/${Uri.encodeComponent(qr)}',
-          );
-        return;
+      } else {
+        if (OrderDraftSession.customerId != widget.customerId ||
+            OrderDraftSession.orderId == null) {
+          throw Exception('Order session not found. Please restart the order.');
+        }
+        final retained = await retainedOrderItem(qr: qr);
+        if (!current()) return;
+        if (retained == null) {
+          final result = await repos.item
+              .checkOutOfStock(qr, orderId: OrderDraftSession.orderId);
+          if (!current()) return;
+          if (result.outOfStock) {
+            await _showOutOfStockDialog();
+            return;
+          }
+        }
       }
-      final result = await repos.item
-          .checkOutOfStock(qr, orderId: OrderDraftSession.orderId);
-      if (!mounted) return;
-      if (result.outOfStock) {
-        await _showOutOfStockDialog();
-        if (mounted) setState(() => _busy = false);
-        return;
-      }
+      if (!current()) return;
+      navigating = true;
       context.pushReplacement(
           '/admin/order/new/${widget.customerId}/item/${Uri.encodeComponent(qr)}');
-      if (mounted) setState(() => _busy = false);
     } catch (e) {
-      if (!mounted) return;
+      if (!current()) return;
       AppToast.error(context, e.toString().replaceFirst('Exception: ', ''));
-      setState(() => _busy = false);
+    } finally {
+      if (mounted && !navigating) setState(() => _busy = false);
     }
   }
 

@@ -12,6 +12,7 @@ import '../../core/utils/perf.dart';
 import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../providers.dart';
 import '../../shared/admin_shell.dart';
 import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
@@ -46,6 +47,12 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(sessionProvider.select((s) => s?.user.role == 'AGENT'))) {
+      return const AdminScaffold(
+        activePath: '/admin/users',
+        body: _CustomersTab(),
+      );
+    }
     return AdminScaffold(
       activePath: '/admin/users',
       body: Column(
@@ -278,7 +285,8 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
                           fontWeight: FontWeight.w800,
                           color: Color(0xFF111827))),
                 ),
-                StockFlowButton(
+                if (!ref.watch(sessionProvider.select((s) => s?.user.role == 'AGENT')))
+                  StockFlowButton(
                   label: 'Add Customer',
                   expand: false,
                   icon: const Icon(Icons.add, size: 16),
@@ -418,7 +426,8 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
                     ],
                   ),
                 ),
-                if (c.tallyLedgerId case final int id)
+                if (c.tallyLedgerId case final int id
+                    when !CatalogueSync.isAgent)
                   IconButton(
                     tooltip: 'Open Tally ledger',
                     icon: const Icon(Icons.receipt_long_outlined),

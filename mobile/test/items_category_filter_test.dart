@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:stock_flow_admin/features/items/items_screen.dart';
+import 'package:stock_flow_admin/shared/loading_skeleton.dart';
 
 import 'helpers.dart';
 
@@ -196,7 +197,7 @@ void main() {
     await tester.tap(find.textContaining('Stock In'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(LoadingSkeleton), findsOneWidget);
 
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
