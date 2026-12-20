@@ -465,6 +465,17 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
         progress["gross_capacity"] = gross_budget
         if urgent:
             inactive.intersection_update(affected.keys() | set(urgent))
+        # A later page in the same window gains no evidence from repeating an
+        # opening read at the same publication, date and native revisions.
+        previous_page = window.get(PLAN, {})
+        if (all(previous_page.get(key) == plan[key] for key in ("publication", "master", "as_of"))
+                and previous_page.get(PROGRESS, {}).get("marks") == progress["marks"]):
+            checked_openings = set(previous_page.get("checked_openings", ()))
+            if "inactive" in previous_page.get("results", {}):
+                checked_openings.update(previous_page["inactive"])
+            if checked_openings:
+                inactive.difference_update(checked_openings)
+                plan["checked_openings"] = sorted(checked_openings)
     return {**plan, "bulk": bulk, "ledger_digests": {key: candidates[key]["digest"] for key in bulk | dict.fromkeys(selected)},
             "inactive": {key: {"name": candidates[key]["name"], "prior": prior_inactive.get(key),
                                **({"revision": revisions[key]} if progress and key in revisions else {}),

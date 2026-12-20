@@ -740,7 +740,7 @@ class ActualFinancialTests(ActivationFixture):
 
     def test_non_bill_opening_requires_a_revised_ledger_and_complete_inactive_history(self):
         from rest_framework.exceptions import ValidationError
-        from .ledger_outstandings import basis, publish_inactive, verified_inactive
+        from .ledger_outstandings import PLAN, basis, publish_inactive, verified_inactive
 
         revision, epoch = (self.scope[key] for key in ("workspace_revision", "epoch"))
         inactive = self.ledger.external_id
@@ -774,6 +774,19 @@ class ActualFinancialTests(ActivationFixture):
         with self.assertRaises(ValidationError):
             publish_inactive(state, self.scope, terminal, checkpoint, plan,
                              {inactive: {"revision": 3, "sha256": "c" * 64}})
+        self.assertIn(inactive, basis(state, self.scope, checkpoint, {PLAN: plan}, **options,
+                                      supports_non_bill_openings=True)["inactive"])
+        self.assertEqual(publish_inactive(state, self.scope, terminal, checkpoint, plan, {})["verified"], [])
+        continued = basis(state, self.scope, checkpoint, {PLAN: plan}, **options, supports_non_bill_openings=True)
+        self.assertEqual(continued["inactive"], {})
+        self.assertTrue(continued["ledgers"][posted]["prefer_ledger_report"])
+        self.assertEqual(basis(state, self.scope, checkpoint, {PLAN: continued}, **options,
+                               supports_non_bill_openings=True)["inactive"], {})
+        revised = {**options, "revisions": {inactive: 6, posted: 5}}
+        self.assertIn(inactive, basis(state, self.scope, checkpoint, {PLAN: plan}, **revised,
+                                      supports_non_bill_openings=True)["inactive"])
+        plan = basis(state, self.scope, checkpoint, {}, **options, supports_non_bill_openings=True)
+        self.assertIn(inactive, plan["inactive"])
         self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [inactive, posted]), (set(), None))
         self.assertEqual(publish_inactive(state, self.scope, terminal, checkpoint, plan,
             {inactive: {"revision": 4, "sha256": "c" * 64}})["verified"], [inactive])
