@@ -30,6 +30,30 @@ public class XmlTallyDataSourceTests
         Assert.Null(XmlTallyDataSource.InactiveBillOpening(ledger, "Different ledger", key));
     }
 
+    [Theory]
+    [InlineData("Automatic", "", "", "Automatic")]
+    [InlineData("None", "<NAME>Default</NAME><NUMBERINGMETHOD>Automatic</NUMBERINGMETHOD>", "", "Automatic")]
+    [InlineData("Automatic", "<NAME>Default</NAME><NUMBERINGMETHOD>Manual</NUMBERINGMETHOD>", "", "Manual")]
+    [InlineData("Automatic", "", "<VTYPNUMSERIESID>Default_Test</VTYPNUMSERIESID>", "UNKNOWN")]
+    [InlineData("Automatic", "<NAME>Retail</NAME><NUMBERINGMETHOD>Automatic</NUMBERINGMETHOD>", "", "UNKNOWN")]
+    public void ReadsEffectiveDefaultVoucherNumbering(
+        string legacy, string series, string link, string expected)
+    {
+        var voucher = XElement.Parse($"""
+            <VOUCHERTYPE NAME="Test">
+              <NUMBERINGMETHOD>{legacy}</NUMBERINGMETHOD>
+              <VOUCHERNUMBERSERIES.LIST>{series}</VOUCHERNUMBERSERIES.LIST>
+              <VCHNUMSERIESID.LIST>{link}</VCHNUMSERIESID.LIST>
+            </VOUCHERTYPE>
+            """);
+        Assert.Equal(expected, XmlTallyDataSource.EffectiveVoucherNumbering(voucher));
+        if (series.Length > 0)
+        {
+            voucher.Add(new XElement(voucher.Element("VOUCHERNUMBERSERIES.LIST")!));
+            Assert.Equal("UNKNOWN", XmlTallyDataSource.EffectiveVoucherNumbering(voucher));
+        }
+    }
+
     private readonly XmlTallyDataSource _dataSource;
 
     public XmlTallyDataSourceTests()

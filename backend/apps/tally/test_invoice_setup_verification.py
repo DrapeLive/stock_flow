@@ -189,6 +189,18 @@ class InvoiceSetupEvidenceTests(TestCase):
         self.assertEqual(result["tax_ledgers"], ["CGST 2.5%", "SGST 2.5%"])
         self.assertEqual(result["sha256"].keys(), self.evidence.keys())
 
+    def test_uses_the_default_voucher_numbering_series(self):
+        series = ("<VOUCHERNUMBERSERIES.LIST><NAME>Default</NAME>"
+                  "<NUMBERINGMETHOD>Automatic</NUMBERINGMETHOD></VOUCHERNUMBERSERIES.LIST>")
+        self.evidence["voucher"] = self.evidence["voucher"].replace(
+            "<NUMBERINGMETHOD>Automatic</NUMBERINGMETHOD>",
+            "<NUMBERINGMETHOD>None</NUMBERINGMETHOD>" + series,
+        )
+        self.assertEqual(verify_evidence(self.expected, self.evidence)["gst_rate"], "5")
+        self.evidence["voucher"] = self.evidence["voucher"].replace(series, series * 2)
+        with self.assertRaisesRegex(ValueError, "Sales type or GST class changed"):
+            verify_evidence(self.expected, self.evidence)
+
     def test_missing_cess_does_not_become_zero(self):
         self.evidence["stock"] = self.evidence["stock"].replace("<GSTRATE>0</GSTRATE>", "", 1)
         with self.assertRaises(InvalidOperation):

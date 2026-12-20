@@ -2230,7 +2230,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
     private static string BuildVoucherTypeCollectionRequest(string? companyName, bool includeClasses = false, bool includeStockEffect = false)
     {
         string[] fields = ["Name", "GUID", "Parent", "NUMBERINGMETHOD", "PREFIX", "SUFFIX", "STARTINGNUMBER",
-            "WIDTHOFNUMBER", "PREVENTDUPLICATES", "ISINVENTORYVOUCHER"];
+            "WIDTHOFNUMBER", "PREVENTDUPLICATES", "ISINVENTORYVOUCHER", "*"];
         if (includeClasses) fields = [..fields, "VoucherClassList"];
         if (includeStockEffect) fields = [..fields, "AffectsStock"];
         return BuildCollectionRequest(
@@ -2288,21 +2288,30 @@ public partial class XmlTallyDataSource : ITallyDataSource
             "CLOSINGBALANCE");
     }
 
+    internal static string EffectiveVoucherNumbering(XElement voucher)
+    {
+        var series = voucher.Elements("VOUCHERNUMBERSERIES.LIST").Where(row => row.HasElements).ToArray();
+        var links = voucher.Elements("VCHNUMSERIESID.LIST").Count(row => row.HasElements);
+        if (series.Length == 0 && links == 0)
+            return ObservationField(voucher, "NUMBERINGMETHOD") is { Length: > 0 } legacy
+                ? legacy : "UNKNOWN";
+        // StockFlow sends without an explicit series. A single Default series is
+        // the only eligible case until the invoice contract carries a series ID.
+        return links <= 1 && series is [var only] && ObservationField(only, "NAME") == "Default"
+            && ObservationField(only, "NUMBERINGMETHOD") is { Length: > 0 } method
+            ? method : "UNKNOWN";
+    }
+
     private IReadOnlyList<VoucherType> ParseVoucherTypes(XDocument xml)
     {
         var types = new List<VoucherType>();
         foreach (var node in xml.Descendants().Where(e =>
                      string.Equals(e.Name.LocalName, "VOUCHERTYPE", StringComparison.OrdinalIgnoreCase)))
         {
-            var name = FirstValue(node, "NAME", "VOUCHERTYPENAME");
+            var name = ((string?)node.Attribute("NAME") ?? ObservationField(node, "NAME")
+                ?? ObservationField(node, "VOUCHERTYPENAME"))?.Trim();
             if (string.IsNullOrWhiteSpace(name)) continue;
             var guid = FirstValue(node, "GUID", "ALTERID");
-            var numberingMethod = FirstValue(node, "NUMBERINGMETHOD");
-            // Custom/derived voucher types (e.g. "Gst Sale") omit NUMBERINGMETHOD
-            // when they use auto-numbering; expose as UNKNOWN so the backend
-            // treats the numbering as unverified and blocks import readiness.
-            if (string.IsNullOrWhiteSpace(numberingMethod))
-                numberingMethod = "UNKNOWN";
             var inventoryFlags = node.Elements("ISINVENTORYVOUCHER").Take(2)
                 .Select(field => NormalizeTallyValue(field.Value).ToUpperInvariant()).ToArray();
             types.Add(new VoucherType
@@ -2310,7 +2319,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
                 ExternalId = string.IsNullOrWhiteSpace(guid) ? name : guid,
                 Name = name,
                 NativeParent = DirectValue(node, "PARENT"),
-                NumberingMethod = numberingMethod,
+                NumberingMethod = EffectiveVoucherNumbering(node),
                 Prefix = FirstValue(node, "PREFIX"),
                 Suffix = FirstValue(node, "SUFFIX"),
                 StartNumber = int.TryParse(FirstValue(node, "STARTINGNUMBER"), out var sn) ? sn : 0,

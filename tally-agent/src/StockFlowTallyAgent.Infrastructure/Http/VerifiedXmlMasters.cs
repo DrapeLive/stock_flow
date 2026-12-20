@@ -465,7 +465,7 @@ public partial class XmlTallyDataSource
             ("invoice_stock", "StockItem", "STOCKITEM", stockIdentity,
                 new[] { "Name", "GUID", "Parent", "BaseUnits", "GSTHSNCode", "HSNDetails.LIST", "ClosingBalance", "IsBatchWiseOn" }),
             ("invoice_voucher_type", "Voucher Type", "VOUCHERTYPE", voucherIdentity,
-                new[] { "Name", "GUID", "Parent", "NumberingMethod", "IsInventoryVoucher", "AffectsStock", "IsOptional", "IsTaxInvoice" }),
+                new[] { "Name", "GUID", "Parent", "NumberingMethod", "IsInventoryVoucher", "AffectsStock", "IsOptional", "IsTaxInvoice", "*" }),
         })
         {
             if (identity is null) continue;

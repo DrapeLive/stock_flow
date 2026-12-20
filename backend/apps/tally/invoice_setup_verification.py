@@ -1334,6 +1334,17 @@ def verify_current_stock_location(stock, evidence, allocation):
         raise ValueError("The item’s Tally batch-management setting changed or is unavailable. Review the stock allocation.")
 
 
+def _effective_voucher_numbering(voucher):
+    series = [row for row in voucher.findall("VOUCHERNUMBERSERIES.LIST") if len(row)]
+    links = [row for row in voucher.findall("VCHNUMSERIESID.LIST") if len(row)]
+    if not series and not links:
+        return _value(voucher, "NUMBERINGMETHOD")
+    # The invoice contract relies on Tally selecting the sole Default series.
+    if len(series) != 1 or len(links) > 1 or _value(series[0], "NAME") != "Default":
+        return ""
+    return _value(series[0], "NUMBERINGMETHOD")
+
+
 def verify_class_evidence(expected, evidence, *, qualify_adjustments=False):
     """Check exact Sales class allocations and native ledger identities."""
     voucher = _xml(evidence, "voucher", "VOUCHERTYPE")
@@ -1341,7 +1352,7 @@ def verify_class_evidence(expected, evidence, *, qualify_adjustments=False):
     name = expected["voucher"]["class"]
     classes = [row for row in voucher.findall("VOUCHERCLASSLIST.LIST") if name and _value(row, "CLASSNAME") == name]
     if ((name and len(classes) != 1) or _value(voucher, "PARENT") != "Sales"
-            or _value(voucher, "NUMBERINGMETHOD") != "Automatic"):
+            or _effective_voucher_numbering(voucher) != "Automatic"):
         raise ValueError("The selected Sales type or GST class changed in Tally.")
     if expected.get("accounting_invoice") and (name or _value(voucher, "AFFECTSSTOCK") == "Yes"):
         raise ValueError("Tally did not confirm a Sales voucher type with no stock effect for this Accounting Invoice.")

@@ -285,7 +285,7 @@ public partial class XmlTallyDataSource
             && itemProfile.TryGetProperty("location_basis", out var basis)
             && basis.GetString() == "SOLE_COMPANY_GODOWN" && UniqueField(voucherType, "PARENT") == "Sales";
         var requireItemWitness = implicitItemType && !approvedStandardLayout;
-        if (UniqueField(voucherType, "NUMBERINGMETHOD") != typeFacts.GetProperty("numbering_method").GetString()
+        if (EffectiveVoucherNumbering(voucherType) != typeFacts.GetProperty("numbering_method").GetString()
             || accounting && (UniqueField(voucherType, "PARENT") != "Sales"
                 || ParseOptionalFlag(ObservationField(voucherType, "AFFECTSSTOCK")) == true)
             || !accounting && !ledgerOnlyTest && !requireItemWitness && !approvedStandardLayout &&
