@@ -72,8 +72,45 @@ class _TallyInvoicePreparationScreenState
   int _pieces(Map row) =>
       _quantityEdits[row['order_item_id']] ?? row['quantity_pieces'] as int;
 
-  int _linePaise(Map row) =>
-      (num.parse('${row['item_price']}') * 100).round() * _pieces(row);
+  int _ratePaise(Map row) => (num.parse('${row['item_price']}') * 100).round();
+
+  List<Map> get _editableRateLines {
+    final groups = <(String, int, int?), List<Map>>{};
+    for (final row in _invoiceableItems) {
+      final mappedName = row['tally_stock_item_name'] as String? ?? '';
+      final key = (mappedName, _ratePaise(row),
+          mappedName.isEmpty ? row['order_item_id'] as int : null);
+      groups.putIfAbsent(key, () => []).add(row);
+    }
+    final lines = <Map>[];
+    for (final entry in groups.entries) {
+      final (name, ratePaise, _) = entry.key;
+      final rows = entry.value;
+      final first = rows.first;
+      final pieces = _rateLinePieces(rows);
+      lines.add({
+        'order_item_id': first['order_item_id'],
+        'description': name.isNotEmpty ? name : first['item_name'],
+        'rate': ratePaise / 100,
+        'remaining_quantity': rows.fold<int>(
+            0, (total, row) => total + (row['remaining_quantity'] as int)),
+        'quantity_pieces': pieces,
+        'shipment_rows': rows,
+        'amount_paise': ratePaise * pieces,
+        'amount': ratePaise * pieces / 100,
+      });
+    }
+    return lines
+      ..sort((a, b) {
+        final byRate = (a['rate'] as num).compareTo(b['rate'] as num);
+        return byRate != 0
+            ? byRate
+            : (a['order_item_id'] as int).compareTo(b['order_item_id'] as int);
+      });
+  }
+
+  int _rateLinePieces(List<Map> rows) =>
+      rows.fold<int>(0, (total, row) => total + _pieces(row));
 
   Map<String, int>? get _requestedQuantities => _quantityEdits.isEmpty
       ? null
@@ -151,14 +188,33 @@ class _TallyInvoicePreparationScreenState
         return;
       }
       setState(() {
+        if (quantityOnly) {
+          final previousNames = {
+            for (final row in _invoiceableItems)
+              row['order_item_id']: row['tally_stock_item_name'],
+          };
+          result['invoiceable_items'] = [
+            for (final row in _rows(result['invoiceable_items']))
+              if (row['quantity_pieces'] == 0 &&
+                  (row['tally_stock_item_name'] as String? ?? '').isEmpty &&
+                  previousNames[row['order_item_id']] != null)
+                {
+                  ...row,
+                  'tally_stock_item_name': previousNames[row['order_item_id']],
+                }
+              else
+                row,
+          ];
+        }
         _preview = result;
         _loading = false;
         _updatingQuantities = false;
-        for (final row in _invoiceableItems) {
+        for (final row in _editableRateLines) {
           final controller = _quantityFields[row['order_item_id']];
+          final quantity = row['quantity_pieces'] as int;
           if (controller != null &&
-              !_quantityEdits.containsKey(row['order_item_id'])) {
-            controller.text = '${_pieces(row)}';
+              (int.tryParse(controller.text) ?? 0) != quantity) {
+            controller.text = '$quantity';
           }
         }
         if (_explicitRules) {
@@ -335,11 +391,26 @@ class _TallyInvoicePreparationScreenState
     }
   }
 
-  void _changeQuantity(int id, int quantity) {
+  void _changeQuantity(Map line, int quantity) {
+    final rows = line['shipment_rows'] as List<Map>;
+    var change = quantity - _rateLinePieces(rows);
+    if (change == 0) return;
     _quantityRefresh?.cancel();
     ++_refresh;
     setState(() {
-      _quantityEdits[id] = quantity;
+      // Keep existing piece allocations where possible. Remove from the last
+      // shipment lines first, and fill from the first lines when adding pieces.
+      for (final row in change < 0 ? rows.reversed : rows) {
+        if (change == 0) break;
+        final current = _pieces(row);
+        final updated = (current + change)
+            .clamp(0, row['remaining_quantity'] as int)
+            .toInt();
+        if (updated != current) {
+          _quantityEdits[row['order_item_id'] as int] = updated;
+          change -= updated - current;
+        }
+      }
       _updatingQuantities = true;
       _error = null;
     });
@@ -357,7 +428,7 @@ class _TallyInvoicePreparationScreenState
     void step(int change) {
       final updated = quantity + change;
       controller.text = '$updated';
-      _changeQuantity(id, updated);
+      _changeQuantity(line, updated);
     }
 
     Widget button(int stepBy, IconData icon, String label) => IconButton(
@@ -410,7 +481,7 @@ class _TallyInvoicePreparationScreenState
                     : old;
               }),
             ],
-            onChanged: (text) => _changeQuantity(id, int.tryParse(text) ?? 0),
+            onChanged: (text) => _changeQuantity(line, int.tryParse(text) ?? 0),
           ),
         )),
         button(1, Icons.add, 'Increase'),
@@ -485,10 +556,11 @@ class _TallyInvoicePreparationScreenState
     final managed = _options['company_sales_rules'] == true;
     final check = data?['class_check'] as Map?;
     final connectionHold = data?['connection_hold'];
-    final editable = _invoiceableItems.isNotEmpty;
+    final rateLines = _editableRateLines;
+    final editable = rateLines.isNotEmpty;
     final selectedSubtotal = editable
-        ? _invoiceableItems.fold<int>(
-                0, (total, row) => total + _linePaise(row)) /
+        ? rateLines.fold<int>(
+                0, (total, row) => total + (row['amount_paise'] as int)) /
             100
         : null;
     final available = data?['ready'] == true &&
@@ -690,14 +762,7 @@ class _TallyInvoicePreparationScreenState
                             quantityEditor: editable ? _quantityEditor : null,
                             lines: [
                               if (editable)
-                                for (final line in _invoiceableItems)
-                                  {
-                                    ...line,
-                                    'description': line['item_name'],
-                                    'rate': line['item_price'],
-                                    'quantity_pieces': _pieces(line),
-                                    'amount': _linePaise(line) / 100,
-                                  }
+                                ...rateLines
                               else if (calculation == null)
                                 for (final line
                                     in _rows(data['shipment_items']))

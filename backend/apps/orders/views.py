@@ -1689,6 +1689,19 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         blockers = [] if snapshot else _readiness_blocker_response(readiness).data["blocking"]
         if sealed_issue:
             blockers.insert(0, {"message": sealed_issue})
+        stock_names = {
+            line["order_item_id"]: line["tally_stock_item_name"]
+            for line in readiness.get("lines", [])
+            if line.get("stock_mapping_status") == "VERIFIED" and line.get("tally_stock_item_name")
+        }
+        if snapshot:
+            stock_names.update({
+                line["order_item_id"]: line["tally_stock_item_name"]
+                for group in snapshot["grouped_lines"] for line in group["original_items"]
+                if line.get("stock_mapping_status") == "VERIFIED" and line.get("tally_stock_item_name")
+            })
+        elif live:
+            stock_names.update({line["order_item_id"]: live["item"] for line in shipment})
         registration = supplier.get("state") if supplier.get("gstin") else None
         options["configured_voucher_class"] = config.get("voucher_class")
         result = {
@@ -1705,7 +1718,10 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             "review_only": review_only,
             "blockers": blockers,
             "subtotal": str(subtotal),
-            "invoiceable_items": quantity_rows,
+            "invoiceable_items": [
+                {**row, "tally_stock_item_name": stock_names.get(row["order_item_id"], "")}
+                for row in quantity_rows
+            ],
             "shipment_items": [{field: line[field] for field in ("item_name", "quantity", "piece_count", "item_price", "line_total")}
                                for line in shipment],
         }

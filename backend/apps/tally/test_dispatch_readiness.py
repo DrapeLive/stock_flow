@@ -1722,6 +1722,9 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
                 quantities = {key: pieces, excluded: 0}
                 shown = preview(quantities)
                 self.assertTrue(shown.data["ready"], shown.data)
+                editable = next(row for row in shown.data["invoiceable_items"] if row["order_item_id"] == line.pk)
+                self.assertEqual(editable["tally_stock_item_name"], self.stock_master.name)
+                self.assertEqual(editable["quantity_pieces"], pieces)
                 self.assertEqual(sum(row["quantity_pieces"] for row in shown.data["invoice"]["lines"]), pieces)
                 self.assertEqual(Decimal(shown.data["invoice"]["tax"]), line.item_price * pieces * Decimal("0.05"))
                 drafts.append({**selections, "quantities": quantities, "preview_digest": shown.data["preview_digest"]})

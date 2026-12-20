@@ -297,6 +297,8 @@ void main() {
          'remaining_quantity': 8, 'quantity_pieces': 8},
         {'order_item_id': 13, 'item_name': 'Shipped trousers', 'item_price': '100.00',
          'remaining_quantity': 1, 'quantity_pieces': 1},
+        {'order_item_id': 14, 'item_name': 'Another shipped shirt', 'item_price': '500',
+         'remaining_quantity': 2, 'quantity_pieces': 2},
       ],
     };
     mockGet(prepare, body: preview);
@@ -319,7 +321,7 @@ void main() {
     await tester.tap(find.text('Prepare Tally Invoice').hitTestable());
     await tester.pumpAndSettle();
     expect(find.text(hold), findsOneWidget);
-    expect(find.textContaining('Shipped shirt'), findsOneWidget);
+    expect(find.text('Shipped shirt'), findsOneWidget);
     expect(find.text('Accounting Invoice'), findsOneWidget);
     final prepareButton = find.ancestor(
       of: find.text('Prepare Invoice'),
@@ -328,56 +330,78 @@ void main() {
     expect(tester.widget<FilledButton>(prepareButton).onPressed, isNull);
     expect(find.text('Dispatch without invoice'), findsNothing);
 
+    final editable = [
+      for (final row in (preview['invoiceable_items'] as List).cast<Map>())
+        {...row, 'tally_stock_item_name': 'Mapped Tally stock'},
+    ];
     dioAdapter.onGet(
       prepare,
-      (server) => server.reply(200, {...preview, 'ready': true, 'preview_digest': 'current-preview'}),
+      (server) => server.reply(200, {
+        ...preview, 'invoiceable_items': editable,
+        'ready': true, 'preview_digest': 'current-preview',
+      }),
       queryParameters: selections,
     );
-    final editable = (preview['invoiceable_items'] as List).cast<Map>();
-    for (final qty in [7, 8, 2]) {
-      final trousers = qty == 2 ? 0 : 1;
+    for (final (shirt, trousers, other) in [(8, 1, 1), (8, 1, 2), (2, 0, 0)]) {
+      final amount = 500 * (shirt + other) + 100 * trousers;
       dioAdapter.onGet(
         prepare,
         (server) => server.reply(200, {
           ...preview,
-          'invoiceable_items': [{...editable[0], 'quantity_pieces': qty}, {...editable[1], 'quantity_pieces': trousers}],
+          'invoiceable_items': [
+            {...editable[0], 'quantity_pieces': shirt},
+            {...editable[1], 'quantity_pieces': trousers,
+              if (trousers == 0) 'tally_stock_item_name': ''},
+            {...editable[2], 'quantity_pieces': other,
+              if (other == 0) 'tally_stock_item_name': ''},
+          ],
           'ready': true, 'preview_digest': 'edited-preview',
-          'invoice': {'taxable': '${500 * qty + 100 * trousers}', 'discount': '0.00',
-                      'tax': qty == 2 ? '50.00' : '205.00', 'total': qty == 2 ? '1050.00' : '4305.00'},
+          'invoice': {'taxable': '$amount', 'discount': '0.00',
+                      'tax': '${amount * .05}', 'total': '${amount * 1.05}'},
         }),
-        queryParameters: {...selections, 'quantities': '{"12":$qty,"13":$trousers}'},
+        queryParameters: {...selections, 'quantities': '{"12":$shirt,"13":$trousers,"14":$other}'},
       );
     }
     dioAdapter.onPost(
       prepare,
       (server) => server.reply(201, {'invoice_id': 81}),
-      data: const JsonBody({...selections, 'preview_digest': 'edited-preview', 'quantities': {'12': 2, '13': 0}}),
+      data: const JsonBody({...selections, 'preview_digest': 'edited-preview', 'quantities': {'12': 2, '13': 0, '14': 0}}),
     );
     await tester.tap(find.byTooltip('Invoice actions'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Refresh invoice'));
     await tester.pumpAndSettle();
     final shirt = find.byKey(const ValueKey('invoice-quantity-12'));
+    expect(find.text('Mapped Tally stock'), findsNWidgets(2));
+    expect(find.text('Shipped shirt'), findsNothing);
+    expect(find.byKey(const ValueKey('invoice-quantity-14')), findsNothing);
+    expect(tester.widget<TextField>(shirt).controller!.text, '10');
     expect(tester.widget<TextField>(shirt).keyboardType, TextInputType.number);
     expect(tester.getSize(shirt).width, greaterThanOrEqualTo(36));
-    final increase = find.byWidgetPredicate((widget) =>
-        widget is IconButton && widget.tooltip == 'Increase quantity for Shipped shirt');
+    final editor = find.ancestor(of: shirt, matching: find.byType(Row)).first;
+    Finder stepButton(String action) => find.descendant(
+        of: editor,
+        matching: find.byWidgetPredicate((widget) => widget is IconButton &&
+            widget.tooltip == '$action quantity for Mapped Tally stock'));
+    final increase = stepButton('Increase');
     expect(tester.widget<IconButton>(increase).onPressed, isNull);
-    await tester.tap(find.byTooltip('Decrease quantity for Shipped shirt'));
+    await tester.tap(stepButton('Decrease'));
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(shirt).controller!.text, '7');
+    expect(tester.widget<TextField>(shirt).controller!.text, '9');
     await tester.tap(increase);
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pumpAndSettle();
-    await tester.enterText(shirt, '9');
-    expect(tester.widget<TextField>(shirt).controller!.text, '8');
+    await tester.enterText(shirt, '11');
+    expect(tester.widget<TextField>(shirt).controller!.text, '10');
     await tester.enterText(shirt, '-1');
-    expect(tester.widget<TextField>(shirt).controller!.text, '8');
+    expect(tester.widget<TextField>(shirt).controller!.text, '10');
     await tester.enterText(shirt, '2');
     await tester.enterText(find.byKey(const ValueKey('invoice-quantity-13')), '0');
     await tester.pump(const Duration(milliseconds: 250));
     await tester.pumpAndSettle();
+    expect(find.text('Mapped Tally stock'), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('invoice-quantity-14')), findsNothing);
     expect(find.text('₹50.00'), findsOneWidget);
     expect(find.textContaining('1,050.00'), findsOneWidget);
     mockGet('/api/orders/1/', body: {...shipped, 'dispatch_invoice_id': 81});
