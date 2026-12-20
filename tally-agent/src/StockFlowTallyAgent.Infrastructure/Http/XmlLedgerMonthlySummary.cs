@@ -61,10 +61,10 @@ public partial class XmlTallyDataSource
         return result;
     }
 
-    internal static LedgerRevision? InactiveBillOpening(XElement row, string name, string identity)
+    internal static LedgerRevision? InactiveBillOpening(XElement row, string name, string identity, bool billWise = true)
     {
         if (TryLedgerOpening(row, "OPENINGBALANCE", name, identity, out var opening) && opening == 0
-            && row.Elements("ISBILLWISEON").Take(2).ToArray() is [var tracked] && tracked.Value.Trim() == "Yes"
+            && row.Elements("ISBILLWISEON").Take(2).ToArray() is [var tracked] && tracked.Value.Trim() == (billWise ? "Yes" : "No")
             && row.Elements("STOCKFLOWOPENINGBILLCOUNT").Take(2).ToArray() is [var count] && count.Value.Trim() == "0")
             return ReadLedgerRevision(row);
         return null;

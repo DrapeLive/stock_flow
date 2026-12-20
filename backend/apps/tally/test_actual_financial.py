@@ -738,6 +738,47 @@ class ActualFinancialTests(ActivationFixture):
         verified, source = verified_inactive(self.brand, self.first.pk, revision, [key])
         self.assertEqual((verified, source["zero_basis"]), ({key}, "SETTLED"))
 
+    def test_non_bill_opening_requires_a_revised_ledger_and_complete_inactive_history(self):
+        from rest_framework.exceptions import ValidationError
+        from .ledger_outstandings import basis, publish_inactive, verified_inactive
+
+        revision, epoch = (self.scope[key] for key in ("workspace_revision", "epoch"))
+        inactive = self.ledger.external_id
+        posted = self.linked_customer("Non-bill party with a posting")[1].external_id
+        day = "2026-11-01"
+        run = TallySyncRun.objects.create(company=self.brand, connection=self.first, agent=self.first.agent,
+            workspace_revision=revision, source_snapshot_at=self.clock, completed_at=self.clock, status="COMPLETED")
+        TallyOutstandingSnapshot.objects.create(company=self.brand, connection=self.first, sync_run=run,
+            snapshot_at=self.clock, status="COMPLETE", reconciliation={"movements_verified": True, "verified": True,
+                FINANCIAL: {"capture_type": actual.HISTORY, "source_epoch": epoch, "protocol": actual.PROTOCOL,
+                            "accounting_date": day, "transport": "XML"}})
+        TallyMasterCheckpoint.objects.create(connection=self.first, workspace_revision=revision, component="ledgers",
+            baseline=run, publication=run, source={"epoch": epoch}, cursor=0, digest="b" * 64,
+            evidence={"records": {key: {"bill_wise": False} for key in (inactive, posted)}})
+        checkpoint = TallyFinancialCheckpoint.objects.create(connection=self.first, workspace_revision=revision,
+            baseline=run, publication=run, source={"epoch": epoch, "period_start": "2026-04-01", "period_end": day,
+                "movement_currency": "INR"}, cursor=0, record_count=1, manifest_digest="a" * 64)
+        TallyVoucherVersion.objects.create(run=run, external_id=f"{self.company}-00000100", disposition="VERIFIED",
+            evidence={"accounting_effect": "POSTED", "voucher_date": day, "postings": [
+                {"ledger_guid": posted, "amount": "-100.00", "currency": "INR"},
+            ]})
+        state = SimpleNamespace(connection=self.first, connection_id=self.first.pk, workspace_revision=revision, save=mock.Mock())
+        options = {"supports_inactive": True, "revisions": {inactive: 4, posted: 5}, "change_driven": True}
+        self.assertEqual(basis(state, self.scope, checkpoint, {}, **options)["inactive"], {})
+        plan = basis(state, self.scope, checkpoint, {}, **options, supports_non_bill_openings=True)
+        self.assertEqual(plan["inactive"], {inactive: {"name": self.ledger.name, "prior": None,
+                                                        "revision": 4, "bill_wise": False}})
+        self.assertTrue(plan["ledgers"][posted]["prefer_ledger_report"])
+        terminal = TallySyncRequest.objects.create(company=self.brand, connection=self.first,
+            workspace_revision=revision, status="COMPLETED", completed_at=timezone.now())
+        with self.assertRaises(ValidationError):
+            publish_inactive(state, self.scope, terminal, checkpoint, plan,
+                             {inactive: {"revision": 3, "sha256": "c" * 64}})
+        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [inactive, posted]), (set(), None))
+        self.assertEqual(publish_inactive(state, self.scope, terminal, checkpoint, plan,
+            {inactive: {"revision": 4, "sha256": "c" * 64}})["verified"], [inactive])
+        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [inactive, posted])[0], {inactive})
+
     def test_split_carry_in_zeros_require_verified_predecessor_gross_zero(self):
         from .ledger_outstandings import eligible_carry_in_zeros
         from .models import TallyCustomerOutstanding
@@ -823,9 +864,13 @@ class ActualFinancialTests(ActivationFixture):
             following = {**without_revisions, "after_plan": resumed["sync_id"]}
             with self.assertRaises(ValidationError):
                 request(following, resumed_request, resumed_window)
-            request({"action": SUBMIT, "sync_id": resumed["sync_id"], "ledger": "group",
-                     "attempts": dict.fromkeys(resumed["ledgers"], "UNAVAILABLE"), "reports": []},
-                    resumed_request, resumed_window)
+            resumed_request.scheduling[PROGRESS]["gross_capacity"] = 1
+            tick = timezone.now()
+            resumed_window[PLAN]["last_group_at"] = (tick - timedelta(seconds=2)).isoformat()
+            with mock.patch("apps.tally.ledger_outstandings.timezone.now", return_value=tick):
+                request({"action": SUBMIT, "sync_id": resumed["sync_id"], "ledger": "group",
+                         "attempts": dict.fromkeys(resumed["ledgers"], "UNAVAILABLE"), "reports": []},
+                        resumed_request, resumed_window)
             self.assertEqual(set(request(without_revisions)["ledgers"]), set(ledgers) - set(resumed["ledgers"]) - {non_bill})
             next_page = request(following, resumed_request, resumed_window)
             self.assertEqual(resumed_request.scheduling[PROGRESS]["gross_capacity"], 2)

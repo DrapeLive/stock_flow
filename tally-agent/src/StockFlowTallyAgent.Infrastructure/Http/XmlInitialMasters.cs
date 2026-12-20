@@ -21,7 +21,8 @@ public partial class XmlTallyDataSource
 
     internal async Task<(MasterSourceWindow Capture, JsonElement Evidence)> ReadInitialMastersAsync(
         string endpoint, string name, Guid company, Guid epoch, CustomerRefreshRuntime runtime,
-        CancellationToken ct, IProgress<SyncProgress>? progress = null, TallyRuntimeDirectory.Listener? expectedListener = null)
+        CancellationToken ct, IProgress<SyncProgress>? progress = null, TallyRuntimeDirectory.Listener? expectedListener = null,
+        bool readLedgerRevisions = false)
     {
         if (epoch == Guid.Empty)
             throw new InvalidDataException("Initial masters require the enrolled company generation.");
@@ -33,11 +34,14 @@ public partial class XmlTallyDataSource
         if (multipleAtStart)
             RequireCompanyOwnedInitialMasterIdentities(company, before.Values.SelectMany(identities => identities));
         var rawTaxUnits = Array.Empty<string>();
+        var revisions = new Dictionary<string, LedgerRevision>(StringComparer.Ordinal);
         Dictionary<string, Dictionary<string, JsonElement?>>? classes = null;
         var captured = await NormalizeMastersAsync(name, company, async (component, request) =>
         {
             ct.ThrowIfCancellationRequested();
             var document = await PostXmlAsync(endpoint, request, ct, diagnosticOperation: $"master-detail-{component}");
+            if (readLedgerRevisions && component == "ledgers")
+                AddMasterLedgerRevisions(document, company, revisions);
             if (component == "voucher_types")
                 classes = ReadSalesVoucherClasses(document, company);
             if (component == "gst_registrations")
@@ -50,7 +54,7 @@ public partial class XmlTallyDataSource
                 throw new InvalidDataException($"The {component.Replace('_', ' ')} count differs from Tally Statistics.");
             progress?.Report(new($"Verified {component.Replace('_', ' ')}", part.RecordCount, part.RecordCount));
         }, invoiceSetup: true, includeVoucherClasses: true, invoiceRegistrations: true, allowEmptyRegistrations: true,
-            includeLedgerBillTracking: true);
+            includeLedgerRevisions: readLedgerRevisions, includeLedgerBillTracking: true);
 
         var after = await ReadCensus();
         var closing = ReadMasterStatistics(await ReadStatisticsAsync(endpoint, name, ct), labels);
@@ -70,7 +74,7 @@ public partial class XmlTallyDataSource
                 throw new InvalidDataException($"The {component.Replace('_', ' ')} identities changed or detail is incomplete.");
         }
         var capture = new MasterSourceWindow(company, epoch, Guid.NewGuid(), DateTimeOffset.UtcNow, captured,
-            VoucherClasses: classes);
+            LedgerRevisions: readLedgerRevisions ? revisions : null, VoucherClasses: classes);
         var evidence = JsonSerializer.SerializeToElement(new
         {
             statistics,

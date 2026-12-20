@@ -152,9 +152,7 @@ public partial class XmlTallyDataSource
         {
             var document = await PostXmlAsync(endpoint, request, ct);
             if (readLedgerRevisions && component == "ledgers")
-                foreach (var row in MasterObjects(document, "LEDGER"))
-                    if (ReadLedgerRevision(row) is { } revision)
-                        revisions.Add(NativeIdentity(row, company), revision);
+                AddMasterLedgerRevisions(document, company, revisions);
             if (observeVoucherClasses && component == "voucher_types" && document is not null)
                 voucherClasses = ReadSalesVoucherClasses(document, company);
             if (component == "ledgers" && booksFrom is not null && document is not null)
@@ -223,6 +221,14 @@ public partial class XmlTallyDataSource
                 throw new CompanyMismatchException("Approved isolated company", "Different company GUID");
             return readBooksOpening ? observation.BooksFrom : null;
         }
+    }
+
+    private static void AddMasterLedgerRevisions(XDocument document, Guid company,
+        Dictionary<string, LedgerRevision> revisions)
+    {
+        foreach (var row in MasterObjects(document, "LEDGER"))
+            if (ReadLedgerRevision(row) is { } revision)
+                revisions.Add(NativeIdentity(row, company), revision);
     }
 
     private static LedgerRevision? ReadLedgerRevision(XElement row)

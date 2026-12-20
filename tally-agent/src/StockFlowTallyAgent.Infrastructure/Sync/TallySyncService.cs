@@ -650,12 +650,13 @@ public class TallySyncService
         var refreshInvoiceCatalog = ledgerAdditions && invoiceSetup
             && approved.TryGetProperty("refresh_invoice_catalog", out var refresh) && refresh.ValueKind == JsonValueKind.True;
         JsonElement? providerCensus = null;
+        var readLedgerRevisions = namedLedgerFields.Count != 0 || connectedFinance;
         MasterSourceWindow window;
         if (installed && !ledgerAdditions)
         {
             var observed = await source.ReadInitialMastersAsync(endpoint, name, company, epoch,
                 masterRuntime ?? throw new InvalidDataException("The enrolled Tally runtime is missing."), ct, progress,
-                expectedListener: listener);
+                expectedListener: listener, readLedgerRevisions: readLedgerRevisions);
             window = observed.Capture;
             providerCensus = observed.Evidence;
         }
@@ -666,7 +667,7 @@ public class TallySyncService
                 && observeClasses.ValueKind == JsonValueKind.True,
             refreshInvoiceCatalog: refreshInvoiceCatalog,
             customerStatistics: customerStatistics,
-            readLedgerRevisions: namedLedgerFields.Count != 0 || connectedFinance, allowEmptyRegistrations: installed);
+            readLedgerRevisions: readLedgerRevisions, allowEmptyRegistrations: installed);
         HashSet<string>? unchangedLedgers = null;
         if (namedLedgerFields.Count != 0)
         {

@@ -31,6 +31,26 @@ public class XmlTallyDataSourceTests
     }
 
     [Theory]
+    [InlineData("0.00", "No", "0", true)]
+    [InlineData("-20.00", "No", "0", false)]
+    [InlineData("", "No", "0", false)]
+    [InlineData("0.00", "Yes", "0", false)]
+    [InlineData("0.00", "No", "1", false)]
+    public void NonBillOpeningRequiresTheSameIndependentZeroEvidence(
+        string balance, string tracking, string count, bool qualifies)
+    {
+        const string key = "0cb08f8c-463a-4ebd-9672-1cec700ff63c-00000008";
+        var ledger = XElement.Parse($"""
+            <LEDGER NAME="Customer"><GUID>{key}</GUID><NAME>Customer</NAME><MASTERID>8</MASTERID><ALTERID>371</ALTERID>
+              <OPENINGBALANCE>{balance}</OPENINGBALANCE><ISBILLWISEON>{tracking}</ISBILLWISEON>
+              <STOCKFLOWOPENINGBILLCOUNT>{count}</STOCKFLOWOPENINGBILLCOUNT>
+            </LEDGER>
+            """);
+        var revision = XmlTallyDataSource.InactiveBillOpening(ledger, "Customer", key, billWise: false);
+        Assert.Equal(qualifies, revision?.AlterId == 371);
+    }
+
+    [Theory]
     [InlineData("Automatic", "", "", "Automatic")]
     [InlineData("None", "<NAME>Default</NAME><NUMBERINGMETHOD>Automatic</NUMBERINGMETHOD>", "", "Automatic")]
     [InlineData("Automatic", "<NAME>Default</NAME><NUMBERINGMETHOD>Manual</NUMBERINGMETHOD>", "", "Manual")]

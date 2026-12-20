@@ -665,7 +665,11 @@ public class XmlTallyDataSourceHttpTests
         var companyXml = $"<RESPONSE><COMPANY><NAME>Fixture</NAME><GUID>{company}</GUID><BOOKSFROM>20260401</BOOKSFROM></COMPANY></RESPONSE>";
         var censusXml = $"<RESPONSE><LEDGER><GUID>{ledger}</GUID></LEDGER></RESPONSE>";
         var groupsXml = $"<RESPONSE><GROUP><NAME>Sundry Debtors</NAME><GUID>{group}</GUID></GROUP></RESPONSE>";
-        var detailsXml = $"<RESPONSE><LEDGER><NAME>New buyer</NAME><GUID>{ledger}</GUID><PARENT>Sundry Debtors</PARENT><OPENINGBALANCE>-125.00</OPENINGBALANCE></LEDGER></RESPONSE>";
+        var detailsXml = $"""
+            <RESPONSE><LEDGER><NAME>New buyer</NAME><GUID>{ledger}</GUID><PARENT>Sundry Debtors</PARENT>
+            <MASTERID>33</MASTERID><ALTERID>71</ALTERID><ISBILLWISEON>No</ISBILLWISEON>
+            <OPENINGBALANCE>-125.00</OPENINGBALANCE></LEDGER></RESPONSE>
+            """;
         var groupReference = new[] { new { identity = group, marker = 0, operation = "UPSERT",
             data = new { external_id = group, name = "Sundry Debtors", parent_external_id = "", path = "Sundry Debtors", depth = 0 } } };
         var reference = JsonSerializer.SerializeToElement(new
@@ -677,12 +681,13 @@ public class XmlTallyDataSourceHttpTests
         SetupMockMultiResponse(new[] { companyXml, censusXml, groupsXml, detailsXml, censusXml, companyXml }
             .Select(xml => Tuple.Create(HttpStatusCode.OK, xml)).ToArray());
         var window = await _dataSource.ReadFullMastersAsync(endpoint, "Fixture", company, Guid.NewGuid(), reference, default,
-            ledgerAdditions: true, readBooksOpening: true);
+            ledgerAdditions: true, readBooksOpening: true, readLedgerRevisions: true);
         Assert.Equal(1, window.Components["ledgers"].RecordCount);
         Assert.Equal(MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(new[] { ledger })), window.LedgerCensusDigest);
         Assert.NotNull(window.BooksOpening);
         Assert.Equal(new DateOnly(2026, 4, 1), window.BooksOpening.AsOf);
         Assert.Equal("-125.00", window.BooksOpening.Amounts[ledger]);
+        Assert.Equal(new LedgerRevision(33, 71), window.LedgerRevisions![ledger]);
         Assert.False(window.Components["ledgers"].SourcePages.Single().Records.Single()
             .GetProperty("data").TryGetProperty("opening_balance", out _));
 

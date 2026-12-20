@@ -195,7 +195,7 @@ def latest_inactivity(requests):
 
 
 def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tracking=False, supports_inactive=False,
-          revisions=None, change_driven=False):
+          supports_non_bill_openings=False, revisions=None, change_driven=False):
     from .financial_capture import financial_ledger_authority
 
     master = TallyMasterCheckpoint.objects.filter(connection_id=state.connection_id, workspace_revision=state.workspace_revision,
@@ -285,7 +285,8 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
             zero_history = inactive_history, settled_history
             cache.set(cache_key, zero_history, timeout=900)
         inactive_history, settled_history = zero_history
-        inactive = {key for key in bill_candidates if tracking[key] is True and key in inactive_history}
+        inactive = {key for key in bill_candidates if key in inactive_history
+                    and (tracking[key] is True or (supports_non_bill_openings and key in non_bill_parties))}
         settled = {key for key in bill_candidates if tracking[key] is True and key in settled_history}
         if settled:
             # A verified history can prove settlement only alongside an independent zero ledger balance.
@@ -467,6 +468,7 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
     return {**plan, "bulk": bulk, "ledger_digests": {key: candidates[key]["digest"] for key in bulk | dict.fromkeys(selected)},
             "inactive": {key: {"name": candidates[key]["name"], "prior": prior_inactive.get(key),
                                **({"revision": revisions[key]} if progress and key in revisions else {}),
+                               **({"bill_wise": False} if key in non_bill_parties else {}),
                                **({"basis": "SETTLED"} if key in settled else {})}
                          for key in sorted(inactive)},
             **({"bill_tracking": missing_tracking} if bulk and supports_tracking and missing_tracking else {}),
@@ -506,7 +508,9 @@ def connector_action(state, scope, decision, terminal, window, request, checkpoi
                 raise ValidationError("Supply bounded native ledger revision evidence.")
             plan = basis(state, scope, checkpoint, window, supports_bulk=request.data.get("supports_bulk") is True,
                          supports_tracking=request.data.get("supports_bill_tracking") is True,
-                         supports_inactive=request.data.get("supports_inactive") is True, revisions=revisions,
+                         supports_inactive=request.data.get("supports_inactive") is True,
+                         supports_non_bill_openings=request.data.get("supports_non_bill_openings") is True,
+                         revisions=revisions,
                          change_driven=request.data.get("change_driven") is True)
             if PROGRESS in plan:
                 terminal.scheduling = {**terminal.scheduling, PROGRESS: plan[PROGRESS]}
@@ -648,13 +652,14 @@ def publish_group(state, scope, decision, terminal, actor, checkpoint, plan, raw
         # Measure end-to-end group latency on the server, including provider
         # backpressure. Only durable group acknowledgements influence pacing.
         progress = terminal.scheduling[PROGRESS]
-        observed = sum(outcome == "OBSERVED" for outcome in statuses.values())
+        direct_reads = sum(outcome != "SKIPPED" for outcome in statuses.values())
         started = parse_datetime(plan.get("last_group_at", plan["created_at"]))
         elapsed = (parse_datetime(now) - started).total_seconds()
-        attempted_direct = any(outcome != "SKIPPED" for outcome in statuses.values())
-        if elapsed > 0 and attempted_direct:
+        if elapsed > 0 and direct_reads:
             previous_capacity = progress.get("gross_capacity", PAGE_SIZE)
-            capacity = int(5 * observed / elapsed) if observed else previous_capacity // 2
+            # A completed unsupported export consumes time too. Evidence coverage
+            # is independent of the provider throughput used to pace future reads.
+            capacity = int(5 * direct_reads / elapsed)
             progress["gross_capacity"] = max(1, min(GROUPED_WINDOW_SIZE, previous_capacity * 2, capacity))
         plan["last_group_at"] = now
     acknowledge_progress(terminal, statuses)

@@ -40,7 +40,7 @@ internal static class RoutineFinancialSync
             : new Dictionary<string, long>();
         var plan = await backend.FleetAsync(settings, new
             { action = "ledger_outstandings_plan", supports_bulk = true, supports_bill_tracking = true, supports_inactive = true,
-              ledger_revisions = ledgerRevisions, change_driven = true, after_plan = afterPlan }, ct);
+              supports_non_bill_openings = true, ledger_revisions = ledgerRevisions, change_driven = true, after_plan = afterPlan }, ct);
         if (plan.GetProperty("company_guid").GetGuid() != company || plan.GetProperty("epoch").GetGuid() != epoch)
             throw new InvalidDataException("The outstanding plan belongs to a different Tally company or source generation.");
         var ledgers = plan.GetProperty("ledgers").EnumerateObject().ToArray();
@@ -124,8 +124,11 @@ internal static class RoutineFinancialSync
                             batch.Select(ledger => ledger.Name).ToArray(), ct, stored: true, openingBills: true);
                         foreach (var ledger in batch)
                         {
+                            var billWise = !ledger.Value.TryGetProperty("bill_wise", out var trackingMode) ||
+                                trackingMode.GetBoolean();
                             if (!openings.TryGetValue(ledger.Name, out var opening)
-                                || XmlTallyDataSource.InactiveBillOpening(opening, ledger.Value.GetProperty("name").GetString()!, ledger.Name)
+                                || XmlTallyDataSource.InactiveBillOpening(opening, ledger.Value.GetProperty("name").GetString()!,
+                                    ledger.Name, billWise)
                                     is not { } current
                                 || revisions?.GetValueOrDefault(ledger.Name) is { } expected && current != expected)
                                 continue;
