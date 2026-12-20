@@ -1,21 +1,19 @@
 """Switch the single active commercial workspace and its approved fleet."""
 
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from hashlib import sha256
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import signing
-from django.core.cache import caches
 from django.db import IntegrityError, connection
 from django.db.models import F, Q
 from django.utils import timezone
-from rest_framework.exceptions import APIException, NotFound, PermissionDenied, Throttled, ValidationError
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import check_admin_pin
 from apps.business.commercial_views import check_workspace
 from apps.business.datasets import COMMERCIAL_PROTOCOL, _load_operating_context, commercial_operation
 from apps.business.historical_ownership import ORDER_SWITCH_REASONS
@@ -33,7 +31,7 @@ from .models import (
     TallyUnitOfMeasure, TallyVoucherType,
 )
 from .operating_scope import operational_connections
-from .permissions import IsTallyAdmin
+from .permissions import IsTallyAdmin, check_tally_admin_pin
 from .prepared_sync import KIND, approved_baselines, active_test_scope, prepared_scope
 from .setup_pairing import YEAR_ENROLLED
 from .scheduling import WorkBlocked, configured_intervals
@@ -42,8 +40,6 @@ from .switching_readiness import _readiness_in_snapshot
 
 SALT = "stockflow.mobile-workspace-switch"
 PIN_PREVIEW_AGE = 120
-PIN_ATTEMPT_AGE = 300
-PIN_ATTEMPT_LIMIT = 5
 SWITCHED = "MOBILE_WORKSPACE_SWITCHED"
 PRIVATE = {"Cache-Control": "private, no-store"}
 
@@ -487,15 +483,8 @@ def _routine_switch(source, destination):
 def _approve_pin_switch(request, context, state, proof, confirmation):
     from .company_onboarding import ACTIVATE, REQUEST
 
-    attempts = caches["realtime"]
-    key = f"workspace-switch-pin:{context.brand_id}:{request.user.pk}"
-    failures = attempts.get(key, 0)
-    if failures >= PIN_ATTEMPT_LIMIT:
-        raise Throttled(wait=PIN_ATTEMPT_AGE)
-    error = check_admin_pin(request, required=True)
+    error = check_tally_admin_pin(request, context.brand_id)
     if error is not None:
-        attempts.set(key, failures + 1, timeout=PIN_ATTEMPT_AGE)
-        error["Cache-Control"] = PRIVATE["Cache-Control"]
         return error
 
     audit = TallyManagementAudit.objects.filter(company_id=context.brand_id, connection=state.connection)
@@ -511,7 +500,6 @@ def _approve_pin_switch(request, context, state, proof, confirmation):
             "preparation": enrollment["pin_preparation"], "pin_preview_sha256": sha256(confirmation.encode()).hexdigest(),
             "adopt_active": False})
     enrollment["decision"] = decision.pk
-    attempts.delete(key)
     return None
 
 
@@ -605,7 +593,26 @@ class WorkspaceSwitchView(APIView):
         with commercial_operation(brand, lane="accounting", shared_lane=True, allow_paused=True) as context:
             datasets = CommercialDataset.objects.filter(brand_id=brand).select_related("tally_successor_review").order_by("name", "pk")
             if dataset_id is None:
-                return Response({"workspace": context.metadata(), "datasets": [_describe(row) for row in datasets],
+                available, retired = defaultdict(list), set()
+                connections = TallyCompanyConnection.objects.filter(company_id=brand, dataset__brand_id=brand)
+                for pk, dataset, retired_at in connections.values_list("pk", "dataset_id", "retired_at"):
+                    if retired_at:
+                        retired.add(dataset)
+                    else:
+                        available[dataset].append(pk)
+                descriptions = []
+                for row in datasets:
+                    removable = available[row.pk]
+                    removed = row.pk in retired and not removable
+                    if removed and row.status == CommercialDataset.Status.PREPARING:
+                        continue
+                    description = _describe(row)
+                    if row.mode == CommercialDataset.Mode.TALLY and row.status != CommercialDataset.Status.ACTIVE:
+                        description["connection_removed"] = removed
+                        if len(removable) == 1:
+                            description["removable_connection_id"] = removable[0]
+                    descriptions.append(description)
+                return Response({"workspace": context.metadata(), "datasets": descriptions,
                                  "switch_enabled": enabled, "onboarding_enabled": onboarding_enabled()}, headers=PRIVATE)
             if not enabled:
                 raise PermissionDenied("Workspace switching is unavailable on this backend.")

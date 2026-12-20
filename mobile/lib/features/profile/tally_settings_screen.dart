@@ -202,31 +202,41 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
     final name =
         (connection['name'] ?? connection['external_id'] ?? 'Tally company')
             .toString();
-    if (id == null) return;
-    final confirmed = await confirmDialog(
-      context,
-      title: 'Remove connection',
-      message:
-          'Remove "$name" and all its imported Tally data? This cannot be undone.',
-      confirmLabel: 'Remove',
-      destructive: true,
-    );
-    if (confirmed != true) return;
+    if (id == null || _busy) return;
+    final scope = ApiClient.workspace;
+    var removed = false;
     setState(() => _busy = true);
-    try {
-      await repos.tally.deleteConnection(id);
-      if (!mounted) return;
+    await PinDialog.showSheet(
+      context,
+      title: 'Delete Tally company',
+      subject: name,
+      confirmLabel: 'Delete company',
+      validityChanges: ApiClient.commercialReadRevision,
+      isValid: () =>
+          mounted &&
+          ApiClient.workspace == scope &&
+          !ApiClient.commercialRefreshPending,
+      onConfirm: (pin) async {
+        if (ApiClient.workspace != scope ||
+            ApiClient.commercialRefreshPending) {
+          return 'The active workspace changed. Reopen company settings.';
+        }
+        try {
+          await repos.tally.deleteConnection(id, pin, workspace: scope);
+          removed = true;
+          return null;
+        } catch (e) {
+          return ApiClient.mapError(e).message;
+        }
+      },
+    );
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (removed) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Connection removed.')),
+        const SnackBar(content: Text('Tally company removed.')),
       );
       await _load();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(ApiClient.mapError(e).message)),
-      );
-    } finally {
-      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -699,17 +709,19 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
                   ],
                 ])),
           for (final company in _connections.whereType<Map>())
-            TallyCard(
-              child: OverflowBar(children: [
-                Text(tallyText(company['name'], 'Tally company')),
-                TextButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _confirmDelete(Map<String, dynamic>.from(company)),
-                  child: const Text('Remove connection'),
-                ),
-              ]),
-            ),
+            if (company['dataset_id'] == null)
+              TallyCard(
+                child: OverflowBar(children: [
+                  Text(tallyText(company['name'], 'Tally company')),
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () =>
+                            _confirmDelete(Map<String, dynamic>.from(company)),
+                    child: const Text('Delete company'),
+                  ),
+                ]),
+              ),
           ExpansionTile(
               title: const Text('Legacy connector API keys'),
               children: [

@@ -2355,8 +2355,11 @@ class TallyRepo {
     return res.data ?? {};
   }
 
-  Future<void> deleteConnection(int connectionId) async {
-    await ApiClient.dio.delete('/api/tally/connections/$connectionId/');
+  Future<void> deleteConnection(int connectionId, String pin,
+      {String? workspace}) async {
+    await ApiClient.dio.delete('/api/tally/connections/$connectionId/',
+        data: {'pin': pin},
+        options: workspace == null ? null : ApiClient.pinWorkspace(workspace));
   }
 
   Future<Map<String, dynamic>> customerGroups(

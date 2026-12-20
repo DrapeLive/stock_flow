@@ -1,6 +1,8 @@
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from django.core.cache import caches
+from rest_framework.exceptions import PermissionDenied, Throttled, ValidationError
 from rest_framework.permissions import BasePermission
 
+from apps.accounts.permissions import check_admin_pin
 from apps.business.models import Brand
 
 from .models import TallyAgent, TallyConnectorApiKey
@@ -29,6 +31,21 @@ class IsTallyAdmin(BasePermission):
     def has_permission(self, request, view):
         user = request.user
         return bool(user and user.is_authenticated and user.role == "ADMIN")
+
+
+def check_tally_admin_pin(request, brand_id):
+    attempts = caches["realtime"]
+    key = f"workspace-switch-pin:{brand_id}:{request.user.pk}"
+    failures = attempts.get(key, 0)
+    if failures >= 5:
+        raise Throttled(wait=300)
+    error = check_admin_pin(request, required=True)
+    if error is not None:
+        attempts.set(key, failures + 1, timeout=300)
+        error["Cache-Control"] = "private, no-store"
+    else:
+        attempts.delete(key)
+    return error
 
 
 def user_company_id(company):

@@ -16,6 +16,7 @@ import HistoricalWorkspace from "./HistoricalWorkspace";
 type Workspace = { workspace: { company_id: number; workspace: string } };
 type Dataset = { id: number; name: string; mode: string; status: string; source_kind?: string;
   fiscal_year_start?: string; fiscal_year_end?: string; books_from?: string;
+  connection_removed?: boolean; removable_connection_id?: number;
   financial_coverage?: { from: string; to: string } | null };
 type Workspaces = Workspace & { datasets: Dataset[]; switch_enabled: boolean; onboarding_enabled?: boolean };
 type Onboarding = Workspace & {
@@ -108,6 +109,7 @@ export default function TallyHealthPage() {
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState("");
   const [pinSwitch, setPinSwitch] = useState<{ id: number; scope: string; confirmation: string; name: string }>();
+  const [pinDelete, setPinDelete] = useState<{ id: number; scope: string; name: string }>();
   const [manifest, setManifest] = useState<File>();
   const filters = new URLSearchParams({ page: String(page) });
   if (history) filters.set("history", "true");
@@ -119,13 +121,13 @@ export default function TallyHealthPage() {
   const workspaces = useTallyRead<Workspaces>("/api/tally/workspaces/", "", refresh);
   const selectedId = selection?.scope === workspaces.scope ? selection?.id : undefined;
   const selectedCompany = workspaces.data?.datasets?.find((dataset) => dataset.id === selectedId);
-  const onboardingUrl = selectedId && workspaces.data?.onboarding_enabled
+  const onboardingUrl = selectedId && workspaces.data?.onboarding_enabled && !selectedCompany?.connection_removed
     && selectedCompany?.mode === "TALLY"
     ? `/api/tally/workspaces/${selectedId}/onboarding/` : null;
   const onboarding = useTallyRead<Onboarding>(onboardingUrl, "", refresh, pollOnboarding);
   const companyReview = onboarding.data;
   const preview = useTallyRead<SwitchPreview>(
-    selectedId && workspaces.data?.switch_enabled ? `/api/tally/workspaces/${selectedId}/` : null,
+    selectedId && workspaces.data?.switch_enabled && !selectedCompany?.connection_removed ? `/api/tally/workspaces/${selectedId}/` : null,
     "", 2 * refresh + Number(Boolean(companyReview?.activation_approved)),
   );
   const data = overview.data;
@@ -206,6 +208,19 @@ export default function TallyHealthPage() {
 
   return (
     <main className="mx-auto max-w-5xl space-y-6 p-6">
+      <PinDeleteDialog open={Boolean(pinDelete)} onClose={() => setPinDelete(undefined)}
+        onConfirm={async (pin) => {
+          if (!pinDelete || captureCommercialWorkspace() !== pinDelete.scope) {
+            throw new Error("The active workspace changed. Open the company list again.");
+          }
+          await api.delete(`/api/tally/connections/${pinDelete.id}/`, {
+            ...commercialRequest(pinDelete.scope), data: { pin },
+          });
+          setSelection(undefined);
+          setRefresh((value) => value + 1);
+        }} title={`Delete ${pinDelete?.name ?? "this Tally company"}?`}
+        description="Remove the company from switching and stop its synchronization. Accounting history is retained."
+        confirmLabel="Delete company" />
       <PinDeleteDialog open={Boolean(pinSwitch)} onClose={() => {
         setPinSwitch(undefined);
         setRefresh((value) => value + 1);
@@ -226,17 +241,25 @@ export default function TallyHealthPage() {
           <ul className="divide-y">
             {workspaces.data.datasets.map((dataset) => (
               <li key={dataset.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
-                <span>{dataset.name} · {dataset.status === "ACTIVE" ? "Active" : dataset.status === "PREPARING" ? "Preparing" : "Historical"}
+                <span>{dataset.name} · {dataset.connection_removed ? "Removed" : dataset.status === "ACTIVE" ? "Active" : dataset.status === "PREPARING" ? "Preparing" : "Historical"}
                   {dataset.fiscal_year_start && ` · ${dataset.fiscal_year_start} to ${dataset.fiscal_year_end}`}
                   {dataset.source_kind === "IN_YEAR_SPLIT" && ` · In-year cutover ${dataset.books_from}`}</span>
                 {((workspaces.data?.switch_enabled && dataset.status !== "ACTIVE")
+                  || dataset.connection_removed
                   || (dataset.mode === "TALLY" && workspaces.data?.onboarding_enabled)) && workspaces.scope && (
                   <button type="button" className="rounded border px-3 py-2" disabled={switching} onClick={() => {
                     setSelection({ id: dataset.id, scope: workspaces.scope! });
                     setSwitchError("");
                     setManifest(undefined);
-                  }}>{dataset.mode === "TALLY" && workspaces.data?.onboarding_enabled
+                  }}>{dataset.connection_removed ? "Historical records" : dataset.mode === "TALLY" && workspaces.data?.onboarding_enabled
                     ? "Review company" : "Review switch"}</button>
+                )}
+                {dataset.removable_connection_id !== undefined && workspaces.scope && (
+                  <button type="button" className="rounded border px-3 py-2 text-red-700" disabled={switching} onClick={() => {
+                    if (dataset.removable_connection_id !== undefined && workspaces.scope) {
+                      setPinDelete({ id: dataset.removable_connection_id, scope: workspaces.scope, name: dataset.name });
+                    }
+                  }}>Delete company</button>
                 )}
               </li>
             ))}

@@ -166,7 +166,9 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
   }
 
   bool _canReview(Map row) =>
-      _workspaces['onboarding_enabled'] == true && row['mode'] == 'TALLY';
+      _workspaces['onboarding_enabled'] == true &&
+      row['mode'] == 'TALLY' &&
+      row['connection_removed'] != true;
 
   List<Map> get _datasets =>
       (_workspaces['datasets'] as List? ?? const []).cast<Map>();
@@ -283,7 +285,9 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
             () => _load(destination: destination, background: true));
       }
     }
-    if (row['status'] != 'ACTIVE' && _workspaces['switch_enabled'] != false) {
+    if (row['status'] != 'ACTIVE' &&
+        row['connection_removed'] != true &&
+        _workspaces['switch_enabled'] != false) {
       final preview = await repos.tally
           .workspaces(datasetId: destination, cancelToken: read);
       if (!mounted || read.isCancelled) return;
@@ -291,6 +295,53 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
       setState(() => _preview = preview);
     }
   }
+
+  Future<void> _deleteCompany(Map row, int connection) async {
+    final scope = ApiClient.workspace;
+    if (_busy ||
+        _confirming ||
+        scope == null ||
+        ApiClient.commercialRefreshPending) return;
+
+    bool current() =>
+        mounted &&
+        ApiClient.workspace == scope &&
+        !ApiClient.commercialRefreshPending;
+    var removed = false;
+    setState(() => _confirming = true);
+    await PinDialog.showSheet(context,
+        title: 'Delete Tally company',
+        subject: tallyText(row['name'], 'Tally company'),
+        confirmLabel: 'Delete company',
+        validityChanges: ApiClient.commercialReadRevision,
+        isValid: current, onConfirm: (pin) async {
+      if (!current())
+        return 'The active workspace changed. Open the company list again.';
+      try {
+        await repos.tally.deleteConnection(connection, pin, workspace: scope);
+        removed = true;
+        return null;
+      } catch (error) {
+        return ApiClient.mapError(error).message;
+      }
+    });
+    if (!mounted) return;
+    setState(() => _confirming = false);
+    if (removed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Tally company removed.')));
+      await _load();
+    }
+  }
+
+  Widget _deleteCompanyAction(Map row, int connection) => ListTile(
+      leading: Icon(Icons.delete_outline,
+          color: Theme.of(context).colorScheme.error),
+      title: const Text('Delete company'),
+      subtitle: const Text(
+          'Remove from company switching and keep accounting history.'),
+      onTap:
+          _busy || _confirming ? null : () => _deleteCompany(row, connection));
 
   Future<void> _loadReview(int id, String? scope, CancelToken read) async {
     try {
@@ -714,7 +765,7 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
                       key: ValueKey(scope), workspace: scope, datasetId: id)
                 ],
               ),
-          if (row['mode'] == 'TALLY') ...[
+          if (row['mode'] == 'TALLY' && row['connection_removed'] != true) ...[
             TallyDetailRow(
                 'Connection',
                 review == null
@@ -756,6 +807,9 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
             if (issue != null) TallyErrorBox(issue),
             if (action != null) TallyDetailRow('Action required', action),
             if (selected && review != null) _buildReviewActions(review, active),
+            if (selected)
+              if (row['removable_connection_id'] case final int connection)
+                _deleteCompanyAction(row, connection),
           ],
           if (!selected)
             TextButton.icon(
@@ -845,14 +899,22 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     if (selected != null && !_workspaceNeedsRefresh) {
       final row = datasets.firstWhere((row) => row['id'] == selected,
           orElse: () => const {});
-      if (canSwitch && row.isNotEmpty && row['status'] != 'ACTIVE') {
+      if (canSwitch &&
+          row.isNotEmpty &&
+          row['status'] != 'ACTIVE' &&
+          row['connection_removed'] != true) {
         return _companyReview(row, preview);
       }
     }
-    final companies = datasets.where((row) => row['mode'] == 'TALLY').toList()
+    final companies = datasets
+        .where((row) =>
+            row['mode'] == 'TALLY' && row['connection_removed'] != true)
+        .toList()
       ..sort((left, right) => (right['status'] == 'ACTIVE' ? 1 : 0)
           .compareTo(left['status'] == 'ACTIVE' ? 1 : 0));
     final archives = datasets.where((row) => row['mode'] != 'TALLY');
+    final removedCompanies =
+        datasets.where((row) => row['connection_removed'] == true);
     return TallyPage(
       title: selected == null ? 'Switch Company' : 'Company review',
       leading: BackButton(onPressed: () {
@@ -975,6 +1037,20 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
                           onTap: _busy
                               ? null
                               : () => _load(destination: archive['id'] as int),
+                        ),
+                    ]),
+              if (removedCompanies.isNotEmpty)
+                ExpansionTile(
+                    title: const Text('Removed Tally companies'),
+                    children: [
+                      for (final row in removedCompanies)
+                        ListTile(
+                          title: Text(tallyText(row['name'], 'Tally company')),
+                          subtitle: const Text('Historical records'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: _busy
+                              ? null
+                              : () => _load(destination: row['id'] as int),
                         ),
                     ]),
             ],

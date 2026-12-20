@@ -269,6 +269,8 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
                   }),
           ],
         ),
+      if (row['removable_connection_id'] case final int connection)
+        _deleteCompanyAction(row, connection),
     ]);
   }
 

@@ -22,7 +22,7 @@ from apps.agents.models import Agent
 from apps.business.commercial_views import check_workspace
 from apps.business.datasets import commercial_operation, operating_context
 from apps.sync.events import defer_publication_changes, record_change
-from .connection_lifecycle import matches_identifier, pairing_connection
+from .connection_lifecycle import matches_identifier, pairing_connection, retire_inactive_company
 from . import accounting_incremental, actual_financial, fleet, master_sync, scheduling
 from .invoice_reconciliation import (
     InvoiceReviewDecisionSerializer, invoice_review_evidence, managed_invoice_intent, record_invoice_review,
@@ -73,7 +73,7 @@ from .models import (
 from apps.customers.models import Customer
 from apps.orders.models import Order
 from apps.orders.models import DispatchInvoice
-from .permissions import IsTallyAdmin, IsTallyConnector, admin_company
+from .permissions import IsTallyAdmin, IsTallyConnector, admin_company, check_tally_admin_pin
 from . import gst
 from .serializers import (
     AgentRegistrationSerializer,
@@ -1993,6 +1993,7 @@ class AdminConnectionListView(AccountingAdminWriteMixin, APIView):
                     "external_id": connection.external_id,
                     "status": connection.status,
                     "is_enabled": connection.is_enabled,
+                    "dataset_id": connection.dataset_id,
                     "retired_at": connection.retired_at,
                     "master_profile": baseline.get("profile") if (
                         connection.pk == baseline.get("connection") and connection.dataset_id == baseline.get("dataset")
@@ -2360,8 +2361,14 @@ class AdminConnectionDetailView(AccountingAdminWriteMixin, APIView):
         connection = get_object_or_404(
             TallyCompanyConnection.objects.select_for_update(), pk=pk, company=company
         )
-        if connection.dataset_id is not None or connection.retired_at is not None:
-            raise ValidationError({"detail": "A dataset-bound connection must be retained."})
+        error = check_tally_admin_pin(request, company.pk)
+        if error is not None:
+            return error
+        if connection.dataset_id is not None:
+            retire_inactive_company(connection, self._commercial_locked, request.user)
+            return Response(status=status.HTTP_204_NO_CONTENT, headers={"Cache-Control": "private, no-store"})
+        if connection.retired_at is not None:
+            raise ValidationError({"detail": "A retired connection must be retained."})
         if connection.status == "SYNCING":
             raise ValidationError({"detail": "Cannot delete a connection that is currently syncing."})
         if TallyLedger.objects.filter(connection=connection).exists():
@@ -2376,7 +2383,7 @@ class AdminConnectionDetailView(AccountingAdminWriteMixin, APIView):
             details={"connection_id": connection.pk, "name": connection.name, "external_id": connection.external_id},
         )
         connection.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response(status=status.HTTP_204_NO_CONTENT, headers={"Cache-Control": "private, no-store"})
 
 
 class AdminTestCompanyAuthorizationView(AccountingAdminWriteMixin, APIView):

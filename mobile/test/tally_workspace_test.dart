@@ -16,6 +16,55 @@ void main() {
     seedAdminSession();
   });
 
+  testWidgets('deletes the selected company only after entering its admin PIN',
+      (tester) async {
+    useTallSurface(tester);
+    ApiClient.setWorkspace('8:dataset:2@3');
+    final deletes = <RequestOptions>[];
+    final mocked = InterceptorsWrapper(onRequest: (request, handler) {
+      if (request.path == '/api/tally/workspaces/') {
+        handler.resolve(Response(requestOptions: request, data: {
+          'workspace': _routineWorkspace,
+          'datasets': [
+            if (deletes.isEmpty)
+              {..._nextCompany, 'removable_connection_id': 73},
+          ],
+        }));
+      } else if (request.path == '/api/tally/connections/73/' &&
+          request.method == 'DELETE') {
+        deletes.add(request);
+        handler.resolve(Response(requestOptions: request, statusCode: 204));
+      } else {
+        handler.next(request);
+      }
+    });
+    ApiClient.dio.interceptors.add(mocked);
+    addTearDown(() => ApiClient.dio.interceptors.remove(mocked));
+    mockGet(_routinePath, body: _routinePreview);
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallyWorkspaceScreen(), container);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Another company'));
+    await tester.pumpAndSettle();
+    final action = find.text('Delete company');
+    await tester.scrollUntilVisible(action, 160);
+    await tester.tap(action);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Tally company'), findsOneWidget);
+    final confirm = find.widgetWithText(FilledButton, 'Delete company');
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+    expect(deletes, isEmpty);
+
+    await _typePin(tester);
+    await tester.ensureVisible(confirm);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(deletes.single.data, {'pin': '123456'});
+    expect(deletes.single.headers['X-StockFlow-Workspace'], '8:dataset:2@3');
+    expect(find.text('Another company'), findsNothing);
+  });
+
   testWidgets('an open workspace screen follows a switch on another device',
       (tester) async {
     useTallSurface(tester);
