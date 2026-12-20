@@ -15,9 +15,10 @@ class TallySalesRules extends StatefulWidget {
 }
 
 class _TallySalesRulesState extends State<TallySalesRules> {
-  Map<String, dynamic>? _settings;
+  final _settings = ValueNotifier<Map<String, dynamic>?>(null);
   String? _error;
   bool _saving = false;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -29,19 +30,22 @@ class _TallySalesRulesState extends State<TallySalesRules> {
   @override
   void dispose() {
     SyncSignals.instance.tallyConfiguration.removeListener(_load);
+    _settings.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     try {
       final settings = await repos.tally.salesRules(widget.connectionId);
-      if (mounted)
-        setState(() {
-          _settings = settings;
-          _error = null;
-        });
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _settings.value = settings;
+        _error = null;
+      });
     } catch (error) {
-      if (mounted) setState(() => _error = ApiClient.mapError(error).message);
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() => _error = ApiClient.mapError(error).message);
     }
   }
 
@@ -65,7 +69,11 @@ class _TallySalesRulesState extends State<TallySalesRules> {
   Future<void> _edit(Map catalog, [Map? rule]) async {
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (context) => _RuleEditor(catalog: catalog, rule: rule),
+      builder: (context) => ValueListenableBuilder<Map<String, dynamic>?>(
+        valueListenable: _settings,
+        builder: (context, settings, _) =>
+            _RuleEditor(catalog: settings?['catalog'] as Map? ?? catalog, rule: rule),
+      ),
     );
     if (mounted && result != null) {
       await _save(result, id: rule?['id'] as String?);
@@ -74,7 +82,7 @@ class _TallySalesRulesState extends State<TallySalesRules> {
 
   @override
   Widget build(BuildContext context) {
-    final catalog = _settings?['catalog'] as Map?;
+    final catalog = _settings.value?['catalog'] as Map?;
     if (catalog == null) {
       return _error == null
           ? const Center(child: CircularProgressIndicator())
@@ -85,8 +93,8 @@ class _TallySalesRulesState extends State<TallySalesRules> {
             ]);
     }
     final registrations = _rows(catalog['registrations']);
-    final selected = _settings?['default_registration_id'] as int?;
-    final rules = _rows(_settings?['rules']);
+    final selected = _settings.value?['default_registration_id'] as int?;
+    final rules = _rows(_settings.value?['rules']);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -123,7 +131,7 @@ class _TallySalesRulesState extends State<TallySalesRules> {
                 title: const Text('Automatic Optional import'),
                 subtitle: const Text(
                     'Send eligible invoices after StockFlow approval.'),
-                value: _settings?['automatic'] == true,
+                value: _settings.value?['automatic'] == true,
                 onChanged: _saving
                     ? null
                     : (value) => _save({'automatic': value}, preferences: true),
@@ -403,7 +411,7 @@ class _RuleEditorState extends State<_RuleEditor> {
                         if (_mode == 'ACCOUNTING') _class = '';
                       })),
               _select(
-                  'Voucher type',
+                  'Sales voucher type (automatic numbering)',
                   _voucher,
                   _names('voucher_types'),
                   (value) => setState(() {

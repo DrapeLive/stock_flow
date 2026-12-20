@@ -65,6 +65,7 @@ void main() {
       final signal = SyncSignals.instance.viewedOrders;
       final initialRevision = signal.value;
       final financialRevision = SyncSignals.instance.financial.value;
+      final configurationRevision = SyncSignals.instance.tallyConfiguration.value;
       final applied = [Completer<void>(), Completer<void>()];
       void observe() {
         final index = signal.value - initialRevision - 1;
@@ -87,7 +88,7 @@ void main() {
           } else if (options.path == '/api/sync/changes/') {
             final cursor = options.queryParameters['cursor'] as int;
             cursors.add(cursor);
-            final next = cursor == 40 ? 41 : 44;
+            final next = cursor == 40 ? 41 : 45;
             expect(options.headers['X-StockFlow-Workspace'], '7:dataset:11@2');
             handler.resolve(Response(
               requestOptions: options,
@@ -118,6 +119,13 @@ void main() {
                       'entity_id': 17,
                       'action': 'updated',
                     },
+                    {
+                      'event_id': 'new-voucher-type-45',
+                      'sequence': 45,
+                      'entity': 'tally_voucher_type',
+                      'entity_id': 12,
+                      'action': 'updated',
+                    },
                   ],
                 ],
               },
@@ -145,11 +153,13 @@ void main() {
 
         await socket.close();
         await applied.last.future.timeout(const Duration(seconds: 1));
-        expect(store.cursor, 44);
+        expect(store.cursor, 45);
         expect(cursors, [40, 41]);
         expect(socketAttempts, 1);
         expect(SyncSignals.instance.invoice.value?.entityId, 23);
         expect(SyncSignals.instance.financial.value, financialRevision + 1);
+        expect(SyncSignals.instance.tallyConfiguration.value,
+            configurationRevision + 1);
       } finally {
         signal.removeListener(observe);
         await transport.stop();

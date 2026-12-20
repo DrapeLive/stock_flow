@@ -509,10 +509,12 @@ class SyncClient with WidgetsBindingObserver {
       refresh(CatalogueSync.voucherSummaries);
     } else if (event.entity == 'ledger_master') {
       refresh(CatalogueSync.ledgerMasters);
+      notify(SyncSignals.instance.tallyConfiguration);
     } else if (event.entity == 'ledger_group') {
       refresh(CatalogueSync.ledgerGroups);
     } else if (CatalogueSync.masterReferences[event.entity] case final projection?) {
       refresh(projection);
+      notify(SyncSignals.instance.tallyConfiguration);
     } else if (event.entity == 'tally_status' || event.entity == 'invoice') {
       notify(SyncSignals.instance.tallyStatus);
       if (event.entity == 'invoice') {

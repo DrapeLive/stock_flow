@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/features/orders/tally_invoice_preparation_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_sales_rules.dart';
 
@@ -103,6 +104,42 @@ void main() {
     expect(prepared, isTrue);
   });
 
+  testWidgets('an open Sales Rules screen offers newly synced voucher types',
+      (tester) async {
+    useTallSurface(tester);
+    const path = '/api/tally/connections/41/sales-rules/';
+    mockGet(path, body: {
+      'catalog': {'voucher_types': []},
+      'rules': [],
+    });
+    await pumpScreen(
+      tester,
+      const Scaffold(body: TallySalesRules(connectionId: 41)),
+      container,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add Sales rule'));
+    await tester.pumpAndSettle();
+    mockGet(path, body: {
+      'catalog': {
+        'voucher_types': [
+          {'id': 9, 'name': 'New Sales voucher'},
+        ],
+      },
+      'rules': [],
+    });
+    SyncSignals.instance.tallyConfiguration.value++;
+    await tester.pumpAndSettle();
+    final picker = find.ancestor(
+      of: find.text('Sales voucher type (automatic numbering)'),
+      matching: find.byWidgetPredicate((widget) => widget is FormField),
+    );
+    await tester.ensureVisible(picker);
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    expect(find.text('New Sales voucher'), findsOneWidget);
+  });
+
   testWidgets('saves a Non-GST Sales rule with zero rate and no GST ledgers',
       (tester) async {
     useTallSurface(tester);
@@ -165,7 +202,7 @@ void main() {
     await choose('GST treatment', 'Non-GST');
     expect(find.text('Total GST rate (%)'), findsNothing);
     await choose('Invoice mode', 'Accounting Invoice');
-    await choose('Voucher type', 'Sales Voucher');
+    await choose('Sales voucher type (automatic numbering)', 'Sales Voucher');
     await choose('Sales ledger', 'Non-GST Ledger');
     await tester.tap(find.text('Save rule'));
     await tester.pumpAndSettle();
