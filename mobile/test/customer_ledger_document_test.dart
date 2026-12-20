@@ -346,6 +346,24 @@ void main() {
     expect(find.textContaining('Cancelled · Non-posting'), findsOneWidget);
   });
 
+  testWidgets('keeps customer details available when the ledger cannot load',
+      (tester) async {
+    useTallSurface(tester);
+    mockGet(_statement,
+        query: {'customer': 12, 'page': 1, 'category': 'all'},
+        status: 503,
+        body: {'detail': 'Ledger unavailable'});
+    await tester.pumpWidget(const MaterialApp(
+        home: CustomerLedgerScreen(ledgerId: 7, customerId: 12)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Customer ledger options'));
+    await tester.pumpAndSettle();
+    expect(find.text('Customer details'), findsOneWidget);
+    expect(find.text('Customer finances'), findsNothing);
+    expect(find.text('Filter vouchers'), findsNothing);
+  });
+
   testWidgets('shows verified zero balances and outstanding on the ledger',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 820));

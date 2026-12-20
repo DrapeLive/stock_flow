@@ -404,7 +404,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
       backgroundColor: _pageBackground,
       actions: [
         refresh,
-        if (linked && _data.isNotEmpty)
+        if (linked)
           PopupMenuButton<String>(
             tooltip: 'Customer ledger options',
             onSelected: (action) {
@@ -421,11 +421,13 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                   });
               }
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'profile', child: Text('Customer details')),
-              PopupMenuItem(
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'profile', child: Text('Customer details')),
+              if (_data.isNotEmpty) ...const [
+                PopupMenuItem(
                   value: 'finances', child: Text('Customer finances')),
-              PopupMenuItem(value: 'filter', child: Text('Filter vouchers')),
+                PopupMenuItem(value: 'filter', child: Text('Filter vouchers')),
+              ],
             ],
           ),
       ],
