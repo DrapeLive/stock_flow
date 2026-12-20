@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Xml.Linq;
 using StockFlowTallyAgent.Core.Models;
 using StockFlowTallyAgent.Infrastructure.Sync;
@@ -9,8 +10,10 @@ namespace StockFlowTallyAgent.Infrastructure.Http;
 
 internal sealed record LedgerMonthlyMovement(DateOnly Date, decimal SignedAmount);
 internal sealed record ReviewedLedgerMonth(string debit, string credit, string closing);
+internal sealed record ReportedLedgerOpening(DateOnly period_start, string amount, string evidence_sha256);
 internal sealed record ReviewedLedgerBalance(string ledger_guid, string opening, IReadOnlyList<ReviewedLedgerMonth> months,
-    string report_sha256);
+    string report_sha256, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<ReportedLedgerOpening>? reported_openings = null);
 
 public partial class XmlTallyDataSource
 {
@@ -19,7 +22,8 @@ public partial class XmlTallyDataSource
 
     internal async Task<IReadOnlyDictionary<string, XElement>> ReadLedgerTrialOpeningsAsync(string endpoint, string company,
         DateOnly from, DateOnly to, IReadOnlyList<string> identities, CancellationToken ct, bool stored = false,
-        Action<int>? observeBytes = null, bool openingBills = false, bool includeOpeningBillRows = false)
+        Action<int>? observeBytes = null, bool openingBills = false, bool includeOpeningBillRows = false,
+        bool includePeriodClosing = false)
     {
         if (identities.Count < 1 || identities.Count > (stored ? 128 : 16))
             throw new ArgumentOutOfRangeException(nameof(identities));
@@ -35,6 +39,13 @@ public partial class XmlTallyDataSource
         var xml = XDocument.Parse(WithVoucherFilter(request, filter));
         var definition = xml.Descendants("COLLECTION").Single();
         definition.Add(new XElement("MAX", identities.Count + 1));
+        if (includePeriodClosing)
+        {
+            var variables = xml.Descendants("STATICVARIABLES").Single();
+            foreach (var field in new[] { "SVFROMDATE", "SVTODATE", "SVCURRENTDATE" })
+                variables.Element(field)!.SetAttributeValue("TYPE", "Date");
+            definition.Add(new XElement("NATIVEMETHOD", "TBalClosing"));
+        }
         if (stored && openingBills)
         {
             definition.Add(new XElement("NATIVEMETHOD", "IsBillWiseOn"), new XElement("NATIVEMETHOD", "AlterID"),
@@ -118,17 +129,18 @@ public partial class XmlTallyDataSource
 
     internal async Task<ReviewedLedgerBalance> ReadVerifiedLedgerMonthlySummaryAsync(string endpoint, string company,
         string ledger, string ledgerGuid, DateOnly from, DateOnly to, IReadOnlyList<LedgerMonthlyMovement> posted,
-        CancellationToken ct, ReviewedLedgerBalance? checkpoint = null, XElement? candidate = null)
+        CancellationToken ct, ReviewedLedgerBalance? checkpoint = null, XElement? candidate = null,
+        bool verifyReportedOpenings = false)
     {
         if (to < from || posted.Any(row => row.Date < from || row.Date > to))
             throw new InvalidDataException("Ledger Monthly Summary requires movements inside the exact reporting period.");
         decimal opening = 0;
         var openingWitness = "";
         var needsFallback = false;
-        if (checkpoint is not null)
+        if (checkpoint is not null && checkpoint.reported_openings is null)
             (opening, openingWitness, needsFallback) = await ReadOpeningAsync();
 
-        if (checkpoint is not null && checkpoint.ledger_guid == ledgerGuid
+        if (checkpoint is { reported_openings: null } && checkpoint.ledger_guid == ledgerGuid
             && decimal.TryParse(checkpoint.opening, CultureInfo.InvariantCulture, out var previousOpening) && previousOpening == opening)
         {
             var expected = ExpectedLedgerMonths(from, to, opening, posted);
@@ -141,7 +153,7 @@ public partial class XmlTallyDataSource
         var periodEnd = EndOfReport(from);
         var report = await ReadReportAsync(from, periodEnd);
         var firstMovements = periodEnd == to ? posted : posted.Where(row => row.Date <= periodEnd).ToArray();
-        if (checkpoint is null)
+        if (checkpoint is null || checkpoint.reported_openings is not null)
         {
             if (ObservedOpening(report, from, periodEnd, firstMovements) is decimal reconciledOpening)
                 opening = reconciledOpening;
@@ -159,18 +171,40 @@ public partial class XmlTallyDataSource
             closing = VerifyLedgerMonthlySummary(report, from, periodEnd, opening, firstMovements, months);
         }
         var witnessed = new StringBuilder(openingWitness).Append('\n').Append(report.ToString(SaveOptions.DisableFormatting));
+        var reportedOpenings = new List<ReportedLedgerOpening>();
         while (periodEnd < to)
         {
             var nextStart = periodEnd.AddDays(1);
             periodEnd = EndOfReport(nextStart);
             report = await ReadReportAsync(nextStart, periodEnd);
             var movements = posted.Where(row => row.Date >= nextStart && row.Date <= periodEnd).ToArray();
-            closing = VerifyLedgerMonthlySummary(report, nextStart, periodEnd, closing, movements, months);
+            if (verifyReportedOpenings && ObservedOpening(report, nextStart, periodEnd, movements) is decimal reportedOpening
+                && reportedOpening != closing)
+            {
+                var trial = await ReadLedgerTrialOpeningsAsync(endpoint, company, nextStart, periodEnd,
+                    [ledgerGuid], ct, includePeriodClosing: true);
+                if (!trial.TryGetValue(ledgerGuid, out var row)
+                    || !TryLedgerOpening(row, "TBALOPENING", ledger, ledgerGuid, out var trialOpening)
+                    || !TryLedgerOpening(row, "TBALCLOSING", ledger, ledgerGuid, out var trialClosing)
+                    || trialOpening != reportedOpening)
+                    throw new InvalidDataException("The reserved ledger's reported opening lacks independent Trial Balance evidence.");
+                closing = VerifyLedgerMonthlySummary(report, nextStart, periodEnd, trialOpening, movements, months);
+                if (closing != trialClosing)
+                    throw new InvalidDataException("The reserved ledger's reported closing differs from the Trial Balance.");
+                var evidence = FormattableString.Invariant($"{ledgerGuid}\n{nextStart:yyyy-MM-dd}/{periodEnd:yyyy-MM-dd}\n")
+                    + row.ToString(SaveOptions.DisableFormatting);
+                var witness = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(evidence))).ToLowerInvariant();
+                reportedOpenings.Add(new(nextStart, LedgerAmount(trialOpening), witness));
+                witnessed.Append('\n').Append(witness);
+            }
+            else
+                closing = VerifyLedgerMonthlySummary(report, nextStart, periodEnd, closing, movements, months);
             witnessed.Append(FormattableString.Invariant($"\n{nextStart:yyyy-MM-dd}/{periodEnd:yyyy-MM-dd}\n"))
                 .Append(report.ToString(SaveOptions.DisableFormatting));
         }
         var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(witnessed.ToString()))).ToLowerInvariant();
-        return new(ledgerGuid, LedgerAmount(opening), months, digest);
+        return new(ledgerGuid, LedgerAmount(opening), months, digest,
+            reportedOpenings.Count == 0 ? null : reportedOpenings);
 
         DateOnly EndOfReport(DateOnly start) =>
             FinancialMonthCount(start, to) <= 12 ? to : new DateOnly(start.Year, start.Month, 1).AddMonths(12).AddDays(-1);

@@ -413,12 +413,14 @@ class ActualFinancialTests(ActivationFixture):
                         external_id=f"{self.company}-{key:08x}") for key in range(200, 300)
         ])
         reserved = extra[-1]
+        independently_observed = extra[-2]
         ledgers = [self.ledger, self.counter, *extra[:-1]]
         for component, ids in (("ledgers", [ledger.external_id for ledger in [*ledgers, reserved]]),
                                ("voucher_types", [voucher_type.external_id])):
             records = dict.fromkeys(ids, {})
             if component == "ledgers":
                 records[reserved.external_id] = {"root": True}
+                records[independently_observed.external_id] = {"root": True}
             TallyMasterCheckpoint.objects.create(connection=self.first, workspace_revision=revision, component=component,
                 baseline=master_run, publication=master_run, source={"epoch": self.scope["epoch"]}, cursor=0,
                 evidence={"records": records}, digest="a" * 64)
@@ -441,6 +443,10 @@ class ActualFinancialTests(ActivationFixture):
         for balance in balances[:2]:
             balance["months"] = [{"debit": "0.00", "credit": "0.00", "closing": balance["opening"]} for _ in range(12)
                                  ] + balance["months"]
+        balances[-1]["months"][-1]["closing"] = "2.00"
+        balances[-1]["reported_openings"] = [{
+            "period_start": today.replace(day=1).isoformat(), "amount": "2.00", "evidence_sha256": "b" * 64,
+        }]
         fields = ("voucher_guid", "master_id", "alter_id", "voucher_date", "voucher_type", "state")
         census = canonical_hash([[row[key] for key in fields] for row in rows])
         decision = SimpleNamespace(pk=99, details={"scope": {"company_guid": self.company},
@@ -515,7 +521,10 @@ class ActualFinancialTests(ActivationFixture):
         self.assertEqual(run.snapshot.customer_outstandings.count(), 101)
         self.assertFalse(run.snapshot.customer_outstandings.filter(ledger=reserved).exists())
         self.assertEqual(run.snapshot.customer_outstandings.get(ledger=self.ledger).signed_balance, -25)
-        self.assertEqual(run.snapshot.customer_outstandings.exclude(signed_balance=0).count(), 2)
+        self.assertEqual(run.snapshot.customer_outstandings.exclude(signed_balance=0).count(), 3)
+        native_balance = run.snapshot.customer_outstandings.get(ledger=independently_observed)
+        self.assertEqual(native_balance.signed_balance, 2)
+        self.assertEqual(native_balance.source_evidence["reported_openings"], balances[-1]["reported_openings"])
         self.assertEqual(run.voucher_versions.filter(evidence__accounting_effect="POSTED").count(), 1)
         params = {"entity": "voucher-summaries", "protocol": 2, "limit": 3}
         projected = self.admin_api().get("/api/sync/snapshot/", params, **headers(self.brand))

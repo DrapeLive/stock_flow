@@ -69,11 +69,21 @@ class MovementLedgerMonthSerializer(serializers.Serializer):
     closing = serializers.RegexField(r"\A-?[0-9]{1,16}\.[0-9]{2}\Z")
 
 
+class ReportedLedgerOpeningSerializer(serializers.Serializer):
+    period_start = serializers.DateField()
+    amount = serializers.RegexField(r"\A-?[0-9]{1,16}\.[0-9]{2}\Z")
+    evidence_sha256 = serializers.RegexField(r"\A[0-9a-f]{64}\Z")
+
+    def validate_period_start(self, value):
+        return value.isoformat()
+
+
 class MovementLedgerSerializer(serializers.Serializer):
     ledger_guid = serializers.CharField(min_length=45, max_length=45)
     opening = serializers.RegexField(r"\A-?[0-9]{1,16}\.[0-9]{2}\Z")
     months = MovementLedgerMonthSerializer(many=True, min_length=1)
     report_sha256 = serializers.RegexField(r"\A[0-9a-f]{64}\Z")
+    reported_openings = ReportedLedgerOpeningSerializer(many=True, min_length=1, required=False)
 
 
 class FutureFinancialVoucherSerializer(serializers.Serializer):

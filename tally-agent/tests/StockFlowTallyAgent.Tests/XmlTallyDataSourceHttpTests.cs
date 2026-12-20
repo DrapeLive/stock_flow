@@ -164,14 +164,18 @@ public class XmlTallyDataSourceHttpTests
     }
 
     [Theory]
-    [InlineData("11", true)]
-    [InlineData("12", false)]
-    public async Task MultiYearLedgerReadReconcilesAcrossBoundedReports(string nextClosing, bool reconciled)
+    [InlineData("11", true, false, null)]
+    [InlineData("12", false, false, null)]
+    [InlineData("12", true, true, "12")]
+    [InlineData("12", false, true, "13")]
+    public async Task MultiYearLedgerReadReconcilesAcrossBoundedReports(
+        string nextClosing, bool reconciled, bool verifyReportedOpenings, string? trialClosing)
     {
         var from = new DateOnly(2025, 4, 15);
         var firstEnd = new DateOnly(2026, 3, 31);
         var nextStart = firstEnd.AddDays(1);
         var to = nextStart.AddDays(29);
+        var identity = $"{Guid.NewGuid():D}-00000012";
         var requests = new List<(string From, string To)>();
         static string Month(string month, string debit, string credit, string closing) =>
             $"<DSPPERIOD>{month}</DSPPERIOD><DSPACCINFO><DSPDRAMT><DSPDRAMTA>{debit}</DSPDRAMTA></DSPDRAMT>"
@@ -186,21 +190,30 @@ public class XmlTallyDataSourceHttpTests
                     Month(from.AddMonths(index).ToString("MMMM", System.Globalization.CultureInfo.InvariantCulture),
                         index == 0 ? "-1" : "", "", "9")))
                 : Month("April", "", "2", nextClosing);
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"<ENVELOPE>{rows}</ENVELOPE>") };
+            var reply = requests.Count < 3 ? $"<ENVELOPE>{rows}</ENVELOPE>"
+                : $"<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION><LEDGER NAME=\"Ledger\">"
+                    + $"<GUID>{identity}</GUID><MASTERID>18</MASTERID><TBALOPENING>10</TBALOPENING>"
+                    + $"<TBALCLOSING>{trialClosing}</TBALCLOSING></LEDGER></COLLECTION></DATA></BODY></ENVELOPE>";
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(reply) };
         });
         Task<ReviewedLedgerBalance> ReadAsync() => _dataSource.ReadVerifiedLedgerMonthlySummaryAsync(
-            "http://127.0.0.1:9000", "Books", "Ledger", $"{Guid.NewGuid():D}-00000012", from, to,
-            [new(from, -1), new(nextStart, 2)], default);
+            "http://127.0.0.1:9000", "Books", "Ledger", identity, from, to,
+            [new(from, -1), new(nextStart, 2)], default, verifyReportedOpenings: verifyReportedOpenings);
         if (reconciled)
         {
             var result = await ReadAsync();
             Assert.Equal("10.00", result.opening);
             Assert.Equal(13, result.months.Count);
-            Assert.Equal("11.00", result.months[^1].closing);
+            Assert.Equal(nextClosing + ".00", result.months[^1].closing);
+            if (verifyReportedOpenings)
+                Assert.Equal("10.00", Assert.Single(result.reported_openings!).amount);
+            else
+                Assert.Null(result.reported_openings);
         }
         else
             await Assert.ThrowsAsync<InvalidDataException>(ReadAsync);
-        Assert.Equal(new[] { ("20250415", "20260331"), ("20260401", "20260430") }, requests);
+        Assert.Equal(new[] { ("20250415", "20260331"), ("20260401", "20260430") }, requests.Take(2));
+        Assert.Equal(verifyReportedOpenings ? 3 : 2, requests.Count);
     }
 
     [Theory]

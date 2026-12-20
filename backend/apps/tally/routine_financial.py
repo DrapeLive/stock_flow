@@ -87,10 +87,12 @@ def initial_basis(connection, scope, *, paged=False):
             or not types or set(types) != set(components.get("voucher_types") or {})
             or finance.retained_financial_versions(connection.pk, scope["workspace_revision"], scope["epoch"]).exists()):
         raise PermissionDenied("The initial accounting window needs verified masters and bounded ledger coverage.")
+    roots = sorted(key for key, entry in components["ledgers"].items() if entry.get("root") is True)
     return {"Company": scope["company_guid"], "Epoch": scope["epoch"], "Publication": str(UUID(int=0)),
             "From": date.min.isoformat(), "To": timezone.localdate().isoformat(), "Currency": "",
             "VoucherTypes": sorted(types.values()),
-            "Ledgers": ledgers, "Retained": [], "Initial": True, "InitialPaged": paged}
+            "Ledgers": ledgers, "Retained": [], "Initial": True, "InitialPaged": paged,
+            "ProviderCalculatedRoots": roots}
 
 
 def live_basis(connection, scope, *, invoice_backfill=False, allocation_backfill=False):
@@ -136,10 +138,11 @@ def live_basis(connection, scope, *, invoice_backfill=False, allocation_backfill
     pending = [row for row in prior if finance.voucher_detail_state(row) == "PENDING"] if invoice_backfill else []
     vouchers = [row["voucher_guid"] for row in sorted(pending, key=lambda row: (
                 row["voucher_guid"] != preferred, row["voucher_date"], row["master_id"]))[:512]]
+    roots = sorted(key for key, entry in (components.get("ledgers") or {}).items() if entry.get("root") is True)
     return {"Company": scope["company_guid"], "Epoch": scope["epoch"], "Publication": str(checkpoint.publication.sync_id),
             "From": checkpoint.source["period_start"], "To": max(checkpoint.source["period_end"], timezone.localdate().isoformat()),
             "Currency": checkpoint.source["movement_currency"], "VoucherTypes": types, "Ledgers": ledgers,
-            "Retained": records, "InvoiceBackfill": vouchers,
+            "Retained": records, "InvoiceBackfill": vouchers, "ProviderCalculatedRoots": roots,
             "AllocationBackfill": [row["voucher_guid"] for row in allocation_rows],
             "SalesVoucherTypes": [name for name in types if invoice_backfill and category(name, categories) == "sales"]}
 

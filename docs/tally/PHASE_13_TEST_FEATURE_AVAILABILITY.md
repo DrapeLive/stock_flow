@@ -442,6 +442,8 @@ Installed 1.0.55 matched the signed payload. Scheduled request 148 verified the 
 
 The run passed the Stock Journal comparison and stopped at a different ledger check. Full historical coverage revealed an actual April 2025 posting to the reserved Profit & Loss ledger. The native report ended March 2026 at `-15296.07` and showed `17012682.04` from April 2026 with no voucher movement in that ledger during the new year. The exact posted ledger requirement correctly rejected that discontinuity. An earlier observation of no Profit & Loss postings applied only to the incomplete current-year census. The company still has no verified financial checkpoint or gross outstanding publication.
 
+The enrolled ledger's independent, date-scoped Trial Balance reported the same period amounts as its Ledger Monthly Summary. The corrected connector verified all 21 months of that native ledger using the staged postings, kept the March closing at `-15296.07`, and retained the independently reported April opening and final closing of `17012682.04`. It preserved the voucher posting and did not create an adjustment. The backend accepts separately reported period openings only for a current, verified reserved ledger and still checks every posted debit, credit, and monthly closing. Ten focused PostgreSQL tests and 208 connector tests passed.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
