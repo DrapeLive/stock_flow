@@ -373,7 +373,7 @@ class _ArchivePageState extends State<_ArchivePage> {
         builder: (context, state) {
           if (_invalidated) return const Text('Reopen this workspace to verify access to historical orders.');
           if (!state.hasData && !state.hasError && state.connectionState != ConnectionState.done) {
-            return const LoadingSkeleton(layout: LoadingSkeletonLayout.cards, inline: true, count: 2);
+            return const LoadingSkeleton(layout: LoadingSkeletonLayout.financial, inline: true, count: 2);
           }
           final data = state.data ?? {};
           if (data['_retained_until'] case final int expiresAt when _expiresAt != expiresAt) {

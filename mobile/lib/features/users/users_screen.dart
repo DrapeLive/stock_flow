@@ -251,7 +251,10 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
     if (_loading && !_hasCustomerPage) {
       return _checkingRetainedCustomers
           ? const SizedBox.expand()
-          : const LoadingSkeleton(label: 'Loading customers');
+          : const LoadingSkeleton(
+              layout: LoadingSkeletonLayout.directory,
+              label: 'Loading customers',
+            );
     }
     if (_customers.isNotEmpty) _firstContent.submit('customers', context);
     return RefreshIndicator(
@@ -324,7 +327,13 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
             ),
           for (final c in _customers) _customerTile(c),
           if (_loadingMore)
-            const LoadingSkeleton(inline: true, count: 1)
+            const LoadingSkeleton(
+              layout: LoadingSkeletonLayout.directory,
+              inline: true,
+              count: 1,
+              padding: EdgeInsets.zero,
+              label: 'Loading more customers',
+            )
           else if (_hasNext)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -583,7 +592,12 @@ class _AgentsTabState extends ConsumerState<_AgentsTab> {
         ],
       );
     }
-    if (_loading && !_hasLivePage) return const LoadingSkeleton();
+    if (_loading && !_hasLivePage) {
+      return const LoadingSkeleton(
+        layout: LoadingSkeletonLayout.directory,
+        label: 'Loading agents',
+      );
+    }
     if (_unavailable) {
       return EmptyState(icon: Icons.cloud_off, title: 'Could not load agents',
           action: TextButton(onPressed: _fetch, child: const Text('Retry')));

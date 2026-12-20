@@ -557,7 +557,7 @@ class _TallyInvoiceSyncScreenState extends State<TallyInvoiceSyncScreen> {
               label: const Text('Queue invoice'),
             ),
       body: _loading
-          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.cards)
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.ledger)
           : Column(
               children: [
                 Padding(

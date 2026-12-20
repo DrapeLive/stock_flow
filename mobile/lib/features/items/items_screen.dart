@@ -79,6 +79,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   int _visibleCount = _pageSize;
   bool _loading = true;
   bool _checkingInitialCatalogue = AppConfig.localCatalogue;
+  bool _hasOrderedItems = false;
   String? _error;
   bool _hasMoreCatalogue = false;
   bool _hasRetainedCatalogue = false;
@@ -324,6 +325,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       if (mounted) {
         setState(() {
           _unpacked = u;
+          _hasOrderedItems = true;
           if (results.length > 1 && (!_showingRetainedStock || _orderGroups.isEmpty)) {
             _orderGroups = _sizeGroups(results[1] as Map<String, dynamic>);
           }
@@ -527,6 +529,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     final totalItems = !AppConfig.localCatalogue
         ? _items.length
         : _displayedCatalogueOwner == catalogueOwner ? _catalogueTotal : null;
+    final stockCountsAvailable = _showingRetainedStock ||
+        _items.isNotEmpty ||
+        (!_checkingInitialCatalogue && !_loading && _error == null);
 
     return AdminScaffold(
       activePath: '/admin/items',
@@ -643,7 +648,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
               child: Row(
                 children: [
                   _TabChip(
-                    label: 'Stock In ($_inStockCount)',
+                    label: stockCountsAvailable
+                        ? 'Stock In ($_inStockCount)'
+                        : 'Stock In',
                     active: _tab == StockTab.inStock,
                     onTap: () {
                       if (_tab == StockTab.inStock) {
@@ -654,12 +661,16 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                     },
                   ),
                   _TabChip(
-                    label: 'Stock Out ($_outOfStockCount)',
+                    label: stockCountsAvailable
+                        ? 'Stock Out ($_outOfStockCount)'
+                        : 'Stock Out',
                     active: _tab == StockTab.outOfStock,
                     onTap: () => _selectTab(StockTab.outOfStock),
                   ),
                   _TabChip(
-                    label: 'Ordered (${ordered.length})',
+                    label: _hasOrderedItems
+                        ? 'Ordered (${ordered.length})'
+                        : 'Ordered',
                     active: _tab == StockTab.ordered,
                     onTap: () => _selectTab(StockTab.ordered),
                   ),
@@ -726,6 +737,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                 ? const LoadingSkeleton(
                     layout: LoadingSkeletonLayout.stock,
                     label: 'Loading stock',
+                    padding: EdgeInsets.fromLTRB(8, 4, 8, 0),
                   )
                 : _error != null && _items.isEmpty && !_showingRetainedStock
                     ? EmptyState(

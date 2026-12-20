@@ -516,7 +516,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
         : _data;
     if ((_loading || _refetching) && data == null) {
       return const LoadingSkeleton(
-        layout: LoadingSkeletonLayout.dashboard,
+        layout: LoadingSkeletonLayout.analytics,
         label: 'Loading analytics',
       );
     }

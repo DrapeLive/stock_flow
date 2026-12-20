@@ -203,7 +203,7 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
                             )))
                     : ready
                         ? VoucherDocument(data: data)
-                        : const LoadingSkeleton(layout: LoadingSkeletonLayout.detail),
+                        : const LoadingSkeleton(layout: LoadingSkeletonLayout.invoiceDetail),
           );
         },
       );

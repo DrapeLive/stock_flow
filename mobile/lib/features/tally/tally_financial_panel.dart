@@ -359,7 +359,7 @@ class _FinancialResultState extends State<_FinancialResult> {
         stream: _result,
         builder: (context, snapshot) {
           if (!snapshot.hasData && snapshot.connectionState != ConnectionState.done) {
-            return const LoadingSkeleton(layout: LoadingSkeletonLayout.dashboard, inline: true, count: 2);
+            return const LoadingSkeleton(layout: LoadingSkeletonLayout.financial, inline: true, count: 2);
           }
           final data = snapshot.data;
           if (_expired) {

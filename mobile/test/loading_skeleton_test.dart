@@ -72,4 +72,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.binding.transientCallbackCount, 0);
   });
+
+  testWidgets('one additional stock row reserves the height of an item card',
+      (tester) async {
+    await tester.pumpWidget(
+      screen(
+        ListView(
+          children: const [
+            LoadingSkeleton(
+              layout: LoadingSkeletonLayout.stock,
+              inline: true,
+              count: 1,
+              padding: EdgeInsets.zero,
+            ),
+          ],
+        ),
+        reduceMotion: true,
+      ),
+    );
+    await tester.pumpAndSettle(const Duration(milliseconds: 150));
+    expect(tester.getSize(painted).height, 78);
+  });
+
+  testWidgets('invoice setup and Sales Rules share the first two sections',
+      (tester) async {
+    addTearDown(tester.view.reset);
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1;
+    for (final (layout, height) in const [
+      (LoadingSkeletonLayout.invoiceSetup, 592.0),
+      (LoadingSkeletonLayout.salesRules, 327.0),
+    ]) {
+      await tester.pumpWidget(
+        screen(
+          ListView(
+            children: [
+              LoadingSkeleton(
+                layout: layout,
+                inline: layout == LoadingSkeletonLayout.salesRules,
+                padding: EdgeInsets.zero,
+              ),
+            ],
+          ),
+          reduceMotion: true,
+        ),
+      );
+      await tester.pumpAndSettle(const Duration(milliseconds: 150));
+      expect(tester.getSize(painted), Size(320, height));
+      expect(tester.takeException(), isNull);
+    }
+  });
 }

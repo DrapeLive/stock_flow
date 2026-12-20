@@ -612,7 +612,7 @@ class _TallyInvoicePreparationScreenState
       ],
       body: data == null
           ? _loading
-              ? const LoadingSkeleton(layout: LoadingSkeletonLayout.detail)
+              ? const LoadingSkeleton(layout: LoadingSkeletonLayout.invoiceDetail)
               : Center(
                   child: Padding(
                     padding: const EdgeInsets.all(16),

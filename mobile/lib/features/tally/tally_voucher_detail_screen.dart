@@ -177,7 +177,7 @@ class _TallyVoucherDetailScreenState extends State<TallyVoucherDetailScreen> {
         builder: (context, snapshot) {
           if (!snapshot.hasData &&
               snapshot.connectionState == ConnectionState.waiting) {
-            return const LoadingSkeleton(layout: LoadingSkeletonLayout.detail);
+            return const LoadingSkeleton(layout: LoadingSkeletonLayout.invoiceDetail);
           }
           if (snapshot.hasError) {
             return Center(

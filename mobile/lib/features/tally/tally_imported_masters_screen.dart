@@ -346,7 +346,12 @@ class _TallyImportedMastersScreenState
               icon: const Icon(Icons.refresh)),
         ],
         body: _loading && _connectionId == null
-            ? const LoadingSkeleton(layout: LoadingSkeletonLayout.stock)
+            ? LoadingSkeleton(
+                layout: section == null
+                    ? LoadingSkeletonLayout.masters
+                    : LoadingSkeletonLayout.ledger,
+                label: 'Loading imported masters',
+              )
             : _error != null
                 ? Padding(padding: const EdgeInsets.all(16), child: TallyErrorBox(_error!))
                 : section != null

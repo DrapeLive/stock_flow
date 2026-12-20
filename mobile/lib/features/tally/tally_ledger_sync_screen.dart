@@ -257,7 +257,7 @@ class _TallyLedgerSyncScreenState extends State<TallyLedgerSyncScreen> {
         label: Text(disabled ? 'Queue ledger validation' : 'Queue customer'),
       ),
       body: _loading
-          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.cards)
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.ledger)
           : Column(
               children: [
                 Padding(

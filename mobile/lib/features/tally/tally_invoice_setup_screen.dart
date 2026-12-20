@@ -176,7 +176,15 @@ class _TallyInvoiceSetupScreenState extends State<TallyInvoiceSetupScreen> {
             ? context.pop()
             : context.go('/admin/profile/tally'),
       ),
-      footer: _connectionId == null || _loading || _error != null
+      footer: _loading
+          ? const SizedBox(
+              height: 50,
+              child: LoadingSkeleton(
+                layout: LoadingSkeletonLayout.image,
+                label: 'Loading invoice settings',
+              ),
+            )
+          : _connectionId == null || _error != null
           ? null
           : FilledButton(
               onPressed: _canSave ? _save : null,
@@ -194,7 +202,10 @@ class _TallyInvoiceSetupScreenState extends State<TallyInvoiceSetupScreen> {
               child: Text(_saving ? 'Saving…' : 'Save changes'),
             ),
       body: _loading
-          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.settings)
+          ? const LoadingSkeleton(
+              layout: LoadingSkeletonLayout.invoiceSetup,
+              label: 'Loading invoice setup',
+            )
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [

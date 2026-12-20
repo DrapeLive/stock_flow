@@ -400,7 +400,7 @@ class _DispatchInvoiceReviewScreenState
     if (_loading && _invoice == null) {
       return const TallyPage(
         title: 'Invoice',
-        body: LoadingSkeleton(layout: LoadingSkeletonLayout.detail),
+        body: LoadingSkeleton(layout: LoadingSkeletonLayout.invoiceDetail),
       );
     }
     if (_invoice == null) {

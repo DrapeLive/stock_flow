@@ -265,7 +265,7 @@ class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
         ),
       ],
       body: _loading
-          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.dashboard)
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.masters)
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(

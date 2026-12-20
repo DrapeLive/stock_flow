@@ -102,7 +102,7 @@ class _TallySalesRulesState extends State<TallySalesRules> {
     final catalog = _settings.value?['catalog'] as Map?;
     if (catalog == null) {
       return _error == null
-          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.settings, inline: true, count: 2)
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.salesRules, inline: true, count: 2)
           : Column(children: [
               TallyErrorBox(_error!),
               TextButton(

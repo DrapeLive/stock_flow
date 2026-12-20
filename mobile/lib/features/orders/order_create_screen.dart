@@ -577,7 +577,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
     if (_loading) {
       return _guard(const Scaffold(
         backgroundColor: Colors.white,
-        body: LoadingSkeleton(layout: LoadingSkeletonLayout.detail),
+        body: LoadingSkeleton(layout: LoadingSkeletonLayout.orderDetail),
       ));
     }
     if (_loadError != null) return _guard(_errorScaffold(_loadError!));

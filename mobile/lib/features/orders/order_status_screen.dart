@@ -1256,13 +1256,28 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         _tab == _OrderTab.dispatching ? packedItems : items);
   }
 
+  void _backToOrders() {
+    context.canPop() ? context.pop() : context.go('/admin');
+  }
+
   @override
   Widget build(BuildContext context) {
     final saved = _order == null ? _retained : null;
     if (_loading && _order == null && saved == null) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: Colors.white,
-        body: LoadingSkeleton(layout: LoadingSkeletonLayout.detail),
+        body: Column(
+          children: [
+            _OrderDetailHeader(orderId: widget.orderId, onBack: _backToOrders),
+            const OfflineBanner(),
+            const Expanded(
+              child: LoadingSkeleton(
+                layout: LoadingSkeletonLayout.orderDetail,
+                label: 'Loading order details',
+              ),
+            ),
+          ],
+        ),
       );
     }
     final order =
@@ -1316,11 +1331,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
       backgroundColor: Colors.white,
       body: Column(
         children: [
-          _OrderDetailHeader(
-              orderId: widget.orderId,
-              onBack: () {
-                context.canPop() ? context.pop() : context.go('/admin');
-              }),
+          _OrderDetailHeader(orderId: widget.orderId, onBack: _backToOrders),
           OfflineBanner(),
           Expanded(
             child: ListView(

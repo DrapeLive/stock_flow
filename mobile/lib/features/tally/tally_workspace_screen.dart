@@ -948,7 +948,7 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
           if (_switchNotice != null && _workspaceNeedsRefresh)
             TallyErrorBox(_switchNotice!),
           if (_busy && _workspaces.isEmpty)
-            const LoadingSkeleton(layout: LoadingSkeletonLayout.cards, inline: true)
+            const LoadingSkeleton(layout: LoadingSkeletonLayout.masters, inline: true)
           else if (_busy)
             const LinearProgressIndicator(),
           if (_workspaceNeedsRefresh)

@@ -130,7 +130,7 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
                   child: LoadingSkeleton(
-                      layout: LoadingSkeletonLayout.cards, inline: true, count: 2),
+                      layout: LoadingSkeletonLayout.masters, inline: true, count: 2),
                 ),
               if (preview != null) ..._switchImpact(row, preview),
               if (preview != null || !_busy) _companyReviewExtras(row, preview),
