@@ -1,9 +1,17 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/core/cache/app_cache.dart';
 import 'package:stock_flow_admin/features/dashboard/dashboard_screen.dart';
+import 'package:stock_flow_admin/features/items/catalogue_sync.dart';
+import 'package:stock_flow_admin/providers.dart';
 import 'package:stock_flow_admin/shared/widgets.dart';
 
 import 'helpers.dart';
@@ -30,6 +38,19 @@ void main() {
         'results': [orderFor(customerName)],
       };
 
+  void seedOrderCardSession() {
+    seedAdminSession();
+    final expires = DateTime.now().add(const Duration(hours: 1));
+    final claims = base64Url.encode(utf8.encode(jsonEncode({
+      'exp': expires.millisecondsSinceEpoch ~/ 1000,
+    })));
+    AppCache.seedSessionForTest({
+      'access': 'test.$claims.signature',
+      'refresh': AppCache.sessionGet('refresh'),
+      'user': AppCache.sessionGet('user'),
+    });
+  }
+
   void mockDashboard(String customerName) {
     mockGet('/api/agents/', body: [agentJson()]);
     mockGet('/api/customers/', query: const {
@@ -47,17 +68,20 @@ void main() {
     mockGet('/api/orders/order-ids/', body: [
       {'id': 1, 'status': 'PENDING'},
     ]);
-    for (final status in ['PENDING', 'PACKED', 'DISPATCHED']) {
+    mockGet('/api/orders/', query: const {'status': 'DRAFT', 'page_size': 200},
+        body: {'count': 0, 'results': []});
+    for (final status in [null, 'PENDING', 'PACKED', 'DISPATCHED']) {
+      final query = {
+        'page': 1,
+        'page_size': 50,
+        if (status != null) 'status': [status],
+      };
+      mockGet('/api/orders/', query: query, body: pageFor(customerName));
+      if (!CatalogueSync.ordersEnabled) continue;
       mockGet('/api/orders/',
-          query: {
-            'page': 1,
-            'page_size': 50,
-            'status': [status],
-          },
+          query: {...query, 'history': '1'},
           body: pageFor(customerName));
     }
-    mockGet('/api/orders/',
-        query: const {'page': 1, 'page_size': 50}, body: pageFor(customerName));
   }
 
   const names = {
@@ -73,7 +97,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      seedAdminSession();
+      seedOrderCardSession();
       mockDashboard(entry.value);
 
       final router = GoRouter(routes: [
@@ -112,4 +136,43 @@ void main() {
       expect(find.text('Order detail 1'), findsOneWidget);
     });
   }
+
+  testSessionWidgets('Orders refreshes once on a real reconnect', (tester) async {
+    useTallSurface(tester);
+    seedOrderCardSession();
+    mockDashboard('Fixture buyer');
+    final network = StreamController<bool>();
+    final scoped = ProviderContainer(overrides: [
+      connectivityProvider.overrideWith((ref) => network.stream),
+    ]);
+    addTearDown(() async {
+      scoped.dispose();
+      await network.close();
+    });
+    var draftReads = 0;
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(onRequest: (r, h) {
+      if (r.path == '/api/orders/admin-drafts/') draftReads++;
+      h.next(r);
+    }));
+    final router = GoRouter(routes: [
+      GoRoute(path: '/', builder: (_, state) => const DashboardScreen()),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scoped,
+      child: MaterialApp.router(routerConfig: router),
+    ));
+    await tester.pumpAndSettle();
+    final initial = draftReads;
+    expect(initial, greaterThan(0));
+    network.add(true);
+    await tester.pumpAndSettle();
+    expect(draftReads, initial);
+    network.add(false);
+    await tester.pumpAndSettle();
+    network.add(true);
+    await tester.pumpAndSettle();
+    expect(draftReads, initial + 1);
+    expect(find.text('Fixture buyer'), findsOneWidget);
+  });
 }

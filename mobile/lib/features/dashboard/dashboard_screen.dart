@@ -134,7 +134,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   List<Order> _orders = const [];
   int _totalPages = 1;
   final int _pageSize = 50;
-  RetainedOrderPage? _retainedOrders;
+  ({List<Order> rows, int count, Map<String, int> counts, int savedAt})?
+      _retainedOrders;
   String? _retainedOrderQuery;
   int _retainedRead = 0;
   String? _loadedOrderQuery;
@@ -178,6 +179,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     SyncSignals.instance.viewedOrders.addListener(_reloadViewedOrders);
     SyncSignals.instance.customers.addListener(_onCustomersChanged);
     ApiClient.commercialReadRevision.addListener(_onRetainedScopeChanged);
+    ref.listenManual(connectivityProvider, (previous, next) {
+      if (previous?.valueOrNull == false && next.valueOrNull == true) {
+        _loadOrders();
+        _loadCounts();
+        if (_tab != AdminTab.drafts) _loadDrafts();
+      }
+    });
     if (CatalogueSync.ordersEnabled) {
       CatalogueSync.orders.directoryRevision.addListener(_readRetainedOrders);
       CatalogueSync.directory.directoryRevision.addListener(_readLocalDrafts);
@@ -239,6 +247,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           read != _retainedRead ||
           key != _orderQuery.cacheKey() ||
           revision != ApiClient.commercialReadRevision.value) return;
+      final page = retained == null
+          ? null
+          : (
+              rows: retained.rows.map(Order.fromJson).toList(growable: false),
+              count: retained.count,
+              counts: retained.counts,
+              savedAt: retained.savedAt,
+            );
       _retainedExpiry?.cancel();
       setState(() {
         if (retained != null && !_showUnreadOnly) {
@@ -246,7 +262,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           _loadedOrderQuery = null;
           _liveExpiry?.cancel();
         }
-        _retainedOrders = retained;
+        _retainedOrders = page;
         _retainedOrderQuery = key;
       });
       if (retained != null) {
@@ -545,11 +561,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     });
   }
 
-  List<Order> get _savedOrderRows {
-    return _hasRetainedOrderPage
-        ? _retainedOrders!.rows.map(Order.fromJson).toList(growable: false)
-        : const [];
-  }
+  List<Order> get _savedOrderRows =>
+      _hasRetainedOrderPage ? _retainedOrders!.rows : const [];
 
   /// Loads recent agent drafts and the admin's own drafts. Runs on startup and
   /// after accept/reject so the banner and Drafts tab stay current. Has its own
@@ -1205,18 +1218,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         ),
       ),
     );
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    ref.listenManual(connectivityProvider, ((prev, next) {
-      if (!_loading && next.valueOrNull == true) {
-        _loadOrders();
-        _loadCounts();
-        _loadDrafts();
-      }
-    }), fireImmediately: false);
   }
 
   Widget _tabBar() {

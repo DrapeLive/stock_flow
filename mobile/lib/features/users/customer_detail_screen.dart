@@ -148,13 +148,15 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
       _customerError = null;
     });
     if (CatalogueSync.directoryEnabled && (_customer == null || _retained)) {
-      final saved = await CatalogueSync.directory
-          .retainedCustomerDetail(widget.customerId)
-          .catchError((Object _) => null);
-      final ledger = saved == null
-          ? null
-          : await CatalogueSync.finance.retainedLedger(widget.customerId)
-              .catchError((Object _) => null);
+      final (saved, ledger) = await (
+        CatalogueSync.directory
+            .retainedCustomerDetail(widget.customerId)
+            .catchError((Object _) => null),
+        widget.profileOnly
+            ? Future<RetainedLedgerTarget?>.value(null)
+            : CatalogueSync.finance.retainedLedger(widget.customerId)
+                .catchError((Object _) => null),
+      ).wait;
       if (!current()) return;
       if (saved != null) {
         _retainedLease?.cancel();
@@ -335,7 +337,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     final missing = _customerError?.statusCode == 404;
     return AdminScaffold(
       activePath: '/admin/users',
-      body: _loading
+      body: _loading && _customer == null
           ? const PageLoading()
           : _customer == null
               ? EmptyState(

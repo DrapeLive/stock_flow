@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 
@@ -15,10 +16,39 @@ import '../../data/catalogue_database.dart';
 typedef RetainedLedgerTarget = ({int ledger, String revision, int expiresAt});
 typedef RetainedOrderPage = ({List<CatalogueRow> rows, int count, Map<String, int> counts, int savedAt, int expiresAt});
 
+@visibleForTesting
+class ProjectionRequestBudget {
+  // Limit background snapshot traffic separately from UI requests and the
+  // durable change feed. Give each projection a turn between HTTP pages.
+  static const _limit = 2;
+  final _waiting = Queue<Completer<void>>();
+  int _active = 0;
+
+  Future<T> run<T>(Future<T> Function() request) async {
+    if (_active < _limit) {
+      _active++;
+    } else {
+      final ready = Completer<void>();
+      _waiting.addLast(ready);
+      await ready.future;
+    }
+    try {
+      return await request();
+    } finally {
+      if (_waiting.isEmpty) {
+        _active--;
+      } else {
+        _waiting.removeFirst().complete();
+      }
+    }
+  }
+}
+
 class CatalogueSync {
   CatalogueSync._({this.entity});
 
   static final instance = CatalogueSync._();
+  static final _requestBudget = ProjectionRequestBudget();
   static final directory = CatalogueSync._(entity: 'customers');
   static final orders = CatalogueSync._(entity: 'orders');
   static final orderArchives = CatalogueSync._(entity: 'order-archives');
@@ -51,7 +81,9 @@ class CatalogueSync {
     ...masterReferences.values,
   ];
   static final sharedReferences = [agents, itemCategories, transports];
-  static final protectedProjections = [directory, orders, orderArchives, ...sharedReferences, ...tallyProjections];
+  static final protectedProjections = [
+    directory, orders, ...sharedReferences, ...tallyProjections, orderArchives,
+  ];
   static bool get directoryEnabled =>
       AppConfig.localDirectory &&
       !kIsWeb &&
@@ -822,33 +854,39 @@ class CatalogueSync {
 
   Future<CatalogueRow> _request(
       String identity, bool Function() current, CatalogueRow params) async {
-    if (!current()) throw StateError('Catalogue session changed.');
-    final workspace = ApiClient.workspace;
-    final started = (!isDirectory || workspace != null || _sharedReference) &&
-            !kIsWeb && defaultTargetPlatform == TargetPlatform.android
-        ? await OfflineEntitlement.sample()
-        : null;
-    final device = started == null ? null : await OfflineEntitlement.device();
-    final nonce = device == null ? null : OfflineEntitlement.nonce();
-    if (!current() || (isDirectory && !_sharedReference && workspace != ApiClient.workspace)) {
-      throw StateError('Catalogue session changed.');
-    }
-    final response = await ApiClient.dio.get<CatalogueRow>(
-        isDirectory ? '/api/sync/snapshot/' : '/api/items/sync/',
-        queryParameters: {
-          'protocol': 2,
-          if (isDirectory) 'entity': entity,
-          if (entity == 'customers') 'profile': 'native-v1',
-          if (entity == 'orders') 'profile': 'native-history-v1',
-          if (entity == 'agents') 'reference_scope': 'shared',
-          if (_customerFinance) 'bill_pages': '1',
-          ...params
-        },
-        options: ApiClient.pinWorkspace(isDirectory && !_sharedReference ? workspace : null)
-            .copyWith(headers: {
-          if (device != null) 'X-StockFlow-Offline-Device': device,
-          if (nonce != null) 'X-StockFlow-Offline-Nonce': nonce,
-        }));
+    // Acquire the budget before sampling time and reading the session used to
+    // issue an entitlement. A queued page cannot use an obsolete workspace.
+    final (response, started, device, nonce) = await _requestBudget.run(() async {
+      if (!current()) throw StateError('Catalogue session changed.');
+      final workspace = ApiClient.workspace;
+      final started = (!isDirectory || workspace != null || _sharedReference) &&
+              !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+          ? await OfflineEntitlement.sample()
+          : null;
+      final device = started == null ? null : await OfflineEntitlement.device();
+      final nonce = device == null ? null : OfflineEntitlement.nonce();
+      if (!current() ||
+          (isDirectory && !_sharedReference && workspace != ApiClient.workspace)) {
+        throw StateError('Catalogue session changed.');
+      }
+      final response = await ApiClient.dio.get<CatalogueRow>(
+          isDirectory ? '/api/sync/snapshot/' : '/api/items/sync/',
+          queryParameters: {
+            'protocol': 2,
+            if (isDirectory) 'entity': entity,
+            if (entity == 'customers') 'profile': 'native-v1',
+            if (entity == 'orders') 'profile': 'native-history-v1',
+            if (entity == 'agents') 'reference_scope': 'shared',
+            if (_customerFinance) 'bill_pages': '1',
+            ...params
+          },
+          options: ApiClient.pinWorkspace(isDirectory && !_sharedReference ? workspace : null)
+              .copyWith(headers: {
+            if (device != null) 'X-StockFlow-Offline-Device': device,
+            if (nonce != null) 'X-StockFlow-Offline-Nonce': nonce,
+          }));
+      return (response, started, device, nonce);
+    });
     final data = response.data;
     if (!current() ||
         data == null ||

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -48,9 +50,14 @@ void main() {
         query: {'customer': 7, 'page': 1, 'page_size': 50},
         body: {'count': 0, 'results': []});
     var historyReads = 0;
+    final refreshGate = Completer<void>();
+    var customerReads = 0;
     ApiClient.dio.interceptors.add(InterceptorsWrapper(
-      onRequest: (request, handler) {
+      onRequest: (request, handler) async {
         if (request.path == '/api/orders/') historyReads++;
+        if (request.path == '/api/customers/7/' && ++customerReads == 2) {
+          await refreshGate.future;
+        }
         handler.next(request);
       },
     ));
@@ -64,6 +71,10 @@ void main() {
     await AppCache.invalidate('customer');
     SyncSignals.instance.customers.value++;
     await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    expect(customerReads, 2);
+    expect(find.text('0000000101'), findsOneWidget);
+    refreshGate.complete();
     await tester.pumpAndSettle();
 
     expect(find.text('0000000102'), findsOneWidget);

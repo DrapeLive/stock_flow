@@ -10,6 +10,7 @@ import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/core/sync/sync_client.dart';
 import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/core/sync/sync_store.dart';
+import 'package:stock_flow_admin/features/items/catalogue_sync.dart';
 
 import 'helpers.dart';
 
@@ -47,6 +48,35 @@ void main() {
           data: const {'detail': 'Realtime is disabled.'},
         ),
       );
+
+  test('background projection pages share two slots and yield in request order',
+      () async {
+    final budget = ProjectionRequestBudget();
+    final started = <int>[];
+    final first = Completer<void>();
+    final second = Completer<void>();
+    final requests = [
+      budget.run(() async {
+        started.add(1);
+        await first.future;
+        throw StateError('simulated HTTP failure');
+      }),
+      budget.run(() async {
+        started.add(2);
+        await second.future;
+      }),
+      for (var i = 3; i <= 6; i++)
+        budget.run(() async => started.add(i)),
+    ];
+    final failure = expectLater(requests.first, throwsStateError);
+    expect(started, [1, 2]);
+    first.complete();
+    await failure;
+    await Future.wait(requests.skip(2));
+    expect(started, [1, 2, 3, 4, 5, 6]);
+    second.complete();
+    await requests[1];
+  });
 
   testWidgets('verified ticket recovers changes before handshake and on disconnect',
       (tester) async {
