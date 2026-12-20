@@ -141,6 +141,19 @@ class NativeSettlementEvidenceTests(SimpleTestCase):
                                          settled=settled, currency="INR"), set())
         self.assertEqual(settled, {})
 
+        reversed_rows = [
+            version("2026-05-01", "reversed", "New Ref", "9", "-100.00"),
+            version("2026-05-02", "reversed", "Agst Ref", "9", "110.00"),
+            version("2026-05-03", "reversed", "Agst Ref", "9", "-10.00"),
+        ]
+        inactive_ledgers(iter(reversed_rows), len(reversed_rows), "2026-04-01", "2026-12-14", {"reversed"},
+                         settled=settled, currency="INR")
+        self.assertEqual(settled, {})
+        cleared = {}
+        inactive_ledgers(iter(reversed_rows), len(reversed_rows), "2026-04-01", "2026-12-14", {"reversed"},
+                         settled=settled, currency="INR", cleared_bill_candidates=cleared)
+        self.assertEqual((settled, cleared), ({"reversed": ("2026-05-03", [])}, {"reversed": ["9"]}))
+
     def test_outstanding_dependencies_follow_only_changed_posting_ledgers(self):
         from .ledger_outstandings import voucher_dependencies
 
@@ -778,6 +791,11 @@ class ActualFinancialTests(ActivationFixture):
         self.assertEqual(publish_inactive(state, self.scope, terminal, checkpoint, plan,
             {key: {"revision": 3, "sha256": "d" * 64, "opening_balance": "-100.00"}})["verified"], [key])
         self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [key])[0], {key: "-100.00"})
+        plan["inactive"][key]["cleared_bill_ids"] = ["77"]
+        plan.pop("results")
+        with self.assertRaisesMessage(ValidationError, "independent Tally clearance"):
+            publish_inactive(state, self.scope, terminal, checkpoint, plan,
+                {key: {"revision": 3, "sha256": "d" * 64, "opening_balance": "-100.00"}})
 
     def test_non_bill_opening_requires_a_revised_ledger_and_complete_inactive_history(self):
         from rest_framework.exceptions import ValidationError

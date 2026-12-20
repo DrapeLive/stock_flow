@@ -133,7 +133,8 @@ public partial class XmlTallyDataSource
     internal async Task<Dictionary<string, LedgerOutstandingReport>> ReadNativeOutstandingBatchAsync(
         string endpoint, string companyName, Guid company, IReadOnlyDictionary<string, string> ledgers,
         DateOnly from, DateOnly asOf, CancellationToken ct,
-        Action<IReadOnlyDictionary<string, LedgerRevision>>? observeRevisions = null)
+        Action<IReadOnlyDictionary<string, LedgerRevision>>? observeRevisions = null,
+        IReadOnlyDictionary<string, string[]>? clearedBillIds = null)
     {
         if (ledgers.Count is 0 or > MaxNativeOutstandingLedgerBatchSize || from > asOf ||
             ledgers.Keys.Any(key => MasterCaptureSync.NormalizeRecordIdentity(key, company) != key) ||
@@ -153,6 +154,9 @@ public partial class XmlTallyDataSource
         var parts = ledgers.Values.Select((name, index) => new XElement("COLLECTION",
             new XAttribute("NAME", $"StockFlowBillPart{index}"), new XAttribute("ISMODIFY", "No"),
             new XElement("TYPE", "Bills"), new XElement("CHILDOF", $"\"{name}\""), NativeOutstandingMethods())).ToArray();
+        if (clearedBillIds is not null)
+            foreach (var part in parts)
+                part.Add(new XElement("CLEARED", "Yes"));
         union.Add(new XElement("COLLECTION", string.Join(",", parts.Select(part => part.Attribute("NAME")!.Value))));
         union.AddAfterSelf(parts);
         var reply = await PostXmlAsync(endpoint, request.ToString(SaveOptions.DisableFormatting), ct,
@@ -163,7 +167,8 @@ public partial class XmlTallyDataSource
         await RequireExactCompanyAsync(endpoint, companyName, company, ct);
         try
         {
-            var reports = ReadNativeOutstandingBatch(reply, names, asOf);
+            var reports = clearedBillIds is null ? ReadNativeOutstandingBatch(reply, names, asOf)
+                : ReadClearedBillEvidence(reply, names, clearedBillIds, asOf);
             observeRevisions?.Invoke(after);
             return reports;
         }
@@ -216,6 +221,32 @@ public partial class XmlTallyDataSource
                 result.Add(key, new(key, asOf, bills, digest, NamedBillsOnly: true));
         }
         return result;
+    }
+
+    internal static Dictionary<string, LedgerOutstandingReport> ReadClearedBillEvidence(XDocument report,
+        IReadOnlyDictionary<string, string> ledgersByName, IReadOnlyDictionary<string, string[]> expectedIds, DateOnly asOf)
+    {
+        var rows = NativeOutstandingRows(report, ledgersByName.Count * 1000);
+        if (rows.Any(row => row.Name != "BILL" || !ledgersByName.ContainsKey(DirectValue(row, "PARENT"))))
+            throw new InvalidDataException("Cleared Bills returned a row outside the assigned ledgers.");
+
+        var proven = new Dictionary<string, LedgerOutstandingReport>(StringComparer.Ordinal);
+        var digest = ReportDigest(report);
+        foreach (var group in rows.GroupBy(row => DirectValue(row, "PARENT"), StringComparer.Ordinal))
+        {
+            var ledger = ledgersByName[group.Key];
+            if (!expectedIds.TryGetValue(ledger, out var expected) || expected.Length is 0 or > 1000)
+                continue;
+            var pending = expected.ToHashSet(StringComparer.Ordinal);
+            if (pending.Count != expected.Length || group.Any(row =>
+                !pending.Remove(NativeBillId(row)) || FinancialAmount.Parse(DirectValue(row, "BASECLOSING")).Value != 0
+                || FinancialAmount.Parse(DirectValue(row, "CLOSINGBALANCE")).Value != 0
+                || !DateOnly.TryParseExact(DirectValue(row, "BILLDATE"), "yyyyMMdd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var date) || date > asOf) || pending.Count != 0)
+                continue;
+            proven.Add(ledger, new(ledger, asOf, [], digest, NamedBillsOnly: true));
+        }
+        return proven;
     }
 
     internal static LedgerOutstandingReport WithNativeBillEvidence(

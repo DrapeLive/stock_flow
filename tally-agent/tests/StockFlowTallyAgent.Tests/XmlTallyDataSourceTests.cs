@@ -11,6 +11,28 @@ namespace StockFlowTallyAgent.Tests;
 public class XmlTallyDataSourceTests
 {
     [Theory]
+    [InlineData("10", "0.00", "0.00", true)]
+    [InlineData("11", "0.00", "0.00", false)]
+    [InlineData("10", "0.00", "", false)]
+    [InlineData("10", "0.01", "0.00", false)]
+    public void ClearedBillsRequireEveryExpectedNativeIdAndTwoExplicitZeroAmounts(string id, string baseClosing,
+        string closing, bool qualifies)
+    {
+        var xml = XDocument.Parse($"""
+            <ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION>
+              <BILL><PARENT>Party</PARENT><BILLID>{id}</BILLID><BILLDATE>20260501</BILLDATE>
+                <BASECLOSING>{baseClosing}</BASECLOSING><CLOSINGBALANCE>{closing}</CLOSINGBALANCE></BILL>
+            </COLLECTION></DATA></BODY></ENVELOPE>
+            """);
+        var parties = new Dictionary<string, string> { ["Party"] = "ledger" };
+        var expected = new Dictionary<string, string[]> { ["ledger"] = ["10"] };
+        var day = new DateOnly(2026, 5, 2);
+        Assert.Equal(qualifies, XmlTallyDataSource.ReadClearedBillEvidence(xml, parties, expected, day).ContainsKey("ledger"));
+        expected["ledger"] = ["10", "20"];
+        Assert.Empty(XmlTallyDataSource.ReadClearedBillEvidence(xml, parties, expected, day));
+    }
+
+    [Theory]
     [InlineData("0.00", "Yes", "<STOCKFLOWOPENINGBILLCOUNT>0</STOCKFLOWOPENINGBILLCOUNT>", true)]
     [InlineData("0.00", "Yes", "<STOCKFLOWOPENINGBILLCOUNT>2</STOCKFLOWOPENINGBILLCOUNT>", false)]
     [InlineData("10.00", "Yes", "<STOCKFLOWOPENINGBILLCOUNT>0</STOCKFLOWOPENINGBILLCOUNT>", false)]

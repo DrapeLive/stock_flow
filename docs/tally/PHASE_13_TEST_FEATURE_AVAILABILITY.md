@@ -356,6 +356,12 @@ The 1.0.47 protocol can verify candidates with a zero opening. The 1.0.48 capabi
 
 Test API and worker `0eba0ed1` are healthy in the existing environment. The test-signed 1.0.48 MSI has SHA-256 `b0d3ebefbb962da4f2a91f50d46be2dbb637ee2d20e0977aace04d4eed4c7d96`. Its signed parser matched all five customer and 19 supplier candidates in two bounded read-only Tally master batches. Each case rejected a 1 INR opening mismatch. These controls did not publish balances. Ordinary scheduled acceptance remains required before counting them in reported totals.
 
+### Native clearance evidence for reversed bill allocations
+
+The ordinary pending Bills collection was empty for two bill-wise cases after their reference allocations returned to zero. A bounded `Cleared: Yes` Bills query from the same isolated company returned exactly two cleared references per ledger. Their native bill IDs matched the retained voucher allocations, and Tally returned explicit zero base and closing amounts for every bill. The connector recovered a read-only provider hold automatically during diagnostics. No vouchers or company settings were changed.
+
+The existing settlement planner now qualifies those cases after the full verified posting history reconciles to an independent zero closing balance. It still requires the scoped opening to be explicitly zero and requires an exact current Tally cleared-bill match before publishing. Mixed or missing IDs, nonzero or absent amounts, changes in the ledger revision, and conflicting observations leave the case pending. Two cases with a nonzero balance and blank On Account amounts still require separate evidence. All 216 focused connector tests and 14 guarded PostgreSQL tests passed.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
