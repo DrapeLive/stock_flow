@@ -387,14 +387,7 @@ class SupplierPayablesView(FinancialReports, APIView):
             party_type="SUPPLIER", is_customer=False, customer__isnull=True, parent_group__company=company,
             parent_group__connection_id=F("connection_id"))
         if part == "overview":
-            verified_ids = set(latest.values_list("ledger_id", flat=True))
-            for connection_id in suppliers.order_by().values_list("connection_id", flat=True).distinct():
-                identities = dict(suppliers.filter(connection_id=connection_id).values_list("external_id", "pk"))
-                zeros, _ = verified_inactive(company, connection_id, context.provenance, identities)
-                verified_ids.update(identities[key] for key in zeros)
-            observed = len(verified_ids)
-            return Response({**scope, **({"availability": "UNAVAILABLE", "coverage": "UNAVAILABLE"} if not observed else {}),
-                             "observed_ledgers": observed, "currencies": []})
+            return Response({**scope, **scoped_supplier_overview(company, context.provenance, suppliers, latest)})
         page = FinancialPagination()
         selected = page.paginate_queryset(suppliers.order_by("name", "pk"), request)
         reports = {row.ledger_id: row for row in latest.filter(ledger_id__in=[ledger.pk for ledger in selected])}
@@ -429,3 +422,70 @@ class SupplierPayablesView(FinancialReports, APIView):
                    {"on_account_payable": row.source_evidence["on_account_credit"],
                     "on_account_debit": row.source_evidence["on_account_receivable"]}),
                 "source": provenance(row.snapshot, timezone.now())}
+
+
+def scoped_supplier_overview(company, revision, suppliers, latest):
+    from .ledger_outstandings import report_dependencies, scoped_report_date, verified_inactive
+
+    population = defaultdict(dict)
+    for connection_id, native, key in suppliers.values_list("connection_id", "external_id", "pk"):
+        population[connection_id][native] = key
+    by_connection = defaultdict(list)
+    for row in latest:
+        by_connection[row.snapshot.connection_id].append(row)
+    now = timezone.now()
+    verified_by_date = defaultdict(dict)
+    observed = set()
+    for connection_id, identities in population.items():
+        zeros, zero_source = verified_inactive(company, connection_id, revision, identities)
+        observed.update(identities[identity] for identity in zeros)
+        if zeros and zero_source["freshness"] != "STALE":
+            as_of = date.fromisoformat(zero_source["accounting_as_of"])
+            verified_by_date[as_of].update({identities[key]: (zero_source["currency"], {}, None) for key in zeros})
+        rows = by_connection[connection_id]
+        if not rows:
+            continue
+        dependencies = report_dependencies(company.pk, connection_id, revision, min(row.snapshot.snapshot_at for row in rows))
+        for row in rows:
+            native = row.ledger.external_id
+            if identities.get(native) != row.ledger_id:
+                continue
+            observed.add(row.ledger_id)
+            if native in zeros or not dependencies or provenance(row.snapshot, now)["freshness"] == "STALE":
+                continue
+            amount = row.source_evidence
+            if amount.get("report_scope") or not {"on_account_credit", "on_account_receivable"} <= amount.keys():
+                continue
+            as_of, stale = scoped_report_date(row.snapshot, native, dependencies)
+            if not stale:
+                verified_by_date[as_of][row.ledger_id] = (row.currency, {
+                    "gross_payable": row.credit_amount, "gross_debit": row.receivable_amount,
+                    "on_account_payable": Decimal(amount["on_account_credit"]),
+                    "on_account_debit": Decimal(amount["on_account_receivable"]),
+                }, row.snapshot_id)
+
+    as_of = max(verified_by_date, default=None)
+    complete = verified_by_date.get(as_of, {})
+    eligible = sum(len(identities) for identities in population.values())
+    result = {"observed_ledgers": len(observed), "verified_ledgers": len(complete), "eligible_ledgers": eligible, "currencies": []}
+    if not observed:
+        return {**result, "availability": "UNAVAILABLE", "coverage": "UNAVAILABLE"}
+    if len(complete) != eligible:
+        return result
+
+    totals = defaultdict(lambda: defaultdict(Decimal))
+    snapshots = {}
+    for key, (currency, amounts, snapshot_id) in complete.items():
+        for field in AMOUNTS:
+            totals[currency][field] += amounts.get(field, Decimal(0))
+        if snapshot_id:
+            snapshots[key] = snapshot_id
+    if snapshots:
+        bills = TallyBillOutstanding.objects.filter(ledger_id__in=snapshots,
+            snapshot_id__in=set(snapshots.values()), customer__isnull=True, pending_amount__lt=0)
+        for bill in bills.iterator(chunk_size=1000):
+            if snapshots[bill.ledger_id] == bill.snapshot_id and (bucket := _bill_row(bill, as_of)["aging_bucket"]):
+                totals[complete[bill.ledger_id][0]]["aging_" + bucket.lower()] -= bill.pending_amount
+    return {**result, "availability": "VERIFIED", "coverage": "COMPLETE", "accounting_as_of": as_of.isoformat(),
+            "currencies": [{"currency": currency, **{key: format(value, ".2f") for key, value in values.items()}}
+                           for currency, values in sorted(totals.items())]}

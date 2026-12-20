@@ -1141,6 +1141,40 @@ class ActualFinancialTests(ActivationFixture):
         agent = self.admin_api(self.agent.user)
         self.assertEqual(agent.get(f"{path}{self.counter.pk}/", **headers(self.brand)).status_code, 403)
 
+    def test_scoped_supplier_totals_require_every_ledger_and_the_same_verified_date(self):
+        from .models import TallyCustomerOutstanding
+        from .supplier_finance import scoped_supplier_overview
+
+        revision, epoch = (self.scope[key] for key in ("workspace_revision", "epoch"))
+        run = TallySyncRun.objects.create(company=self.brand, connection=self.first, agent=self.first.agent,
+            workspace_revision=revision, source_snapshot_at=self.clock, status="COMPLETED")
+        snapshot = TallyOutstandingSnapshot.objects.create(company=self.brand, connection=self.first, sync_run=run,
+            snapshot_at=self.clock, status="COMPLETE", reconciliation={"verified": True, FINANCIAL: {
+                "capture_type": actual.OUTSTANDING, "source_epoch": epoch, "transport": "XML", "accounting_date": "2026-11-01",
+                "ledger_report": True}})
+        row = TallyCustomerOutstanding.objects.create(company=self.brand, snapshot=snapshot, ledger=self.counter,
+            currency="INR", receivable_amount=12, credit_amount=75, last_synced_at=self.clock,
+            source_evidence={"on_account_credit": "3.00", "on_account_receivable": "4.00"})
+        suppliers = TallyLedger.objects.filter(pk__in=(self.counter.pk, self.ledger.pk))
+        master = {ledger.external_id: {} for ledger in (self.counter, self.ledger)}
+        native = self.ledger.external_id
+        source = {"accounting_as_of": "2026-11-01", "currency": "INR", "freshness": "FRESH"}
+        summarize = lambda: scoped_supplier_overview(self.brand, revision, suppliers, [row])
+        with mock.patch("apps.tally.ledger_outstandings.verified_inactive", return_value=({native: "0.00"}, source)), mock.patch(
+            "apps.tally.ledger_outstandings.report_dependencies", return_value=(epoch, master, {}, "2026-11-01"),
+        ) as dependencies:
+            result = summarize()
+            self.assertEqual((result["verified_ledgers"], result["coverage"]), (2, "COMPLETE"))
+            self.assertEqual(result["currencies"], [{"currency": "INR", "gross_payable": "75.00", "gross_debit": "12.00",
+                "on_account_payable": "3.00", "on_account_debit": "4.00"}])
+            source["accounting_as_of"] = "2026-11-02"
+            self.assertEqual((summarize()["verified_ledgers"], summarize()["currencies"]), (1, []))
+            dependencies.return_value = (epoch, master, {self.counter.external_id: self.clock + timedelta(seconds=1)}, "2026-11-02")
+            self.assertEqual(summarize()["currencies"], [])
+            dependencies.return_value = (epoch, master, {}, "2026-11-02")
+            row.source_evidence["report_scope"] = "NAMED_BILLS_ONLY"
+            self.assertEqual(summarize()["currencies"], [])
+
     def test_customer_statement_derives_opening_from_exact_dated_closing_and_movements(self):
         balances = [{"ledger_guid": self.ledger.external_id, "amount": "-45.00", "closing_basis": "REPORTED"},
                     {"ledger_guid": self.counter.external_id, "amount": "45.00", "closing_basis": "REPORTED"}]

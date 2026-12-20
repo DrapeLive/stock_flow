@@ -362,6 +362,10 @@ The ordinary pending Bills collection was empty for two bill-wise cases after th
 
 The existing settlement planner now qualifies those cases after the full verified posting history reconciles to an independent zero closing balance. It still requires the scoped opening to be explicitly zero and requires an exact current Tally cleared-bill match before publishing. Mixed or missing IDs, nonzero or absent amounts, changes in the ledger revision, and conflicting observations leave the case pending. Two cases with a nonzero balance and blank On Account amounts still require separate evidence. All 216 focused connector tests and 14 guarded PostgreSQL tests passed.
 
+The signed connector 1.0.49 package contains the earlier ledger-level fix and the cleared-bill capability. MSI SHA-256 is `b6cda4c5727a4126149cc387b971bf69804a9ca485f5c0d617d8ca6b34775c4c`. Its signed payload accepted both independently cleared cases and rejected both named-only cases with incomplete gross evidence during a read-only check.
+
+The supplier overview now totals independently verified per-ledger results once every supplier in the active population has same-date gross evidence, including approved zeros. Named-only, stale, missing and mixed-date evidence cannot produce a company total. This uses the existing supplier report and currency response. The revised PostgreSQL suite passed 15 focused cases, including the complete-coverage and withholding tests.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
