@@ -127,7 +127,7 @@ void main() {
       container,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add sales rule'));
+    await tester.tap(find.text('Add rule'));
     await tester.pumpAndSettle();
     mockGet(path, body: {
       'catalog': {
@@ -198,7 +198,7 @@ void main() {
       container,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add sales rule'));
+    await tester.tap(find.text('Add rule'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('Rule details'), findsOneWidget);

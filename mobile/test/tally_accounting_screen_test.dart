@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:stock_flow_admin/features/tally/tally_accounting_screen.dart';
+import 'package:stock_flow_admin/features/tally/tally_accounting_controls.dart';
 import 'package:stock_flow_admin/features/tally/tally_invoice_setup_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_stock_master_page.dart';
 
@@ -170,6 +170,12 @@ void main() {
   testWidgets('Invoice Setup sends only format and stock selections',
       (tester) async {
     useTallSurface(tester);
+    mockGet('/api/tally/connections/41/sales-rules/', body: {
+      'catalog': {'registrations': []},
+      'rules': [],
+    });
+    mockGet('/api/tally/connections/41/mapping-rules/', body: {'rules': []});
+    mockGet('/api/tally/connections/41/tax-ledger-rules/', body: {'rules': []});
     mockGet('/api/tally/stock-masters/', query: {
       'connection': 41,
       'page_size': 500,
@@ -193,8 +199,13 @@ void main() {
     addTearDown(container.dispose);
     await pumpScreen(tester, const TallyInvoiceSetupScreen(), container);
     await tester.pumpAndSettle();
+    expect(find.text('General preferences'), findsOneWidget);
+    expect(find.text('Sales rules'), findsOneWidget);
+    expect(find.text('Invoice & stock mapping'), findsOneWidget);
+    expect(find.text('Advanced settings'), findsOneWidget);
+    expect(find.text('Diagnostics'), findsNothing);
     expect(find.text('Item Invoice'), findsOneWidget);
-    expect(find.text('Invoice stock item (from Tally)'), findsWidgets);
+    expect(find.text('Default invoice stock item'), findsOneWidget);
     expect(find.text('Sales voucher type'), findsNothing);
     expect(find.text('GST voucher class'), findsNothing);
     expect(find.text('Sales ledger'), findsNothing);
@@ -208,9 +219,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Invoice Shirt · pcs').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save'));
+    await tester.tap(find.text('Save changes'));
     await tester.pumpAndSettle();
     expect(find.text('Invoice setup saved.'), findsOneWidget);
+
+    await tester.tap(find.text('Advanced settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Accounting controls'));
+    await tester.pumpAndSettle();
+    expect(find.text('Invoice setup checks'), findsOneWidget);
+    expect(find.text('Invoice Diagnostics'), findsNothing);
   });
 
   testWidgets('Durably onboarded company shows its saved catalog item',
@@ -248,7 +266,7 @@ void main() {
     );
     expect(menu.enabled, isTrue);
     expect(menu.initialSelection, (null, 'verified-shirt'));
-    expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Save')).onPressed,
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save changes')).onPressed,
         isNotNull);
   });
 
@@ -303,7 +321,7 @@ void main() {
     expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
     await tester.tap(checkbox);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save'));
+    await tester.tap(find.text('Save changes'));
     await tester.pumpAndSettle();
     expect(find.text('Invoice setup saved.'), findsOneWidget);
     expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
@@ -315,7 +333,7 @@ void main() {
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(
-        tester, const Scaffold(body: TallyAccountingScreen()), container);
+        tester, const Scaffold(body: TallyAccountingControls()), container);
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Saved sales ledger "Trends" is not eligible'),
@@ -338,7 +356,7 @@ void main() {
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(
-        tester, const Scaffold(body: TallyAccountingScreen()), container);
+        tester, const Scaffold(body: TallyAccountingControls()), container);
     await tester.pumpAndSettle();
 
     expect(find.textContaining('One check needs attention before invoice sync'),
@@ -369,7 +387,7 @@ void main() {
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(
-        tester, const Scaffold(body: TallyAccountingScreen()), container);
+        tester, const Scaffold(body: TallyAccountingControls()), container);
     await tester.pumpAndSettle();
 
     final field = find.text('Voucher type (from imported Tally masters)');
@@ -406,9 +424,9 @@ void main() {
         body: {'detail': 'Setup service unavailable.'});
     final container = makeTestContainer();
     addTearDown(container.dispose);
-    await pumpScreen(tester, const TallyAccountingScreen(), container);
+    await pumpScreen(tester, const Scaffold(body: TallyAccountingControls()), container);
     await tester.pumpAndSettle();
-    expect(find.text('Save'), findsOneWidget);
+    expect(find.text('Save invoice setup'), findsOneWidget);
     expect(find.text('Setup service unavailable.'), findsOneWidget);
     expect(find.text('Auto-configure'), findsNothing);
     expect(find.text('Check test authorization'), findsNothing);
@@ -449,7 +467,7 @@ void main() {
     });
     final container = makeTestContainer();
     addTearDown(container.dispose);
-    await pumpScreen(tester, const TallyAccountingScreen(), container);
+    await pumpScreen(tester, const Scaffold(body: TallyAccountingControls()), container);
     await tester.pumpAndSettle();
     expect(find.text('Saved setup matches a verified test invoice.'),
         findsOneWidget);
@@ -497,7 +515,7 @@ void main() {
     });
     final container = makeTestContainer();
     addTearDown(container.dispose);
-    await pumpScreen(tester, const TallyAccountingScreen(), container);
+    await pumpScreen(tester, const Scaffold(body: TallyAccountingControls()), container);
     await tester.pumpAndSettle();
     final menu = find.byType(DropdownMenu<String>);
     expect(
@@ -525,7 +543,7 @@ void main() {
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(
-        tester, const Scaffold(body: TallyAccountingScreen()), container);
+        tester, const Scaffold(body: TallyAccountingControls()), container);
     await tester.pumpAndSettle();
 
     // Default representation is INVENTORY (from accounting_config.voucher_mode)
@@ -568,7 +586,7 @@ void main() {
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(
-        tester, const Scaffold(body: TallyAccountingScreen()), container);
+        tester, const Scaffold(body: TallyAccountingControls()), container);
     await tester.pumpAndSettle();
 
     // In ACCOUNTING mode, checkbox should NOT be visible
@@ -601,7 +619,7 @@ void main() {
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(
-        tester, const Scaffold(body: TallyAccountingScreen()), container);
+        tester, const Scaffold(body: TallyAccountingControls()), container);
     await tester.pumpAndSettle();
 
     // Checkbox should be checked (true)
@@ -736,7 +754,7 @@ void main() {
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(
-        tester, const Scaffold(body: TallyAccountingScreen()), container);
+        tester, const Scaffold(body: TallyAccountingControls()), container);
     await tester.pumpAndSettle();
 
     // Find the checkbox via the Checkbox widget inside CheckboxListTile
@@ -776,7 +794,7 @@ void main() {
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(
-        tester, const Scaffold(body: TallyAccountingScreen()), container);
+        tester, const Scaffold(body: TallyAccountingControls()), container);
     await tester.pumpAndSettle();
 
     final checkbox = find.byType(CheckboxListTile).first;
@@ -932,7 +950,7 @@ void main() {
     final container = makeTestContainer();
     addTearDown(container.dispose);
     await pumpScreen(
-        tester, const Scaffold(body: TallyAccountingScreen()), container);
+        tester, const Scaffold(body: TallyAccountingControls()), container);
     await tester.pumpAndSettle();
 
     // First connection (41) should have checkbox = true

@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http_mock_adapter/http_mock_adapter.dart' show Matchers;
 import 'package:stock_flow_admin/features/orders/dispatch_invoice_review_screen.dart';
-import 'package:stock_flow_admin/features/tally/tally_accounting_screen.dart';
+import 'package:stock_flow_admin/features/tally/tally_accounting_controls.dart';
 import 'helpers.dart';
 
 void main() {
@@ -659,9 +659,9 @@ void main() {
           query: {'connection': 41, 'page_size': 500}, body: {'results': []});
       mockGet('/api/tally/gst-registrations/',
           query: {'connection': 41}, body: {'results': []});
-      await pumpScreen(tester, const TallyAccountingScreen(), container);
+      await pumpScreen(tester, const Scaffold(body: TallyAccountingControls()), container);
       await tester.pumpAndSettle();
-      expect(find.text('Invoice Diagnostics'), findsOneWidget);
+      expect(find.text('Invoice Diagnostics'), findsNothing);
       expect(find.text('Invoice stock item (from Tally)'), findsOneWidget);
       expect(find.text('Party ledger required'), findsNothing);
       expect(find.text('Voucher mode'), findsNothing);
@@ -698,7 +698,16 @@ void main() {
         dioAdapter.onPatch('/api/tally/connections/41/',
             (server) => server.reply(200, {'blocking': []}),
             data: Matchers.any);
-        await tester.tap(find.text('Save'));
+        final save = find.text('Save invoice setup');
+        await tester.scrollUntilVisible(
+          save,
+          400,
+          scrollable: find.byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable && widget.axisDirection == AxisDirection.down,
+          ).first,
+        );
+        await tester.tap(save);
         await tester.pumpAndSettle();
         final draft = savedDrafts.single;
         expect(draft['invoice_representation'], 'INVENTORY');

@@ -2,11 +2,17 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/api_client.dart';
 import '../../data/repositories.dart';
+import 'tally_accounting_controls.dart';
 import 'tally_ui.dart';
 
 class TallyRuleConfigurationScreen extends StatefulWidget {
-  const TallyRuleConfigurationScreen({super.key, this.connectionId});
+  const TallyRuleConfigurationScreen({
+    super.key,
+    this.connectionId,
+    this.onAccountingSaved,
+  });
   final int? connectionId;
+  final VoidCallback? onAccountingSaved;
 
   @override
   State<TallyRuleConfigurationScreen> createState() =>
@@ -288,19 +294,24 @@ class _TallyRuleConfigurationScreenState
 
   @override
   Widget build(BuildContext context) => DefaultTabController(
-      length: 2,
+      length: 3,
       child: TallyPage(
-        title: 'Invoice Rules',
+        title: 'Advanced settings',
         actions: [
-          IconButton(onPressed: _load, icon: const Icon(Icons.refresh))
+          if (_tab != 2)
+            IconButton(onPressed: _load, icon: const Icon(Icons.refresh))
         ],
         tabs: TabBar(
           isScrollable: true,
           tabAlignment: TabAlignment.start,
           onTap: (index) => setState(() => _tab = index),
-          tabs: const [Tab(text: 'Stock Mapping'), Tab(text: 'GST Ledgers')],
+          tabs: const [
+            Tab(text: 'Stock Mapping'),
+            Tab(text: 'GST Ledgers'),
+            Tab(text: 'Accounting controls'),
+          ],
         ),
-        footer: _connectionId == null
+        footer: _connectionId == null || _tab == 2
             ? null
             : FilledButton.icon(
                 onPressed: _loading
@@ -309,63 +320,69 @@ class _TallyRuleConfigurationScreenState
                 icon: const Icon(Icons.add),
                 label: Text(_tab == 0 ? 'Add mapping' : 'Add tax rule'),
               ),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : Column(children: [
-                if (widget.connectionId == null)
-                  Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: TallyConnectionDropdown(
-                      connections: _connections,
-                      value: _connectionId,
-                      onChanged: (value) {
-                        if (value == null) return;
-                        setState(() => _connectionId = value);
-                        _load();
-                      },
+        body: _tab == 2
+            ? TallyAccountingControls(
+                key: ValueKey(_connectionId),
+                connectionId: _connectionId,
+                onSaved: widget.onAccountingSaved,
+              )
+            : _loading
+                ? const Center(child: CircularProgressIndicator())
+                : Column(children: [
+                    if (widget.connectionId == null)
+                      Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: TallyConnectionDropdown(
+                          connections: _connections,
+                          value: _connectionId,
+                          onChanged: (value) {
+                            if (value == null) return;
+                            setState(() => _connectionId = value);
+                            _load();
+                          },
+                        ),
+                      ),
+                    if (_error != null) TallyErrorBox(_error!),
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                        children: _tab == 0
+                            ? [
+                                for (final raw in _mappingRules)
+                                  ListTile(
+                                    title: Text(
+                                        '${raw['rule_name']} · ${raw['mode']}'),
+                                    subtitle: Text(
+                                        'Category ${raw['match_condition']?['category'] ?? '—'} · ${raw['stock_master_name'] ?? raw['stock_master_id'] ?? 'No stock master'}'),
+                                    trailing: Switch(
+                                      value: raw['is_active'] == true,
+                                      onChanged: (active) =>
+                                          _toggleRule(raw, false, active),
+                                    ),
+                                  ),
+                                if (_mappingRules.isEmpty)
+                                  const TallyEmpty(
+                                      'No stock mapping rules configured.'),
+                              ]
+                            : [
+                                for (final raw in _taxRules)
+                                  ListTile(
+                                    title: Text(
+                                        '${raw['rule_name']} · ${raw['tax_kind']}'),
+                                    subtitle: Text(
+                                        '${raw['rate_thresholds']} · ${raw['ledger_name'] ?? ''} · POS ${raw['place_of_supply_codes']}'),
+                                    trailing: Switch(
+                                      value: raw['is_active'] == true,
+                                      onChanged: (active) =>
+                                          _toggleRule(raw, true, active),
+                                    ),
+                                  ),
+                                if (_taxRules.isEmpty)
+                                  const TallyEmpty(
+                                      'No GST ledger rules configured.'),
+                              ],
+                      ),
                     ),
-                  ),
-                if (_error != null) TallyErrorBox(_error!),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                    children: _tab == 0
-                        ? [
-                            for (final raw in _mappingRules)
-                              ListTile(
-                                title: Text(
-                                    '${raw['rule_name']} · ${raw['mode']}'),
-                                subtitle: Text(
-                                    'Category ${raw['match_condition']?['category'] ?? '—'} · ${raw['stock_master_name'] ?? raw['stock_master_id'] ?? 'No stock master'}'),
-                                trailing: Switch(
-                                  value: raw['is_active'] == true,
-                                  onChanged: (active) =>
-                                      _toggleRule(raw, false, active),
-                                ),
-                              ),
-                            if (_mappingRules.isEmpty)
-                              const TallyEmpty(
-                                  'No stock mapping rules configured.'),
-                          ]
-                        : [
-                            for (final raw in _taxRules)
-                              ListTile(
-                                title: Text(
-                                    '${raw['rule_name']} · ${raw['tax_kind']}'),
-                                subtitle: Text(
-                                    '${raw['rate_thresholds']} · ${raw['ledger_name'] ?? ''} · POS ${raw['place_of_supply_codes']}'),
-                                trailing: Switch(
-                                  value: raw['is_active'] == true,
-                                  onChanged: (active) =>
-                                      _toggleRule(raw, true, active),
-                                ),
-                              ),
-                            if (_taxRules.isEmpty)
-                              const TallyEmpty(
-                                  'No GST ledger rules configured.'),
-                          ],
-                  ),
-                ),
-              ]),
+                  ]),
       ));
 }

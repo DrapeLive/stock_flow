@@ -194,17 +194,29 @@ class TallyCard extends StatelessWidget {
 }
 
 class TallySectionTitle extends StatelessWidget {
-  const TallySectionTitle(this.title, {super.key, this.trailing});
+  const TallySectionTitle(this.title, {super.key, this.trailing, this.icon});
 
   final String title;
   final Widget? trailing;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
-    final heading = Text(
+    final label = Text(
       title,
-      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+      style: TextStyle(
+          fontSize: icon == null ? 15 : 16, fontWeight: FontWeight.w800),
     );
+    final heading = icon == null
+        ? label
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 22),
+              const SizedBox(width: 12),
+              Flexible(child: label),
+            ],
+          );
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: trailing == null

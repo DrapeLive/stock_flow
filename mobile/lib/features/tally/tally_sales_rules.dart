@@ -118,7 +118,8 @@ class _TallySalesRulesState extends State<TallySalesRules> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const TallySectionTitle('General preferences'),
+              const TallySectionTitle('General preferences',
+                  icon: Icons.settings_outlined),
               DropdownButtonFormField<int>(
                 key: ValueKey(selected),
                 initialValue: registrations.any((row) => row['id'] == selected)
@@ -143,6 +144,7 @@ class _TallySalesRulesState extends State<TallySalesRules> {
                         }
                       },
               ),
+              const SizedBox(height: 8),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Automatic Optional import'),
@@ -162,15 +164,18 @@ class _TallySalesRulesState extends State<TallySalesRules> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TallySectionTitle('Sales rules',
+                  icon: Icons.article_outlined,
                   trailing: TextButton.icon(
                     onPressed: _saving ? null : () => _edit(catalog),
                     icon: const Icon(Icons.add),
-                    label: const Text('Add sales rule'),
+                    label: const Text('Add rule',
+                        semanticsLabel: 'Add sales rule'),
                   )),
               if (rules.isEmpty)
                 const Text(
                     'Add a rule for each supply type you invoice. The saved setup remains available until you add a rule.'),
-              for (final rule in rules)
+              for (final (index, rule) in rules.indexed) ...[
+                if (index > 0) const Divider(height: 1),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(rule['name'].toString()),
@@ -199,6 +204,7 @@ class _TallySalesRulesState extends State<TallySalesRules> {
                     },
                   ),
                 ),
+              ],
             ],
           ),
         ),

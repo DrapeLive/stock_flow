@@ -33,7 +33,6 @@ import '../../features/profile/item_categories_screen.dart';
 import '../../features/profile/profile_screen.dart';
 import '../../features/profile/tally_settings_screen.dart';
 import '../../features/summary/summary_screen.dart';
-import '../../features/tally/tally_accounting_screen.dart';
 import '../../features/tally/tally_invoice_setup_screen.dart';
 import '../../features/tally/tally_agent_assignment_screen.dart';
 import '../../features/tally/tally_customer_admin_pages.dart';
@@ -204,10 +203,6 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/admin/profile/tally/accounting',
         builder: (c, s) => const TallyInvoiceSetupScreen(),
-      ),
-      GoRoute(
-        path: '/admin/profile/tally/accounting-controls',
-        builder: (c, s) => const TallyAccountingScreen(),
       ),
       GoRoute(
         path: '/admin/profile/tally/stock-mappings',

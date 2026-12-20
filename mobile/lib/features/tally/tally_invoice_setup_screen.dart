@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
+import 'tally_rule_configuration_screen.dart';
 import 'tally_sales_rules.dart';
 import 'tally_ui.dart';
 
@@ -148,23 +150,48 @@ class _TallyInvoiceSetupScreenState extends State<TallyInvoiceSetupScreen> {
     }
   }
 
+  Future<void> _openAdvancedSettings() async {
+    var accountingChanged = false;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => TallyRuleConfigurationScreen(
+          connectionId: _connectionId,
+          onAccountingSaved: () => accountingChanged = true,
+        ),
+      ),
+    );
+    if (mounted && accountingChanged) await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final editable = _editable && !_saving;
     return TallyPage(
       title: 'Invoice Setup',
+      backgroundColor: AppColors.grayBg,
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
         onPressed: () => context.canPop()
             ? context.pop()
             : context.go('/admin/profile/tally'),
       ),
-      actions: [
-        TextButton(
-          onPressed: _canSave ? _save : null,
-          child: Text(_saving ? 'Saving…' : 'Save'),
-        ),
-      ],
+      footer: _connectionId == null || _loading || _error != null
+          ? null
+          : FilledButton(
+              onPressed: _canSave ? _save : null,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(50),
+                backgroundColor: AppColors.primary,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                textStyle: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              child: Text(_saving ? 'Saving…' : 'Save changes'),
+            ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -197,8 +224,10 @@ class _TallyInvoiceSetupScreenState extends State<TallyInvoiceSetupScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        const TallySectionTitle('Invoice & stock mapping',
+                            icon: Icons.inventory_2_outlined),
                         DropdownButtonFormField<String>(
-                          value: _format,
+                          initialValue: _format,
                           isExpanded: true,
                           decoration: const InputDecoration(
                               labelText: 'Invoice format'),
@@ -216,47 +245,62 @@ class _TallyInvoiceSetupScreenState extends State<TallyInvoiceSetupScreen> {
                         ),
                         if (_format == 'INVENTORY') ...[
                           const SizedBox(height: 16),
-                          const TallySectionTitle('Stock mapping'),
-                          LayoutBuilder(
-                            builder: (context, constraints) =>
-                                DropdownMenu<_StockSelection>(
-                              key: ValueKey((_connectionId, _stock)),
-                              enabled: editable && _items.isNotEmpty,
-                              width: constraints.maxWidth,
-                              menuHeight: 320,
-                              enableFilter: true,
-                              requestFocusOnTap: true,
-                              label:
-                                  const Text('Invoice stock item (from Tally)'),
-                              initialSelection: _stock,
-                              dropdownMenuEntries: [
-                                for (final item in _items)
-                                  DropdownMenuEntry(
-                                    value: _identity(item),
-                                    label:
-                                        "${item['name']}${item['unit'] == null ? '' : " · ${item['unit']}"}",
+                          const Text('Default invoice stock item'),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: LayoutBuilder(
+                                  builder: (context, constraints) =>
+                                      DropdownMenu<_StockSelection>(
+                                    key: ValueKey((_connectionId, _stock)),
+                                    enabled: editable && _items.isNotEmpty,
+                                    width: constraints.maxWidth,
+                                    menuHeight: 320,
+                                    enableFilter: true,
+                                    requestFocusOnTap: true,
+                                    hintText: 'Select stock item',
+                                    initialSelection: _stock,
+                                    dropdownMenuEntries: [
+                                      for (final item in _items)
+                                        DropdownMenuEntry(
+                                          value: _identity(item),
+                                          label:
+                                              "${item['name']}${item['unit'] == null ? '' : " · ${item['unit']}"}",
+                                        ),
+                                    ],
+                                    onSelected: (value) {
+                                      if (value != null)
+                                        setState(() => _stock = value);
+                                    },
                                   ),
-                              ],
-                              onSelected: (value) {
-                                if (value != null)
-                                  setState(() => _stock = value);
-                              },
-                            ),
+                                ),
+                              ),
+                              if (_stock != null && editable)
+                                IconButton(
+                                  tooltip: 'Clear stock item',
+                                  onPressed: () =>
+                                      setState(() => _stock = null),
+                                  icon: const Icon(Icons.close),
+                                ),
+                            ],
                           ),
-                          TextButton.icon(
-                            onPressed: () => context.push(
+                          const Divider(height: 24),
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.inventory_2_outlined,
+                                color: AppColors.primary),
+                            title: const Text('Product and category mappings',
+                                style: TextStyle(
+                                    color: AppColors.primary,
+                                    fontWeight: FontWeight.w600)),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => context.push(
                                 '/admin/profile/tally/stock-mappings?connection=$_connectionId'),
-                            icon: const Icon(Icons.inventory_2_outlined),
-                            label: const Text('Product and category mappings'),
                           ),
                           if (_items.isEmpty)
                             const Text(
                                 'Sync stock items in Tally Connector to populate this list.'),
-                          if (_stock != null && editable)
-                            TextButton(
-                              onPressed: () => setState(() => _stock = null),
-                              child: const Text('Clear stock item'),
-                            ),
                         ],
                         if (_showStockEffect)
                           CheckboxListTile(
@@ -281,24 +325,15 @@ class _TallyInvoiceSetupScreenState extends State<TallyInvoiceSetupScreen> {
                   ),
                   const SizedBox(height: 12),
                   TallyCard(
-                    child: Column(children: [
-                      ListTile(
-                        title: const Text('Advanced settings'),
-                        subtitle: const Text(
-                            'Inventory and additional accounting rules'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => context.push(
-                            '/admin/profile/tally/rules?connection=$_connectionId'),
-                      ),
-                      ListTile(
-                        title: const Text('Diagnostics'),
-                        subtitle: const Text(
-                            'Company verification and accounting checks'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => context
-                            .push('/admin/profile/tally/accounting-controls'),
-                      ),
-                    ]),
+                    padding: EdgeInsets.zero,
+                    child: ListTile(
+                      leading: const Icon(Icons.tune),
+                      title: const Text('Advanced settings',
+                          style: TextStyle(fontWeight: FontWeight.w800)),
+                      subtitle: const Text('Inventory and accounting rules'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: _saving ? null : _openAdvancedSettings,
+                    ),
                   ),
                 ],
               ],
