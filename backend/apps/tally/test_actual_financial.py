@@ -400,7 +400,7 @@ class ActualFinancialTests(ActivationFixture):
     def test_reactivated_company_publishes_existing_voucher_in_new_revision(self):
         self.check_initial_connected_finance(True, reactivation=True)
 
-    def test_initial_finance_stages_and_replays_a_company_above_the_single_packet_limits(self):
+    def test_initial_finance_stages_and_replays_multi_year_books_above_the_single_packet_limits(self):
         revision = self.scope["workspace_revision"]
         voucher_type = TallyVoucherType.objects.create(company=self.brand, connection=self.first,
             external_id=self.company + "-00000010", name="Journal")
@@ -417,6 +417,7 @@ class ActualFinancialTests(ActivationFixture):
                 baseline=master_run, publication=master_run, source={"epoch": self.scope["epoch"]}, cursor=0,
                 evidence={"records": dict.fromkeys(ids, {})}, digest="a" * 64)
         today = timezone.localdate()
+        books_from = today.replace(year=today.year - 1, day=1)
         voucher = {**self.voucher_row(), "voucher_date": today.isoformat(), "state": "OPTIONAL",
                    "accounting_effect": "NON_ACCOUNTING", "postings": []}
         rows = [{**voucher, "voucher_guid": f"{self.company}-{key:08x}", "master_id": key} for key in range(1, 1002)]
@@ -425,10 +426,15 @@ class ActualFinancialTests(ActivationFixture):
             {**post, "allocations": []} for post in posted["postings"]
         ])
         rows[1].update(state="CANCELLED")
+        rows[-1]["voucher_date"] = books_from.isoformat()
         balances = [{"ledger_guid": ledger.external_id, "opening": "0.00", "report_sha256": "a" * 64,
-                     "months": [{"debit": "0.00", "credit": "0.00", "closing": "0.00"}]} for ledger in ledgers]
+                     "months": [{"debit": "0.00", "credit": "0.00", "closing": "0.00"} for _ in range(13)]}
+                    for ledger in ledgers]
         balances[0].update(opening="-5.00", months=[{"debit": "-20.00", "credit": "0.00", "closing": "-25.00"}])
         balances[1].update(opening="5.00", months=[{"debit": "0.00", "credit": "20.00", "closing": "25.00"}])
+        for balance in balances[:2]:
+            balance["months"] = [{"debit": "0.00", "credit": "0.00", "closing": balance["opening"]} for _ in range(12)
+                                 ] + balance["months"]
         fields = ("voucher_guid", "master_id", "alter_id", "voucher_date", "voucher_type", "state")
         census = canonical_hash([[row[key] for key in fields] for row in rows])
         decision = SimpleNamespace(pk=99, details={"scope": {"company_guid": self.company},
@@ -438,7 +444,7 @@ class ActualFinancialTests(ActivationFixture):
         payload = {"authority": decision.pk, "connection": self.first.pk, "request": intent["request"],
                    "nonce": intent["nonce"], "voucher_types": ["Journal"],
                    "observation": {"Company": self.company, "Epoch": self.scope["epoch"], "Publication": str(UUID(int=0)),
-                                   "ObservedAt": timezone.now().isoformat(), "From": today.replace(day=1).isoformat(),
+                                   "ObservedAt": timezone.now().isoformat(), "From": books_from.isoformat(),
                                    "To": today.isoformat(), "Currency": "INR", "VoucherCount": 1001, "VoucherBatches": 11,
                                    "LedgerCount": 101, "LedgerBatches": 2, "CensusSha256": census, "ReferenceSha256": "b" * 64,
                                    "VoucherDigests": [canonical_hash(rows[index:index + 100]) for index in range(0, len(rows), 100)],
@@ -486,6 +492,8 @@ class ActualFinancialTests(ActivationFixture):
             self.assertEqual(finalize_sync(run, actor=self.first.agent).status, "COMPLETED")
         checkpoint = TallyFinancialCheckpoint.objects.get(connection=self.first, workspace_revision=revision)
         self.assertEqual((checkpoint.publication_id, checkpoint.record_count), (run.pk, 1001))
+        self.assertEqual(checkpoint.source["period_start"], books_from.isoformat())
+        self.assertTrue(run.voucher_versions.filter(evidence__voucher_date=books_from.isoformat()).exists())
         self.assertEqual(run.snapshot.customer_outstandings.count(), 101)
         self.assertEqual(run.snapshot.customer_outstandings.get(ledger=self.ledger).signed_balance, -25)
         self.assertEqual(run.snapshot.customer_outstandings.exclude(signed_balance=0).count(), 2)

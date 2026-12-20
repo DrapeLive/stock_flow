@@ -21,7 +21,6 @@ internal sealed class InitialFinancialPages(SqliteSettingsRepository store, Conn
     private string? _previousLegacyScope;
     private int _balanceCount;
     private int _bookCount;
-    internal int LedgerBatches => _ledgers.Count;
 
     internal void Bind(LiveFinancialBasis basis, string census, string companyProof, string typesProof)
     {
@@ -82,7 +81,7 @@ internal sealed class InitialFinancialPages(SqliteSettingsRepository store, Conn
     {
         var key = DayKey(_voucherScope, day, bookDigest);
         var index = 0;
-        foreach (var page in PackVouchers(rows))
+        foreach (var page in PackUploadPages(rows))
         {
             var pageKey = $"{key}:{index++}";
             store.WriteInitialFinancePage(pageKey, page);
@@ -123,11 +122,11 @@ internal sealed class InitialFinancialPages(SqliteSettingsRepository store, Conn
             throw new InvalidDataException("The first import is missing verified voucher or balance observations.");
     }
 
-    internal IEnumerable<JsonElement[]> Vouchers() => PackVouchers(Read(_vouchers).SelectMany(page => page));
-    internal IEnumerable<JsonElement[]> Ledgers() => Read(_ledgers);
+    internal IEnumerable<JsonElement[]> Vouchers() => PackUploadPages(Read(_vouchers).SelectMany(page => page));
+    internal IEnumerable<JsonElement[]> Ledgers() => PackUploadPages(Read(_ledgers).SelectMany(page => page));
     internal void Complete() => store.ClearInitialFinancePages(_companyScope);
 
-    internal static IEnumerable<JsonElement[]> PackVouchers(IEnumerable<JsonElement> rows)
+    internal static IEnumerable<JsonElement[]> PackUploadPages(IEnumerable<JsonElement> rows)
     {
         var chunk = new List<JsonElement>(BatchRows);
         var bytes = 0;
@@ -135,7 +134,7 @@ internal sealed class InitialFinancialPages(SqliteSettingsRepository store, Conn
         {
             var rowBytes = Encoding.UTF8.GetByteCount(row.GetRawText()) + 1;
             if (rowBytes > BatchBytes)
-                throw new InvalidDataException("A voucher exceeds the first import's upload limit.");
+                throw new InvalidDataException("A financial record exceeds the first import's upload limit.");
             if (chunk.Count == BatchRows || bytes + rowBytes > BatchBytes)
             {
                 yield return chunk.ToArray();

@@ -164,6 +164,46 @@ public class XmlTallyDataSourceHttpTests
     }
 
     [Theory]
+    [InlineData("11", true)]
+    [InlineData("12", false)]
+    public async Task MultiYearLedgerReadReconcilesAcrossBoundedReports(string nextClosing, bool reconciled)
+    {
+        var from = new DateOnly(2025, 4, 15);
+        var firstEnd = new DateOnly(2026, 3, 31);
+        var nextStart = firstEnd.AddDays(1);
+        var to = nextStart.AddDays(29);
+        var requests = new List<(string From, string To)>();
+        static string Month(string month, string debit, string credit, string closing) =>
+            $"<DSPPERIOD>{month}</DSPPERIOD><DSPACCINFO><DSPDRAMT><DSPDRAMTA>{debit}</DSPDRAMTA></DSPDRAMT>"
+            + $"<DSPCRAMT><DSPCRAMTA>{credit}</DSPCRAMTA></DSPCRAMT><DSPCLAMT><DSPCLAMTA>{closing}</DSPCLAMTA></DSPCLAMT></DSPACCINFO>";
+        _mockHandler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(),
+            ItExpr.IsAny<CancellationToken>()).Returns(async (HttpRequestMessage request, CancellationToken ct) =>
+        {
+            var xml = XDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            requests.Add((xml.Descendants("SVFROMDATE").Single().Value, xml.Descendants("SVTODATE").Single().Value));
+            var rows = requests.Count == 1
+                ? string.Concat(Enumerable.Range(0, 12).Select(index =>
+                    Month(from.AddMonths(index).ToString("MMMM", System.Globalization.CultureInfo.InvariantCulture),
+                        index == 0 ? "-1" : "", "", "9")))
+                : Month("April", "", "2", nextClosing);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"<ENVELOPE>{rows}</ENVELOPE>") };
+        });
+        Task<ReviewedLedgerBalance> ReadAsync() => _dataSource.ReadVerifiedLedgerMonthlySummaryAsync(
+            "http://127.0.0.1:9000", "Books", "Ledger", $"{Guid.NewGuid():D}-00000012", from, to,
+            [new(from, -1), new(nextStart, 2)], default);
+        if (reconciled)
+        {
+            var result = await ReadAsync();
+            Assert.Equal("10.00", result.opening);
+            Assert.Equal(13, result.months.Count);
+            Assert.Equal("11.00", result.months[^1].closing);
+        }
+        else
+            await Assert.ThrowsAsync<InvalidDataException>(ReadAsync);
+        Assert.Equal(new[] { ("20250415", "20260331"), ("20260401", "20260430") }, requests);
+    }
+
+    [Theory]
     [InlineData(true, 1)]
     [InlineData(false, 2)]
     public async Task FirstBalanceRetryReusesOnlyReconciledMonthlyEvidence(bool current, int requests)

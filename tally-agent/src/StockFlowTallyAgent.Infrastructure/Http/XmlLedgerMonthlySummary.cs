@@ -14,6 +14,9 @@ internal sealed record ReviewedLedgerBalance(string ledger_guid, string opening,
 
 public partial class XmlTallyDataSource
 {
+    private static int FinancialMonthCount(DateOnly from, DateOnly to) =>
+        (to.Year - from.Year) * 12 + to.Month - from.Month + 1;
+
     internal async Task<IReadOnlyDictionary<string, XElement>> ReadLedgerTrialOpeningsAsync(string endpoint, string company,
         DateOnly from, DateOnly to, IReadOnlyList<string> identities, CancellationToken ct, bool stored = false,
         Action<int>? observeBytes = null, bool openingBills = false, bool includeOpeningBillRows = false)
@@ -117,6 +120,8 @@ public partial class XmlTallyDataSource
         string ledger, string ledgerGuid, DateOnly from, DateOnly to, IReadOnlyList<LedgerMonthlyMovement> posted,
         CancellationToken ct, ReviewedLedgerBalance? checkpoint = null, XElement? candidate = null)
     {
+        if (to < from || posted.Any(row => row.Date < from || row.Date > to))
+            throw new InvalidDataException("Ledger Monthly Summary requires movements inside the exact reporting period.");
         decimal opening = 0;
         var openingWitness = "";
         var needsFallback = false;
@@ -133,35 +138,56 @@ public partial class XmlTallyDataSource
                 return checkpoint with { report_sha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(replayWitness))).ToLowerInvariant() };
             }
         }
-        var reportRequest = new XElement("ENVELOPE",
-            new XElement("HEADER", new XElement("VERSION", 1), new XElement("TALLYREQUEST", "Export"),
-                new XElement("TYPE", "Data"), new XElement("ID", "Ledger Monthly Summary")),
-            new XElement("BODY", new XElement("DESC", new XElement("STATICVARIABLES",
-                new XElement("SVCURRENTCOMPANY", company), new XElement("LEDGERNAME", ledger), new XElement("SVLEDGERNAME", ledger),
-                new XElement("SVFROMDATE", from.ToString("yyyyMMdd", CultureInfo.InvariantCulture)),
-                new XElement("SVTODATE", to.ToString("yyyyMMdd", CultureInfo.InvariantCulture)),
-                new XElement("SVEXPORTFORMAT", "$$SysName:XML")))));
-        var report = await PostXmlAsync(endpoint, reportRequest.ToString(SaveOptions.DisableFormatting), ct,
-            diagnosticOperation: "ledger-monthly-summary");
+        var periodEnd = EndOfReport(from);
+        var report = await ReadReportAsync(from, periodEnd);
+        var firstMovements = periodEnd == to ? posted : posted.Where(row => row.Date <= periodEnd).ToArray();
         if (checkpoint is null)
         {
-            if (ObservedOpening(report, from, to, posted) is decimal reconciledOpening)
+            if (ObservedOpening(report, from, periodEnd, firstMovements) is decimal reconciledOpening)
                 opening = reconciledOpening;
             else
                 (opening, openingWitness, needsFallback) = await ReadOpeningAsync();
         }
         var months = new List<ReviewedLedgerMonth>();
-        try { VerifyLedgerMonthlySummary(report, from, to, opening, posted, months); }
+        decimal closing;
+        try { closing = VerifyLedgerMonthlySummary(report, from, periodEnd, opening, firstMovements, months); }
         catch (InvalidDataException) when (needsFallback)
         {
             // The trial opening is only a candidate. Reconcile an independently observed named opening if it disagrees.
             (opening, openingWitness) = await ReadNamedOpeningAsync();
             months.Clear();
-            VerifyLedgerMonthlySummary(report, from, to, opening, posted, months);
+            closing = VerifyLedgerMonthlySummary(report, from, periodEnd, opening, firstMovements, months);
         }
-        var witnessed = openingWitness + "\n" + report.ToString(SaveOptions.DisableFormatting);
-        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(witnessed))).ToLowerInvariant();
+        var witnessed = new StringBuilder(openingWitness).Append('\n').Append(report.ToString(SaveOptions.DisableFormatting));
+        while (periodEnd < to)
+        {
+            var nextStart = periodEnd.AddDays(1);
+            periodEnd = EndOfReport(nextStart);
+            report = await ReadReportAsync(nextStart, periodEnd);
+            var movements = posted.Where(row => row.Date >= nextStart && row.Date <= periodEnd).ToArray();
+            closing = VerifyLedgerMonthlySummary(report, nextStart, periodEnd, closing, movements, months);
+            witnessed.Append(FormattableString.Invariant($"\n{nextStart:yyyy-MM-dd}/{periodEnd:yyyy-MM-dd}\n"))
+                .Append(report.ToString(SaveOptions.DisableFormatting));
+        }
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(witnessed.ToString()))).ToLowerInvariant();
         return new(ledgerGuid, LedgerAmount(opening), months, digest);
+
+        DateOnly EndOfReport(DateOnly start) =>
+            FinancialMonthCount(start, to) <= 12 ? to : new DateOnly(start.Year, start.Month, 1).AddMonths(12).AddDays(-1);
+
+        Task<XDocument> ReadReportAsync(DateOnly start, DateOnly end)
+        {
+            var request = new XElement("ENVELOPE",
+                new XElement("HEADER", new XElement("VERSION", 1), new XElement("TALLYREQUEST", "Export"),
+                    new XElement("TYPE", "Data"), new XElement("ID", "Ledger Monthly Summary")),
+                new XElement("BODY", new XElement("DESC", new XElement("STATICVARIABLES",
+                    new XElement("SVCURRENTCOMPANY", company), new XElement("LEDGERNAME", ledger), new XElement("SVLEDGERNAME", ledger),
+                    new XElement("SVFROMDATE", start.ToString("yyyyMMdd", CultureInfo.InvariantCulture)),
+                    new XElement("SVTODATE", end.ToString("yyyyMMdd", CultureInfo.InvariantCulture)),
+                    new XElement("SVEXPORTFORMAT", "$$SysName:XML")))));
+            return PostXmlAsync(endpoint, request.ToString(SaveOptions.DisableFormatting), ct,
+                diagnosticOperation: "ledger-monthly-summary");
+        }
 
         async Task<(decimal Opening, string Witness, bool FromTrial)> ReadOpeningAsync()
         {
@@ -354,12 +380,12 @@ public partial class XmlTallyDataSource
     private static List<(decimal Debit, decimal Credit, decimal Closing)> ExpectedLedgerMonths(
         DateOnly from, DateOnly to, decimal booksOpening, IReadOnlyList<LedgerMonthlyMovement> posted)
     {
-        if (from.Day != 1 || to < from || to >= from.AddMonths(12)
+        if (to < from
             || posted.Any(row => row.Date < from || row.Date > to))
             throw new InvalidDataException("Ledger Monthly Summary requires movements inside the exact reporting period.");
         var movements = posted.ToLookup(row => (row.Date.Year, row.Date.Month));
         var closing = booksOpening;
-        var monthCount = (to.Year - from.Year) * 12 + to.Month - from.Month + 1;
+        var monthCount = FinancialMonthCount(from, to);
         var months = new List<(decimal Debit, decimal Credit, decimal Closing)>(monthCount);
         for (var index = 0; index < monthCount; index++)
         {

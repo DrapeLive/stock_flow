@@ -248,9 +248,8 @@ def paged_initial_plan(payload, intent, connection, scope, decision):
     stamp = parse_datetime(observed["ObservedAt"])
     started = parse_datetime(intent["started_at"])
     if (stamp is None or timezone.is_naive(stamp) or not started <= stamp <= timezone.now()
-            or timezone.now() - stamp > MAX_EVIDENCE_AGE or from_date.day != 1 or not from_date <= to_date
-            or to_date != timezone.localdate(started)
-            or (to_date.year - from_date.year) * 12 + to_date.month - from_date.month >= 12):
+            or timezone.now() - stamp > MAX_EVIDENCE_AGE or from_date > to_date
+            or to_date != timezone.localdate(started)):
         raise ValidationError("Supply the exact fresh financial period of the first capture.")
     counts = [observed[key] for key in ("VoucherCount", "VoucherBatches", "LedgerCount", "LedgerBatches")]
     if any(type(count) is not int for count in counts):
@@ -375,9 +374,8 @@ def compile_live_observation(payload, intent, connection, scope, decision, check
                 or UUID(result["Publication"]) != checkpoint.publication.sync_id
                 or result["From"] != checkpoint.source["period_start"] or result["Currency"] != checkpoint.source["movement_currency"]
                 or end_date < date.fromisoformat(checkpoint.source["period_end"])))
-            or (initial and (result["Publication"] != str(UUID(int=0)) or start_date.day != 1
+            or (initial and (result["Publication"] != str(UUID(int=0))
                 or end_date != timezone.localdate(parse_datetime(intent["started_at"]))
-                or (end_date.year - start_date.year) * 12 + end_date.month - start_date.month >= 12
                 or not fullmatch(r"[A-Z]{3}", result["Currency"])))
             or timezone.now() - observed_at > MAX_EVIDENCE_AGE or observed_at < parse_datetime(intent["started_at"])
             or result["Company"] != scope["company_guid"] or result["Epoch"] != scope["epoch"]

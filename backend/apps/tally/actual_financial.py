@@ -800,9 +800,9 @@ def reconcile_movement_balances(capture, previous, rows):
     if not reports:
         return {}
     start, end = (date.fromisoformat(capture[key]) for key in ("period_start", "period_end"))
+    if end < start:
+        raise SyncConflict("The affected-ledger reconciliation is outside the supported books period.")
     month_count = (end.year - start.year) * 12 + end.month - start.month + 1
-    if start.day != 1 or not 1 <= month_count <= 12:
-        raise SyncConflict("The affected-ledger reconciliation requires an exact books opening and at most twelve months.")
     movements = Counter()
     versions = rows if initial else {**previous, **{row.external_id: row for row in rows}}.values()
     for version in versions:

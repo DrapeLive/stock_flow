@@ -416,6 +416,12 @@ The installed 1.0.51 payload matched the signed build. Repeated readiness calls 
 
 The retry correction `0a9d0850` passed the 13 focused PostgreSQL tests and the existing test backend HTTPS check. The installed connector published all seven master components through normal onboarding. The mobile switch activated test workspace `dataset:9@7` and preserved publication 11 in the archived workspace. The installed source reported a verified GSTIN at capture. The blank-GSTIN case was verified with the disposable PostgreSQL fixture and connector tests.
 
+### First financial import for books spanning multiple years
+
+After the installed switch to `dataset:9@7`, requests 136 and 137 published masters without a voucher or outstanding checkpoint. The connector log showed that the initial financial basis was rejected. The enrolled Tally runtime reported books beginning 1 April 2025, while the old verifier required the current accounting date to be within twelve months of that opening.
+
+The financial import uses the verified Tally books opening and the current accounting date. The monthly-summary fallback reads sequential periods of up to twelve months and reconciles each period from the previous closing balance. Initial uploads use bounded voucher and ledger pages and retain their existing durable staging, census, digest and atomic publication checks. The gross outstanding checks still run against the newly published financial checkpoint.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

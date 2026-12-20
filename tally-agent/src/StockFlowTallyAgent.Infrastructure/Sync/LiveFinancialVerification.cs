@@ -47,7 +47,7 @@ internal static class LiveFinancialVerification
             basis = basis with { From = firstCompany.BooksFrom!.Value, Currency = firstCompany.CurrencyCode! };
         }
         if (basis.Company == Guid.Empty || basis.Epoch == Guid.Empty || (!basis.Initial && basis.Publication == Guid.Empty)
-            || basis.From.Day != 1 || basis.To < basis.From || basis.To >= basis.From.AddMonths(12)
+            || basis.To < basis.From
             || basis.Currency.Length != 3 || basis.Retained.Count > 100_000)
             throw new InvalidDataException("Live financial verification requires an exact bounded financial baseline.");
 

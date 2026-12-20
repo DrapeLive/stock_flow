@@ -381,13 +381,14 @@ internal static class RoutineFinancialSync
             throw new InvalidDataException("This connector cannot resume the first financial import."), settings) : null;
         var evidence = await LiveFinancialVerification.CaptureAsync(source, endpoint, name, runtime, basis, ct, progress, pages, masters);
         var voucherDigests = pages?.Vouchers().Select(page => MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(page))).ToArray();
+        var ledgerDigests = pages?.Ledgers().Select(page => MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(page))).ToArray();
         object observation = pages is null ? evidence : new
         {
             evidence.Company, evidence.Epoch, evidence.Publication, evidence.ObservedAt, evidence.From, evidence.To,
             evidence.Currency, evidence.CensusSha256, evidence.VoucherCount, evidence.ReferenceSha256,
-            VoucherBatches = voucherDigests!.Length, LedgerCount = basis.Ledgers.Count, LedgerBatches = pages.LedgerBatches,
+            VoucherBatches = voucherDigests!.Length, LedgerCount = basis.Ledgers.Count, LedgerBatches = ledgerDigests!.Length,
             VoucherDigests = voucherDigests,
-            LedgerDigests = pages.Ledgers().Select(page => MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(page))).ToArray()
+            LedgerDigests = ledgerDigests
         };
         var payload = new
         {
@@ -444,13 +445,14 @@ internal static class RoutineFinancialSync
                 batch_index++;
                 progress?.Report(new("Staging verified voucher pages", batch_index, voucherBatches));
             }
+            var ledgerBatches = start.GetProperty("expected_batches").GetInt32();
             batch_index = 0;
             foreach (var rows in pages.Ledgers())
             {
                 await backend.SendCaptureAsync(settings, $"/api/tally/sync/{id:D}/ledgers/",
                     new { batch_index, company_guid, envelope_sha256, rows }, ct, honorThrottle: true);
                 batch_index++;
-                progress?.Report(new("Staging verified ledger balances", batch_index, pages.LedgerBatches));
+                progress?.Report(new("Staging verified ledger balances", batch_index, ledgerBatches));
             }
         }
         var finalized = await backend.SendCaptureAsync(settings, $"/api/tally/sync/{id:D}/finalize/", new { }, ct,

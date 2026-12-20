@@ -72,7 +72,7 @@ class MovementLedgerMonthSerializer(serializers.Serializer):
 class MovementLedgerSerializer(serializers.Serializer):
     ledger_guid = serializers.CharField(min_length=45, max_length=45)
     opening = serializers.RegexField(r"\A-?[0-9]{1,16}\.[0-9]{2}\Z")
-    months = MovementLedgerMonthSerializer(many=True, min_length=1, max_length=12)
+    months = MovementLedgerMonthSerializer(many=True, min_length=1)
     report_sha256 = serializers.RegexField(r"\A[0-9a-f]{64}\Z")
 
 
