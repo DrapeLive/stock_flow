@@ -430,6 +430,12 @@ Revision `9d0ecf54` passed 10 focused PostgreSQL tests and 202 connector tests. 
 
 The second installed retry exposed a separate incomplete census. The initial journal's 2,813 vouchers were all dated April through December 2026, while the verified source had prior-year vouchers and ledger movements. An exact same-company comparison returned no prior-year rows from the untyped Receipt and Payment collections. The same requests returned prior-year identities after adding Tally's `TYPE="Date"` attributes. The connector applies those attributes to the voucher census and compact detail requests. The existing dashboard reports pending first financial import separately from completed master synchronization.
 
+Revision `612a714a` passed 13 focused PostgreSQL and 203 connector tests. The test backend and its worker were updated on the original persistent database and HTTPS health passed. The installed 1.0.54 connector matched the signed package, SHA-256 `22b0446aa870dfc6db4a960a8ac49fbed6dcbb28a52b5c6a3d26274ed397aa49`.
+
+The installed scheduled attempt 146 verified a 7,775-voucher census in 147.7 seconds. It stopped while comparing Stock Journal No. 2 from 1 April 2025, MasterID 89426 and AlterID 139249. The voucher object adds an aggregate inventory list of 22 rows that exactly duplicates its 11 inward and 11 outward rows. The Day Book includes the directional rows only. Journals 10 and 11 exhibited the same representation difference. The comparison now removes only the exact multiset of duplicate lines on an independently verified non-posting stock voucher. It retains the directional lines, quantities, amounts, batch references and existing checks for all accounting postings and invoice details.
+
+The corrected comparison passed against all three native voucher pairs on the exact enrolled source. The focused connector suite passed 206 tests, including rejection of a changed quantity and rejection when the voucher has accounting postings.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

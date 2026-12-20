@@ -69,6 +69,30 @@ public class XmlVoucherAlterWindowTests
         Assert.Equal(Date, rows[2].Date);
     }
 
+    [Theory]
+    [InlineData("2", false, true)]
+    [InlineData("3", false, false)]
+    [InlineData("2", true, false)]
+    public void DayBookInventoryProofAcceptsOnlyAnExactNonPostingMirror(
+        string combinedQuantity, bool withAccounting, bool matches)
+    {
+        static XElement Line(string source, string qty, string batch) => XElement.Parse(
+            $"<{source}><STOCKITEMNAME>Fixture item</STOCKITEMNAME><ACTUALQTY>{qty} Nos</ACTUALQTY>"
+            + $"<BATCHALLOCATIONS.LIST><BATCHNAME>{batch}</BATCHNAME><ACTUALQTY>{qty} Nos</ACTUALQTY>"
+            + $"</BATCHALLOCATIONS.LIST></{source}>");
+        var reference = new XElement("VOUCHER", Line("INVENTORYENTRIESIN.LIST", "2", "First"),
+            Line("INVENTORYENTRIESOUT.LIST", "-2", "Second"));
+        if (withAccounting)
+            reference.Add(XElement.Parse("<ALLLEDGERENTRIES.LIST><LEDGERNAME>Fixture account</LEDGERNAME><AMOUNT>5</AMOUNT></ALLLEDGERENTRIES.LIST>"));
+        var detail = new XElement(reference);
+        detail.AddFirst(Line("ALLINVENTORYENTRIES.LIST", "-2", "Second"),
+            Line("ALLINVENTORYENTRIES.LIST", combinedQuantity, "First"));
+        if (matches)
+            XmlTallyDataSource.VerifyDayBookVoucher(reference, detail);
+        else
+            Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.VerifyDayBookVoucher(reference, detail));
+    }
+
     [Fact]
     public void LedgerOutstandingsKeepReportOpeningAndOnAccountSeparate()
     {

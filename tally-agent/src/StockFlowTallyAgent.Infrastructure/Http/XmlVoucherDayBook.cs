@@ -280,8 +280,30 @@ public partial class XmlTallyDataSource
     // presentation metadata and empty list placeholders that the object export can omit.
     internal static void VerifyDayBookVoucher(XElement reference, XElement detail)
     {
-        if (!XNode.DeepEquals(VoucherFields(reference, includeAllocations: true), VoucherFields(detail, includeAllocations: true)))
+        if (!XNode.DeepEquals(PostingAndInventoryFields(reference), PostingAndInventoryFields(detail)))
             throw new InvalidDataException("The voucher object and independent Day Book disagree on invoice or posting details.");
+    }
+
+    private static XElement PostingAndInventoryFields(XElement voucher)
+    {
+        var result = VoucherFields(voucher, includeAllocations: true);
+        var combined = result.Elements("ALLINVENTORYENTRIES.LIST").ToArray();
+        var directional = result.Elements().Where(row =>
+            row.Name.LocalName is "INVENTORYENTRIESIN.LIST" or "INVENTORYENTRIESOUT.LIST").ToArray();
+        if (combined.Length != 0 && combined.Length == directional.Length &&
+            !result.Descendants().Any(row => row.Name.LocalName is
+                "ALLLEDGERENTRIES.LIST" or "LEDGERENTRIES.LIST" or "ACCOUNTINGALLOCATIONS.LIST")
+            && combined.Select(InventoryContent).Order(StringComparer.Ordinal)
+                .SequenceEqual(directional.Select(InventoryContent).Order(StringComparer.Ordinal), StringComparer.Ordinal))
+        {
+            // Some native stock vouchers export the same lines twice in the object view.
+            // The directional lines and their contents still have to match the Day Book.
+            combined.Remove();
+        }
+        return result;
+
+        static string InventoryContent(XElement row) =>
+            new XElement("INVENTORY", row.Elements()).ToString(SaveOptions.DisableFormatting);
     }
 
     private static XElement BrowseVoucherXml(XElement node) => VoucherFields(node, includeAllocations: false);
