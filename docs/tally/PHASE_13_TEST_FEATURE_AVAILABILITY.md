@@ -390,6 +390,8 @@ The previous count included each of ten outbound vouchers and its execution job.
 
 Three focused PostgreSQL regressions passed, including both switching directions after a positive drain and the published Optional, Regular, Cancelled, Deleted and held-state cases.
 
+The existing test API and worker were updated to `ff242dc7`. The active company had zero queued, claimed or processing invoice jobs. Its live switch preview returned zero pending invoices and only `FLEET_DRAIN_REQUIRED` as a blocker. The Samsung on build `0.2.113+143` showed zero pending invoices and zero unresolved Optional vouchers with the existing five verified Optional invoices retained. Screenshot `switch-optional-readiness-143-samsung.png` in the `application-local-first` qualification directory has SHA-256 `9da9010f0bf5c4c2a05d090ddfac9e66d383c7b755479aa186b61148c246e743`. The outgoing company stayed active during verification.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
