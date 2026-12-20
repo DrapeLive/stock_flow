@@ -1724,6 +1724,61 @@ class ActualFinancialTests(ActivationFixture):
         earlier = admin.get(statement, {"from": "2026-04-01", "to": "2026-10-31"}, **headers(self.brand)).data["summary"]
         self.assertEqual((earlier["opening"], earlier["closing"]), ("0.00", "-20.00"))
 
+    def test_reactivated_finance_reuses_the_exact_archived_execution_without_rewriting_it(self):
+        movement = {**self.voucher_row(), "reference_number": "retained execution"}
+        original = TallyVoucher.objects.create(company=self.brand, connection=self.first,
+            external_id=movement["voucher_guid"], reference_number=movement["reference_number"],
+            source_transport="XML", is_optional=True, raw_xml="Original readback")
+        job = self.job
+        initial_revision = self.scope["workspace_revision"]
+        claim = {"job_id": job.pk, "brand_id": self.brand.pk, "dataset_id": self.a.pk,
+                 "connection_id": self.first.pk, "workspace_revision": initial_revision,
+                 "company_guid": self.company, "operation": "OPTIONAL_SALES"}
+        receipt = {"master_id": movement["master_id"], "company_guid": self.company,
+                   "created": 1, "altered": 0, "deleted": 0, "errors": 0, "exceptions": 0}
+        readback = {"master_id": receipt["master_id"], "company_guid": self.company,
+                    "voucher_guid": original.external_id, "optional": True}
+        report = {"scope": claim, "status": "OPTIONAL_PENDING", "receipt": receipt, "readback": readback}
+        details = {"synthetic_claim": claim, "creation_receipt": receipt, "creation_readback": readback,
+                   "voucher_id": original.pk, "master_id": receipt["master_id"], "verified": True,
+                   "installed_transport": {"window": str(uuid4())}, "report_sha256": canonical_hash(report)}
+        snapshot = {"source_epoch": self.scope["epoch"], "external_reference": original.reference_number}
+        TallyInvoiceSyncJob.objects.filter(pk=job.pk).update(verified_at=self.clock, status="OPTIONAL_PENDING",
+            tally_voucher_identifier=original.external_id.upper(), invoice_snapshot=snapshot, reconciliation_details=details)
+        original_values = TallyVoucher.objects.values().get(pk=original.pk)
+
+        def finalize(row, expected):
+            scope, start, batch, url = self.prepare(actual.HISTORY, [row], movement_currency="INR")
+            with self.settings(TALLY_ACTUAL_MASTER_BASELINE=scope):
+                self.start_batch(start, batch, url)
+                response = self.connector_post(url + "/finalize/")
+                self.assertEqual(response.status_code, expected, response.data)
+
+        finalize(movement, 200)
+        previous = TallyVoucherVersion.objects.get(disposition="VERIFIED")
+        advance_workspace_revision(tenant=self.brand, expected_revision=initial_revision)
+        revision = self.scope["workspace_revision"] = operating_context(self.brand.pk).provenance
+        for bad_scope, bad_details, observed in (
+            (snapshot, details, {**movement, "reference_number": "another reference"}),
+            (snapshot, details, {**movement, "alter_id": movement["alter_id"] - 1}),
+            ({**snapshot, "source_epoch": str(uuid4())}, details, movement),
+            (snapshot, {**details, "report_sha256": "f" * 64}, movement),
+        ):
+            TallyInvoiceSyncJob.objects.filter(pk=job.pk).update(invoice_snapshot=bad_scope, reconciliation_details=bad_details)
+            finalize(observed, 409)
+            self.assertFalse(TallyFinancialCheckpoint.objects.filter(workspace_revision=revision).exists())
+        TallyInvoiceSyncJob.objects.filter(pk=job.pk).update(invoice_snapshot=snapshot, reconciliation_details=details)
+        accepted_job = TallyInvoiceSyncJob.objects.values().get(pk=job.pk)
+        finalize({**movement, "voucher_number": "renumbered by Tally"}, 200)
+
+        checkpoint = TallyFinancialCheckpoint.objects.get(workspace_revision=revision, connection=self.first)
+        version = checkpoint.publication.voucher_versions.get(disposition="VERIFIED")
+        self.assertEqual((checkpoint.record_count, version.voucher_id, version.evidence["voucher_number"]),
+                         (1, original.pk, "renumbered by Tally"))
+        self.assertEqual(TallyVoucher.objects.values().get(pk=original.pk), original_values)
+        self.assertEqual(TallyInvoiceSyncJob.objects.values().get(pk=job.pk), accepted_job)
+        self.assertEqual(TallyVoucherVersion.objects.get(pk=previous.pk).evidence, previous.evidence)
+
     def test_new_approved_financial_period_extends_the_same_baseline(self):
         original = self.voucher_row()
         added = {**original, "voucher_guid": self.company + "-000001ac", "master_id": 32, "voucher_date": "2026-11-02"}

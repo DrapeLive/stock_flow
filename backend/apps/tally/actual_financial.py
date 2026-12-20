@@ -8,7 +8,7 @@ from decimal import Decimal
 from hashlib import sha256
 from itertools import batched
 
-from django.db.models import F
+from django.db.models import F, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -555,6 +555,43 @@ def current_invoice_voucher(job):
     return current
 
 
+def _matches_verified_execution(run, capture, row, target, job):
+    from .invoice_rehearsal import _verify_creation_receipt
+
+    evidence = row.evidence
+    details = job.reconciliation_details
+    receipt = details.get("creation_receipt") or {}
+    if (job.invoice_snapshot.get("source_epoch") != capture["source_epoch"]
+            or receipt.get("company_guid") != capture["company_guid"]
+            or receipt.get("master_id") != evidence["master_id"]
+            or target.alter_id > evidence["alter_id"]):
+        return False
+    if job.workspace_revision == run.workspace_revision:
+        return True
+
+    # The execution projection outlives workspace activation. Only its original
+    # installed, verified receipt can link an independent read in a later revision.
+    readback = details.get("creation_readback") or {}
+    claim = details.get("synthetic_claim") or {}
+    if (details.get("verified") is not True or not details.get("installed_transport")
+            or details.get("voucher_id") != target.pk or details.get("master_id") != evidence["master_id"]
+            or job.invoice_snapshot.get("external_reference") != target.reference_number
+            or readback.get("company_guid") != capture["company_guid"]
+            or readback.get("master_id") != evidence["master_id"] or readback.get("optional") is not True
+            or master_record_id(readback.get("voucher_guid"), capture["company_guid"]) != row.external_id
+            or any(claim.get(key) != value for key, value in {
+                "job_id": job.pk, "brand_id": run.company_id, "dataset_id": run.connection.dataset_id,
+                "connection_id": run.connection_id, "workspace_revision": job.workspace_revision,
+                "company_guid": capture["company_guid"], "operation": "OPTIONAL_SALES",
+            }.items())):
+        return False
+    try:
+        _verify_creation_receipt(job, claim, required=True)
+    except ValidationError:
+        return False
+    return True
+
+
 def publish_vouchers(run, capture, ledger_rows=()):
     from .financial_capture import _verified_customer
     from .ledger_voucher_sync import BROWSING_SOURCE
@@ -631,13 +668,13 @@ def publish_vouchers(run, capture, ledger_rows=()):
     movements_verified = bool(movement_currency or enriching or (cp and cp.publication.snapshot.reconciliation.get("movements_verified")))
     protected = list(_protected_references(run).values_list("external_id", "reference_number"))
     protected_ids = {key.lower() for key, _ in protected}
-    jobs = TallyInvoiceSyncJob.objects.filter(company_id=run.company_id).exclude(tally_voucher_identifier="")
+    execution_scope = Q(connection_id=run.connection_id)
+    if run.connection.dataset_id is not None:
+        execution_scope |= Q(connection__dataset_id=run.connection.dataset_id)
+    jobs = TallyInvoiceSyncJob.objects.filter(execution_scope, company_id=run.company_id).exclude(tally_voucher_identifier="")
     execution_ids = {key.lower() for key in jobs.values_list("tally_voucher_identifier", flat=True)}
-    verified_execution_ids = set()
-    if movement_currency and execution_ids:
-        verified_execution_ids = {key.lower() for key in jobs.filter(
-            connection_id=run.connection_id, workspace_revision=run.workspace_revision, verified_at__isnull=False,
-        ).values_list("tally_voucher_identifier", flat=True)}
+    verified_executions = jobs.filter(connection_id=run.connection_id, workspace_revision__lte=run.workspace_revision,
+        verified_at__lte=run.source_snapshot_at).annotate(identity=Lower("tally_voucher_identifier"))
     references = {ref for _, ref in protected if ref}
     seen = {v.evidence["master_id"]: v.external_id for v in previous.values()}
     held = 0 if paged else sum(row.evidence["accounting_effect"] == "UNKNOWN" for row in rows)
@@ -648,6 +685,24 @@ def publish_vouchers(run, capture, ledger_rows=()):
     chunks = batched(rows.iterator(chunk_size=200), 200) if paged else (rows,)
     for chunk in chunks:
         targets = _find_vouchers(run, [row.external_id for row in chunk])
+        matching_jobs = defaultdict(list)
+        archived_executions = {}
+        execution_candidates = [key for key, target in targets.items()
+                                if key in execution_ids and target.source_transport == "XML"]
+        if movement_currency and execution_candidates:
+            for job in verified_executions.filter(identity__in=execution_candidates):
+                matching_jobs[job.identity].append(job)
+            archived_targets = [targets[key].pk for key, matches in matching_jobs.items()
+                                if len(matches) == 1 and matches[0].workspace_revision < run.workspace_revision]
+            if archived_targets:
+                archived_executions = {version.voucher_id: version.evidence for version in TallyVoucherVersion.objects.filter(
+                    voucher_id__in=archived_targets, disposition="VERIFIED", run__connection_id=run.connection_id,
+                    run__workspace_revision__lt=run.workspace_revision, run__status__in=("COMPLETED", "SUPERSEDED"),
+                    run__snapshot__status__in=("COMPLETE", "SUPERSEDED"), run__snapshot__reconciliation__verified=True,
+                    run__snapshot__reconciliation__financial_capture__protocol=PROTOCOL,
+                    run__snapshot__reconciliation__financial_capture__source_epoch=capture["source_epoch"],
+                    run__snapshot__reconciliation__financial_capture__company_guid=capture["company_guid"],
+                ).order_by("voucher_id", "-run__source_snapshot_at", "-pk").distinct("voucher_id")}
         archived = {}
         if initial and targets:
             archived = {version.voucher_id: version for version in TallyVoucherVersion.objects.filter(
@@ -720,11 +775,18 @@ def publish_vouchers(run, capture, ledger_rows=()):
                 and (evidence["alter_id"] > prior_revision.evidence["alter_id"] or evidence == prior_revision.evidence))
             reference = evidence["reference_number"]
             # Link the independently verified financial version without changing the original execution projection.
+            matches = matching_jobs.get(row.external_id, ())
             preserve_execution = (
-                row.disposition == "VERIFIED" and row.external_id in verified_execution_ids
+                row.disposition == "VERIFIED" and len(matches) == 1
                 and row.external_id not in protected_ids and reference not in references
                 and target and target.source_transport == "XML" and reference and reference == target.reference_number
+                and _matches_verified_execution(run, capture, row, target, matches[0])
             )
+            if preserve_execution and (archived_evidence := archived_executions.get(target.pk)) and not old:
+                preserve_execution = (archived_evidence["master_id"] == evidence["master_id"] and (
+                    evidence["alter_id"] > archived_evidence["alter_id"]
+                    or (evidence["alter_id"] == archived_evidence["alter_id"]
+                        and _movement_display_change(archived_evidence, evidence))))
             if not preserve_execution and (
                 row.external_id in protected_ids or row.external_id in execution_ids or reference in references
                 or (target and target.source_transport != BROWSING_SOURCE
