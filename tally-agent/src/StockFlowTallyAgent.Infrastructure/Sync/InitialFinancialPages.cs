@@ -10,7 +10,8 @@ namespace StockFlowTallyAgent.Infrastructure.Sync;
 internal sealed class InitialFinancialPages(SqliteSettingsRepository store, ConnectionSettings settings)
 {
     private const int BatchBytes = 512 * 1024;
-    private const int BatchRows = 100;
+    private const int JournalPageRows = 100;
+    private int _uploadPageRows = JournalPageRows;
     private readonly List<string> _vouchers = [];
     private readonly List<string> _ledgers = [];
     private readonly List<JsonElement> _balancePage = [];
@@ -24,6 +25,7 @@ internal sealed class InitialFinancialPages(SqliteSettingsRepository store, Conn
 
     internal void Bind(LiveFinancialBasis basis, string census, string companyProof, string typesProof)
     {
+        _uploadPageRows = Math.Clamp(basis.InitialPageRows, 1, 250);
         _companyScope = MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(new
         {
             settings.BackendUrl, settings.FleetInstallation, settings.CommercialWorkspace, basis.Company, basis.Epoch
@@ -81,7 +83,7 @@ internal sealed class InitialFinancialPages(SqliteSettingsRepository store, Conn
     {
         var key = DayKey(_voucherScope, day, bookDigest);
         var index = 0;
-        foreach (var page in PackUploadPages(rows))
+        foreach (var page in PackUploadPages(rows, JournalPageRows))
         {
             var pageKey = $"{key}:{index++}";
             store.WriteInitialFinancePage(pageKey, page);
@@ -95,7 +97,7 @@ internal sealed class InitialFinancialPages(SqliteSettingsRepository store, Conn
     {
         _balancePage.Add(JsonSerializer.SerializeToElement(balance));
         _balanceCount++;
-        if (_balancePage.Count == BatchRows)
+        if (_balancePage.Count == JournalPageRows)
             FlushBalances();
     }
 
@@ -122,20 +124,20 @@ internal sealed class InitialFinancialPages(SqliteSettingsRepository store, Conn
             throw new InvalidDataException("The first import is missing verified voucher or balance observations.");
     }
 
-    internal IEnumerable<JsonElement[]> Vouchers() => PackUploadPages(Read(_vouchers).SelectMany(page => page));
-    internal IEnumerable<JsonElement[]> Ledgers() => PackUploadPages(Read(_ledgers).SelectMany(page => page));
+    internal IEnumerable<JsonElement[]> Vouchers() => PackUploadPages(Read(_vouchers).SelectMany(page => page), _uploadPageRows);
+    internal IEnumerable<JsonElement[]> Ledgers() => PackUploadPages(Read(_ledgers).SelectMany(page => page), _uploadPageRows);
     internal void Complete() => store.ClearInitialFinancePages(_companyScope);
 
-    internal static IEnumerable<JsonElement[]> PackUploadPages(IEnumerable<JsonElement> rows)
+    internal static IEnumerable<JsonElement[]> PackUploadPages(IEnumerable<JsonElement> rows, int maxRows)
     {
-        var chunk = new List<JsonElement>(BatchRows);
+        var chunk = new List<JsonElement>(maxRows);
         var bytes = 0;
         foreach (var row in rows)
         {
             var rowBytes = Encoding.UTF8.GetByteCount(row.GetRawText()) + 1;
             if (rowBytes > BatchBytes)
                 throw new InvalidDataException("A financial record exceeds the first import's upload limit.");
-            if (chunk.Count == BatchRows || bytes + rowBytes > BatchBytes)
+            if (chunk.Count == maxRows || bytes + rowBytes > BatchBytes)
             {
                 yield return chunk.ToArray();
                 chunk.Clear();

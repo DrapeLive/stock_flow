@@ -527,8 +527,11 @@ class ActualLedgerBalanceBatchInput(OfficialOutstandingBatchInput):
     rows = ActualLedgerBalanceInput(many=True, min_length=1, max_length=500)
 
 
+INITIAL_FINANCIAL_PAGE_ROWS = 250
+
+
 class InitialMovementBalanceBatchInput(OfficialOutstandingBatchInput):
-    rows = MovementLedgerSerializer(many=True, min_length=1, max_length=100)
+    rows = MovementLedgerSerializer(many=True, min_length=1, max_length=INITIAL_FINANCIAL_PAGE_ROWS)
 
 
 class SyncFailSerializer(serializers.Serializer):

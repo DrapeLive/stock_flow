@@ -226,6 +226,7 @@ def _verify_batch(capture, payload):
 
 def stage(run, actor, data, kind, *, wire_rows=None):
     from .financial_capture import check_capture_scope
+    from .serializers import INITIAL_FINANCIAL_PAGE_ROWS
     from .services import SyncConflict
     from .voucher_history import _stage
 
@@ -241,7 +242,8 @@ def stage(run, actor, data, kind, *, wire_rows=None):
         if paged:
             digests = capture["initial_voucher_digests" if kind == HISTORY else "initial_ledger_digests"]
             rows = payload["vouchers" if kind == HISTORY else "rows"]
-            if (not 0 <= index < len(digests) or not 1 <= len(rows) <= 100 or _digest(wire_rows) != digests[index]
+            if (not 0 <= index < len(digests) or not 1 <= len(rows) <= INITIAL_FINANCIAL_PAGE_ROWS
+                    or _digest(wire_rows) != digests[index]
                     or payload["company_guid"] != capture["company_guid"]
                     or payload["envelope_sha256"] != capture["envelope_sha256"]
                     or (kind == HISTORY and any(row["voucher_type"] not in capture["voucher_types"]
@@ -265,11 +267,13 @@ def stage(run, actor, data, kind, *, wire_rows=None):
 
 
 def _voucher_versions(run, capture, rows):
-    from .financial_capture import _verified_customer
+    from .financial_capture import verified_capture_customers
 
     identities = {post["ledger_guid"] for row in rows for post in row["postings"]}
-    identities.update(row["party_ledger_guid"] for row in rows if row["party_ledger_guid"])
+    parties = {row["party_ledger_guid"] for row in rows if row["party_ledger_guid"]}
+    identities.update(parties)
     ledgers = _ledgers(run, identities, capture["company_guid"])
+    customers = verified_capture_customers(run, [ledgers[key] for key in parties if ledgers[key].is_customer])
     versions = []
     base_currency = capture.get("base_currency")
     for row in rows:
@@ -282,7 +286,7 @@ def _voucher_versions(run, capture, rows):
                 or sum(Decimal(post["amount"]) for post in row["postings"]) != 0))):
             raise ValidationError("The provider voucher status, dates or posting currency are inconsistent.")
         party = ledgers.get(row["party_ledger_guid"])
-        customer = _verified_customer(run, party) if party and party.is_customer else None
+        customer = customers.get(party.pk) if party else None
         versions.append(TallyVoucherVersion(run=run, external_id=row["voucher_guid"], party_ledger=party,
             customer=customer, disposition="STAGED",
             evidence={**row, "company_guid": capture["company_guid"], "source_epoch": capture["source_epoch"],
@@ -601,7 +605,7 @@ def _matches_verified_execution(run, capture, row, target, job):
 
 
 def publish_vouchers(run, capture, ledger_rows=()):
-    from .financial_capture import _verified_customer
+    from .financial_capture import verified_capture_customers
     from .ledger_voucher_sync import BROWSING_SOURCE
     from .ledger_outstandings import voucher_dependencies
     from .services import SyncConflict
@@ -723,8 +727,10 @@ def publish_vouchers(run, capture, ledger_rows=()):
                 run__snapshot__reconciliation__financial_capture__company_guid=capture["company_guid"],
             )}
         keys = {post["ledger_guid"] for row in chunk for post in row.evidence["postings"]}
-        keys.update(row.evidence["party_ledger_guid"] for row in chunk if row.evidence["party_ledger_guid"])
+        parties = {row.evidence["party_ledger_guid"] for row in chunk if row.evidence["party_ledger_guid"]}
+        keys.update(parties)
         ledgers = _ledgers(run, keys, capture["company_guid"])
+        customers = verified_capture_customers(run, [ledgers[key] for key in parties if ledgers[key].is_customer])
         for row in chunk:
             evidence = row.evidence
             old = previous.get(row.external_id)
@@ -761,8 +767,9 @@ def publish_vouchers(run, capture, ledger_rows=()):
                     evidence = row.evidence = {**old.evidence, "invoice": evidence["invoice"]}
                     invoice_enrichment = True
             party = ledgers.get(evidence["party_ledger_guid"])
+            customer = customers.get(party.pk) if party else None
             if (row.party_ledger_id != (party.pk if party else None)
-                or row.customer_id != (_verified_customer(run, party).pk if party and party.is_customer else None)):
+                or row.customer_id != (customer.pk if customer else None)):
                 raise SyncConflict("Voucher party attribution changed after staging.")
             if seen.get(evidence["master_id"], row.external_id) != row.external_id or (old and (
                 old.evidence["master_id"] != evidence["master_id"] or evidence["alter_id"] < old.evidence["alter_id"]
@@ -814,8 +821,6 @@ def publish_vouchers(run, capture, ledger_rows=()):
             outcomes[row.disposition] += 1
         TallyVoucherVersion.objects.bulk_update(chunk, ("voucher", "disposition", "evidence"), batch_size=100)
     if balances and not paged:
-        from .financial_capture import verified_capture_customers
-
         scoped = _ledgers(run, balances, capture["company_guid"])
         customers = verified_capture_customers(run, [ledger for ledger in scoped.values() if ledger.is_customer])
         stamp = timezone.now()

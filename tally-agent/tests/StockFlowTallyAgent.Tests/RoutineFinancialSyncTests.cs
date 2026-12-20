@@ -164,16 +164,20 @@ public class RoutineFinancialSyncTests
         }
     }
 
-    [Fact]
-    public void VoucherTransportFillsPagesAcrossSavedDaysWithinBothLimits()
+    [Theory]
+    [InlineData(100, 100, 161)]
+    [InlineData(250, 250, 11)]
+    public void VoucherTransportFillsPagesAcrossSavedDaysWithinBothLimits(int limit, int firstCount, int remaining)
     {
-        var days = new[] { Enumerable.Range(1, 24), Enumerable.Range(25, 87) };
+        var days = new[] { Enumerable.Range(1, 24), Enumerable.Range(25, 237) };
         var rows = days.SelectMany(day => day.Select(id => JsonSerializer.SerializeToElement(new { master_id = id })));
-        var transport = InitialFinancialPages.PackUploadPages(rows).ToArray();
-        Assert.Equal(new[] { 100, 11 }, transport.Select(page => page.Length));
-        Assert.Equal(Enumerable.Range(1, 111), transport.SelectMany(page => page.Select(row => row.GetProperty("master_id").GetInt32())));
+        var transport = InitialFinancialPages.PackUploadPages(rows, limit).ToArray();
+        Assert.Equal(firstCount, transport[0].Length);
+        Assert.Equal(remaining, transport.Skip(1).Sum(page => page.Length));
+        Assert.All(transport, page => Assert.InRange(page.Length, 1, limit));
+        Assert.Equal(Enumerable.Range(1, 261), transport.SelectMany(page => page.Select(row => row.GetProperty("master_id").GetInt32())));
         var large = JsonSerializer.SerializeToElement(new string('x', 270 * 1024));
-        Assert.Equal(new[] { 1, 1 }, InitialFinancialPages.PackUploadPages([large, large]).Select(page => page.Length));
+        Assert.Equal(new[] { 1, 1 }, InitialFinancialPages.PackUploadPages([large, large], limit).Select(page => page.Length));
     }
 
     [Fact]

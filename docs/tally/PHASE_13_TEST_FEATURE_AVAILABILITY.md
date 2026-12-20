@@ -468,6 +468,16 @@ The first installed retry on `8e235825` exposed a second same-marker case on an 
 
 On the existing test backend running `e9d15ac9`, the installed Windows connector 1.0.57 started scheduled request 171 without operator action. Financial run 256 finalized successfully at 00:33:56 IST on 21 December 2026. Publication 256 for `dataset:1@9` contains 2,119 vouchers, 2,123 reconciled ledger balances and all ten verified XML execution associations. The ten original receipt records, ten original voucher projections, fifteen archived verified versions and historical publications 11 and 181 were preserved. The outstanding worker continued automatically and committed the first native ledger report groups. Full outstanding coverage and the Samsung financial screen were not verified in this run. Four focused PostgreSQL tests passed after the final correction with the database identity guard enabled. The installed workflow used read-only Tally access.
 
+### Financial import transport and party verification
+
+Installed publication 256 took about three minutes. Native capture and reconciliation took about two minutes and included 210 Day Book reads, 152 voucher header requests and the ledger balance reports. Staging took about 42 seconds for 22 voucher pages and 22 balance pages. Finalization took another 12 seconds. Scheduled request 172 found no voucher changes in a 10.6-second census and skipped voucher detail and ledger balance extraction. Prior installed tests found incomplete coverage in multi-day Day Book responses, so the connector retains the verified single-day extraction.
+
+The paged import advertises a 250-row transport limit through the existing backend admission response. Older backends keep the 100-row default. Both paths retain the connector's 512 KiB page budget, 100-row local journal pages, sealed manifests, replay checks and atomic publication. On a replay sized from the 2,119 published vouchers and 2,123 balance rows, the new limit fits the same records into an estimated 18 data requests, down from 44 in the installed run. This measures request count from the published records. Timing on an installed connector using the new page size is pending.
+
+Voucher staging and publication use the existing batch customer-attribution check. It still verifies the current ledger, customer, company, dataset and authority inside the financial transaction. A read-only replay of the publication's 1,157 customer-party occurrences in 100-voucher pages returned identical customer IDs. Median attributable SQL calls fell from 1,157 to 22 and median lookup time fell from 2,699 ms to 69 ms. The replay measured the lookup step with preloaded ledger rows. It did not time the complete connector run.
+
+Six focused regressions passed against disposable PostgreSQL with the database identity guard enabled. Twenty-five connector tests passed, including transport bounds and protected journal recovery. The installed connector and test backend have yet to run this revision.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

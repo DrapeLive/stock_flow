@@ -12,7 +12,7 @@ namespace StockFlowTallyAgent.Infrastructure.Sync;
 internal sealed record LiveFinancialBasis(Guid Company, Guid Epoch, Guid Publication, DateOnly From, DateOnly To,
     string Currency, IReadOnlyList<string> VoucherTypes, IReadOnlyDictionary<string, string> Ledgers,
     IReadOnlyList<JsonElement> Retained, IReadOnlyList<string>? InvoiceBackfill = null, bool Initial = false,
-    bool InitialPaged = false, IReadOnlyList<string>? AllocationBackfill = null);
+    bool InitialPaged = false, IReadOnlyList<string>? AllocationBackfill = null, int InitialPageRows = 100);
 
 internal sealed record LiveFinancialEvidence(Guid Company, Guid Epoch, Guid Publication, DateTimeOffset ObservedAt,
     DateOnly From, DateOnly To, string Currency, string CensusSha256, int VoucherCount,

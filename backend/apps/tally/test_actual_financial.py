@@ -25,7 +25,7 @@ from .models import (
 )
 from .serializers import (
     ActualLedgerBalanceBatchInput, ActualVoucherBatchInput,
-    OfficialOutstandingBatchInput, SyncStartSerializer,
+    InitialMovementBalanceBatchInput, OfficialOutstandingBatchInput, SyncStartSerializer,
 )
 from .services import SyncConflict, canonical_hash, finalize_sync, start_sync
 from .test_activation import ActivationFixture
@@ -400,6 +400,33 @@ class ActualFinancialTests(ActivationFixture):
     def test_reactivated_company_publishes_existing_voucher_in_new_revision(self):
         self.check_initial_connected_finance(True, reactivation=True)
 
+    def test_voucher_staging_checks_party_scope_once_per_batch(self):
+        from rest_framework.exceptions import ValidationError
+
+        other, other_ledger = self.linked_customer("Another authorized buyer")
+        other_ledger.external_id = f"{self.company}-00000003"
+        other_ledger.save(update_fields=["external_id"])
+        run = TallySyncRun(company=self.brand, connection=self.first, agent=self.first.agent)
+        capture = {"company_guid": self.company, "source_epoch": self.scope["epoch"], "base_currency": "INR",
+                   "period_start": "2026-04-01", "period_end": "2026-12-31"}
+        small_batch = [{**self.voucher_row(), "party_ledger_guid": ledger.external_id, "state": "OPTIONAL",
+                        "accounting_effect": "NON_ACCOUNTING", "postings": []}
+                       for ledger in (self.ledger, other_ledger)]
+        large_batch = [{**row, "voucher_guid": f"{self.company}-{index:08x}"}
+                       for index, row in enumerate(small_batch * 40, start=1)]
+        with transaction.atomic(), CaptureQueriesContext(connection) as small_queries:
+            small = actual._voucher_versions(run, capture, small_batch)
+        with transaction.atomic(), CaptureQueriesContext(connection) as large_queries:
+            large = actual._voucher_versions(run, capture, large_batch)
+        self.assertEqual([version.customer_id for version in small], [self.customer.pk, other.pk])
+        self.assertEqual([version.customer_id for version in large], [self.customer.pk, other.pk] * 40)
+        self.assertEqual(len(large_queries), len(small_queries))
+
+        other.is_active = False
+        other.save(update_fields=["is_active"])
+        with transaction.atomic(), self.assertRaisesMessage(ValidationError, "Verify both sides"):
+            actual._voucher_versions(run, capture, large_batch)
+
     def test_initial_finance_stages_and_replays_multi_year_books_above_the_single_packet_limits(self):
         from rest_framework.exceptions import ValidationError
 
@@ -410,7 +437,7 @@ class ActualFinancialTests(ActivationFixture):
             workspace_revision=revision, source_snapshot_at=self.clock, status="COMPLETED")
         extra = TallyLedger.objects.bulk_create([
             TallyLedger(company=self.brand, connection=self.first, name=f"Test ledger {key}",
-                        external_id=f"{self.company}-{key:08x}") for key in range(200, 300)
+                        external_id=f"{self.company}-{key:08x}") for key in range(200, 450)
         ])
         reserved = extra[-1]
         independently_observed = extra[-2]
@@ -457,10 +484,10 @@ class ActualFinancialTests(ActivationFixture):
                    "nonce": intent["nonce"], "voucher_types": ["Journal"],
                    "observation": {"Company": self.company, "Epoch": self.scope["epoch"], "Publication": str(UUID(int=0)),
                                    "ObservedAt": timezone.now().isoformat(), "From": books_from.isoformat(),
-                                   "To": today.isoformat(), "Currency": "INR", "VoucherCount": 1001, "VoucherBatches": 11,
-                                   "LedgerCount": 101, "LedgerBatches": 2, "CensusSha256": census, "ReferenceSha256": "b" * 64,
-                                   "VoucherDigests": [canonical_hash(rows[index:index + 100]) for index in range(0, len(rows), 100)],
-                                   "LedgerDigests": [canonical_hash(balances[:100]), canonical_hash(balances[100:])],
+                                   "To": today.isoformat(), "Currency": "INR", "VoucherCount": 1001, "VoucherBatches": 5,
+                                   "LedgerCount": 251, "LedgerBatches": 2, "CensusSha256": census, "ReferenceSha256": "b" * 64,
+                                   "VoucherDigests": [canonical_hash(rows[index:index + 250]) for index in range(0, len(rows), 250)],
+                                   "LedgerDigests": [canonical_hash(balances[:250]), canonical_hash(balances[250:])],
                                    "ProviderCalculatedLedgers": {reserved.external_id: "c" * 64}}}
         invalid = deepcopy(payload)
         invalid["observation"]["ProviderCalculatedLedgers"] = {self.ledger.external_id: "c" * 64}
@@ -504,32 +531,38 @@ class ActualFinancialTests(ActivationFixture):
             run, created = start_sync(self.first, self.first.agent, {**serializer.validated_data,
                 "_routine_finance": {**plan, "epoch": self.scope["epoch"], "request": intent["request"]}})
             self.assertTrue(created)
-            changed_balance = deepcopy(balances[:100])
+            changed_balance = deepcopy(balances[:250])
             changed_balance[0]["opening"] = "-6.00"
             self.assertEqual(upload(0, actual.LEDGER_BALANCE, changed_balance).status_code, 409)
-            self.assertEqual(upload(0, actual.LEDGER_BALANCE, balances[:100]).status_code, 200)
+            oversized = InitialMovementBalanceBatchInput(data={
+                "batch_index": 0, "company_guid": self.company, "envelope_sha256": census, "rows": balances,
+            })
+            self.assertFalse(oversized.is_valid())
+            accepted = upload(0, actual.LEDGER_BALANCE, balances[:250])
+            self.assertEqual(accepted.status_code, 200, accepted.data)
             snapshot = run.snapshot
             snapshot.reconciliation[FINANCIAL]["routine_expires"] = (timezone.now() - timedelta(seconds=1)).isoformat()
             snapshot.save(update_fields=["reconciliation"])
-            self.assertTrue(upload(0, actual.LEDGER_BALANCE, balances[:100]).data["duplicate"])
+            self.assertTrue(upload(0, actual.LEDGER_BALANCE, balances[:250]).data["duplicate"])
             with self.assertRaises(SyncConflict):
                 finalize_sync(run, actor=self.first.agent)
             self.assertFalse(TallyFinancialCheckpoint.objects.exists())
             TallySyncRun.objects.filter(pk=run.pk).update(updated_at=timezone.now() - timedelta(minutes=16))
-            self.assertEqual(upload(1, actual.LEDGER_BALANCE, balances[100:]).status_code, 403)
+            self.assertEqual(upload(1, actual.LEDGER_BALANCE, balances[250:]).status_code, 403)
             TallySyncRun.objects.filter(pk=run.pk).update(updated_at=timezone.now())
-            self.assertEqual(upload(1, actual.LEDGER_BALANCE, balances[100:]).status_code, 200)
-            for index in range(11):
-                page = rows[index * 100:(index + 1) * 100]
+            self.assertEqual(upload(1, actual.LEDGER_BALANCE, balances[250:]).status_code, 200)
+            self.assertEqual(upload(0, actual.HISTORY, rows[:251]).status_code, 409)
+            for index in range(5):
+                page = rows[index * 250:(index + 1) * 250]
                 response = upload(index, actual.HISTORY, page)
                 self.assertEqual(response.status_code, 200, response.data)
-            self.assertTrue(upload(10, actual.HISTORY, rows[1000:]).data["duplicate"])
+            self.assertTrue(upload(4, actual.HISTORY, rows[1000:]).data["duplicate"])
             self.assertEqual(finalize_sync(run, actor=self.first.agent).status, "COMPLETED")
         checkpoint = TallyFinancialCheckpoint.objects.get(connection=self.first, workspace_revision=revision)
         self.assertEqual((checkpoint.publication_id, checkpoint.record_count), (run.pk, 1001))
         self.assertEqual(checkpoint.source["period_start"], books_from.isoformat())
         self.assertTrue(run.voucher_versions.filter(evidence__voucher_date=books_from.isoformat()).exists())
-        self.assertEqual(run.snapshot.customer_outstandings.count(), 101)
+        self.assertEqual(run.snapshot.customer_outstandings.count(), 251)
         self.assertFalse(run.snapshot.customer_outstandings.filter(ledger=reserved).exists())
         self.assertEqual(run.snapshot.customer_outstandings.get(ledger=self.ledger).signed_balance, -25)
         self.assertEqual(run.snapshot.customer_outstandings.exclude(signed_balance=0).count(), 3)

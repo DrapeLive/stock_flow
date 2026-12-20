@@ -18,7 +18,7 @@ from .financial_baseline_review import (
     ROUTINE, ConnectedVerifierAuthority, _binding, last_routine_decision, routine_authority, routine_scope,
 )
 from .models import TallyFinancialCheckpoint, TallyLedger, TallyMasterCheckpoint, TallyOutstandingSnapshot, TallySyncRun, TallyVoucherType
-from .serializers import ActualVoucherBatchInput, FutureFinancialVoucherSerializer, SyncStartSerializer
+from .serializers import INITIAL_FINANCIAL_PAGE_ROWS, ActualVoucherBatchInput, FutureFinancialVoucherSerializer, SyncStartSerializer
 from .services import canonical_hash
 from .voucher_history import _json
 
@@ -90,7 +90,8 @@ def initial_basis(connection, scope, *, paged=False):
     return {"Company": scope["company_guid"], "Epoch": scope["epoch"], "Publication": str(UUID(int=0)),
             "From": date.min.isoformat(), "To": timezone.localdate().isoformat(), "Currency": "",
             "VoucherTypes": sorted(types.values()),
-            "Ledgers": ledgers, "Retained": [], "Initial": True, "InitialPaged": paged}
+            "Ledgers": ledgers, "Retained": [], "Initial": True, "InitialPaged": paged,
+            **({"InitialPageRows": INITIAL_FINANCIAL_PAGE_ROWS} if paged else {})}
 
 
 def live_basis(connection, scope, *, invoice_backfill=False, allocation_backfill=False):
@@ -263,9 +264,10 @@ def paged_initial_plan(payload, intent, connection, scope, decision):
             or not set(calculated) <= basis["Ledgers"].keys()
             or any(not isinstance(value, str) or not fullmatch(r"[0-9a-f]{64}", value) for value in calculated.values())):
         raise ValidationError("Provider-calculated balances require an exact verified reserved ledger scope.")
+    page_rows = basis["InitialPageRows"]
     if (ledgers != len(basis["Ledgers"]) - len(calculated or {}) or not 0 <= vouchers <= 100000
-            or not (vouchers + 99) // 100 <= voucher_batches <= vouchers
-            or not (ledgers + 99) // 100 <= ledger_batches <= ledgers
+            or not (vouchers + page_rows - 1) // page_rows <= voucher_batches <= vouchers
+            or not (ledgers + page_rows - 1) // page_rows <= ledger_batches <= ledgers
             or not fullmatch(r"[0-9a-f]{64}", observed["ReferenceSha256"])):
         raise ValidationError("Initial accounting pages must cover the complete observed company.")
     for digests, count in ((observed["VoucherDigests"], voucher_batches), (observed["LedgerDigests"], ledger_batches)):

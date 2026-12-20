@@ -430,6 +430,7 @@ internal static class RoutineFinancialSync
         var startBody = start.EnumerateObject().ToDictionary(property => property.Name, property => (object)property.Value);
         startBody.Add("routine_finance", true);
         var id = start.GetProperty("sync_id").GetGuid();
+        var transportTiming = Stopwatch.StartNew();
         await backend.SendCaptureAsync(settings, "/api/tally/sync/start/", startBody, ct, honorThrottle: pages is not null);
         if (pages is null)
             foreach (var batch in batches)
@@ -457,11 +458,15 @@ internal static class RoutineFinancialSync
                 progress?.Report(new("Staging verified ledger balances", batch_index, ledgerBatches));
             }
         }
+        var stagingMs = transportTiming.ElapsedMilliseconds;
         var finalized = await backend.SendCaptureAsync(settings, $"/api/tally/sync/{id:D}/finalize/", new { }, ct,
             honorThrottle: pages is not null);
+        var finalizeMs = transportTiming.ElapsedMilliseconds - stagingMs;
         if (finalized.GetProperty("status").GetString() != "COMPLETED")
             throw new InvalidDataException("The server did not confirm the financial publication.");
         pages?.Complete();
+        source.QualificationLog?.Info($"Financial publication: stagingMs={stagingMs} finalizeMs={finalizeMs} "
+            + $"voucherPages={start.GetProperty("expected_voucher_batches").GetInt32()} ledgerPages={start.GetProperty("expected_batches").GetInt32()}");
         progress?.Report(new("Verified financial changes published", total, total, Published: true));
         return total;
 
