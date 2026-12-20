@@ -337,12 +337,12 @@ public partial class XmlTallyDataSource
             var referenceRequest = ledgerNil ? ExactInvoiceObject(companyName, referenceId) : BuildVoucherCollectionRequest(
                 date, date, companyName, masterId: referenceId, observation: true);
             var witness = await RehearseInvoiceExchange(invoice, company, referenceRequest, mockedExchange, ct, native: true);
-            var sale = CollectionRows(witness, "VOUCHER", native: true).Single();
+            var sale = ledgerNil ? ReadExactInvoiceObject(witness, referenceId)
+                : CollectionRows(witness, "VOUCHER", native: true).Single();
             var lines = approved.GetProperty("grouped_lines").EnumerateArray().ToArray();
             var referenceItems = lines.Length == 0 ? [] : InvoiceStockLines(sale, invoice.Lines[0].StockItemName);
             if (UniqueField(sale, "GUID") != pilot.GetProperty("reference_voucher_guid").GetString()
-                || ledgerNil && (ObservationField(sale, "MASTERID") != referenceId.ToString(CultureInfo.InvariantCulture)
-                    || ObservationField(sale, "ISOPTIONAL") != "No"
+                || ledgerNil && (ObservationField(sale, "ISOPTIONAL") != "No"
                     || ObservationField(sale, "VCHGSTSTATUSISINCLUDED") != "Yes"
                     || ObservationField(sale, "VCHGSTSTATUSISUNCERTAIN") != "No"
                     || referenceItems.Length != sale.Elements().Count(row => row.HasElements &&
@@ -469,6 +469,20 @@ public partial class XmlTallyDataSource
         </FETCHLIST></DESC></BODY></ENVELOPE>
         """;
 
+    internal static XElement ReadExactInvoiceObject(XDocument response, int masterId)
+    {
+        var envelope = response.Root;
+        if (envelope?.Name != "ENVELOPE" || envelope.Elements("HEADER").ToArray() is not [var header]
+            || ObservationField(header, "STATUS") != "1" || envelope.Elements("BODY").ToArray() is not [var body]
+            || body.Elements("DATA").ToArray() is not [var data]
+            || data.Elements().ToArray() is not [var message] || message.Name != "TALLYMESSAGE"
+            || message.Elements().ToArray() is not [var voucher] || voucher.Name != "VOUCHER"
+            || MasterObjects(response, "VOUCHER").Count() != 1
+            || ObservationField(voucher, "MASTERID") != masterId.ToString(CultureInfo.InvariantCulture))
+            throw new InvalidDataException("Tally did not return the requested voucher in an exact object export.");
+        return voucher;
+    }
+
     internal async Task<Dictionary<string, string>> CaptureInvoiceLayoutAsync(string endpoint,
         CompanyXmlObservation company, string type, string voucherClass, string item, DateTime until,
         JsonElement hints, CancellationToken ct, bool companyAlreadyVerified = false, string? nilRateLedger = null)
@@ -504,11 +518,8 @@ public partial class XmlTallyDataSource
             else
                 foreach (var id in identities.Keys)
                 {
-                    var row = CollectionRows(await PostXmlAsync(endpoint, ExactInvoiceObject(company.Company, id), ct),
-                        "VOUCHER", native: true);
-                    if (row.Count > 1)
-                        throw new InvalidDataException("Tally returned more than one exact invoice witness.");
-                    vouchers.AddRange(row);
+                    var response = await PostXmlAsync(endpoint, ExactInvoiceObject(company.Company, id), ct);
+                    vouchers.Add(ReadExactInvoiceObject(response, id));
                 }
             if (!companyAlreadyVerified)
                 await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
@@ -756,7 +767,7 @@ public partial class XmlTallyDataSource
                 : BuildVoucherCollectionRequest(native ? null : voucherDate, native ? null : voucherDate,
                     invoice.TallyCompanyName, masterId: masterId, observation: native),
             mockedExchange, ct, native);
-        var vouchers = CollectionRows(response, "VOUCHER", native);
+        var vouchers = ledgerNil ? [ReadExactInvoiceObject(response, masterId)] : CollectionRows(response, "VOUCHER", native);
         if (vouchers.Count != 1 || UniqueField(vouchers[0], "MASTERID") != masterId.ToString(CultureInfo.InvariantCulture))
             throw new InvalidOperationException("Readback does not identify the acknowledged master.");
         var voucher = vouchers[0];

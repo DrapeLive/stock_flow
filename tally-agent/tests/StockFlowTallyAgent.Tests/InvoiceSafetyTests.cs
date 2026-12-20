@@ -12,6 +12,35 @@ namespace StockFlowTallyAgent.Tests;
 
 public class InvoiceSafetyTests
 {
+    [Fact]
+    public void ExactVoucherExportReadsTheObjectAndIgnoresTallyStatistics()
+    {
+        var response = XDocument.Parse("""
+            <ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY>
+              <DESC><CMPINFO><VOUCHER>0</VOUCHER></CMPINFO></DESC>
+              <DATA><TALLYMESSAGE><VOUCHER><MASTERID> 42</MASTERID><ISOPTIONAL>Yes</ISOPTIONAL></VOUCHER></TALLYMESSAGE></DATA>
+            </BODY></ENVELOPE>
+            """);
+
+        var voucher = XmlTallyDataSource.ReadExactInvoiceObject(response, 42);
+
+        Assert.Equal("Yes", voucher.Element("ISOPTIONAL")?.Value);
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.ReadExactInvoiceObject(response, 43));
+    }
+
+    [Theory]
+    [InlineData("0", "<DATA><TALLYMESSAGE><VOUCHER><MASTERID>42</MASTERID></VOUCHER></TALLYMESSAGE></DATA>")]
+    [InlineData("1", "<DATA><COLLECTION><VOUCHER><MASTERID>42</MASTERID></VOUCHER></COLLECTION></DATA>")]
+    [InlineData("1", "<DATA><TALLYMESSAGE><VOUCHER><MASTERID>42</MASTERID><MASTERID>42</MASTERID></VOUCHER></TALLYMESSAGE></DATA>")]
+    [InlineData("1", "<DATA><TALLYMESSAGE><VOUCHER><MASTERID>42</MASTERID></VOUCHER><VOUCHER><MASTERID>43</MASTERID></VOUCHER></TALLYMESSAGE></DATA>")]
+    [InlineData("1", "<DATA><TALLYMESSAGE><VOUCHER><MASTERID>42</MASTERID></VOUCHER></TALLYMESSAGE></DATA><VOUCHER><MASTERID>43</MASTERID></VOUCHER>")]
+    public void ExactVoucherExportRejectsUnsuccessfulOrAmbiguousResponses(string status, string body)
+    {
+        var response = XDocument.Parse($"<ENVELOPE><HEADER><STATUS>{status}</STATUS></HEADER><BODY>{body}</BODY></ENVELOPE>");
+
+        Assert.Throws<InvalidDataException>(() => XmlTallyDataSource.ReadExactInvoiceObject(response, 42));
+    }
+
     [Theory]
     [InlineData("Ledger", "Stock Item", "0", true)]
     [InlineData("Stock Item", "Stock Item", "0", false)]
