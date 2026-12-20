@@ -232,19 +232,35 @@ class InvoiceVoucherProjectionTests(ActivationFixture):
     create_financial_history = False
 
     def test_latest_published_identity_does_not_rewrite_creation(self):
+        from .switching_readiness import _current_invoice_findings
+
         if connection.vendor != "postgresql":
             self.skipTest("Published versions use PostgreSQL DISTINCT ON.")
         brand, company = self.brand, self.first
-        revision = operating_context(brand.pk).revision
+        context = operating_context(brand.pk)
+        revision = context.revision
         now = timezone.now()
         epoch = str(uuid4())
         guid = str(uuid4())
         identity = f"{guid}-0000001f"
-        job = SimpleNamespace(verified_at=now, company_id=brand.pk, connection_id=company.pk,
-            tally_voucher_identifier=identity, workspace_revision=revision, invoice_snapshot={"source_epoch": epoch},
-            reconciliation_details={"creation_receipt": {"company_guid": guid, "master_id": 31}})
+        job = self.job
+        job.verified_at = now
+        job.tally_voucher_identifier = identity
+        job.invoice_snapshot = {**job.invoice_snapshot, "source_epoch": epoch}
+        job.status = job.voucher_state = "OPTIONAL_PENDING"
+        job.reconciliation_details = {"creation_receipt": {"company_guid": guid, "master_id": 31}}
+        job.save(update_fields=["verified_at", "tally_voucher_identifier", "invoice_snapshot", "status", "voucher_state",
+                               "reconciliation_details"])
+        mirror = TallyVoucher.objects.create(company=brand, connection=company, external_id=identity, is_optional=True)
+        pending_job = {"code": "UNRESOLVED_INVOICE_JOB", "record": ["tally.TallyInvoiceSyncJob", job.pk]}
+        optional_job = {"code": "OPTIONAL_VOUCHER_REVIEW", "record": ["tally.TallyInvoiceSyncJob", job.pk]}
+        optional_voucher = {"code": "OPTIONAL_VOUCHER_REVIEW", "record": ["tally.TallyVoucher", mirror.pk]}
+        findings = [pending_job, optional_job, optional_voucher]
 
-        def publish(state, offset, *, source=epoch, native_id=identity, disposition="VERIFIED"):
+        def current_findings():
+            return _current_invoice_findings(findings, context, company)[0]
+
+        def publish(state, offset, *, source=epoch, native_id=identity, disposition="VERIFIED", effect=None):
             stamp = now + timedelta(seconds=offset)
             run = TallySyncRun.objects.create(company=brand, connection=company,
                 source_snapshot_at=stamp, status="COMPLETED", workspace_revision=revision)
@@ -252,21 +268,47 @@ class InvoiceVoucherProjectionTests(ActivationFixture):
                 snapshot_at=stamp, status="COMPLETE", reconciliation={"verified": True,
                     FINANCIAL: {"source_epoch": source, "protocol": actual.PROTOCOL}})
             TallyVoucherVersion.objects.create(run=run, external_id=native_id, disposition=disposition,
+                voucher=mirror if native_id == identity else None,
                 evidence={"company_guid": guid, "master_id": 31, "state": state,
+                          "accounting_effect": effect,
                           "voucher_number": "S-31", "voucher_date": "2026-12-13"})
 
+        self.assertEqual(current_findings(), findings)
         publish("REGULAR", 1)
         publish("CANCELLED", 2, source=str(uuid4()))
         publish("DELETED", 3, native_id=f"{guid}-00000020")
         self.assertEqual(actual.current_invoice_voucher(job)["state"], "REGULAR")
-        publish("OPTIONAL", 4)
+        self.assertEqual(current_findings(), [])
+        publish("OPTIONAL", 4, effect="NON_ACCOUNTING")
         self.assertEqual(actual.current_invoice_voucher(job)["state"], "OPTIONAL")
+        self.assertEqual(current_findings(), [])
+        publish("OPTIONAL", 4.5)
+        self.assertEqual(current_findings(), findings)
         publish("CANCELLED", 5)
         self.assertEqual(actual.current_invoice_voucher(job)["state"], "CANCELLED")
+        self.assertEqual(current_findings(), [])
         publish("DELETED", 6, disposition="HELD")
         self.assertIsNone(actual.current_invoice_voucher(job))
+        self.assertEqual(current_findings(), findings)
         publish("DELETED", 7)
         self.assertEqual(actual.current_invoice_voucher(job)["state"], "DELETED")
+        self.assertEqual(current_findings(), [])
+        mirror.refresh_from_db()
+        job.refresh_from_db()
+        self.assertTrue(mirror.is_optional)
+        self.assertEqual(job.status, "OPTIONAL_PENDING")
+
+    def test_only_a_proven_superseded_attempt_is_removed_from_switch_readiness(self):
+        from .switching_readiness import _current_invoice_findings
+
+        context = operating_context(self.brand.pk)
+        self.job.status, self.job.error_code = "FAILED", "SUPERSEDED_BEFORE_SEND"
+        self.job.save(update_fields=["status", "error_code"])
+        findings = [{"code": "UNRESOLVED_INVOICE_JOB", "record": ["tally.TallyInvoiceSyncJob", self.job.pk]}]
+        self.assertEqual(_current_invoice_findings(findings, context, self.first)[0], findings)
+        with mock.patch("apps.tally.services.stopped_before_optional_send", return_value=True) as proof:
+            self.assertEqual(_current_invoice_findings(findings, context, self.first)[0], [])
+            proof.assert_called_once_with(self.job, superseded=True)
 
 
 @skipUnless(os.environ.get("STOCKFLOW_PHASE3D_ISOLATED_DIRECTORY"), "requires disposable PostgreSQL")

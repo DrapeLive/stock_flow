@@ -384,6 +384,12 @@ The PostgreSQL handoff test verified an already-paused company can resume with a
 
 Test API and worker revision `cd65e1f0` passed local and public HTTPS health on the existing persistent test environment. The active retirement pause, database and prior service containers were retained. Samsung fixture `com.xlapparals.stock_flow_admin.fixture` upgraded in place to `0.2.113+143` under the same signer, with APK SHA-256 `9c69195a9abb011a9efed8b3d15020ad17ab14a978a3094ce6db9bbf9e999e52`. The already-paused company’s live safety checks showed 14 unresolved invoice jobs and 20 Optional voucher findings. **Resume current company** was enabled. The Samsung was left on that screen for the administrator to choose whether to resume. Screenshot `switch-recovery-143-samsung.png` in the `application-local-first` qualification directory has SHA-256 `5bc39c71bfb3948a3cd6ab6b5e0d90365c7ab20f775a9d6e81e87ea5cea7af28`.
 
+### Optional invoices in company-switch readiness
+
+The previous count included each of ten outbound vouchers and its execution job. The latest published Tally evidence showed five as Regular and five as Optional with no accounting effect. All four other invoice job records were verified as superseded before sending. The switch now uses the exact invoice receipt, native master identity, source epoch and current workspace revision to read the latest published voucher state. A verified non-accounting Optional invoice can stay under its original company during switching. Confirmed Regular, Cancelled and Deleted states and proven before-send supersessions also leave the pending-work count. Missing, held or mismatched evidence and in-flight or uncertain execution still require resolution. The original execution receipts and voucher history remain intact.
+
+Three focused PostgreSQL regressions passed, including both switching directions after a positive drain and the published Optional, Regular, Cancelled, Deleted and held-state cases.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

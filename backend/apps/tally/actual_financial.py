@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal
 from hashlib import sha256
@@ -493,25 +493,33 @@ def retained_financial_versions(connection_id, workspace_revision, epoch):
     ).order_by("external_id", "-run__source_snapshot_at", "-pk").distinct("external_id")
 
 
+def current_invoice_voucher_versions(jobs):
+    groups = defaultdict(list)
+    for job in jobs:
+        receipt = job.reconciliation_details.get("creation_receipt") or {}
+        epoch = job.invoice_snapshot.get("source_epoch")
+        identity = job.tally_voucher_identifier.lower()
+        if job.verified_at and epoch and receipt.get("master_id") and identity:
+            groups[job.company_id, job.connection_id, job.workspace_revision, epoch].append((job, identity, receipt))
+    for (company, connection, revision, epoch), batch in groups.items():
+        # Choose the latest publication before checking disposition. A held version
+        # cannot be replaced by an older verified observation.
+        versions = {row.external_id: row for row in retained_financial_versions(connection, revision, epoch).filter(
+            external_id__in={identity for _, identity, _ in batch}, run__company_id=company,
+            run__source_snapshot_at__gte=min(job.verified_at for job, _, _ in batch),
+            run__snapshot__status__in=("COMPLETE", "SUPERSEDED"),
+            run__snapshot__reconciliation__verified=True,
+        ).select_related("run")}
+        for job, identity, receipt in batch:
+            version = versions.get(identity)
+            if (version and version.disposition == "VERIFIED" and version.run.source_snapshot_at >= job.verified_at
+                    and version.evidence.get("master_id") == receipt["master_id"]
+                    and version.evidence.get("company_guid") == receipt.get("company_guid")):
+                yield job, version
+
+
 def _current_invoice_voucher_version(job):
-    receipt = job.reconciliation_details.get("creation_receipt") or {}
-    epoch = job.invoice_snapshot.get("source_epoch")
-    master = receipt.get("master_id")
-    identity = job.tally_voucher_identifier.lower()
-    if not (job.verified_at and epoch and master and identity):
-        return None
-    # Filter the native identity before choosing its latest published version. A held version
-    # must not expose accounting details or cause a resend.
-    version = retained_financial_versions(job.connection_id, job.workspace_revision, epoch).filter(
-        external_id=identity, run__company_id=job.company_id,
-        run__source_snapshot_at__gte=job.verified_at,
-        run__snapshot__status__in=("COMPLETE", "SUPERSEDED"),
-        run__snapshot__reconciliation__verified=True,
-    ).first()
-    if (not version or version.disposition != "VERIFIED" or version.evidence.get("master_id") != master
-            or version.evidence.get("company_guid") != receipt.get("company_guid")):
-        return None
-    return version
+    return next((version for _, version in current_invoice_voucher_versions([job])), None)
 
 
 def retained_invoice_document_reference(job):

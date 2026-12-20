@@ -42,6 +42,35 @@ def _switch_work(findings, mode):
     return blockers, informational
 
 
+def _current_invoice_findings(findings, context, connection):
+    from .actual_financial import current_invoice_voucher_versions
+    from .services import stopped_before_optional_send
+
+    job_model = TallyInvoiceSyncJob._meta.label
+    invoice_code, optional_code = "UNRESOLVED_INVOICE_JOB", "OPTIONAL_VOUCHER_REVIEW"
+    keys = {(item["code"], *item["record"]) for item in findings}
+    job_ids = {pk for code, label, pk in keys if label == job_model and code in (invoice_code, optional_code)}
+    if not connection or not job_ids:
+        return findings, []
+    jobs = TallyInvoiceSyncJob.objects.filter(company_id=context.brand_id, connection=connection,
+        workspace_revision=context.provenance, invoice__dataset_id=context.dataset_id, pk__in=job_ids,
+    ).select_related("connection")
+    covered, optional_jobs, version_ids = set(), [], []
+    for job in jobs:
+        if job.status == job.voucher_state == "OPTIONAL_PENDING":
+            optional_jobs.append(job)
+        elif job.error_code == "SUPERSEDED_BEFORE_SEND" and stopped_before_optional_send(job, superseded=True):
+            covered.add((invoice_code, job_model, job.pk))
+    for job, version in current_invoice_voucher_versions(optional_jobs):
+        voucher_key = (optional_code, "tally.TallyVoucher", version.voucher_id)
+        state = version.evidence["state"]
+        if (state in ("REGULAR", "CANCELLED", "DELETED")
+                or (state == "OPTIONAL" and version.evidence.get("accounting_effect") == "NON_ACCOUNTING")):
+            covered.update((voucher_key, (optional_code, job_model, job.pk), (invoice_code, job_model, job.pk)))
+        version_ids.append((job.pk, version.pk))
+    return [item for item in findings if (item["code"], *item["record"]) not in covered], sorted(version_ids)
+
+
 def current_order_switch_findings(context, *, limit, order_id=None, order_ids=None):
     """Preview current operational orders without evaluating the attribution manifest."""
     orders = context.scope(Order.objects.filter(customer__company_id=context.brand_id,
@@ -90,6 +119,7 @@ def _readiness_in_snapshot(brand_id, *, own_pause_id=None, archive_open_orders=F
     scoped = {(row["model"], row["id"]) for row in manifest["records"]
               if context.available and row["existing_dataset_id"] == context.dataset_id}
     active = [row for row in manifest["readiness"]["company_switch"] if tuple(row["record"]) in scoped]
+    active, invoice_versions = _current_invoice_findings(active, context, connection)
     retained = set()
     if archive_open_orders:
         retained = {row["record"][1] for row in active if row["code"] in ORDER_SWITCH_REASONS.values()}
@@ -149,6 +179,7 @@ def _readiness_in_snapshot(brand_id, *, own_pause_id=None, archive_open_orders=F
         result["retained_open_order_ids"] = sorted(retained)
     result["fingerprint"] = canonical_digest({
         "readiness": result, "ownership_digest": manifest["manifest_digest"], "observations": evidence,
+        "invoice_versions": invoice_versions,
         "claims": claims, "technical_rows": list(technical_rows.order_by("pk").values(
             "pk", "retired_at", "is_enabled",
         )),
