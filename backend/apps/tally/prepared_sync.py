@@ -183,7 +183,7 @@ class PreparedMasterConnectorView(APIView):
                     if current:
                         state, owner, _, probe = current
                         return Response({"enabled": True, "initial_automatic": True,
-                            "initial_problem": initial_problem(technical, context.revision, state, owner),
+                            "initial_problem": initial_problem(technical, context.revision, state, owner, for_connector=True),
                             "request": None, "initial_probe": {**probe, "challenge": signing.dumps(probe, salt=INSTALLED)}})
                 if (action == "fail" and agent.is_preparation_only and company_onboarding.governed(agent.connection_id)):
                     technical = agent.connection

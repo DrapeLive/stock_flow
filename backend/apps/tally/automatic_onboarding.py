@@ -24,6 +24,7 @@ from .models import TallyManagementAudit, TallySyncRequest, TallySyncRun
 CONTRACT = "SYNTHETIC_XML_CUSTOMER_ONBOARDING_V1"
 INSTALLED = "TALLY_XML_INITIAL_MASTERS_V1"
 INITIAL_BLOCKED = "YEAR_INITIAL_MASTER_BLOCKED"
+INITIAL_PROBLEM_RETRY_DELAY = timedelta(minutes=1)
 INITIAL_PROBLEMS = {
     "GST_REGISTRATION_INCOMPLETE": (
         "The initial import stopped because the company's GST registration in Tally is incomplete. "
@@ -115,7 +116,7 @@ def record_initial_problem(technical, current, submitted):
                       dataset_id=operating_context(technical.company_id).dataset_id)
 
 
-def initial_problem(technical, revision, state, key):
+def initial_problem(technical, revision, state, key, *, for_connector=False):
     if not state or state.workspace_revision != revision or technical.dataset.status != "PREPARING":
         return None
     requested = authority._events(technical).filter(action=authority.REQUEST, details__source_revision=revision
@@ -124,6 +125,10 @@ def initial_problem(technical, revision, state, key):
         return None
     problem = authority._events(technical).filter(action=INITIAL_BLOCKED, details__request=requested.pk,
         details__source_revision=revision, details__installation=key).order_by("-pk").first()
+    # A past observation stays visible in switch review. Connector readiness must
+    # allow another verified capture after its cooldown, including after a restart.
+    if for_connector and problem and problem.created_at <= timezone.now() - INITIAL_PROBLEM_RETRY_DELAY:
+        return None
     if problem and (code := problem.details.get("code")) in INITIAL_PROBLEMS:
         return {"code": code, "detail": INITIAL_PROBLEMS[code]}
     return None

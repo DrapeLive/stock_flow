@@ -360,6 +360,16 @@ class DurableOnboardingTests(TransactionTestCase):
             self.assertEqual(preview.status_code, 200, preview.data)
             self.assertIn("GST Registration Details", preview.data["blocker_guidance"]["VERIFIED_LEDGER_SYNC_REQUIRED"])
             self.assertFalse(preview.data.get("can_pause_for_switch"))
+        if incomplete_gst:
+            with mock.patch("apps.tally.automatic_onboarding.timezone.now",
+                            return_value=timezone.now() + timedelta(minutes=2)):
+                retry = self.post(connector, self.prepared_url, action="status")
+                self.assertEqual(retry.status_code, 200, retry.data)
+                self.assertTrue(retry.data["initial_automatic"])
+                self.assertIsNone(retry.data["initial_problem"])
+                preview = self.admin.get(self.url(company))
+                self.assertIn("GST Registration Details", preview.data["blocker_guidance"]["VERIFIED_LEDGER_SYNC_REQUIRED"])
+                self.assertFalse(preview.data.get("can_pause_for_switch"))
         window = str(uuid4())
         pages = installed["pages"] if installed else [
             {"window": window, "component": name, "page": 0, "lower": 0, "upper": 0,
