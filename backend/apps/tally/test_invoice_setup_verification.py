@@ -201,6 +201,13 @@ class InvoiceSetupEvidenceTests(TestCase):
         with self.assertRaisesRegex(ValueError, "Sales type or GST class changed"):
             verify_evidence(self.expected, self.evidence)
 
+    def test_nil_rated_rule_identifies_the_taxable_tally_item(self):
+        expected = {**self.expected, "sales_rule": {"treatment": "NIL"}, "taxes": []}
+        with self.assertRaisesRegex(
+            ValueError, "mapped stock item as Taxable.*requires Nil Rated",
+        ):
+            verify_evidence(expected, {**self.evidence, "party": "", "sales_tax_sources": "", "supplier": ""})
+
     def test_missing_cess_does_not_become_zero(self):
         self.evidence["stock"] = self.evidence["stock"].replace("<GSTRATE>0</GSTRATE>", "", 1)
         with self.assertRaises(InvalidOperation):
@@ -220,22 +227,22 @@ class InvoiceSetupEvidenceTests(TestCase):
             with self.subTest(treatment=treatment):
                 master = fromstring(f"<STOCKITEM>{source}</STOCKITEM>")
                 self.assertEqual(set(_verified_gst_rates(master, until, treatment, []).values()), {Decimal(0)})
-                with self.assertRaisesRegex(ValueError, "non-taxable treatment"):
+                with self.assertRaisesRegex(ValueError, "Remove GST tax ledgers"):
                     _verified_gst_rates(master, until, treatment, [{"kind": "IGST", "rate": 0}])
-                with self.assertRaisesRegex(ValueError, "non-taxable treatment"):
+                with self.assertRaisesRegex(ValueError, "requires|did not confirm"):
                     _verified_gst_rates(master, until, "NIL" if treatment != "NIL" else "EXEMPT", [])
         taxable = fromstring(self.evidence["stock"].replace("<BASEUNITS>",
             "<GSTAPPLICABLE>Not Applicable</GSTAPPLICABLE><BASEUNITS>"))
-        with self.assertRaisesRegex(ValueError, "non-taxable treatment"):
+        with self.assertRaisesRegex(ValueError, "as Taxable.*requires Non-GST"):
             _verified_gst_rates(taxable, until, "NON_GST", [])
-        with self.assertRaisesRegex(ValueError, "non-taxable treatment"):
+        with self.assertRaisesRegex(ValueError, "did not confirm Non-GST"):
             _verified_gst_rates(fromstring("<STOCKITEM/>"), until, "NON_GST", [])
         flagged = fromstring("""<STOCKITEM><GSTDETAILS.LIST><APPLICABLEFROM>20260401</APPLICABLEFROM>
             <STATEWISEDETAILS.LIST><ISNONGSTGOODS>Yes</ISNONGSTGOODS></STATEWISEDETAILS.LIST>
             </GSTDETAILS.LIST></STOCKITEM>""")
         self.assertEqual(_verified_gst_rates(flagged, until, "NON_GST", [])["IGST"], 0)
         SubElement(flagged, "ISNONGSTGOODS").text = "No"
-        with self.assertRaisesRegex(ValueError, "non-taxable treatment"):
+        with self.assertRaisesRegex(ValueError, "did not confirm Non-GST"):
             _verified_gst_rates(flagged, until, "NON_GST", [])
 
     def test_accounting_invoice_uses_live_sales_ledger_rates_without_stock_evidence(self):

@@ -1295,11 +1295,29 @@ def _verified_gst_rates(source, until, treatment, taxes):
         else:
             verified = (_value(gst, "SRCOFGSTDETAILS") == "Specify Details Here"
                         and taxability == {"EXEMPT": "Exempt", "NIL": "Nil Rated"}[treatment])
-        if not verified or taxes or any(
+        subject = "Sales ledger" if source.tag == "LEDGER" else "mapped stock item"
+        if taxes:
+            raise ValueError("Remove GST tax ledgers from this Sales rule before verifying a sale without GST.")
+        if not verified:
+            required = {"EXEMPT": "Exempt", "NIL": "Nil Rated", "NON_GST": "Non-GST"}[treatment]
+            observed = {
+                "Taxable": "Taxable", "Nil Rated": "Nil Rated", "Exempt": "Exempt",
+                "Non GST": "Non-GST", "Non-GST": "Non-GST",
+            }.get(taxability)
+            if observed and observed != required:
+                raise ValueError(
+                    f"Tally reports the {subject} as {observed} on the invoice date. "
+                    f"The selected Sales rule requires {required}."
+                )
+            raise ValueError(
+                f"Tally did not confirm {required} treatment for the {subject} on the invoice date. "
+                "Check the GST treatment and its effective date in Tally."
+            )
+        if any(
             Decimal(field.text or 0) != 0
             for name in ("GSTRATE", "GSTRATEPERUNIT") for field in gst.iter(name)
         ):
-            raise ValueError("Tally did not confirm the Sales rule’s exact non-taxable treatment and zero tax on this date.")
+            raise ValueError(f"Tally returned a non-zero GST rate for the {subject} on the invoice date.")
         return dict.fromkeys(heads.values(), Decimal(0))
 
     gst = _active(source, "GSTDETAILS.LIST", until)
