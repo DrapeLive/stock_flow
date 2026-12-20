@@ -422,6 +422,8 @@ After the installed switch to `dataset:9@7`, requests 136 and 137 published mast
 
 The financial import uses the verified Tally books opening and the current accounting date. The monthly-summary fallback reads sequential periods of up to twelve months and reconciles each period from the previous closing balance. Initial uploads use bounded voucher and ledger pages and retain their existing durable staging, census, digest and atomic publication checks. The gross outstanding checks still run against the newly published financial checkpoint.
 
+Revision `18ab5c97` passed 10 focused PostgreSQL tests and 202 connector tests. The existing test API and worker were updated in place and HTTPS health passed. The signed 1.0.52 connector test MSI has SHA-256 `bb2fd0a79479360a6fb0663981ce20189dddb1a5fcfb23161215e6bf6d8e2a5c`. The first live multi-year publication and the Samsung screen refresh require the installed connector upgrade and its scheduled import.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
