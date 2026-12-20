@@ -25,7 +25,7 @@ class SyncClient with WidgetsBindingObserver {
   SyncClient._(this._openSocket) {
     CatalogueSync.finance.onHistoryReady =
         () => unawaited(repos.tally.syncLedgerHistory());
-    CatalogueSync.finance.onEntitlementRenewed =
+    CatalogueSync.finance.onProjectionAvailable =
         () => SyncSignals.instance.financial.value++;
     CatalogueSync.finance.onAuthorizationChanged = () {
       SyncSignals.instance.financial.value++;
@@ -395,7 +395,8 @@ class SyncClient with WidgetsBindingObserver {
   }
 
   Future<void> _apply(
-      SyncEvent event, void Function(ValueNotifier<int>) notify) async {
+      SyncEvent event, void Function(ValueNotifier<int>) notify,
+      void Function(CatalogueSync) refresh) async {
     if (_store.hasSeen(event.eventId)) return;
     final generation = _generation;
     final workspace = _workspace;
@@ -429,7 +430,7 @@ class SyncClient with WidgetsBindingObserver {
         if (event.isRemoval) {
           await CatalogueSync.directory.forgetCustomerDetail(event.entityId!);
         }
-        CatalogueSync.directory.refreshDirectory();
+        refresh(CatalogueSync.directory);
       } else {
         await _refresh(
           entity: 'customer',
@@ -439,10 +440,10 @@ class SyncClient with WidgetsBindingObserver {
         );
       }
       notify(SyncSignals.instance.customers);
-      unawaited(CatalogueSync.finance.refreshDirectory());
+      refresh(CatalogueSync.finance);
       if (CatalogueSync.isAgent) {
-        unawaited(CatalogueSync.ledgerMasters.refreshDirectory());
-        unawaited(CatalogueSync.ledgerGroups.refreshDirectory());
+        refresh(CatalogueSync.ledgerMasters);
+        refresh(CatalogueSync.ledgerGroups);
       }
     } else if ((event.entity == 'order' || event.entity == 'order_history_revoked') && event.entityId != null) {
       if (CatalogueSync.ordersEnabled) {
@@ -477,7 +478,7 @@ class SyncClient with WidgetsBindingObserver {
         event.entity == 'agent_label') {
       if (CatalogueSync.ordersEnabled) {
         await CatalogueSync.orders.invalidateOrderDetail();
-        unawaited(CatalogueSync.orders.refreshDirectory());
+        refresh(CatalogueSync.orders);
       }
       for (final namespace in const ['orders', 'order', 'unpacked']) {
         await AppCache.invalidate(namespace);
@@ -486,32 +487,32 @@ class SyncClient with WidgetsBindingObserver {
       if (event.entity == 'agent_label') {
         await AppCache.invalidate('customers');
         if (CatalogueSync.directoryEnabled) {
-          unawaited(CatalogueSync.directory.refreshDirectory());
+          refresh(CatalogueSync.directory);
         }
         notify(SyncSignals.instance.customers);
       }
     } else if (event.entity == 'agent') {
       await AppCache.invalidate('agents');
-      unawaited(CatalogueSync.agents.refreshDirectory());
+      refresh(CatalogueSync.agents);
       notify(SyncSignals.instance.agents);
     } else if (event.entity == 'order_read') {
       notify(SyncSignals.instance.viewedOrders);
     } else if (event.entity == 'financial') {
       notify(SyncSignals.instance.financial);
-      unawaited(CatalogueSync.finance.refreshDirectory());
+      refresh(CatalogueSync.finance);
       if (event.entityId == 0) {
-        unawaited(CatalogueSync.supplierFinance.refreshDirectory());
+        refresh(CatalogueSync.supplierFinance);
       }
     } else if (event.entity == 'supplier') {
-      unawaited(CatalogueSync.supplierFinance.refreshDirectory());
+      refresh(CatalogueSync.supplierFinance);
     } else if (event.entity == 'voucher_summary') {
-      unawaited(CatalogueSync.voucherSummaries.refreshDirectory());
+      refresh(CatalogueSync.voucherSummaries);
     } else if (event.entity == 'ledger_master') {
-      unawaited(CatalogueSync.ledgerMasters.refreshDirectory());
+      refresh(CatalogueSync.ledgerMasters);
     } else if (event.entity == 'ledger_group') {
-      unawaited(CatalogueSync.ledgerGroups.refreshDirectory());
+      refresh(CatalogueSync.ledgerGroups);
     } else if (CatalogueSync.masterReferences[event.entity] case final projection?) {
-      unawaited(projection.refreshDirectory());
+      refresh(projection);
     } else if (event.entity == 'tally_status' || event.entity == 'invoice') {
       notify(SyncSignals.instance.tallyStatus);
       if (event.entity == 'invoice') {
@@ -519,14 +520,14 @@ class SyncClient with WidgetsBindingObserver {
       }
     } else if (event.entity == 'tally_configuration') {
       notify(SyncSignals.instance.tallyConfiguration);
-      unawaited(CatalogueSync.voucherTypes.refreshDirectory());
+      refresh(CatalogueSync.voucherTypes);
     } else if (event.entity == 'transport') {
       await AppCache.invalidate('transports');
-      unawaited(CatalogueSync.transports.refreshDirectory());
+      refresh(CatalogueSync.transports);
       notify(SyncSignals.instance.transports);
     } else if (event.entity == 'item_category') {
       await AppCache.invalidate('item-categories');
-      unawaited(CatalogueSync.itemCategories.refreshDirectory());
+      refresh(CatalogueSync.itemCategories);
       notify(SyncSignals.instance.categories);
     }
 
@@ -596,7 +597,7 @@ class SyncClient with WidgetsBindingObserver {
     final notifications = <ValueNotifier<int>>{};
     final orderDetails = <int>{};
     final vouchers = <int>{};
-    var invoiceChanged = false;
+    final projections = <CatalogueSync>{};
     final catalogue = <SyncEvent>[];
     void notifyPage() {
       if (generation != _generation || expectedWorkspace != _workspace) return;
@@ -604,10 +605,10 @@ class SyncClient with WidgetsBindingObserver {
         signal.value++;
       }
       notifications.clear();
-      if (orderDetails.isNotEmpty || invoiceChanged) {
-        unawaited(CatalogueSync.orders.refreshDirectory());
-        invoiceChanged = false;
+      for (final projection in projections) {
+        unawaited(projection.refreshDirectory());
       }
+      projections.clear();
       if (orderDetails.isNotEmpty) {
         SyncSignals.instance.orderDetails.value = Set.of(orderDetails);
         orderDetails.clear();
@@ -658,11 +659,12 @@ class SyncClient with WidgetsBindingObserver {
               return;
             }
             if (_store.refreshing || _store.hasSeen(event.eventId)) continue;
-            await _apply(event, notifications.add);
+            await _apply(event, notifications.add, projections.add);
             if ((event.entity == 'order' || event.entity == 'order_history_revoked') && event.entityId != null) {
+              projections.add(CatalogueSync.orders);
               orderDetails.add(event.entityId!);
             }
-            if (event.entity == 'invoice') invoiceChanged = true;
+            if (event.entity == 'invoice') projections.add(CatalogueSync.orders);
             if (event.entity == 'voucher_summary' && event.entityId != null) {
               vouchers.add(event.entityId!);
             }

@@ -120,18 +120,22 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   void _changeScope() {
     _read++;
     _retainedLease?.cancel();
-    setState(() {
-      _customer = null;
-      _retained = false;
-      _retainedLedgerId = null;
-      _isEditing = false;
-      _orders = const [];
-      _totalOrders = 0;
-      _page = 1;
-      _loadingOrders = true;
-      _orderHistoryUnavailable = false;
+    _customer = null;
+    _retained = false;
+    _retainedLedgerId = null;
+    _isEditing = false;
+    _orders = const [];
+    _totalOrders = 0;
+    _page = 1;
+    _loadingOrders = true;
+    _orderHistoryUnavailable = false;
+    final revision = ApiClient.commercialReadRevision.value;
+    // Session restoration can notify synchronously during the first build.
+    scheduleMicrotask(() {
+      if (!mounted || revision != ApiClient.commercialReadRevision.value) return;
+      setState(() {});
+      if (!ApiClient.commercialRefreshPending) _load();
     });
-    if (!ApiClient.commercialRefreshPending) _load();
   }
 
   int? _retainedLedgerId;

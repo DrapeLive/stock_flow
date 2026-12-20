@@ -80,13 +80,14 @@ class CatalogueSync {
   bool _directoryPending = false;
   int _generation = 0;
   int _detailRevision = 0;
-  DateTime? _lastRefresh;
+  DateTime? _lastSuccessfulRefresh;
+  String? _lastRefreshOwner;
   final _revokingCustomers = <int>{};
   bool _accountingReadBlocked = false;
   void Function()? onAuthorizationChanged;
   void Function()? onInvalidated;
   void Function()? onHistoryReady;
-  void Function()? onEntitlementRenewed;
+  void Function()? onProjectionAvailable;
 
   static int sessionExpiry() => OfflineEntitlement.accessDeadline(AppCache.sessionGet('access'));
 
@@ -374,14 +375,14 @@ class CatalogueSync {
 
   Future<void> refreshIfDue({bool reconnected = false}) async {
     if (_directoryRefresh != null) return;
-    final last = _lastRefresh;
-    final now = DateTime.now();
-    if ((!reconnected || _tallyProjection) &&
-        last != null && now.difference(last) < const Duration(minutes: 4)) return;
-    if (!_tallyProjection) {
-      final deadline = await retainedDeadline().catchError((Object _) => null);
-      if (deadline != null && deadline > now.add(const Duration(minutes: 2)).millisecondsSinceEpoch) return;
-    }
+    final owner = _owner();
+    if (owner == null) return;
+    final last = _lastSuccessfulRefresh;
+    // The access grant controls offline reads. Only a successful delta for
+    // this owner establishes freshness, including after a missed event.
+    if (last != null && owner == _lastRefreshOwner &&
+        DateTime.now().difference(last) < (reconnected && !_tallyProjection
+            ? const Duration(seconds: 10) : const Duration(minutes: 4))) return;
     await refreshDirectory();
   }
 
@@ -398,10 +399,11 @@ class CatalogueSync {
     }
     final identity = _owner();
     if (identity == null) return;
-    _lastRefresh = DateTime.now();
     final generation = _generation;
     final work = _refreshAuthorized(identity).then((result) {
       if (generation == _generation && identity == _owner()) {
+        _lastSuccessfulRefresh = DateTime.now();
+        _lastRefreshOwner = identity;
         if (entity == 'customers') _revokingCustomers.clear();
         if (_customerFinance) {
           _revokingCustomers.clear();
@@ -414,10 +416,13 @@ class CatalogueSync {
         if (!_accountingList && (result.changed || result.leaseChanged)) {
           directoryRevision.value++;
         }
-        if (result.renewed) onEntitlementRenewed?.call();
+        if (result.changed || result.renewed) onProjectionAvailable?.call();
       }
     }, onError: (Object _) {
-      if (generation == _generation) directoryRevision.value++;
+      if (generation == _generation && identity == _owner()) {
+        _lastSuccessfulRefresh = null;
+        directoryRevision.value++;
+      }
     }).whenComplete(() {
       _directoryRefresh = null;
       if (_directoryPending) {
@@ -534,6 +539,7 @@ class CatalogueSync {
   Future<void> clear() async {
     _generation++;
     _directoryPending = false;
+    _lastSuccessfulRefresh = null;
     if (isDirectory) directoryRevision.value++;
     await _store.clear();
   }
@@ -543,6 +549,7 @@ class CatalogueSync {
       projection._generation++;
       projection._detailRevision++;
       projection._directoryPending = false;
+      projection._lastSuccessfulRefresh = null;
       projection._invalidateView();
     }
     await CatalogueDatabase.directory.clearSession();

@@ -241,6 +241,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           revision != ApiClient.commercialReadRevision.value) return;
       _retainedExpiry?.cancel();
       setState(() {
+        if (retained != null && !_showUnreadOnly) {
+          _orders = const [];
+          _loadedOrderQuery = null;
+          _liveExpiry?.cancel();
+        }
         _retainedOrders = retained;
         _retainedOrderQuery = key;
       });
@@ -461,7 +466,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         final offline = ref.read(connectivityProvider).valueOrNull == false;
         final canUseRetained = !_showUnreadOnly && _retainedOrders != null &&
             _retainedOrderQuery == key;
-        if (offline || (!force && canUseRetained)) {
+        if (offline || canUseRetained) {
+          if (!offline && force) {
+            await CatalogueSync.orders.refreshDirectory();
+            if (!mounted || gen != _loadOrdersGen ||
+                revision != ApiClient.commercialReadRevision.value) return false;
+            await _readRetainedOrders();
+            if (!mounted || gen != _loadOrdersGen ||
+                revision != ApiClient.commercialReadRevision.value) return false;
+          }
           setState(() {
             _orders = const [];
             _loadedOrderQuery = null;
@@ -508,7 +521,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   bool get _hasLiveOrderPage => _loadedOrderQuery == _orderQuery.cacheKey();
-  bool get _hasRetainedOrderPage => !_hasLiveOrderPage && _tab != AdminTab.drafts &&
+  bool get _hasRetainedOrderPage => _tab != AdminTab.drafts &&
       !_showUnreadOnly && _retainedOrders != null && _retainedOrderQuery == _orderQuery.cacheKey();
 
   void _expireLivePage() {
@@ -823,7 +836,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   Widget build(BuildContext context) {
     final unread = _countFor(_tab);
     final savedRows = _savedOrderRows;
-    final live = _hasLiveOrderPage ? _orders : const <Order>[];
+    final live = !_hasRetainedOrderPage && _hasLiveOrderPage ? _orders : const <Order>[];
     final filteredOrders = savedRows.isNotEmpty
         ? savedRows
         : _showUnreadOnly
@@ -1032,7 +1045,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                     if (i == filteredOrders.length) {
                                       return _PaginationBar(
                                         currentPage: _pageByTab[_tab] ?? 1,
-                                        totalPages: _hasLiveOrderPage ? _totalPages :
+                                        totalPages: !_hasRetainedOrderPage && _hasLiveOrderPage ? _totalPages :
                                             max(1, ((_retainedOrders?.count ?? 0) / _pageSize).ceil()),
                                         onPage: (p) {
                                           setState(() => _pageByTab[_tab] = p);

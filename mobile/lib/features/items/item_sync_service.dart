@@ -87,6 +87,7 @@ class ItemSyncService with WidgetsBindingObserver {
     _poll?.cancel();
     unawaited(_connectivity?.cancel());
     _lastRun = null;
+    lastSynced.value = null;
     unawaited(stopImagePrefetch());
   }
 
@@ -117,8 +118,11 @@ class ItemSyncService with WidgetsBindingObserver {
       final deadline = await CatalogueDatabase.instance.offlineDeadline(owner)
           .catchError((Object _) => null);
       final renewBy = DateTime.now().add(const Duration(minutes: 2));
-      if (CatalogueSync.retainedOwner() != owner ||
-          (deadline != null && deadline > renewBy.millisecondsSinceEpoch)) return;
+      if (CatalogueSync.retainedOwner() != owner) return;
+      final last = lastSynced.value;
+      if (!force && lastError.value == null && last != null &&
+          DateTime.now().difference(last) < const Duration(minutes: 4) &&
+          deadline != null && deadline > renewBy.millisecondsSinceEpoch) return;
     }
     await trigger(force: force);
   }

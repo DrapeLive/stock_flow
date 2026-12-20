@@ -9,6 +9,8 @@ import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/data/repositories.dart';
 import 'package:stock_flow_admin/features/users/customer_detail_screen.dart';
 
+import 'package:stock_flow_admin/features/items/item_sync_service.dart';
+
 import 'helpers.dart';
 
 void main() {
@@ -67,6 +69,7 @@ void main() {
     expect(find.text('0000000102'), findsOneWidget);
     expect(find.text('ID: #7'), findsOneWidget);
     expect(historyReads, 1);
+    ItemSyncService.instance.detach();
     await SyncClient.instance.stop();
   });
 }
