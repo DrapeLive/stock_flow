@@ -7,6 +7,7 @@ import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/core/theme/app_theme.dart';
 import 'package:stock_flow_admin/data/repositories.dart';
 import 'package:stock_flow_admin/features/items/items_screen.dart';
+import 'package:stock_flow_admin/features/items/item_sync_service.dart';
 import 'package:stock_flow_admin/features/items/ordered_items_screen.dart';
 
 import 'helpers.dart';
@@ -114,6 +115,30 @@ void main() {
   });
 
   group('ItemsScreen Ordered tab', () {
+    testSessionWidgets('mounts visible groups and leaves them intact during sync progress',
+        (tester) async {
+      useTallSurface(tester);
+      await pumpItemsRouter(tester, container,
+          stockBody: [stockEntryJson()],
+          unpackedBody: [
+            for (var id = 1; id <= 120; id++)
+              {...unpackedJson(), 'id': id, 'item_name': 'Stock item $id'},
+          ]);
+      await tester.tap(find.text('Ordered (120)'));
+      await tester.pumpAndSettle();
+      final cards = find.byType(OrderedGroupCard);
+      final mounted = cards.evaluate().length;
+      expect(mounted, inInclusiveRange(1, 19));
+      final first = tester.widget<OrderedGroupCard>(cards.first);
+      final progress = ItemSyncService.instance.snapshotItems;
+      final original = progress.value;
+      addTearDown(() => progress.value = original);
+      progress.value = 37;
+      await tester.pump();
+      expect(find.text('Downloaded 37 items'), findsOneWidget);
+      expect(tester.widget<OrderedGroupCard>(cards.first), same(first));
+    });
+
     testSessionWidgets('tapping a live item pushes the OrderItem id, not the Item id',
         (tester) async {
       useTallSurface(tester);

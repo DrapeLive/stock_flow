@@ -452,13 +452,16 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
             child: IndexedStack(
               index: _showOrders ? 1 : 0,
               children: [
-                summary,
+                TickerMode(enabled: !_showOrders, child: summary),
                 if (_ordersOpened)
-                  FilledButtonTheme(
-                    data: FilledButtonThemeData(style: _orangeButton()),
-                    child: CustomerLedgerOrders(
-                      key: _orderTab,
-                      customerId: widget.customerId!,
+                  TickerMode(
+                    enabled: _showOrders,
+                    child: FilledButtonTheme(
+                      data: FilledButtonThemeData(style: _orangeButton()),
+                      child: CustomerLedgerOrders(
+                        key: _orderTab,
+                        customerId: widget.customerId!,
+                      ),
                     ),
                   ),
               ],
@@ -471,10 +474,14 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
 
   Widget _tab(String label, IconData icon, bool orders) {
     final selected = _showOrders == orders;
-    void select() => setState(() {
-          _showOrders = orders;
-          _ordersOpened = _ordersOpened || orders;
-        });
+    void select() {
+      if (selected) return;
+      setState(() {
+        _showOrders = orders;
+        _ordersOpened = _ordersOpened || orders;
+      });
+    }
+
     return Expanded(
       child: Semantics(
         selected: selected,

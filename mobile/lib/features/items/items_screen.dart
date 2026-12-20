@@ -88,6 +88,12 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   int _catalogueRead = 0;
   Timer? _catalogueExpiry;
   Timer? _catalogueSearch;
+  final _syncStatusChanges = Listenable.merge([
+    ItemSyncService.instance.lastError,
+    ItemSyncService.instance.syncing,
+    ItemSyncService.instance.snapshotItems,
+    CatalogueImageCache.instance.coverage,
+  ]);
 
   bool get _showingRetainedStock =>
       AppConfig.localCatalogue &&
@@ -111,20 +117,12 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     Perf.start('items');
     ItemSyncService.instance.attach();
     ItemSyncService.instance.revision.addListener(_onStoreChanged);
-    ItemSyncService.instance.lastError.addListener(_onSyncMetaChanged);
-    ItemSyncService.instance.syncing.addListener(_onSyncMetaChanged);
-    ItemSyncService.instance.snapshotItems.addListener(_onSyncMetaChanged);
-    CatalogueImageCache.instance.coverage.addListener(_onSyncMetaChanged);
     _load();
   }
 
   @override
   void dispose() {
     ItemSyncService.instance.revision.removeListener(_onStoreChanged);
-    ItemSyncService.instance.lastError.removeListener(_onSyncMetaChanged);
-    ItemSyncService.instance.syncing.removeListener(_onSyncMetaChanged);
-    ItemSyncService.instance.snapshotItems.removeListener(_onSyncMetaChanged);
-    CatalogueImageCache.instance.coverage.removeListener(_onSyncMetaChanged);
     _catalogueExpiry?.cancel();
     _catalogueSearch?.cancel();
     super.dispose();
@@ -142,10 +140,6 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       _loading = false;
       _error = null;
     });
-  }
-
-  void _onSyncMetaChanged() {
-    if (mounted) setState(() {});
   }
 
   Future<void> _readCatalogue({bool append = false}) async {
@@ -358,76 +352,44 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   }
 
   List<ItemStockEntry> get _filteredItems {
-    var filtered = _items.where((i) => i.name.isNotEmpty).toList();
-    if (_tab == StockTab.inStock) {
-      filtered = filtered.where((i) => !_isItemOut(i)).toList();
-      filtered = filtered
-          .map((i) => ItemStockEntry(
-                id: i.id,
-                name: i.name,
-                type: i.type,
-                category: i.category,
-                price: i.price,
-                image: i.image,
-                variants: [
-                  for (final v in i.variants)
-                    if (!_isVariantOut(v, i.type ?? 'gents'))
-                      ItemVariantQR(
-                        id: v.id,
-                        qrCode: v.qrCode,
-                        image: v.image,
-                        sizes: v.sizes,
-                        totalStock: v.totalStock,
-                        displayOrder: v.displayOrder,
-                      ),
-                ],
-              ))
+    final query = _search.trim().toLowerCase();
+    final qr = _qrFilter?.toLowerCase() ?? '';
+    final category = _tab == StockTab.inStock ? _category?.name : null;
+    final inStock = _tab == StockTab.inStock;
+    final result = <ItemStockEntry>[];
+    for (final item in _items) {
+      if (item.name.isEmpty ||
+          (category != null && item.category != category) ||
+          (query.isNotEmpty && !item.name.toLowerCase().contains(query))) {
+        continue;
+      }
+      final variants = item.variants
+          .where(
+            (variant) =>
+                _isVariantOut(variant, item.type ?? 'gents') != inStock,
+          )
           .toList();
-    } else if (_tab == StockTab.outOfStock) {
-      filtered = filtered
-          .where((i) =>
-              _isItemOut(i) ||
-              i.variants.any((v) => _isVariantOut(v, i.type ?? 'gents')))
-          .toList();
-      filtered = filtered
-          .map((i) => ItemStockEntry(
-                id: i.id,
-                name: i.name,
-                type: i.type,
-                category: i.category,
-                price: i.price,
-                image: i.image,
-                variants: [
-                  for (final v in i.variants)
-                    if (_isVariantOut(v, i.type ?? 'gents'))
-                      ItemVariantQR(
-                        id: v.id,
-                        qrCode: v.qrCode,
-                        image: v.image,
-                        sizes: v.sizes,
-                        totalStock: v.totalStock,
-                        displayOrder: v.displayOrder,
-                      ),
-                ],
-              ))
-          .toList();
+      if (variants.isEmpty && (inStock || item.variants.isNotEmpty)) continue;
+      if (qr.isNotEmpty &&
+          !variants.any(
+            (variant) => (variant.qrCode ?? '').toLowerCase().contains(qr),
+          )) {
+        continue;
+      }
+      // The variants are immutable. Keep their identities for existing cards and image previews.
+      result.add(variants.length == item.variants.length
+          ? item
+          : ItemStockEntry(
+              id: item.id,
+              name: item.name,
+              type: item.type,
+              category: item.category,
+              price: item.price,
+              image: item.image,
+              variants: variants,
+            ));
     }
-    if (_tab == StockTab.inStock && _category != null) {
-      filtered = filtered.where((i) => i.category == _category!.name).toList();
-    }
-    if (_search.trim().isNotEmpty) {
-      final q = _search.trim().toLowerCase();
-      filtered =
-          filtered.where((i) => i.name.toLowerCase().contains(q)).toList();
-    }
-    if (_qrFilter != null && _qrFilter!.isNotEmpty) {
-      final qr = _qrFilter!.toLowerCase();
-      filtered = filtered
-          .where((i) => i.variants
-              .any((v) => (v.qrCode ?? '').toLowerCase().contains(qr)))
-          .toList();
-    }
-    return filtered;
+    return result;
   }
 
   List<UnpackedItem> get _filteredOrdered {
@@ -529,7 +491,8 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   Widget build(BuildContext context) {
     if (_items.isNotEmpty) _firstContent.submit('inventory', context);
     if (AppConfig.localCatalogue) ref.watch(sessionProvider);
-    final filtered = _filteredItems;
+    final filtered =
+        _tab == StockTab.ordered ? const <ItemStockEntry>[] : _filteredItems;
     final ordered = _filteredOrdered;
     final catalogueOwner = _hasRetainedCatalogue
         ? CatalogueSync.retainedOwner()
@@ -678,47 +641,57 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
             ),
           ),
           const SizedBox(height: 4),
-          if (!_hasRetainedCatalogue &&
-              (_loading && _items.isNotEmpty ||
-                  ItemSyncService.instance.syncing.value))
-            const LinearProgressIndicator(minHeight: 2),
-          if (ItemSyncService.instance.snapshotItems.value
-              case final int staged)
-            Text('Downloaded $staged items'),
-          if (CatalogueImageCache.instance.coverage.value
-              case final images? when images.failed > 0 || images.unavailable > 0)
-            Text('Offline images: ${images.retained} of ${images.authorized} saved'
-                '${images.lowStorage ? ' · Storage is low' : ''}'
-                '${images.unavailable > 0 ? ' · ${images.unavailable} unavailable from the source' : ''}'),
-          if (ItemSyncService.instance.lastError.value != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
-              child: Row(
-                children: [
-                  const Icon(Icons.cloud_off,
-                      size: 13, color: Color(0xFFB45309)),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '${ItemSyncService.instance.lastError.value!}${_showingRetainedStock ? ' Showing last synced stock.' : ''}',
-                      style: const TextStyle(
-                          fontSize: 11, color: Color(0xFFB45309)),
+          ListenableBuilder(
+            listenable: _syncStatusChanges,
+            builder: (context, _) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!_hasRetainedCatalogue &&
+                    (_loading && _items.isNotEmpty ||
+                        ItemSyncService.instance.syncing.value))
+                  const LinearProgressIndicator(minHeight: 2),
+                if (ItemSyncService.instance.snapshotItems.value
+                    case final int staged)
+                  Text('Downloaded $staged items'),
+                if (CatalogueImageCache.instance.coverage.value
+                    case final images?
+                    when images.failed > 0 || images.unavailable > 0)
+                  Text(
+                      'Offline images: ${images.retained} of ${images.authorized} saved'
+                      '${images.lowStorage ? ' · Storage is low' : ''}'
+                      '${images.unavailable > 0 ? ' · ${images.unavailable} unavailable from the source' : ''}'),
+                if (ItemSyncService.instance.lastError.value != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.cloud_off,
+                            size: 13, color: Color(0xFFB45309)),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '${ItemSyncService.instance.lastError.value!}${_showingRetainedStock ? ' Showing last synced stock.' : ''}',
+                            style: const TextStyle(
+                                fontSize: 11, color: Color(0xFFB45309)),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () =>
+                              ItemSyncService.instance.trigger(force: true),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            minimumSize: const Size(0, 32),
+                          ),
+                          child: const Text('Retry',
+                              style: TextStyle(
+                                  fontSize: 11, color: Color(0xFFB45309))),
+                        ),
+                      ],
                     ),
                   ),
-                  TextButton(
-                    onPressed: () =>
-                        ItemSyncService.instance.trigger(force: true),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      minimumSize: const Size(0, 32),
-                    ),
-                    child: const Text('Retry',
-                        style:
-                            TextStyle(fontSize: 11, color: Color(0xFFB45309))),
-                  ),
-                ],
-              ),
+              ],
             ),
+          ),
           Expanded(
             child: _loading && _items.isEmpty
                 ? const PageLoading()
@@ -738,22 +711,13 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                     : RefreshIndicator(
                         onRefresh: _refresh,
                         child: _tab == StockTab.ordered
-                            ? CartListChildren(children: _orderedContent(ordered))
+                            ? _orderedList(ordered)
                             : _stockList(filtered),
                       ),
           ),
         ],
       ),
     );
-  }
-
-  List<Widget> _orderedContent(List<UnpackedItem> ordered) {
-    return [
-      if (ordered.isEmpty)
-        _emptyBox('No ordered items', 'No unpacked items found')
-      else
-        _orderedList(ordered)
-    ];
   }
 
   Widget _stockList(List<ItemStockEntry> filtered) {
@@ -768,28 +732,38 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     }
     final visible = filtered.take(_visibleCount).toList(growable: false);
     final hasMore = _visibleCount < filtered.length || _hasMoreCatalogue;
-    final indices = {for (final (index, item) in visible.indexed) item.id: index};
+    final indices = {
+      for (final (index, item) in visible.indexed) item.id: index
+    };
     return ListView.builder(
+      key: PageStorageKey((_displayedCatalogueOwner, _tab)),
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 96),
       physics: const AlwaysScrollableScrollPhysics(),
       itemCount: visible.length + (hasMore ? 1 : 0),
-      findChildIndexCallback: (key) => key is ValueKey<int> ? indices[key.value] : null,
+      findChildIndexCallback: (key) =>
+          key is ValueKey<int> ? indices[key.value] : null,
       itemBuilder: (context, index) {
         if (index == visible.length) {
           return StockFlowButton(
-            label: _loadingMore ? 'Loading…' : _hasMoreCatalogue ? 'Show more'
-                : 'Show More (${filtered.length - _visibleCount} remaining)',
-            onPressed: _loadingMore ? null : () {
-              final needsPage = _hasMoreCatalogue && filtered.length < _visibleCount + _pageSize;
-              setState(() {
-                _visibleCount += _pageSize;
-                _loadingMore = needsPage;
-              });
-              if (needsPage) {
-                _catalogueSearch?.cancel();
-                unawaited(_readCatalogue(append: true));
-              }
-            },
+            label: _loadingMore
+                ? 'Loading…'
+                : _hasMoreCatalogue
+                    ? 'Show more'
+                    : 'Show More (${filtered.length - _visibleCount} remaining)',
+            onPressed: _loadingMore
+                ? null
+                : () {
+                    final needsPage = _hasMoreCatalogue &&
+                        filtered.length < _visibleCount + _pageSize;
+                    setState(() {
+                      _visibleCount += _pageSize;
+                      _loadingMore = needsPage;
+                    });
+                    if (needsPage) {
+                      _catalogueSearch?.cancel();
+                      unawaited(_readCatalogue(append: true));
+                    }
+                  },
             expand: false,
           );
         }
@@ -798,20 +772,21 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
           key: ValueKey(item.id),
           padding: const EdgeInsets.only(bottom: 8),
           child: _ItemCardView(
-        item: item,
-        orderGroups: _groupsFor(item.type ?? 'gents'),
-        expanded: _expanded.contains(item.id),
-        onToggle: () => setState(() {
-          if (_expanded.contains(item.id)) {
-            _expanded.remove(item.id);
-          } else {
-            _expanded.add(item.id);
-          }
-        }),
-        onEdit: () => context.push('/admin/items/edit/${item.id}'),
-        onPrintAll: () => context.push('/admin/items/qr-print?item=${item.id}'),
-        onPrintQR: (qr) =>
-            context.push('/admin/items/qr/${Uri.encodeComponent(qr)}'),
+            item: item,
+            orderGroups: _groupsFor(item.type ?? 'gents'),
+            expanded: _expanded.contains(item.id),
+            onToggle: () => setState(() {
+              if (_expanded.contains(item.id)) {
+                _expanded.remove(item.id);
+              } else {
+                _expanded.add(item.id);
+              }
+            }),
+            onEdit: () => context.push('/admin/items/edit/${item.id}'),
+            onPrintAll: () =>
+                context.push('/admin/items/qr-print?item=${item.id}'),
+            onPrintQR: (qr) =>
+                context.push('/admin/items/qr/${Uri.encodeComponent(qr)}'),
           ),
         );
       },
@@ -819,20 +794,35 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   }
 
   Widget _orderedList(List<UnpackedItem> ordered) {
+    if (ordered.isEmpty) {
+      return CartListChildren(children: [
+        _emptyBox('No ordered items', 'No unpacked items found'),
+      ]);
+    }
     final groups = <String, List<UnpackedItem>>{};
     for (final item in ordered) {
       (groups[item.itemName] ??= []).add(item);
     }
     final names = groups.keys.toList()..sort(compareItemNamesDesc);
-    return Column(
-      children: [
-        for (final name in names)
-          OrderedGroupCard(
-            group: groups[name]!,
-            onTap: () =>
-                context.push('/admin/items/ordered/${groups[name]!.first.id}'),
+    final indices = {for (final (index, name) in names.indexed) name: index};
+    return ListView.builder(
+      key: PageStorageKey((_displayedCatalogueOwner, StockTab.ordered)),
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 96),
+      physics: const AlwaysScrollableScrollPhysics(),
+      itemCount: names.length,
+      findChildIndexCallback: (key) =>
+          key is ValueKey<String> ? indices[key.value] : null,
+      itemBuilder: (context, index) {
+        final name = names[index];
+        final group = groups[name]!;
+        return KeyedSubtree(
+          key: ValueKey(name),
+          child: OrderedGroupCard(
+            group: group,
+            onTap: () => context.push('/admin/items/ordered/${group.first.id}'),
           ),
-      ],
+        );
+      },
     );
   }
 
@@ -900,14 +890,15 @@ class _TabChip extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
             color: active ? Colors.white : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
-            boxShadow: active
-                ? const [BoxShadow(color: Colors.black12, blurRadius: 3)]
-                : null,
           ),
           child: Text(
             label,

@@ -688,78 +688,82 @@ class _TallyImportedMastersScreenState
         icon: Icons.inventory_2_outlined,
       );
     }
+    final showLimit = _stockTotal > _stock.length;
     return RefreshIndicator(
       onRefresh: _load,
-      child: ListView(
+      child: ListView.builder(
+        key: PageStorageKey(('imported-stock', _connectionId)),
         padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
-        children: [
-          if (_stockTotal > _stock.length)
-            const Padding(
+        itemCount: rows.length + (showLimit ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (showLimit && index == 0) {
+            return const Padding(
               padding: EdgeInsets.only(bottom: 9),
               child: Text(
                 'Showing the first 500 imported items. Use search to narrow the list.',
                 style: TextStyle(fontSize: 11, color: AppColors.textMuted),
               ),
-            ),
-          for (final row in rows)
-            Container(
-              margin: const EdgeInsets.only(bottom: 9),
-              child: TallyCard(
-                padding: EdgeInsets.zero,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              tallyText(row['name']),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                              ),
+            );
+          }
+          final row = rows[showLimit ? index - 1 : index];
+          return Container(
+            margin: const EdgeInsets.only(bottom: 9),
+            child: TallyCard(
+              padding: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tallyText(row['name']),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              row['catalog_only'] == true
-                                  ? 'Unit ${tallyText(row['unit'], 'Not provided')}'
-                                  : 'Unit ${tallyText(row['unit'], 'Not provided')} • HSN ${tallyText(row['hsn'], 'Not provided')}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppColors.grayFg,
-                              ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            row['catalog_only'] == true
+                                ? 'Unit ${tallyText(row['unit'], 'Not provided')}'
+                                : 'Unit ${tallyText(row['unit'], 'Not provided')} • HSN ${tallyText(row['hsn'], 'Not provided')}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.grayFg,
                             ),
-                            Text(
-                              'Group ${tallyText(row['parent_group'], 'Not provided')}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppColors.grayFg,
-                              ),
+                          ),
+                          Text(
+                            'Group ${tallyText(row['parent_group'], 'Not provided')}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppColors.grayFg,
                             ),
-                            const SizedBox(height: 4),
-                            if (row['catalog_only'] == true)
-                              _statusPill('Catalog only')
-                            else if (row['verified_at'] != null)
-                              const TallyStatusPill('VERIFIED'),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(height: 4),
+                          if (row['catalog_only'] == true)
+                            _statusPill('Catalog only')
+                          else if (row['verified_at'] != null)
+                            const TallyStatusPill('VERIFIED'),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      const Icon(Icons.chevron_right, color: AppColors.grayFg),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Icon(Icons.chevron_right, color: AppColors.grayFg),
+                  ],
                 ),
               ),
             ),
-        ],
+          );
+        },
       ),
     );
   }
