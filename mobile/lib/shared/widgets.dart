@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -493,6 +494,7 @@ class AppImage extends StatelessWidget {
       this.fit = BoxFit.cover,
       this.iconSize = 22,
       this.previewEnabled = false,
+      this.fallbackUrls = const [],
       this.retainedCatalogue = true});
   final String? url;
   final BoxFit fit;
@@ -503,14 +505,16 @@ class AppImage extends StatelessWidget {
   /// are reused. The tap target is the image only (wrapped with
   /// `HitTestBehavior.opaque`); empty images stay as non-tappable placeholders.
   final bool previewEnabled;
+  final List<String> fallbackUrls;
   final bool retainedCatalogue;
 
   @override
   Widget build(BuildContext context) {
-    final resolved = url == null || url!.isEmpty ? '' : AppConfig.resolveImageUrl(url);
-    if (resolved.isEmpty) {
+    final photos = _resolvedPhotos(url, fallbackUrls);
+    if (photos.isEmpty) {
       return _placeholder();
     }
+    final resolved = photos.first;
     // Decode at the displayed on-screen size instead of the full file
     // resolution (server images are up to 1024px). This slashes memory and
     // decode cost for small list thumbnails.
@@ -526,7 +530,7 @@ class AppImage extends StatelessWidget {
           fallback: iconSize,
         );
         if (retainedCatalogue && _usesCatalogueImage(resolved)) {
-          return _ScopedCataloguePhoto(resolved, fit: fit, decodeSide: decodeSide,
+          return _ScopedCataloguePhoto(photos.where(_usesCatalogueImage).toList(), fit: fit, decodeSide: decodeSide,
               placeholder: _placeholder());
         }
         return CachedNetworkImage(
@@ -546,7 +550,8 @@ class AppImage extends StatelessWidget {
     if (!previewEnabled) return image;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => showImagePreview(context, url, retainedCatalogue: retainedCatalogue),
+      onTap: () => showImagePreview(context, url,
+          retainedCatalogue: retainedCatalogue, fallbackUrls: fallbackUrls),
       child: image,
     );
   }
@@ -569,9 +574,9 @@ class AppImage extends StatelessWidget {
 /// when there is no actual image. Closes via Android back, the close button,
 /// or by tapping anywhere.
 Future<void> showImagePreview(BuildContext context, String? path,
-    {bool retainedCatalogue = true}) async {
-  final resolved = path == null || path.isEmpty ? '' : AppConfig.resolveImageUrl(path);
-  if (resolved.isEmpty) return;
+    {bool retainedCatalogue = true, List<String> fallbackUrls = const []}) async {
+  final photos = _resolvedPhotos(path, fallbackUrls);
+  if (photos.isEmpty) return;
   await showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -581,17 +586,18 @@ Future<void> showImagePreview(BuildContext context, String? path,
     transitionBuilder: (_, animation, __, child) =>
         FadeTransition(opacity: animation, child: child),
     pageBuilder: (ctx, _, __) => _ImagePreview(
-        resolved: resolved, retainedCatalogue: retainedCatalogue),
+        photos: photos, retainedCatalogue: retainedCatalogue),
   );
 }
 
 class _ImagePreview extends StatelessWidget {
-  const _ImagePreview({required this.resolved, required this.retainedCatalogue});
-  final String resolved;
+  const _ImagePreview({required this.photos, required this.retainedCatalogue});
+  final List<String> photos;
   final bool retainedCatalogue;
 
   @override
   Widget build(BuildContext context) {
+    final resolved = photos.first;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => Navigator.of(context).pop(),
@@ -601,7 +607,7 @@ class _ImagePreview extends StatelessWidget {
             Positioned.fill(
               child: Center(
                 child: retainedCatalogue && _usesCatalogueImage(resolved)
-                    ? _ScopedCataloguePhoto(resolved, fit: BoxFit.contain,
+                    ? _ScopedCataloguePhoto(photos.where(_usesCatalogueImage).toList(), fit: BoxFit.contain,
                         placeholder: const Icon(Icons.image_outlined, color: Colors.white54))
                     : CachedNetworkImage(
                   imageUrl: resolved,
@@ -644,10 +650,15 @@ class _ImagePreview extends StatelessWidget {
 bool _usesCatalogueImage(String url) => CatalogueImageCache.enabled &&
     AppConfig.catalogueImageUrl(url, ApiClient.dio.options.baseUrl) != null;
 
+List<String> _resolvedPhotos(String? url, List<String> fallbackUrls) => {
+  for (final path in [url, ...fallbackUrls])
+    if (path != null && path.isNotEmpty) AppConfig.resolveImageUrl(path),
+}.toList(growable: false);
+
 class _ScopedCataloguePhoto extends StatelessWidget {
-  const _ScopedCataloguePhoto(this.url,
+  const _ScopedCataloguePhoto(this.photos,
       {required this.fit, required this.placeholder, this.decodeSide});
-  final String url;
+  final List<String> photos;
   final BoxFit fit;
   final Widget placeholder;
   final int? decodeSide;
@@ -660,16 +671,17 @@ class _ScopedCataloguePhoto extends StatelessWidget {
       final owner = CatalogueSync.retainedOwner();
       if (owner == null) return placeholder;
       return _RetainedCataloguePhoto(
-          key: ValueKey((owner, url, CatalogueImageCache.instance.accessRevision.value)),
-          url: url, fit: fit, decodeSide: decodeSide, placeholder: placeholder);
+          key: ValueKey((owner, photos.join('\n'), CatalogueImageCache.instance.accessRevision.value)),
+          owner: owner, photos: photos, fit: fit, decodeSide: decodeSide, placeholder: placeholder);
     },
   );
 }
 
 class _RetainedCataloguePhoto extends StatefulWidget {
-  const _RetainedCataloguePhoto({super.key, required this.url, required this.fit,
+  const _RetainedCataloguePhoto({super.key, required this.owner, required this.photos, required this.fit,
       required this.decodeSide, required this.placeholder});
-  final String url;
+  final String owner;
+  final List<String> photos;
   final BoxFit fit;
   final int? decodeSide;
   final Widget placeholder;
@@ -679,7 +691,46 @@ class _RetainedCataloguePhoto extends StatefulWidget {
 }
 
 class _RetainedCataloguePhotoState extends State<_RetainedCataloguePhoto> {
-  late final _image = CatalogueImageCache.instance.visible(widget.url);
+  Future<({File file, int deadline})?>? _image;
+  StreamSubscription<(String, String)>? _savedPhotos;
+  bool _pending = false;
+  bool _hasImage = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _image = _load();
+    _savedPhotos = CatalogueImageCache.instance.savedPhotos.listen((photo) {
+      if (mounted && !_pending && !_hasImage && photo.$1 == widget.owner &&
+          widget.photos.contains(photo.$2)) {
+        setState(() => _image = _load());
+      }
+    });
+  }
+
+  Future<({File file, int deadline})?> _load() async {
+    _pending = true;
+    try {
+      for (final url in widget.photos) {
+        if (!mounted || CatalogueSync.retainedOwner() != widget.owner) break;
+        final result = await CatalogueImageCache.instance.visible(url)
+            .catchError((Object _) => null);
+        if (result != null) {
+          _hasImage = true;
+          return result;
+        }
+      }
+      return null;
+    } finally {
+      _pending = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_savedPhotos?.cancel());
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<({File file, int deadline})?>(

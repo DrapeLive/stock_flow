@@ -64,6 +64,8 @@ class CatalogueImageCache {
   ));
   final coverage = ValueNotifier<ImageCoverage?>(null);
   final accessRevision = ValueNotifier<int>(0);
+  final _savedPhotos = StreamController<(String, String)>.broadcast();
+  Stream<(String, String)> get savedPhotos => _savedPhotos.stream;
   final _visible = Queue<_ImageJob>();
   final _background = Queue<_ImageJob>();
   final _jobs = <(String, String), _ImageJob>{};
@@ -74,9 +76,9 @@ class CatalogueImageCache {
   Future<void>? _scan;
   String? _pendingOwner;
   String? _blockedOwner;
-  (String, int, String)? _publication;
   (String, int)? _authorizedImages;
-  (String, int, String)? _complete;
+  (String, int)? _scannedImages;
+  DateTime? _retryImagesAt;
   Timer? _expiry;
   int? _deadline;
 
@@ -159,18 +161,22 @@ class CatalogueImageCache {
     if (!_current(owner, epoch) || state == null || deadline == null) return;
     final slot = state['slot'] as int;
     final previousCoverage = coverage.value;
-    final publication = (owner, slot, state['cursor'] as String);
-    _lease(deadline);
-    if (_publication != publication) {
-      _publication = publication;
-      coverage.value = null;
-    }
     final authorization = (owner, state['image_revision'] as int);
+    _lease(deadline);
     if (_authorizedImages != authorization) {
       _authorizedImages = authorization;
+      coverage.value = null;
       accessRevision.value++;
     }
-    if (_complete == publication) return;
+    // Stock-only deltas advance the catalogue cursor without changing any
+    // image references. Reuse the last census for the same image revision.
+    final retryAt = _retryImagesAt;
+    if (_scannedImages == authorization && coverage.value != null &&
+        (retryAt == null || DateTime.now().isBefore(retryAt))) {
+      return;
+    }
+    bool sameImages(Map<String, Object?>? latest) =>
+        latest?['slot'] == slot && latest?['image_revision'] == authorization.$2;
     await _prune(owner, slot, epoch);
     var after = '';
     var retained = 0;
@@ -180,8 +186,7 @@ class CatalogueImageCache {
     var low = false;
     while (_current(owner, epoch)) {
       final latest = await _store.state(owner);
-      if (latest?['slot'] != slot || latest?['cursor'] != publication.$3)
-        return;
+      if (!sameImages(latest)) return;
       final urls = await _store.imageUrls(owner, slot, after, 64);
       if (urls.isEmpty) break;
       for (final url in urls) {
@@ -204,10 +209,10 @@ class CatalogueImageCache {
     }
     final latest = await _store.state(owner);
     if (!_current(owner, epoch) ||
-        latest?['slot'] != slot ||
-        latest?['cursor'] != publication.$3 ||
-        await _store.offlineDeadline(owner) == null || !_current(owner, epoch))
+        !sameImages(latest) ||
+        await _store.offlineDeadline(owner) == null || !_current(owner, epoch)) {
       return;
+    }
     coverage.value = (
       authorized: retained + unavailable + failed,
       retained: retained,
@@ -219,7 +224,10 @@ class CatalogueImageCache {
     if (previousCoverage != null && previousCoverage.failed > failed) {
       accessRevision.value++;
     }
-    if (failed == 0 && unavailable == 0) _complete = publication;
+    _scannedImages = authorization;
+    _retryImagesAt = failed > 0
+        ? DateTime.now().add(const Duration(minutes: 1))
+        : unavailable > 0 ? DateTime.now().add(const Duration(minutes: 30)) : null;
   }
 
   Future<void> _prune(String owner, int slot, int epoch) async {
@@ -249,6 +257,18 @@ class CatalogueImageCache {
     final before = await _store.imageDeadline(owner, url);
     if (before == null || !_current(owner, epoch)) return null;
     _lease(before);
+    final directory = await _directory();
+    final cached = File('${directory.path}/${fileKey(owner, url)}');
+    final version = await _store.imageVersion(owner, url);
+    // A stored thumbnail can render immediately while both download slots
+    // are busy. It still has to belong to the current authorized projection.
+    if (version?['hash'] is String &&
+        await cached.exists() && await cached.length() == version?['bytes']) {
+      final deadline = await _store.imageDeadline(owner, url);
+      return deadline != null && _current(owner, epoch)
+          ? (file: cached, deadline: deadline)
+          : null;
+    }
     final result = await _obtain(owner, url, epoch, foreground: true);
     final deadline = await _store.imageDeadline(owner, url);
     final file = result.file;
@@ -392,6 +412,7 @@ class CatalogueImageCache {
       if (!await allowed()) return _failed;
       await temp.rename(file.path);
       await _store.saveImageVersion(owner, url, digest.toString(), received);
+      if (_current(owner, job.epoch)) _savedPhotos.add((owner, url));
       return (state: _State.ready, file: file, bytes: received);
     } on FileSystemException catch (error) {
       return error.osError?.errorCode == 28 ||
@@ -429,7 +450,8 @@ class CatalogueImageCache {
     _pendingOwner = null;
     _cancel.cancel();
     _cancel = CancelToken();
-    _complete = _publication = null;
+    _scannedImages = null;
+    _retryImagesAt = null;
     _authorizedImages = null;
     _expiry?.cancel();
     _deadline = null;

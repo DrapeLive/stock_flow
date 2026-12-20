@@ -27,6 +27,23 @@ Map<String, dynamic> item(int id, String name, List<Map<String, dynamic>> varian
     };
 
 void main() {
+  test('retained stock uses an available variant photo when the cover is blank', () {
+    for (final cover in [null, '']) {
+      final entries = ItemSyncData.toEntries([
+        {
+          'id': 1,
+          'name': 'Fixture item',
+          'thumb': cover,
+          'variants': [
+            {'id': 11, 'image': ''},
+            {'id': 12, 'image': '/media/items/variant.webp'},
+          ],
+        },
+      ]);
+      expect(entries.single.image, '/media/items/variant.webp');
+    }
+  });
+
   group('ItemSyncData.shouldUpsert', () {
     test('inserts when missing locally', () {
       expect(ItemSyncData.shouldUpsert(null, item(1, 'Shirt', [])), isTrue);

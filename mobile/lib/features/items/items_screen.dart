@@ -74,11 +74,15 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   ItemCategory? _category;
   List<ItemCategory> _categories = const [];
   final Set<int> _expanded = {};
-  int _visibleCount = 40;
+  static const _pageSize = 40;
+  int _visibleCount = _pageSize;
   bool _loading = true;
   String? _error;
   bool _hasMoreCatalogue = false;
   bool _hasRetainedCatalogue = false;
+  bool _loadingMore = false;
+  (int, String)? _cataloguePublication;
+  (StockTab, String, String, String)? _catalogueQuery;
   String? _displayedCatalogueOwner;
   int _catalogueRead = 0;
   Timer? _catalogueExpiry;
@@ -143,71 +147,119 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _readCatalogue() async {
+  Future<void> _readCatalogue({bool append = false}) async {
     final owner = CatalogueSync.retainedOwner();
     final tag = ++_catalogueRead;
+    bool current() => mounted && tag == _catalogueRead &&
+        CatalogueSync.retainedOwner() == owner;
     if (owner == null) {
-      if (mounted) setState(() => _items = const []);
+      if (mounted) {
+        setState(() {
+          _items = const [];
+          _hasMoreCatalogue = false;
+          _hasRetainedCatalogue = false;
+          _loadingMore = false;
+        });
+      }
       return;
     }
     final search = _search.trim();
     final qr = _qrFilter ?? '';
     final category = _tab == StockTab.inStock ? _category?.name ?? '' : '';
-    List<ItemStockEntry> items = const [];
+    final tab = _tab;
+    final query = (tab, search, qr, category);
+    append = append && _catalogueQuery == query && _showingRetainedStock;
+    final visible = _visibleCount;
+    final items = append ? [..._items] : <ItemStockEntry>[];
+    var before = items.lastOrNull?.id ?? (1 << 62);
+    var publication = append ? _cataloguePublication : null;
+    var groups = _orderGroups;
+    var matches = items.where((item) => _matchesStockTab(item, tab, groups, qr)).length;
     var more = false;
-    var hasRetainedCatalogue = false;
+    int? expiry;
     try {
-      final cached = await CatalogueDatabase.instance.read(owner,
-          limit: _visibleCount + 40,
-          search: search,
-          qr: qr,
-          category: category);
-      if (!mounted || tag != _catalogueRead || CatalogueSync.retainedOwner() != owner) {
-        return;
-      }
-      if (cached != null) {
-        items = ItemSyncData.toEntries(cached.rows);
-        more = cached.more;
-        final options = jsonDecode(cached.state['options'] as String)
-            as Map<String, dynamic>;
-        final groups =
-            options['order_creation_sizes_by_type'] as Map<String, dynamic>?;
-        if (groups != null) {
-          _orderGroups = {
-            for (final entry in groups.entries)
-              entry.key: List<String>.from(entry.value as List)
-          };
+      do {
+        final cached = await CatalogueDatabase.instance.read(owner,
+            limit: publication == null ? 2 * _pageSize : _pageSize,
+            before: before, search: search, qr: qr,
+            category: category);
+        if (!current()) return;
+        if (cached == null) {
+          items.clear();
+          expiry = null;
+          break;
         }
-        _catalogueExpiry?.cancel();
-        final expires = cached.state['expires_at'] as int;
-        _catalogueExpiry = Timer(
-            Duration(
-                milliseconds: expires - DateTime.now().millisecondsSinceEpoch),
-            () => unawaited(_readCatalogue()));
-        hasRetainedCatalogue = true;
-      }
+        final readPublication = (
+          cached.state['slot'] as int, cached.state['cursor'] as String,
+        );
+        if (publication != null && readPublication != publication) {
+          // A committed delta or replacement arrived between local pages.
+          // Rebuild the visible window from that publication.
+          await _readCatalogue();
+          return;
+        }
+        publication = readPublication;
+        if (expiry == null) {
+          final options = jsonDecode(cached.state['options'] as String)
+              as Map<String, dynamic>;
+          groups = _sizeGroups(options);
+        }
+        expiry = cached.state['expires_at'] as int;
+        final rows = ItemSyncData.toEntries(cached.rows);
+        items.addAll(rows);
+        matches += rows.where((item) => _matchesStockTab(item, tab, groups, qr)).length;
+        before = rows.lastOrNull?.id ?? before;
+        more = cached.more;
+      } while (more && tab != StockTab.ordered && matches <= visible);
     } catch (_) {
-      // Use the current authorized API when SQLite is unavailable.
+      if (!current()) return;
+      // The legacy live fallback still serves a device whose local DB fails.
       try {
-        items = await repos.item.liveStockList();
+        final live = await repos.item.liveStockList();
+        items..clear()..addAll(live);
       } catch (_) {
-        items = const [];
+        items.clear();
       }
+      expiry = null;
+      more = false;
     }
-    if (!mounted || tag != _catalogueRead || CatalogueSync.retainedOwner() != owner) {
-      return;
+    if (!current()) return;
+    final retained = expiry != null && expiry > DateTime.now().millisecondsSinceEpoch;
+    if (expiry != null && !retained) items.clear();
+    _catalogueExpiry?.cancel();
+    if (retained) {
+      _catalogueExpiry = Timer(
+          Duration(milliseconds: expiry - DateTime.now().millisecondsSinceEpoch),
+          () {
+        if (!mounted) return;
+        setState(() {
+          _items = const [];
+          _hasRetainedCatalogue = false;
+        });
+        unawaited(_readCatalogue());
+      });
     }
     setState(() {
       _displayedCatalogueOwner = owner;
       _items = items;
-      _hasMoreCatalogue = more;
-      _hasRetainedCatalogue = hasRetainedCatalogue;
+      _cataloguePublication = retained ? publication : null;
+      _catalogueQuery = retained ? query : null;
+      _orderGroups = groups;
+      _hasMoreCatalogue = retained && more;
+      _hasRetainedCatalogue = retained;
+      _loadingMore = false;
       if (items.isNotEmpty || _showingRetainedStock) _loading = false;
     });
+    if (items.isNotEmpty || retained) Perf.end('items', 'TTC');
   }
 
+  Map<String, List<String>> _sizeGroups(Map<String, dynamic> options) => {
+    for (final entry in (options['order_creation_sizes_by_type'] as Map? ?? const {}).entries)
+      entry.key as String: List<String>.from(entry.value as List? ?? const []),
+  };
+
   void _refreshCatalogueQuery() {
-    if (!AppConfig.localCatalogue) return;
+    if (!AppConfig.localCatalogue || _tab == StockTab.ordered) return;
     _catalogueSearch?.cancel();
     _catalogueSearch = Timer(const Duration(milliseconds: 100), _readCatalogue);
   }
@@ -220,32 +272,27 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     // Items render instantly from the synced store (offline-safe); the network
     // round only brightens detail in the background.
     if (AppConfig.localCatalogue) {
-      unawaited(_readCatalogue());
+      await _readCatalogue();
     } else {
       _items = ItemStore.instance.entries();
+      Perf.end('items', 'TTC');
     }
-    Perf.end('items', 'TTC');
+    if (!mounted) return;
     unawaited(ItemSyncService.instance.refreshIfNeeded());
     try {
       final results = await Future.wait([
         repos.order.unpacked(),
-        repos.item.sizeRanges(),
+        if (!_showingRetainedStock || _orderGroups.isEmpty) repos.item.sizeRanges(),
       ]);
       final u = (results[0] as List)
           .map((e) => UnpackedItem.fromJson((e as Map).cast<String, dynamic>()))
           .toList();
-      final byType =
-          (results[1] as Map<String, dynamic>)['order_creation_sizes_by_type']
-                  as Map<String, dynamic>? ??
-              const <String, dynamic>{};
-      final groups = <String, List<String>>{
-        for (final entry in byType.entries)
-          entry.key: List<String>.from(entry.value as List? ?? const []),
-      };
       if (mounted) {
         setState(() {
           _unpacked = u;
-          _orderGroups = groups;
+          if (results.length > 1 && (!_showingRetainedStock || _orderGroups.isEmpty)) {
+            _orderGroups = _sizeGroups(results[1] as Map<String, dynamic>);
+          }
           _loading = false;
         });
       }
@@ -278,6 +325,24 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
         itemType: item.type ?? 'gents',
         orderGroups: _groupsFor(item.type ?? 'gents'),
       );
+
+  bool _matchesStockTab(ItemStockEntry item, StockTab tab,
+      Map<String, List<String>> groups, String qr) {
+    if (item.name.isEmpty) return false;
+    final type = item.type ?? 'gents';
+    final orderGroups = groups[type == 'kids' ? 'kids' : 'gents'] ?? const [];
+    if (item.variants.isEmpty) return tab == StockTab.outOfStock && qr.isEmpty;
+    final wantedQr = qr.toLowerCase();
+    return item.variants.any((variant) {
+      if (wantedQr.isNotEmpty &&
+          !(variant.qrCode ?? '').toLowerCase().contains(wantedQr)) {
+        return false;
+      }
+      final unavailable = variantOutOfStock(
+          sizes: variant.sizes, itemType: type, orderGroups: orderGroups);
+      return tab == StockTab.inStock ? !unavailable : unavailable;
+    });
+  }
 
   List<ItemStockEntry> get _filteredItems {
     var filtered = _items.where((i) => i.name.isNotEmpty).toList();
@@ -392,7 +457,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       _search = '';
       _qrFilter = null;
       if (_tab == StockTab.inStock) _category = null;
-      _visibleCount = 40;
+      _visibleCount = _pageSize;
     });
     _refreshCatalogueQuery();
   }
@@ -429,9 +494,22 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     }
     setState(() {
       _category = picked;
-      _visibleCount = 40;
+      _visibleCount = _pageSize;
     });
     _refreshCatalogueQuery();
+  }
+
+  void _selectTab(StockTab tab) {
+    if (_tab == tab) return;
+    setState(() {
+      _tab = tab;
+      _visibleCount = _pageSize;
+      _loadingMore = false;
+    });
+    if (AppConfig.localCatalogue && tab != StockTab.ordered) {
+      _catalogueSearch?.cancel();
+      unawaited(_readCatalogue());
+    }
   }
 
   @override
@@ -490,7 +568,10 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                         : 'Search items...',
                     value: _search,
                     onChanged: (v) {
-                      setState(() => _search = v);
+                      setState(() {
+                        _search = v;
+                        _visibleCount = _pageSize;
+                      });
                       _refreshCatalogueQuery();
                     },
                   ),
@@ -559,19 +640,19 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                       if (_tab == StockTab.inStock) {
                         _openCategorySelector();
                       } else {
-                        setState(() => _tab = StockTab.inStock);
+                        _selectTab(StockTab.inStock);
                       }
                     },
                   ),
                   _TabChip(
                     label: 'Stock Out ($_outOfStockCount)',
                     active: _tab == StockTab.outOfStock,
-                    onTap: () => setState(() => _tab = StockTab.outOfStock),
+                    onTap: () => _selectTab(StockTab.outOfStock),
                   ),
                   _TabChip(
                     label: 'Ordered (${ordered.length})',
                     active: _tab == StockTab.ordered,
-                    onTap: () => setState(() => _tab = StockTab.ordered),
+                    onTap: () => _selectTab(StockTab.ordered),
                   ),
                 ],
               ),
@@ -637,11 +718,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                       )
                     : RefreshIndicator(
                         onRefresh: _refresh,
-                        child: CartListChildren(
-                          children: _tab == StockTab.ordered
-                              ? _orderedContent(ordered)
-                              : _stockContent(filtered),
-                        ),
+                        child: _tab == StockTab.ordered
+                            ? CartListChildren(children: _orderedContent(ordered))
+                            : _stockList(filtered),
                       ),
           ),
         ],
@@ -658,19 +737,48 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     ];
   }
 
-  List<Widget> _stockContent(List<ItemStockEntry> filtered) {
+  Widget _stockList(List<ItemStockEntry> filtered) {
     if (filtered.isEmpty && !_hasMoreCatalogue) {
-      return [
+      return CartListChildren(children: [
         _emptyBox(
             'No items found',
             _hasActiveFilters
                 ? 'Try a different search'
                 : 'No items in this category')
-      ];
+      ]);
     }
-    final result = <Widget>[];
-    for (final item in filtered.take(_visibleCount)) {
-      result.add(_ItemCardView(
+    final visible = filtered.take(_visibleCount).toList(growable: false);
+    final hasMore = _visibleCount < filtered.length || _hasMoreCatalogue;
+    final indices = {for (final (index, item) in visible.indexed) item.id: index};
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 96),
+      physics: const AlwaysScrollableScrollPhysics(),
+      itemCount: visible.length + (hasMore ? 1 : 0),
+      findChildIndexCallback: (key) => key is ValueKey<int> ? indices[key.value] : null,
+      itemBuilder: (context, index) {
+        if (index == visible.length) {
+          return StockFlowButton(
+            label: _loadingMore ? 'Loading…' : _hasMoreCatalogue ? 'Show more'
+                : 'Show More (${filtered.length - _visibleCount} remaining)',
+            onPressed: _loadingMore ? null : () {
+              final needsPage = _hasMoreCatalogue && filtered.length < _visibleCount + _pageSize;
+              setState(() {
+                _visibleCount += _pageSize;
+                _loadingMore = needsPage;
+              });
+              if (needsPage) {
+                _catalogueSearch?.cancel();
+                unawaited(_readCatalogue(append: true));
+              }
+            },
+            expand: false,
+          );
+        }
+        final item = visible[index];
+        return Padding(
+          key: ValueKey(item.id),
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _ItemCardView(
         item: item,
         orderGroups: _groupsFor(item.type ?? 'gents'),
         expanded: _expanded.contains(item.id),
@@ -685,22 +793,10 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
         onPrintAll: () => context.push('/admin/items/qr-print?item=${item.id}'),
         onPrintQR: (qr) =>
             context.push('/admin/items/qr/${Uri.encodeComponent(qr)}'),
-      ));
-      result.add(const SizedBox(height: 8));
-    }
-    if (_visibleCount < filtered.length || _hasMoreCatalogue) {
-      result.add(StockFlowButton(
-        label: _hasMoreCatalogue
-            ? 'Show more'
-            : 'Show More (${filtered.length - _visibleCount} remaining)',
-        onPressed: () {
-          setState(() => _visibleCount += 40);
-          _refreshCatalogueQuery();
-        },
-        expand: false,
-      ));
-    }
-    return result;
+          ),
+        );
+      },
+    );
   }
 
   Widget _orderedList(List<UnpackedItem> ordered) {
@@ -746,7 +842,10 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       builder: (ctx) => _QrScanSheet(
         onScanned: (qr) {
           Navigator.pop(ctx);
-          setState(() => _qrFilter = qr);
+          setState(() {
+            _qrFilter = qr;
+            _visibleCount = _pageSize;
+          });
           _refreshCatalogueQuery();
         },
       ),
@@ -1030,11 +1129,7 @@ class _ItemCardView extends StatelessWidget {
               padding: const EdgeInsets.all(8),
               child: Row(
                 children: [
-                  GestureDetector(
-                    onTap: (item.image?.isNotEmpty ?? false)
-                        ? () => showImagePreview(context, item.image)
-                        : null,
-                    child: Container(
+                  Container(
                       width: 52,
                       height: 52,
                       decoration: BoxDecoration(
@@ -1042,8 +1137,12 @@ class _ItemCardView extends StatelessWidget {
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: const Color(0xFFF3F4F6)),
                       ),
-                      child: AppImage(item.image, iconSize: 20),
-                    ),
+                    child: AppImage(item.image, iconSize: 20,
+                        fallbackUrls: [
+                          for (final variant in variants)
+                            if (variant.image case final String url) url,
+                        ],
+                        previewEnabled: true),
                   ),
                   const SizedBox(width: 10),
                   Expanded(

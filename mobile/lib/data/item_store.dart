@@ -109,7 +109,15 @@ abstract final class ItemSyncData {
           type: item['type'] as String?,
           category: s(item['category']),
           price: s(item['price']),
-          image: item['thumb'] as String?,
+          image: switch (item['thumb']) {
+            final String url when url.isNotEmpty => url,
+            _ => (item['variants'] as List? ?? const [])
+                .whereType<Map>()
+                .map((variant) => variant['image'])
+                .whereType<String>()
+                .where((url) => url.isNotEmpty)
+                .firstOrNull,
+          },
           variants: asList(
             item['variants'],
             (v) => ItemVariantQR(
