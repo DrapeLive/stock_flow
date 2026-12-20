@@ -466,6 +466,8 @@ The shared financial publisher now links safely reobserved vouchers from earlier
 
 The first installed retry on `8e235825` exposed a second same-marker case on an ordinary imported voucher. Tally assigned a different display number at the same AlterID while all accounting evidence matched. The import now applies the same existing display-only comparison to both imported financial vouchers and vouchers linked to execution receipts. A read-only preflight of all 2,119 staged vouchers and 2,123 ledger balances passed these checks with publication writes disabled.
 
+On the existing test backend running `e9d15ac9`, the installed Windows connector 1.0.57 started scheduled request 171 without operator action. Financial run 256 finalized successfully at 00:33:56 IST on 21 December 2026. Publication 256 for `dataset:1@9` contains 2,119 vouchers, 2,123 reconciled ledger balances and all ten verified XML execution associations. The ten original receipt records, ten original voucher projections, fifteen archived verified versions and historical publications 11 and 181 were preserved. The outstanding worker continued automatically and committed the first native ledger report groups. Full outstanding coverage and the Samsung financial screen were not verified in this run. Four focused PostgreSQL tests passed after the final correction with the database identity guard enabled. The installed workflow used read-only Tally access.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
