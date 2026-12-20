@@ -167,6 +167,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
         : '${LedgerMirror.ledgerScope(session, widget.ledgerId, widget.customerId)}$from:$to';
     final mirror = LedgerMirror.instance;
     AccountingData? saved;
+    var fromBackfill = false;
 
     bool getActive() =>
         mounted &&
@@ -228,7 +229,11 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
           }
           final customer = widget.customerId;
           final target = customer == null ? null : await CatalogueSync.finance.retainedLedger(customer);
-          if (customer == null || target?.ledger == widget.ledgerId) {
+          fromBackfill = saved != null;
+          if (customer != null && target?.ledger != widget.ledgerId) {
+            saved = null;
+            fromBackfill = false;
+          } else {
             final retained = saved ?? await mirror.read(scope, page, category, search.toLowerCase());
             if (retained != null && target != null) {
               retained['_retained_until'] = min(
@@ -248,6 +253,12 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
         }
         if (!refresh) return;
         setState(() => _loading = false);
+        if (fromBackfill) {
+          // The authorized history worker already owns the complete ledger.
+          // Verify only the visible page instead of duplicating its full index.
+          show(await fetchOnline());
+          return;
+        }
         final updated = await mirror.refresh(
             scope,
             session,

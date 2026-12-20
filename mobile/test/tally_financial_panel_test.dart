@@ -11,6 +11,7 @@ import 'package:stock_flow_admin/core/cache/app_cache.dart';
 import 'package:stock_flow_admin/core/sync/ledger_mirror.dart';
 import 'package:stock_flow_admin/core/sync/sync_client.dart';
 import 'package:stock_flow_admin/core/sync/sync_store.dart';
+import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/data/repositories.dart';
 import 'package:stock_flow_admin/features/items/item_sync_service.dart';
 import 'package:stock_flow_admin/features/tally/tally_financial_panel.dart';
@@ -300,6 +301,10 @@ void main() {
     await tester.tap(find.text('2026-11-28T08:00:00Z'));
     await tester.pumpAndSettle();
     expect(find.textContaining('INR 75000.00 receivable'), findsOneWidget);
+    SyncSignals.instance.financial.value++;
+    await tester.pumpAndSettle();
+    expect(find.textContaining('INR 75000.00 receivable'), findsOneWidget);
+    expect(find.text('Choose capture'), findsOneWidget);
     ApiClient.setWorkspace('8:dataset:20@5');
     await tester.pumpAndSettle();
     final cleared =

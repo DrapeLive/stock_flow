@@ -73,24 +73,27 @@ class _TallyImportedMastersScreenState
   void _refreshCustomers() => _load(background: true);
 
   void _clearReferences() {
-    _request++;
+    final clear = ++_request;
     _retainedExpiry?.cancel();
     _retainedUntil = null;
-    setState(() {
-      _connectionId = null;
-      _connections = [];
-      _customers = [];
-      _groups = [];
-      _stock = [];
-      _units = [];
-      _stockTotal = 0;
-      _groupTotal = 0;
-      _loading = false;
-      _error = 'Reconnect to verify access to the active company’s masters.';
+    _connectionId = null;
+    _connections = [];
+    _customers = [];
+    _groups = [];
+    _stock = [];
+    _units = [];
+    _stockTotal = 0;
+    _groupTotal = 0;
+    _loading = false;
+    _error = 'Reconnect to verify access to the active company’s masters.';
+    // Session restoration can notify from another route's build.
+    scheduleMicrotask(() {
+      if (!mounted || clear != _request) return;
+      setState(() {});
+      if (ApiClient.workspace != null && !ApiClient.commercialRefreshPending) {
+        unawaited(_load(background: true));
+      }
     });
-    if (ApiClient.workspace != null && !ApiClient.commercialRefreshPending) {
-      unawaited(_load(background: true));
-    }
   }
 
   void _watchRetainedExpiry(Iterable<Map?> pages, {bool replace = false}) {

@@ -40,6 +40,17 @@ function orders(id: number) {
   return { results: [{ id, status: "PENDING", items: [], created_at: "2026-11-29" }], count: 1 };
 }
 
+it("changes the admin unread filter and count without requesting the same page again", async () => {
+  const count = vi.fn();
+  getAll.mockReset().mockResolvedValue(orders(1));
+  const page = render(<AdminOrderList status="ALL" onTotalCountChange={count} />);
+  await screen.findByText("Order 1");
+  expect(getAll).toHaveBeenCalledTimes(1);
+  page.rerender(<AdminOrderList status="ALL" showUnreadOnly onTotalCountChange={count} />);
+  await waitFor(() => expect(count).toHaveBeenLastCalledWith(1));
+  expect(getAll).toHaveBeenCalledTimes(1);
+});
+
 for (const [role, list] of [
   ["admin", <AdminOrderList status="ALL" />],
   ["agent", <AgentOrderList />],

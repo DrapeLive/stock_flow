@@ -94,6 +94,25 @@ void main() {
       w.painter!.runtimeType.toString().contains('TrendPainter'));
 
   group('Orders Trend card', () {
+    testSessionWidgets('keeps a custom range aligned with its loaded report',
+        (tester) async {
+      useTallSurface(tester);
+      const from = '2026-08-25';
+      const to = '2026-09-10';
+      mockGet('/api/dashboard/analytics/',
+          query: {'from': from, 'to': to}, body: _analyticsPayload());
+      await pumpScreen(
+          tester, const AnalyticsScreen(from: from, to: to), container);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('$from – $to'), findsOneWidget);
+      expect(trendPaintFinder, findsOneWidget);
+      expect(find.text('Could not load analytics'), findsNothing);
+    });
+
     testSessionWidgets('draws a real (non-zero sized) chart when trend data exists',
         (tester) async {
       useTallSurface(tester);

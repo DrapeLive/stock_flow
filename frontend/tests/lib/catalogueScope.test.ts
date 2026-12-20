@@ -21,7 +21,7 @@ vi.mock("@/lib/api/commercialWorkspace", () => ({
 vi.mock("@/lib/sync/catalogueStore", () => ({
   catalogueAccessGeneration: () => 0,
   catalogueState: fixture.state,
-  beginCatalogue: fixture.begin,
+  claimCatalogueStage: fixture.begin,
   writeCatalogue: fixture.save,
   wipeCatalogue: fixture.wipe,
 }));
@@ -38,13 +38,52 @@ const page = {
 beforeEach(() => {
   fixture.workspace = null;
   fixture.get.mockReset();
-  fixture.begin.mockReset().mockResolvedValue("generation");
+  fixture.begin.mockReset().mockResolvedValue({ generation: "generation", writer: "writer" });
   fixture.state.mockReset().mockResolvedValue(undefined);
   fixture.save.mockReset().mockResolvedValue(undefined);
   fixture.wipe.mockReset().mockResolvedValue(undefined);
 });
 
 describe("directory refresh scope", () => {
+  it("resumes interrupted snapshot and delta pages from their durable positions", async () => {
+    fixture.workspace = "1:dataset:2@3";
+    let position: unknown;
+    let writer = 0;
+    fixture.begin.mockImplementation(async () => ({ position, generation: "generation", writer: String(++writer) }));
+    fixture.save.mockImplementation(async (...args) => {
+      position = args[7]?.position;
+    });
+    fixture.get
+      .mockResolvedValueOnce({ data: { ...page, mode: "snapshot", next_snapshot: "page-2" } })
+      .mockRejectedValueOnce(new Error("interrupted snapshot"))
+      .mockResolvedValueOnce({ data: { ...page, rows: [{ id: 3 }], mode: "snapshot" } })
+      .mockResolvedValueOnce({ data: { ...page, rows: [], mode: "delta", cursor: "6", has_more: true } })
+      .mockRejectedValueOnce(new Error("interrupted delta"))
+      .mockResolvedValueOnce({ data: { ...page, rows: [], mode: "delta", cursor: "7", has_more: false } });
+
+    await expect(synchronizeCatalogue(owner, undefined, "customers")).rejects.toThrow("interrupted snapshot");
+    await expect(synchronizeCatalogue(owner, undefined, "customers")).rejects.toThrow("interrupted delta");
+    expect(fixture.save.mock.calls.every((call) => !call[5])).toBe(true);
+    await synchronizeCatalogue(owner, undefined, "customers");
+    expect(fixture.get.mock.calls.map(([, { params }]) => params.snapshot ?? params.since)).toEqual([
+      undefined, "page-2", "page-2", "5", "6", "6",
+    ]);
+    expect(fixture.save.mock.lastCall?.[5]).toMatchObject({ cursor: "7", generation: "generation" });
+  });
+
+  it("finishes a long snapshot catch-up before publishing or requesting another snapshot", async () => {
+    fixture.workspace = "1:dataset:2@3";
+    fixture.get.mockImplementation(async (_path, { params }) => {
+      if (params.since === undefined) return { data: { ...page, mode: "snapshot" } };
+      const cursor = Number(params.since) + 1;
+      return { data: { ...page, rows: [], mode: "delta", cursor: String(cursor), has_more: cursor < 108 } };
+    });
+    await synchronizeCatalogue(owner, undefined, "customers");
+    expect(fixture.begin).toHaveBeenCalledTimes(1);
+    expect(fixture.save.mock.calls.slice(0, -1).every((call) => !call[5])).toBe(true);
+    expect(fixture.save.mock.lastCall?.[5]).toMatchObject({ cursor: "108", generation: "generation" });
+  });
+
   it("renews an expired directory incrementally and publishes access only after the last delta", async () => {
     const savedAt = Date.now() - 300000;
     fixture.workspace = "1:dataset:2@3";

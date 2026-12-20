@@ -221,8 +221,10 @@ class _TallyFinancialPanelState extends ConsumerState<TallyFinancialPanel>
                           workspace,
                           scopeRevision,
                           live,
-                          _revision
+                          SyncSignals.instance.customers.value,
+                          SyncSignals.instance.agents.value,
                         )),
+                        refresh: _revision,
                         workspace: workspace,
                       )
                     else

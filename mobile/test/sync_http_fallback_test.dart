@@ -200,6 +200,54 @@ void main() {
     });
   }, skip: !SyncClient.enabled);
 
+  testWidgets('a single hint drains a long backlog across a transient page failure',
+      (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.runAsync(() async {
+      final socket = _TestSocket();
+      final transport = SyncClient.withSocket((_) async => socket);
+      final cursors = <int>[];
+      final finished = Completer<void>();
+      final signal = SyncSignals.instance.viewedOrders;
+      void observed() => finished.complete();
+      signal.addListener(observed);
+      ApiClient.dio.interceptors.add(InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (options.path == '/api/sync/ws-ticket/') {
+            handler.resolve(Response(requestOptions: options, statusCode: 200,
+                data: const {'company_id': 7, 'workspace': 'dataset:11@2',
+                  'cursor': 40, 'ticket': 'fixture-ticket'}));
+          } else if (options.path == '/api/sync/changes/') {
+            final cursor = options.queryParameters['cursor'] as int;
+            cursors.add(cursor);
+            if (cursors.length == 2) {
+              handler.reject(unavailable(options));
+              return;
+            }
+            handler.resolve(Response(requestOptions: options, statusCode: 200,
+                data: {'next_cursor': cursor + 1, 'has_more': cursor < 92,
+                  'changes': [
+                    if (cursor == 92) {'event_id': 'last', 'sequence': 93,
+                      'entity': 'order_read', 'entity_id': 9, 'action': 'updated'},
+                  ]}));
+          } else {
+            handler.next(options);
+          }
+        },
+      ));
+      try {
+        await transport.start();
+        socket.emit('{"type":"sync.hint","cursor":93}');
+        await finished.future.timeout(const Duration(seconds: 5));
+        expect(cursors, [40, 41, for (var i = 41; i <= 92; i++) i]);
+        expect(store.cursor, 93);
+      } finally {
+        signal.removeListener(observed);
+        await transport.stop();
+      }
+    });
+  }, skip: !SyncClient.enabled);
+
   testWidgets('network restoration verifies the ticket before replaying once',
       (tester) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);

@@ -484,9 +484,14 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
     expect(invoiceReads, 4);
+    // The original dispatched order belongs to the outgoing company. A fresh
+    // lookup in the incoming workspace must receive its own scoped response.
+    // Keep the old invoice GET pending to exercise stale-response rejection.
+    mockGet('/api/orders/1/', status: 404, body: {'detail': 'Order not found'});
     ApiClient.setWorkspace('7:dataset:5@3');
     await tester.pumpAndSettle(const Duration(milliseconds: 200));
     expect(find.textContaining('Tally: Sync Failed'), findsNothing);
+    expect(invoiceReads, 4);
   });
 
   testWidgets('Dispatch verifies the saved item and GST class automatically',

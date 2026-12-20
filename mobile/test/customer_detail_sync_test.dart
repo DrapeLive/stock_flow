@@ -10,6 +10,8 @@ import 'package:stock_flow_admin/core/sync/sync_client.dart';
 import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/data/repositories.dart';
 import 'package:stock_flow_admin/features/users/customer_detail_screen.dart';
+import 'package:stock_flow_admin/features/items/catalogue_sync.dart';
+import 'package:stock_flow_admin/providers.dart';
 
 import 'package:stock_flow_admin/features/items/item_sync_service.dart';
 
@@ -83,4 +85,53 @@ void main() {
     ItemSyncService.instance.detach();
     await SyncClient.instance.stop();
   });
+
+  testWidgets('disconnect discards a live customer with no retained authorization and reconnect reloads it',
+      (tester) async {
+    await resetTestInfra();
+    seedAdminSession();
+    useTallSurface(tester);
+    final connectivity = StreamController<bool>();
+    final container = ProviderContainer(overrides: [
+      connectivityProvider.overrideWith((_) => connectivity.stream),
+    ]);
+    addTearDown(container.dispose);
+    addTearDown(connectivity.close);
+    var reads = 0;
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(onRequest: (req, next) {
+      if (req.path == '/api/customers/7/') reads++;
+      next.next(req);
+    }));
+    mockGet('/api/customers/7/', body: {'id': 7, 'name': 'Live profile'});
+    mockGet('/api/orders/', query: {'customer': 7, 'page': 1, 'page_size': 50},
+        body: {'count': 0, 'results': []});
+    await tester.pumpWidget(UncontrolledProviderScope(container: container,
+      child: const MaterialApp(home: CustomerDetailScreen(customerId: 7, profileOnly: true)),
+    ));
+    connectivity.add(true);
+    await tester.pumpAndSettle();
+    expect(find.text('Live profile'), findsOneWidget);
+    final connectedReads = reads;
+    connectivity.add(false);
+    await tester.pumpAndSettle();
+    expect(find.text('Live profile'), findsNothing);
+    expect(find.text('Reconnect to verify access to this customer profile.'), findsOneWidget);
+    expect(reads, connectedReads);
+    connectivity.add(true);
+    await tester.pumpAndSettle();
+    expect(find.text('Live profile'), findsOneWidget);
+    expect(reads, connectedReads + 1);
+    mockGet('/api/customers/8/', body: {'id': 8, 'name': 'Another customer'});
+    mockGet('/api/orders/', query: {'customer': 8, 'page': 1, 'page_size': 50},
+        body: {'count': 0, 'results': []});
+    await tester.pumpWidget(UncontrolledProviderScope(container: container,
+      child: const MaterialApp(home: CustomerDetailScreen(customerId: 8, profileOnly: true)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Live profile'), findsNothing);
+    expect(find.text('Another customer'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    ItemSyncService.instance.detach();
+    await SyncClient.instance.stop();
+  }, skip: !CatalogueSync.directoryEnabled);
 }

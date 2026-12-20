@@ -51,6 +51,7 @@ class AnalyticsScreen extends ConsumerStatefulWidget {
 }
 
 class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
+  final _firstContent = FirstContentTiming();
   _AnalyticsPreset _preset = _AnalyticsPreset.thirtyDays;
   String _from = '';
   String _to = '';
@@ -198,15 +199,19 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
 
   Future<void> _applyCustom() async {
     if (_refetching || _draftFrom.isEmpty || _draftTo.isEmpty) return;
-    final applied = await _fetch(_draftFrom, _draftTo, forceRefresh: true);
-    if (applied && mounted) {
-      setState(() {
+    final from = _draftFrom;
+    final to = _draftTo;
+    await _fetch(
+      from,
+      to,
+      forceRefresh: true,
+      applyRange: () {
         _preset = _AnalyticsPreset.custom;
-        _from = _draftFrom;
-        _to = _draftTo;
+        _from = from;
+        _to = to;
         _customExpanded = false;
-      });
-    }
+      },
+    );
   }
 
   Future<String?> _pickDate(String current) async {
@@ -398,19 +403,16 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     String to, {
     bool forceRefresh = false,
     bool background = false,
+    VoidCallback? applyRange,
   }) async {
     final revision = ++_requestRevision;
     _fetching = true;
     if (!background) setState(() => _refetching = true);
-    try {
-      final report = await repos.dashboard.overview(
-        from,
-        to,
-        forceRefresh: forceRefresh,
-      );
-      if (!mounted || revision != _requestRevision) return false;
+    void display(DashboardOverview report) {
+      if (!mounted || revision != _requestRevision) return;
       _retainedExpiry?.cancel();
       setState(() {
+        applyRange?.call();
         _data = report.data;
         _retainedAt = report.savedAt;
         _dataFrom = from;
@@ -429,6 +431,20 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
           }
         });
       }
+    }
+
+    try {
+      final report = await repos.dashboard.overview(
+        from,
+        to,
+        forceRefresh: forceRefresh,
+        offline: ref.read(connectivityProvider).valueOrNull == false,
+        onRetained: _data == null || _dataFrom != from || _dataTo != to
+            ? display
+            : null,
+      );
+      if (!mounted || revision != _requestRevision) return false;
+      display(report);
       Perf.end('analytics', 'TTC');
       return true;
     } catch (error) {
@@ -512,6 +528,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
         ),
       );
     }
+    _firstContent.submit('analytics', context);
     return RefreshIndicator(
       onRefresh: () => _fetch(_from, _to),
       child: ListView(

@@ -10,9 +10,9 @@ import type { AuthUser } from "@/types/auth";
 import { setSizeRanges } from "@/types/item";
 import type { OrderResponse } from "@/types/order";
 import { syncClient } from "./syncClient";
-import { beginCatalogue, catalogueAccessGeneration, catalogueState, readCatalogue, readCustomerDirectory, readDirectory, readRetainedCustomer, readRetainedOrders,
+import { claimCatalogueStage, discardCatalogueStage, catalogueAccessGeneration, catalogueState, readCatalogue, readCustomerDirectory, readDirectory, readRetainedCustomer, readRetainedOrders,
   invalidateOrderDetails, orderDetailRevision, readOrderDetail, wipeCatalogue, writeCatalogue, writeOrderDetail,
-  type CatalogueCheckpoint, type CatalogueItem, type CatalogueQuery, type DirectoryAgent,
+  type CatalogueCheckpoint, type CatalogueItem, type CatalogueQuery, type DirectoryAgent, type SnapshotPosition,
   type DirectoryCustomer, type DirectorySupplier, type OrderDetailRecord, type RetainedDetail, type RetainedOrder } from "./catalogueStore";
 
 export const localCatalogueEnabled = process.env.NEXT_PUBLIC_LOCAL_CATALOGUE === "true";
@@ -75,10 +75,13 @@ async function run(owner: string, current: () => boolean, progress: ((value: num
     return data;
   };
   async function catchUp(scope: string, cursor: string, generation: string, staging: boolean,
-    sizeOptions: CatalogueCheckpoint["sizeOptions"], savedAt = Date.now()) {
-    for (let index = 0; index < 100; index++) {
+    sizeOptions: CatalogueCheckpoint["sizeOptions"], savedAt = Date.now(),
+    stage?: { writer: string | undefined; position: SnapshotPosition }) {
+    // Each bounded response must advance its cursor. Keep the staged snapshot
+    // private until we have applied the last page, even on a long reconnect.
+    while (current()) {
       const data = await request({ scope, since: cursor });
-      if (data.mode === "reset") return false;
+      if (data.mode === "reset" || (stage && directory && data.workspace !== stage.position.workspace)) return false;
       if (data.mode !== "delta" || data.scope !== scope || BigInt(data.cursor) < BigInt(cursor) ||
           (data.has_more && data.cursor === cursor)) throw new Error("Invalid catalogue cursor.");
       const verifiedAt = Date.now();
@@ -93,12 +96,12 @@ async function run(owner: string, current: () => boolean, progress: ((value: num
         ...(directory ? { workspace: `${directoryBrand}:${data.workspace}` } : {}),
       };
       await writeCatalogue(owner, generation, current, records, removed, checkpoint,
-        staging ? undefined : cursor);
+        staging ? undefined : cursor, stage && { writer: stage.writer,
+          position: data.has_more ? { ...stage.position, cursor: data.cursor } : undefined });
       if (!data.has_more) return true;
       cursor = data.cursor;
     }
-    if (staging) throw new Error("Catalogue catch-up is still in progress.");
-    return true;
+    throw new Error("Catalogue session changed.");
   }
 
   try {
@@ -109,33 +112,30 @@ async function run(owner: string, current: () => boolean, progress: ((value: num
       if (!current()) return;
       await wipeCatalogue(owner);
     }
-    const generation = await beginCatalogue(owner, current);
-    let next: string | null | undefined;
-    let scope: string | undefined;
-    let cursor: string | undefined;
-    let sizeOptions: CatalogueCheckpoint["sizeOptions"];
-    let count = 0;
-    let last = 0;
-    do {
-      const page = await request(next ? { snapshot: next } : {});
-      if (page.mode !== "snapshot" || (scope !== undefined && (scope !== page.scope || cursor !== page.cursor))) {
+    const stage = await claimCatalogueStage(owner, current);
+    let position = stage.position;
+    while (!position || position.next) {
+      const page = await request(position?.next ? { snapshot: position.next } : {});
+      if (page.mode !== "snapshot" || (position && (position.scope !== page.scope ||
+          position.cursor !== page.cursor || position.workspace !== page.workspace))) {
+        await discardCatalogueStage(stage, current);
         throw new Error("Catalogue snapshot expired.");
       }
-      scope = page.scope;
-      cursor = page.cursor;
-      sizeOptions = page.size_options ?? sizeOptions;
+      let last = position?.last ?? 0;
       const records = rows(page);
       for (const item of records) {
         if (!Number.isSafeInteger(item.id) || item.id <= last) throw new Error("Catalogue page is out of order.");
         last = item.id;
       }
-      await writeCatalogue(owner, generation, current, records, []);
-      next = page.next_snapshot;
-      if (next && records.length === 0) throw new Error("Empty catalogue continuation.");
-      count += records.length;
-      progress?.(count);
-    } while (next);
-    if ((!sizeOptions && !directory) || !await catchUp(scope, cursor, generation, true, sizeOptions)) {
+      if (page.next_snapshot && records.length === 0) throw new Error("Empty catalogue continuation.");
+      position = { scope: page.scope, cursor: page.cursor, next: page.next_snapshot ?? null, workspace: page.workspace,
+        count: (position?.count ?? 0) + records.length, last, sizeOptions: page.size_options ?? position?.sizeOptions };
+      await writeCatalogue(owner, stage.generation, current, records, [], undefined, undefined, { writer: stage.writer, position });
+      progress?.(position.count);
+    }
+    if ((!position.sizeOptions && !directory) || !await catchUp(position.scope, position.cursor, stage.generation,
+        true, position.sizeOptions, Date.now(), { writer: stage.writer, position })) {
+      await discardCatalogueStage(stage, current);
       throw new Error("Catalogue snapshot expired during synchronization.");
     }
   } catch (error) {
@@ -379,6 +379,8 @@ export function useCatalogue(user: AuthUser | null) {
     let expires: ReturnType<typeof setTimeout> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
+    let running = false;
+    let requested = false;
     async function refresh() {
       const tag = ++serial;
       clearTimeout(expires);
@@ -396,10 +398,12 @@ export function useCatalogue(user: AuthUser | null) {
       if (data) expires = setTimeout(() => void refresh(), Math.max(1, data.checkpoint.expiresAt - Date.now()));
     }
     reload.current = () => void refresh();
-    function queue(immediate = false) {
+    function queue(delay = 120) {
+      if (running) { requested = true; return; }
       clearTimeout(timer);
       timer = setTimeout(async () => {
         if (disposed || document.visibilityState === "hidden") return;
+        running = true;
         try {
           await synchronizeCatalogue(owner as string, (value) => { if (!disposed) setProgress(value); });
           failures = 0;
@@ -414,13 +418,15 @@ export function useCatalogue(user: AuthUser | null) {
           }
         }
         if (!disposed) await refresh();
+        running = false;
         if (!disposed) {
-          clearTimeout(timer);
-          timer = setTimeout(() => queue(true), failures ? Math.min(60000, 2000 * 2 ** Math.min(failures, 5)) : 60000);
+          const followUp = requested;
+          requested = false;
+          queue(followUp ? 0 : failures ? Math.min(60000, 2000 * 2 ** Math.min(failures, 5)) : 60000);
         }
-      }, immediate ? 0 : 120);
+      }, delay);
     }
-    const wake = () => queue(true);
+    const wake = () => queue(0);
     const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("stockflow-catalogue");
     if (channel) channel.onmessage = () => void refresh();
     const unsubscribe = syncClient.subscribe((event) => { if (relevant.has(event.entity)) queue(); });
@@ -428,7 +434,7 @@ export function useCatalogue(user: AuthUser | null) {
     window.addEventListener("online", wake);
     window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", wake);
-    queue(true);
+    wake();
     return () => {
       disposed = true;
       clearTimeout(timer);
@@ -444,7 +450,9 @@ export function useCatalogue(user: AuthUser | null) {
   }, [owner]);
 
   useEffect(() => {
+    const changed = lastQuery.current !== query;
     lastQuery.current = query;
+    if (!changed) { reload.current(); return; }
     const timer = setTimeout(() => reload.current(), 80);
     return () => clearTimeout(timer);
   }, [owner, query]);

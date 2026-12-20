@@ -27,7 +27,12 @@ type StoredItem<T extends ProjectionRow = CatalogueItem> = {
 export type CatalogueCheckpoint = { owner: string; kind: "active"; generation: string; scope: string;
   cursor: string; savedAt: number; expiresAt: number; workspace?: string;
   sizeOptions?: Parameters<typeof setSizeRanges>[0] };
-type Stage = { owner: string; kind: "stage"; generation: string };
+export type SnapshotPosition = {
+  scope: string; cursor: string; next: string | null; count: number; last: number;
+  workspace?: string;
+  sizeOptions?: CatalogueCheckpoint["sizeOptions"];
+};
+type Stage = { owner: string; kind: "stage"; generation: string; writer?: string; position?: SnapshotPosition };
 
 let opening: Promise<IDBDatabase> | undefined;
 let accessGeneration = 0;
@@ -270,24 +275,41 @@ export function invalidateOrderDetails(workspace?: string, ids?: ReadonlySet<num
   });
 }
 
-export function beginCatalogue(owner: string, current: () => boolean) {
+export function claimCatalogueStage(owner: string, current: () => boolean, resume = true) {
   return transaction("readwrite", async (meta, rows) => {
     const previous: Stage | undefined = await result(meta.get([owner, "stage"]));
     if (!current()) throw new Error("Catalogue session changed.");
-    if (previous) rows.delete(rowRange(owner, previous.generation));
-    const generation = crypto.randomUUID();
-    meta.put({ owner, kind: "stage", generation } satisfies Stage);
-    return generation;
+    const reuse = resume && previous?.position;
+    if (previous && !reuse) rows.delete(rowRange(owner, previous.generation));
+    const stage: Stage = { owner, kind: "stage", generation: reuse ? previous.generation : crypto.randomUUID(),
+      writer: crypto.randomUUID(), position: reuse || undefined };
+    meta.put(stage);
+    return stage;
+  });
+}
+
+export async function beginCatalogue(owner: string, current: () => boolean) {
+  return (await claimCatalogueStage(owner, current, false)).generation;
+}
+
+export function discardCatalogueStage(stage: Stage, current: () => boolean) {
+  return transaction("readwrite", async (meta, rows) => {
+    const saved: Stage | undefined = await result(meta.get([stage.owner, "stage"]));
+    if (!current() || saved?.generation !== stage.generation || saved.writer !== stage.writer) return;
+    rows.delete(rowRange(stage.owner, saved.generation));
+    meta.delete([stage.owner, "stage"]);
   });
 }
 
 export function writeCatalogue(owner: string, generation: string, current: () => boolean,
-  items: ProjectionRow[], removed: number[], checkpoint?: CatalogueCheckpoint, previous?: string) {
+  items: ProjectionRow[], removed: number[], checkpoint?: CatalogueCheckpoint, previous?: string,
+  staging?: { writer: string | undefined; position?: SnapshotPosition }) {
   return transaction("readwrite", async (meta, rows) => {
     const ready = await active(meta, owner);
     const target: CatalogueCheckpoint | Stage | undefined = previous === undefined
       ? await result(meta.get([owner, "stage"])) : ready;
-    if (!current() || target?.generation !== generation || (previous !== undefined && ready?.cursor !== previous)) {
+    if (!current() || target?.generation !== generation || (previous !== undefined && ready?.cursor !== previous) ||
+        (staging && (target.kind !== "stage" || target.writer !== staging.writer))) {
       throw new Error("Catalogue checkpoint changed in another session or tab.");
     }
     for (const id of removed) rows.delete([owner, generation, id]);
@@ -296,6 +318,7 @@ export function writeCatalogue(owner: string, generation: string, current: () =>
         qrKeys: "variants" in item ? item.variants.flatMap((variant) => variant.qr_code ? [qrKey(owner, generation, variant.qr_code)] : []) : [],
       } satisfies StoredItem<ProjectionRow>);
     }
+    if (staging?.position) meta.put({ ...target, position: staging.position });
     if (checkpoint) {
       meta.put(checkpoint);
       if (previous === undefined) {

@@ -67,7 +67,9 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   int _totalOrders = 0;
   Timer? _publicationRefresh;
   Timer? _retainedLease;
+  Timer? _historyLease;
   int _read = 0;
+  int _historyRead = 0;
   bool _retained = false;
   int? _retainedSavedAt;
   String? _retainedGroup;
@@ -79,8 +81,15 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     SyncSignals.instance.customers.addListener(_onCustomersPublished);
     if (CatalogueSync.directoryEnabled) {
       ApiClient.commercialReadRevision.addListener(_changeScope);
+      CatalogueSync.orders.directoryRevision.addListener(_refreshRetainedOrders);
       ref.listenManual(connectivityProvider, (before, after) {
-        if (before?.valueOrNull == false && after.valueOrNull == true) _load();
+        if (after.valueOrNull == false && before?.valueOrNull != false) {
+          // A live profile has no offline lease. Reopen it through the
+          // permission-checked projection, including when a GET is in flight.
+          _changeScope(preserveHistoryPage: true);
+        } else if (before?.valueOrNull == false && after.valueOrNull == true) {
+          _load();
+        }
       });
     }
     Perf.start('cust');
@@ -88,10 +97,21 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant CustomerDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.customerId != widget.customerId ||
+        oldWidget.profileOnly != widget.profileOnly) {
+      _changeScope();
+    }
+  }
+
+  @override
   void dispose() {
     SyncSignals.instance.customers.removeListener(_onCustomersPublished);
     ApiClient.commercialReadRevision.removeListener(_changeScope);
+    CatalogueSync.orders.directoryRevision.removeListener(_refreshRetainedOrders);
     _retainedLease?.cancel();
+    _historyLease?.cancel();
     _publicationRefresh?.cancel();
     _nameCtrl.dispose();
     _addressCtrl.dispose();
@@ -117,16 +137,22 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     });
   }
 
-  void _changeScope() {
+  void _changeScope({bool preserveHistoryPage = false}) {
     _read++;
+    _historyLease?.cancel();
     _retainedLease?.cancel();
     _customer = null;
+    _customerError = null;
+    _loading = true;
     _retained = false;
     _retainedLedgerId = null;
     _isEditing = false;
+    _agents = const [];
+    _agent = null;
+    _loadingAgents = false;
     _orders = const [];
     _totalOrders = 0;
-    _page = 1;
+    if (!preserveHistoryPage) _page = 1;
     _loadingOrders = true;
     _orderHistoryUnavailable = false;
     final revision = ApiClient.commercialReadRevision.value;
@@ -177,6 +203,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           _retainedLedgerId = ledger?.ledger;
           _loading = false;
         });
+        _refreshRetainedOrders();
       } else if (_retained) {
         _retainedLease?.cancel();
         setState(() {
@@ -185,6 +212,17 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           _retainedLedgerId = null;
         });
       }
+    }
+    if (CatalogueSync.directoryEnabled &&
+        ref.read(connectivityProvider).valueOrNull == false) {
+      setState(() {
+        _loading = false;
+        if (_customer == null) {
+          _customerError = ApiException(
+              'Reconnect to verify access to this customer profile.');
+        }
+      });
+      return;
     }
     try {
       final c = await repos.customer.getOne(widget.customerId);
@@ -227,17 +265,54 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     }
   }
 
+  void _refreshRetainedOrders() {
+    if (CatalogueSync.ordersEnabled && _retained) unawaited(_loadOrders());
+  }
+
   Future<void> _loadOrders() async {
+    final read = ++_historyRead;
+    final retained = _retained;
     final workspace = ApiClient.commercialReadRevision.value;
     final pageNumber = _page;
     final customer = widget.customerId;
-    bool current() => mounted && workspace == ApiClient.commercialReadRevision.value &&
+    bool current() => mounted && read == _historyRead && retained == _retained &&
+        workspace == ApiClient.commercialReadRevision.value &&
         pageNumber == _page && customer == widget.customerId;
     setState(() {
       _loadingOrders = true;
       _orderHistoryUnavailable = false;
     });
     try {
+      if (_retained && CatalogueSync.ordersEnabled) {
+        final saved = await CatalogueSync.orders.readOrders(
+            customer: customer, page: pageNumber);
+        if (!current() || !_retained) return;
+        _historyLease?.cancel();
+        setState(() {
+          _orderHistoryUnavailable = saved == null;
+          _orders = saved?.rows
+                  .where((row) => row['status'] != 'DRAFT')
+                  .map(Order.fromJson)
+                  .toList() ??
+              const [];
+          _totalOrders = saved?.count ?? 0;
+          _loadingOrders = false;
+        });
+        if (saved != null) {
+          _historyLease = Timer(
+            DateTime.fromMillisecondsSinceEpoch(saved.expiresAt).difference(DateTime.now()),
+            () {
+              if (!mounted || !_retained) return;
+              setState(() {
+                _orders = const [];
+                _totalOrders = 0;
+                _orderHistoryUnavailable = true;
+              });
+            },
+          );
+        }
+        return;
+      }
       final page = await repos.order.byCustomer(customer, page: pageNumber);
       if (!current()) return;
       setState(() {
@@ -257,18 +332,19 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   bool get _hasNext => _totalOrders > _page * 50;
 
   Future<void> _startEdit() async {
+    final read = _read;
     setState(() => _loadingAgents = true);
     try {
       final agents = await repos.agent.list(options: true);
-      if (!mounted) return;
+      if (!mounted || read != _read) return;
       setState(() {
         _agents = agents;
         _isEditing = true;
       });
     } catch (error) {
-      if (mounted) AppToast.error(context, ApiClient.mapError(error).message);
+      if (mounted && read == _read) AppToast.error(context, ApiClient.mapError(error).message);
     } finally {
-      if (mounted) {
+      if (mounted && read == _read) {
         setState(() => _loadingAgents = false);
         if (_customerRefreshPending) _onCustomersPublished();
       }
@@ -382,6 +458,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           if (saved.agentName?.isNotEmpty == true)
             ListTile(title: const Text('Agent'), subtitle: Text(saved.agentName!)),
           TallyFinancialPanel(customerId: saved.id),
+          if (CatalogueSync.ordersEnabled) ..._historyWidgets(),
         ],
       );
     }
@@ -521,6 +598,12 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           onPressed: () => context.push('/admin/order/new?customer=${c.id}'),
         ),
         const SizedBox(height: 20),
+        ..._historyWidgets(),
+      ],
+    );
+  }
+
+  List<Widget> _historyWidgets() => [
         const Padding(
           padding: EdgeInsets.only(bottom: 8),
           child: Row(
@@ -573,9 +656,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
               ),
             ),
           ),
-      ],
-    );
-  }
+      ];
 
   Widget _orderTile(Order o) {
     final (dot, badgeBg, badgeFg) = switch (o.status) {

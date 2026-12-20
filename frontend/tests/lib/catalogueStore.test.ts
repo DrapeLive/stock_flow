@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, expect, it, vi } from "vitest";
-import { beginCatalogue, catalogueState, readCatalogue, readCompanyLocalDraft, readCustomerDirectory, readLocalDraft, readRetainedCustomer, readRetainedOrders, saveLocalDraft, wipeCatalogue, writeCatalogue,
+import { beginCatalogue, claimCatalogueStage, discardCatalogueStage, catalogueState, readCatalogue, readCompanyLocalDraft, readCustomerDirectory, readLocalDraft, readRetainedCustomer, readRetainedOrders, saveLocalDraft, wipeCatalogue, writeCatalogue,
   invalidateOrderDetails, orderDetailRevision, readOrderDetail, writeOrderDetail, type OrderDetailRecord,
   type CatalogueCheckpoint, type CatalogueItem, type DirectoryCustomer, type RetainedOrder } from "@/lib/sync/catalogueStore";
 
@@ -99,6 +99,23 @@ it("publishes staged rows and the cursor together, and reads the indexed QR", as
   expect((await readCatalogue(owner, query))?.items[0]?.id).toBe(2);
   await writeCatalogue(owner, reopened, current, [], [], checkpoint(reopened, "5"));
   expect((await readCatalogue(owner, query))?.items).toEqual([]);
+});
+
+it("keeps the staged page private and rejects writes from a replaced tab", async () => {
+  const initial = await claimCatalogueStage(owner, current);
+  const position = { scope: "fixture", cursor: "5", next: "page-2", count: 1, last: 1 };
+  await writeCatalogue(owner, initial.generation, current, [item(1, "First page")], [],
+    undefined, undefined, { writer: initial.writer, position });
+  expect(await readCatalogue(owner, query)).toBeNull();
+
+  const resumed = await claimCatalogueStage(owner, current);
+  expect(resumed).toMatchObject({ generation: initial.generation, position });
+  await discardCatalogueStage(initial, current);
+  await expect(writeCatalogue(owner, initial.generation, current, [item(3, "Late page")], [],
+    checkpoint(initial.generation, "6"), undefined, { writer: initial.writer })).rejects.toThrow("checkpoint changed");
+  await writeCatalogue(owner, resumed.generation, current, [item(2, "Second page")], [],
+    checkpoint(resumed.generation, "6"), undefined, { writer: resumed.writer });
+  expect((await readCatalogue(owner, { ...query, limit: 5 }))?.items.map(({ id }) => id).sort()).toEqual([1, 2]);
 });
 
 it("handles deletions, duplicate or late batches, expiration and storage loss", async () => {

@@ -1607,11 +1607,19 @@ class TransportRepo {
 // Dashboard
 // ---------------------------------------------------------------------------
 
+typedef DashboardOverview = ({
+  AnalyticsData data,
+  DateTime? savedAt,
+  DateTime? expiresAt,
+});
+
 class DashboardRepo {
-  Future<({AnalyticsData data, DateTime? savedAt, DateTime? expiresAt})> overview(
+  Future<DashboardOverview> overview(
     String from,
     String to, {
     bool forceRefresh = false,
+    void Function(DashboardOverview)? onRetained,
+    bool offline = false,
   }) async {
     if (!LedgerMirror.enabled) {
       return (
@@ -1653,9 +1661,15 @@ class DashboardRepo {
       }
     }
 
-    if (workspace == null) {
+    if (workspace == null || offline || onRetained != null) {
       final saved = await retained();
-      if (saved != null) return saved;
+      if (saved != null && saved.expiresAt.isAfter(DateTime.now())) {
+        if (workspace == null || offline) return saved;
+        onRetained?.call(saved);
+      }
+    }
+    if (offline) {
+      throw ApiException('Reconnect to verify access to this analytics report.');
     }
 
     try {
@@ -1766,6 +1780,7 @@ class TallyRepo {
     Future<Map<String, dynamic>?> retained() async {
       final options = await projection.retainedOptions();
       if (options == null ||
+          (query['connection'] != null && options['connection_id'] != query['connection']) ||
           (options['catalog_only'] == true && query['catalog'] != 'true')) return null;
       return projection.accountingPage(
         connectionId: query['connection'] as int?,
@@ -2530,10 +2545,10 @@ class TallyRepo {
     }
   }
 
-  Future<Map<String, dynamic>> archivedFinance({
+  Stream<Map<String, dynamic>> archivedFinancePages({
     required String workspace,
     required Map<String, Object> filters,
-  }) async {
+  }) async* {
     Future<Map<String, dynamic>?> retained() async {
       if (!CatalogueSync.ordersEnabled || workspace != (ApiClient.workspace ?? SyncStore.instance.workspace)) return null;
       final part = filters['part'];
@@ -2556,25 +2571,44 @@ class TallyRepo {
         'previous': page > 1 ? 'local' : null, 'next': page * size < records.count ? 'local' : null};
     }
 
-    if (ApiClient.workspace == null) {
-      final saved = await retained();
-      if (saved != null) return saved;
+    final revision = ApiClient.commercialReadRevision.value;
+    bool current() => revision == ApiClient.commercialReadRevision.value &&
+        !ApiClient.commercialRefreshPending &&
+        workspace == (ApiClient.workspace ?? SyncStore.instance.workspace);
+    if (!current()) return;
+    Map<String, dynamic>? saved;
+    try {
+      saved = await retained();
+    } catch (_) {
+      // A missing or unavailable projection can still use the authorized API.
+    }
+    if (!current()) return;
+    if (saved != null &&
+        (saved['_retained_until'] as int) > DateTime.now().millisecondsSinceEpoch) {
+      yield saved;
+      if (!current() || ApiClient.workspace == null) return;
+    } else {
+      saved = null;
     }
     try {
       final response = await ApiClient.getCommercial<Map<String, dynamic>>(
         '/api/tally/outstanding/summary/', workspace: workspace,
         queryParameters: {'report': 'archive', 'company': workspace.split(':').first, 'page_size': 15, ...filters},
       );
+      if (!current()) return;
       final data = response.data;
-      return data?['workspace'] == workspace && data?['historical'] == true ? data! : {};
+      yield data?['workspace'] == workspace && data?['historical'] == true ? data! : {};
     } on DioException catch (error) {
-      if (AppCache.isNetworkFailure(error)) {
-        final saved = await retained();
-        if (saved != null) return saved;
-      }
+      if (!current()) return;
+      if (saved != null && AppCache.isNetworkFailure(error)) return;
       rethrow;
     }
   }
+
+  Future<Map<String, dynamic>> archivedFinance({
+    required String workspace,
+    required Map<String, Object> filters,
+  }) => archivedFinancePages(workspace: workspace, filters: filters).last;
 
   Future<Map<String, dynamic>> outstandingCustomers({
     int? connectionId,

@@ -55,6 +55,7 @@ class SyncClient with WidgetsBindingObserver {
   StreamSubscription<List<ConnectivityResult>>? _connectivity;
   Future<void>? _catchUpWork;
   int _pendingTail = 0;
+  int _feedFailures = 0;
   bool _running = false;
   CancelToken? _ticketRequest;
   int _attempt = 0;
@@ -118,6 +119,7 @@ class SyncClient with WidgetsBindingObserver {
     _catchUpTimer?.cancel();
     _catchUpTimer = null;
     _pendingTail = 0;
+    _feedFailures = 0;
     final socket = _socket;
     _socket = null;
     await socket?.close();
@@ -680,14 +682,38 @@ class SyncClient with WidgetsBindingObserver {
         if (data['has_more'] == true && next <= cursor) return;
         cursor = next;
         await _store.setCursor(cursor);
+        if (generation != _generation || expectedWorkspace != _workspace) return;
+        _feedFailures = 0;
         notifyPage();
         if (data['has_more'] != true) return;
       }
+      // Yield after a bounded pass without losing the server's has_more signal.
+      _scheduleFeedContinuation(generation, expectedWorkspace, Duration.zero);
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      if (generation == _generation && expectedWorkspace == _workspace &&
+          (AppCache.isNetworkFailure(error) || status == 429 ||
+              (status != null && status >= 500))) {
+        final delay = Duration(seconds: 1 << min(_feedFailures, 5));
+        _feedFailures++;
+        _scheduleFeedContinuation(generation, expectedWorkspace, delay);
+      }
     } catch (_) {
-      // Reconnect or the next lifecycle event retries the catch-up.
+      // A later authorized wake can retry a failed local apply.
     } finally {
       notifyPage();
     }
+  }
+
+  void _scheduleFeedContinuation(int generation, String? workspace, Duration delay) {
+    if (!_running || _catchUpTimer != null) return;
+    _catchUpTimer = Timer(delay, () {
+      _catchUpTimer = null;
+      if (generation == _generation && _running && workspace == _workspace &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        unawaited(_catchUp());
+      }
+    });
   }
 
   void _catchUpTo(Object? tail) {

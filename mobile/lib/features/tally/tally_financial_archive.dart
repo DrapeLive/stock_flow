@@ -16,10 +16,11 @@ const _components = {
 
 class TallyFinancialArchive extends StatefulWidget {
   const TallyFinancialArchive(
-      {super.key, required this.workspace, this.datasetId, this.ordersOnly = false});
+      {super.key, required this.workspace, this.datasetId, this.ordersOnly = false, this.refresh = 0});
   final String workspace;
   final int? datasetId;
   final bool ordersOnly;
+  final int refresh;
 
   @override
   State<TallyFinancialArchive> createState() => _TallyFinancialArchiveState();
@@ -33,6 +34,30 @@ class _TallyFinancialArchiveState extends State<TallyFinancialArchive> {
   String _part = 'generations';
   int _page = 1;
   int _request = 0;
+
+  Timer? _selectionLease;
+
+  void _clearSelection() {
+    if (!mounted) return;
+    _selectionLease?.cancel();
+    _generation = null;
+    _capture = null;
+    _bill = null;
+    _select('generations');
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    ApiClient.commercialReadRevision.addListener(_clearSelection);
+  }
+
+  @override
+  void dispose() {
+    ApiClient.commercialReadRevision.removeListener(_clearSelection);
+    _selectionLease?.cancel();
+    super.dispose();
+  }
 
   void _select(String part) => setState(() {
         _part = part;
@@ -169,6 +194,7 @@ class _TallyFinancialArchiveState extends State<TallyFinancialArchive> {
       ],
       _ArchivePage(
         key: ValueKey(_request),
+        refresh: widget.refresh,
         workspace: widget.workspace,
         filters: {
           'part': _part,
@@ -186,13 +212,22 @@ class _TallyFinancialArchiveState extends State<TallyFinancialArchive> {
             'customer': bill['customer_id'] as int
           },
         },
-        item: (row) {
+        item: (row, retainedUntil) {
           if (_part == 'generations') {
             return ListTile(
                 title: Text(row['name'].toString()),
                 subtitle:
                     Text("Archived ${row['retired_at'] ?? row['archived_at']}"),
                 onTap: () {
+                  _selectionLease?.cancel();
+                  if (retainedUntil != null) {
+                    final remaining = retainedUntil - DateTime.now().millisecondsSinceEpoch;
+                    if (remaining <= 0) {
+                      _clearSelection();
+                      return;
+                    }
+                    _selectionLease = Timer(Duration(milliseconds: remaining), _clearSelection);
+                  }
                   _generation = row;
                   _select(widget.ordersOnly ? 'orders' : 'captures');
                 });
@@ -285,11 +320,13 @@ class _ArchivePage extends StatefulWidget {
       {super.key,
       required this.workspace,
       required this.filters,
+      required this.refresh,
       required this.item,
       required this.onPage});
   final String workspace;
   final Map<String, Object> filters;
-  final Widget Function(Map<String, dynamic>) item;
+  final int refresh;
+  final Widget Function(Map<String, dynamic>, int?) item;
   final ValueChanged<int> onPage;
 
   @override
@@ -297,7 +334,7 @@ class _ArchivePage extends StatefulWidget {
 }
 
 class _ArchivePageState extends State<_ArchivePage> {
-  late Future<Map<String, dynamic>> _result;
+  late Stream<Map<String, dynamic>> _result;
   Timer? _expiry;
   int? _expiresAt;
   bool _invalidated = false;
@@ -306,7 +343,16 @@ class _ArchivePageState extends State<_ArchivePage> {
   void initState() {
     super.initState();
     ApiClient.commercialReadRevision.addListener(_invalidate);
-    _result = repos.tally.archivedFinance(workspace: widget.workspace, filters: widget.filters);
+    _result = _load();
+  }
+
+  Stream<Map<String, dynamic>> _load() => repos.tally.archivedFinancePages(
+      workspace: widget.workspace, filters: widget.filters);
+
+  @override
+  void didUpdateWidget(_ArchivePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refresh != widget.refresh) _result = _load();
   }
 
   void _invalidate() {
@@ -321,11 +367,11 @@ class _ArchivePageState extends State<_ArchivePage> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
-        future: _result,
+  Widget build(BuildContext context) => StreamBuilder<Map<String, dynamic>>(
+        stream: _result,
         builder: (context, state) {
           if (_invalidated) return const Text('Reopen this workspace to verify access to historical orders.');
-          if (state.connectionState != ConnectionState.done) {
+          if (!state.hasData && !state.hasError && state.connectionState != ConnectionState.done) {
             return const LinearProgressIndicator();
           }
           final data = state.data ?? {};
@@ -333,7 +379,15 @@ class _ArchivePageState extends State<_ArchivePage> {
             _expiresAt = expiresAt;
             _expiry?.cancel();
             final delay = expiresAt - DateTime.now().millisecondsSinceEpoch;
-            _expiry = Timer(Duration(milliseconds: delay < 0 ? 0 : delay), _invalidate);
+            _expiry = Timer(Duration(milliseconds: delay < 0 ? 0 : delay), () {
+              if (mounted) setState(() {});
+            });
+          }
+          if (data['_retained_until'] == null) {
+            _expiry?.cancel();
+            _expiresAt = null;
+          } else if (_expiresAt! <= DateTime.now().millisecondsSinceEpoch) {
+            return const Text('Reconnect to verify access to historical orders.');
           }
           final rows = data['results'] as List? ?? [];
           final attempt = data['latest_attempt'];
@@ -349,7 +403,7 @@ class _ArchivePageState extends State<_ArchivePage> {
                       subtitle: Text(
                           'Choose a verified generation and capture. Review attribution if evidence is missing.')),
                 for (final row in rows.whereType<Map>())
-                  widget.item(Map<String, dynamic>.from(row)),
+                  widget.item(Map<String, dynamic>.from(row), data['_retained_until'] as int?),
                 if (data['previous'] != null || data['next'] != null)
                   Row(children: [
                     if (data['previous'] != null)

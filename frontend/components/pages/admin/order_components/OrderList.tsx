@@ -112,16 +112,6 @@ const OrderList: React.FC<Props> = ({
                 setLoadError(false);
                 setTotalCount(response.count);
                 setTotalPages(Math.ceil(response.count / pageSize));
-                onTotalCountChange?.(
-                    showUnreadOnly
-                        ? getUnreadIds(
-                              results
-                                  .filter((o) => o.status !== "DISPATCHED")
-                                  .map((o) => o.id),
-                              viewedIds,
-                          ).length
-                        : response.count,
-                );
             } catch (error) {
                 if (current === request) setLoadError(true);
             } finally {
@@ -134,7 +124,6 @@ const OrderList: React.FC<Props> = ({
             setData([]);
             setTotalCount(0);
             setTotalPages(1);
-            onTotalCountChange?.(0);
         });
         return () => {
             request++;
@@ -142,15 +131,11 @@ const OrderList: React.FC<Props> = ({
         };
     }, [
         isAuthenticated,
-        router,
         filters,
         search,
-        viewedIds,
         currentPage,
         pageSize,
         refreshKey,
-        showUnreadOnly,
-        onTotalCountChange,
         status,
         queryKey,
     ]);
@@ -183,6 +168,9 @@ const OrderList: React.FC<Props> = ({
                   getUnreadIds([o.id], viewedIds).length > 0,
           )
         : data;
+
+    const displayedCount = showUnreadOnly ? filtered.length : totalCount;
+    useEffect(() => { onTotalCountChange?.(displayedCount); }, [displayedCount, onTotalCountChange]);
 
     const handlePageChange = (page: number) => {
         setCurrentPage(page);
