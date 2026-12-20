@@ -1,5 +1,8 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:stock_flow_admin/core/config/app_config.dart';
+import 'package:stock_flow_admin/features/items/catalogue_image_cache.dart';
 import 'package:stock_flow_admin/features/items/item_sync_service.dart';
 import 'package:stock_flow_admin/data/item_store.dart';
 import 'package:stock_flow_admin/core/cache/app_cache.dart';
@@ -24,6 +27,15 @@ void main() {
     expect(ItemSyncService.productPrefetchUrl('https://user:secret@unexpected.invalid/media/a.jpg'),
         isNull);
   });
+
+  test('resuming retries paused photo lookups without waiting for sync', () {
+    final service = ItemSyncService.instance;
+    final cache = CatalogueImageCache.instance;
+    service.didChangeAppLifecycleState(AppLifecycleState.paused);
+    final pausedRevision = cache.accessRevision.value;
+    service.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    expect(cache.accessRevision.value, pausedRevision + 1);
+  }, skip: !AppConfig.localCatalogue);
 
   test('service completes a bootstrap+verify round in real async', () async {
     seedAdminSession();

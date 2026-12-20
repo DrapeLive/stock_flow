@@ -96,7 +96,10 @@ class ItemSyncService with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      if (AppConfig.localCatalogue) revision.value++;
+      if (AppConfig.localCatalogue) {
+        CatalogueImageCache.instance.revalidateOnResume();
+        revision.value++;
+      }
       if (CatalogueSync.directoryEnabled) {
         // The device can sleep while Dart timers are suspended. Check the
         // local lease without waiting for the next network request.

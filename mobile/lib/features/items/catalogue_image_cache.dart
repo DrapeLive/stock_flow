@@ -134,6 +134,13 @@ class CatalogueImageCache {
     unawaited(stop());
   }
 
+  void revalidateOnResume() {
+    if (!enabled) return;
+    // A thumbnail can mount while paused and finish with no image. Recheck
+    // retained files and their authorization when the app becomes visible.
+    _invalidatePhotos();
+  }
+
   void _lease(int deadline) {
     if (_deadline == deadline) return;
     final wasExpired = _deadline == null ||
