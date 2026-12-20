@@ -436,6 +436,8 @@ The installed scheduled attempt 146 verified a 7,775-voucher census in 147.7 sec
 
 The corrected comparison passed against all three native voucher pairs on the exact enrolled source. The focused connector suite passed 206 tests, including rejection of a changed quantity and rejection when the voucher has accounting postings.
 
+The signed 1.0.55 test MSI from `a129a706` has SHA-256 `2f373b893f262ebb070995af15bef5c32e8996f2ad1919054739259851e49676`. Native comparison is verified. The full installed financial publication and Samsung invoice and outstanding refresh still require the installed run.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
