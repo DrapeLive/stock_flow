@@ -133,7 +133,8 @@ def inactive_ledgers(versions, count, start, end, candidates, *, settled=None, c
     if observed != count:
         return set()
     if settled is not None:
-        settled.update(key for key, bills in books.items() if all(fully_settled(rows) for rows in bills.values()))
+        settled.update({key: max(day for rows in bills.values() for _, day, _ in rows)
+                        for key, bills in books.items() if all(fully_settled(rows) for rows in bills.values())})
     return inactive
 
 
@@ -145,6 +146,40 @@ def fully_settled(rows):
     return (bool(principal) and origin["bill_date"] == opened and sum(amount for _, _, amount in rows) == 0
             and all(item["bill_date"] == origin["bill_date"] and day >= opened
                     and (item["bill_type"] != "Agst Ref" or amount * principal < 0) for item, day, amount in rows))
+
+
+def settled_zero_balances(state, scope, checkpoint, settled, revisions):
+    start, end = (checkpoint.source[key] for key in ("period_start", "period_end"))
+    capture = "snapshot__reconciliation__financial_capture__"
+    balances = TallyCustomerOutstanding.objects.filter(company_id=state.connection.company_id,
+        ledger__external_id__in=settled, snapshot__connection_id=state.connection_id,
+        snapshot__sync_run__workspace_revision=state.workspace_revision,
+        snapshot__sync_run__status__in=("COMPLETED", "SUPERSEDED"), currency=checkpoint.source["movement_currency"],
+        snapshot__status__in=("COMPLETE", "SUPERSEDED"), snapshot__reconciliation__verified=True, **{
+            f"{capture}source_epoch": scope["epoch"],
+            f"{capture}capture_type__in": (finance.LEDGER_BALANCE, finance.HISTORY),
+            f"{capture}accounting_date__range": (start, end),
+        }).order_by("ledger__external_id", f"-{capture}accounting_date", "-snapshot__sync_run__completed_at", "-pk").distinct(
+            "ledger__external_id",
+        ).values_list("ledger__external_id", "source_evidence__opening_balance", "signed_balance",
+                      f"{capture}period_start", f"{capture}accounting_date", "snapshot__sync_run__completed_at")
+    verified = set()
+    older = {}
+    for key, opening, closing, books_from, day, completed in balances:
+        if opening != "0.00" or closing != 0:
+            continue
+        if day == end:
+            verified.add(key)
+        elif (key in revisions and books_from == start and settled[key] <= day
+              and completed is not None and completed <= checkpoint.publication.completed_at):
+            older[key] = completed
+    if older:
+        # An unchanged zero balance can cross a reporting date. The current
+        # voucher census must still prove every allocation was settled by that date.
+        changes = changed_party_ledgers(state, scope, checkpoint, min(older.values()))
+        verified.update(key for key, completed in older.items()
+                        if key not in changes or changes[key] <= completed)
+    return verified
 
 
 def eligible_carry_in_zeros(connection, identities):
@@ -271,13 +306,14 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
     settled = set()
     if supports_inactive:
         # Cached membership is only an acceleration of an immutable verified history and catalog.
-        cache_key = "tally:zero-proofs:" + canonical_hash([state.connection_id, state.workspace_revision, scope["epoch"],
-            checkpoint.publication_id, checkpoint.record_count, master.digest, checkpoint.source["period_start"],
-            checkpoint.source["period_end"]])
+        cache_key = "tally:zero-proofs:" + canonical_hash([
+            2, bool(progress), state.connection_id, state.workspace_revision, scope["epoch"], checkpoint.publication_id,
+            checkpoint.record_count, master.digest, checkpoint.source["period_start"], checkpoint.source["period_end"],
+        ])
         zero_history = cache.get(cache_key)
         if zero_history is None:
             versions = finance.retained_financial_versions(state.connection_id, state.workspace_revision, scope["epoch"])
-            settled_history = set()
+            settled_history = {}
             inactive_history = inactive_ledgers(versions.filter(run__company_id=state.connection.company_id)
                 .values_list("disposition", "evidence").iterator(chunk_size=500), checkpoint.record_count,
                 checkpoint.source["period_start"], checkpoint.source["period_end"], records,
@@ -287,17 +323,10 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
         inactive_history, settled_history = zero_history
         inactive = {key for key in bill_candidates if key in inactive_history
                     and (tracking[key] is True or (supports_non_bill_openings and key in non_bill_parties))}
-        settled = {key for key in bill_candidates if tracking[key] is True and key in settled_history}
-        if settled:
-            # A verified history can prove settlement only alongside an independent zero ledger balance.
-            settled.intersection_update(TallyCustomerOutstanding.objects.filter(company_id=state.connection.company_id,
-                ledger__external_id__in=settled, snapshot__connection_id=state.connection_id,
-                snapshot__sync_run__workspace_revision=state.workspace_revision, currency=plan["currency"],
-                snapshot__status__in=("COMPLETE", "SUPERSEDED"), snapshot__reconciliation__verified=True,
-                snapshot__reconciliation__financial_capture__source_epoch=scope["epoch"],
-                snapshot__reconciliation__financial_capture__capture_type__in=(finance.LEDGER_BALANCE, finance.HISTORY),
-                snapshot__reconciliation__financial_capture__accounting_date=checkpoint.source["period_end"],
-                source_evidence__opening_balance="0.00", signed_balance=0).values_list("ledger__external_id", flat=True))
+        settlements = {key: settled_history[key] for key in bill_candidates
+                       if tracking[key] is True and key in settled_history}
+        if settlements:
+            settled = settled_zero_balances(state, scope, checkpoint, settlements, revisions or {})
         inactive.update(settled)
     inactivity = requests.filter(scheduling__ledger_inactivity__epoch=scope["epoch"],
                                  scheduling__ledger_inactivity__from=checkpoint.source["period_start"])

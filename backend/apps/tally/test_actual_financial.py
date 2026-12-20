@@ -131,15 +131,15 @@ class NativeSettlementEvidenceTests(SimpleTestCase):
             version("2026-05-01", "no-native-key", "New Ref", "", "50.00"),
         ]
         candidates = {row["postings"][0]["ledger_guid"] for _, row in rows} | {"new-inactive"}
-        settled = set()
+        settled = {}
         inactive = inactive_ledgers(iter(rows), len(rows), "2026-04-01", "2026-12-14", candidates,
                                     settled=settled, currency="INR")
         self.assertEqual(inactive, {"new-inactive"})
-        self.assertEqual(settled, {"fully-settled"})
+        self.assertEqual(settled, {"fully-settled": "2026-05-03"})
         settled.clear()
         self.assertEqual(inactive_ledgers(iter(rows), len(rows) + 1, "2026-04-01", "2026-12-14", candidates,
                                          settled=settled, currency="INR"), set())
-        self.assertEqual(settled, set())
+        self.assertEqual(settled, {})
 
     def test_outstanding_dependencies_follow_only_changed_posting_ledgers(self):
         from .ledger_outstandings import voucher_dependencies
@@ -699,7 +699,7 @@ class ActualFinancialTests(ActivationFixture):
         self.assertTrue(set(refresh["ledgers"]) & set(ledger_keys[50:]))
 
     def test_settled_zero_requires_independent_closing_and_current_opening_evidence(self):
-        from .ledger_outstandings import basis, publish_inactive, verified_inactive
+        from .ledger_outstandings import basis, publish_inactive, settled_zero_balances, verified_inactive
         from .models import TallyCustomerOutstanding
 
         revision, epoch = (self.scope[key] for key in ("workspace_revision", "epoch"))
@@ -710,7 +710,7 @@ class ActualFinancialTests(ActivationFixture):
         snapshot = TallyOutstandingSnapshot.objects.create(company=self.brand, connection=self.first, sync_run=run,
             snapshot_at=self.clock, status="COMPLETE", reconciliation={"movements_verified": True, "verified": True,
                 FINANCIAL: {"capture_type": actual.HISTORY, "source_epoch": epoch, "protocol": actual.PROTOCOL,
-                            "accounting_date": day, "transport": "XML"}})
+                            "period_start": "2026-04-01", "accounting_date": day, "transport": "XML"}})
         TallyMasterCheckpoint.objects.create(connection=self.first, workspace_revision=revision, component="ledgers",
             baseline=run, publication=run, source={"epoch": epoch}, cursor=0, digest="b" * 64,
             evidence={"records": {key: {"bill_wise": True}}})
@@ -728,6 +728,24 @@ class ActualFinancialTests(ActivationFixture):
         TallyCustomerOutstanding.objects.create(company=self.brand, snapshot=snapshot, ledger=self.ledger,
             customer=self.customer, currency="INR", signed_balance=0, last_synced_at=self.clock,
             source_evidence={"opening_balance": "0.00"})
+        self.assertEqual(basis(state, self.scope, checkpoint, {}, **options)["inactive"][key]["basis"], "SETTLED")
+
+        tomorrow = "2026-11-02"
+        finished = self.clock + timedelta(minutes=1)
+        next_run = TallySyncRun.objects.create(company=self.brand, connection=self.first, agent=self.first.agent,
+            workspace_revision=revision, source_snapshot_at=finished, completed_at=finished, status="COMPLETED")
+        next_snapshot = TallyOutstandingSnapshot.objects.create(company=self.brand, connection=self.first, sync_run=next_run,
+            snapshot_at=finished, status="COMPLETE", reconciliation={**snapshot.reconciliation,
+                "outstanding_affected": [key], FINANCIAL: {**snapshot.reconciliation[FINANCIAL], "accounting_date": tomorrow}})
+        checkpoint.publication = next_run
+        checkpoint.source = {**checkpoint.source, "period_end": tomorrow}
+        checkpoint.save(update_fields=["publication", "source"])
+        self.assertNotIn(key, basis(state, self.scope, checkpoint, {}, **options)["inactive"])
+        next_snapshot.reconciliation["outstanding_affected"] = []
+        next_snapshot.save(update_fields=["reconciliation"])
+        self.assertEqual(settled_zero_balances(state, self.scope, checkpoint, {key: tomorrow}, options["revisions"]), set())
+        self.assertNotIn(key, basis(state, self.scope, checkpoint, {}, **{**options, "revisions": {}})["inactive"])
+
         plan = basis(state, self.scope, checkpoint, {}, **options)
         self.assertEqual(plan["inactive"][key]["basis"], "SETTLED")
         terminal = TallySyncRequest.objects.create(company=self.brand, connection=self.first, workspace_revision=revision,
@@ -736,7 +754,7 @@ class ActualFinancialTests(ActivationFixture):
         self.assertEqual(publish_inactive(state, self.scope, terminal, checkpoint, plan,
             {key: {"revision": 2, "sha256": "c" * 64}})["verified"], [key])
         verified, source = verified_inactive(self.brand, self.first.pk, revision, [key])
-        self.assertEqual((verified, source["zero_basis"]), ({key}, "SETTLED"))
+        self.assertEqual((verified, source["zero_basis"], source["accounting_as_of"]), ({key}, "SETTLED", tomorrow))
 
     def test_non_bill_opening_requires_a_revised_ledger_and_complete_inactive_history(self):
         from rest_framework.exceptions import ValidationError
