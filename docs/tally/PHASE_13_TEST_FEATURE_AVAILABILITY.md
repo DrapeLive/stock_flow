@@ -414,6 +414,8 @@ The existing test API and worker were updated to `413bbb32`. HTTPS health passed
 
 The installed 1.0.51 payload matched the signed build. Repeated readiness calls exposed a previously reported GST warning that kept the connector from attempting another capture. The connector status now treats that observation as a brief cooldown. Switch review retains the diagnostic and its existing requirements until verified preparation succeeds.
 
+The retry correction `0a9d0850` passed the 13 focused PostgreSQL tests and the existing test backend HTTPS check. The installed connector published all seven master components through normal onboarding. The mobile switch activated test workspace `dataset:9@7` and preserved publication 11 in the archived workspace. The installed source reported a verified GSTIN at capture. The blank-GSTIN case was verified with the disposable PostgreSQL fixture and connector tests.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
