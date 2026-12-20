@@ -400,6 +400,8 @@ The connector now checks the GST units before the larger master collections and 
 
 The guarded PostgreSQL onboarding test passed with a separate review login. It rejected an invalid challenge and unsupported reason, deduplicated repeated reports, and completed the normal preparation after corrected evidence. The focused connector run passed 146 tests with one installed-fixture skip. It distinguished a genuinely empty registration census from an active Regular registration with a missing number.
 
+The existing test API and worker were updated to `1fbdb3a2`, and the test HTTPS health check passed. The new company remained in preparation with its first import still pending. The staged 1.0.50 Windows test MSI has a valid test signature, the existing upgrade identity, the same test backend and SHA-256 `f642ad399c119f9c4d1978e418f5772aecdc528a2baa31e4027bcf7b66e7bafe`. Windows was still running 1.0.49 at verification. Live reporting of the specific blocker requires the 1.0.50 upgrade, and successful onboarding requires the company's correct GST configuration in Tally.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
