@@ -420,7 +420,7 @@ def live_setup(invoice, connection, context, row, *, lock=False, for_display=Fal
                 (draft["bill_wise"] is not None and bill_wise is not draft["bill_wise"]) or result.get("bill_credit_period"))
             or any(result.get(field) != submitted["verified"].get(field) for field in (
                 "date", "item", "unit", "hsn", "gst_rate", "cgst_rate", "sgst_rate", "igst_rate",
-                "cess_rate", "state_cess_rate", "tax_ledgers", "adjustments", "accounting_invoice_verified",
+                "cess_rate", "state_cess_rate", "tax_ledgers", "adjustments", "accounting_invoice_verified", "nil_rate_source",
             ))):
         raise ValidationError("Tally accounting details changed. Review the invoice before sending.")
     native_facts = {key: result[key] for key in ("class_calculation", "party_location") if result.get(key)}

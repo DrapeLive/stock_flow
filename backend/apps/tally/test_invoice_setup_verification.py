@@ -208,6 +208,43 @@ class InvoiceSetupEvidenceTests(TestCase):
         ):
             verify_evidence(expected, {**self.evidence, "party": "", "sales_tax_sources": "", "supplier": ""})
 
+    def test_ledger_based_nil_rate_requires_confirmed_distinct_sources(self):
+        from .invoice_setup_verification import _verified_nil_rate_source
+
+        expected = {**self.expected, "date": "2026-12-20"}
+        rate_fields = "".join(f"<TEMPGST{name}RATE>0</TEMPGST{name}RATE>"
+                              for name in ("CGST", "SGST", "IGST", "STATECESS", "CESS", "CESSQTY"))
+        voucher = f"""<VOUCHER><DATE>20261219</DATE><ISOPTIONAL>No</ISOPTIONAL>
+           <VCHGSTSTATUSISINCLUDED>Yes</VCHGSTSTATUSISINCLUDED><VCHGSTSTATUSISUNCERTAIN>No</VCHGSTSTATUSISUNCERTAIN>
+           <ALLINVENTORYENTRIES.LIST><STOCKITEMNAME>Shirt</STOCKITEMNAME><GSTOVRDNTAXABILITY>Nil Rated</GSTOVRDNTAXABILITY>
+           <GSTOVRDNTYPEOFSUPPLY>Goods</GSTOVRDNTYPEOFSUPPLY><GSTSOURCETYPE>Ledger</GSTSOURCETYPE>
+           <GSTLEDGERSOURCE>Sales 5%</GSTLEDGERSOURCE><HSNSOURCETYPE>Stock Item</HSNSOURCETYPE>
+           <HSNITEMSOURCE>Shirt</HSNITEMSOURCE><GSTHSNNAME>62052000</GSTHSNNAME>
+           <GSTOVRDNSTOREDNATURE>System Inferred</GSTOVRDNSTOREDNATURE>
+           <GSTRATEINFERAPPLICABILITY>As per Masters/Company</GSTRATEINFERAPPLICABILITY>
+           <GSTHSNINFERAPPLICABILITY>As per Masters/Company</GSTHSNINFERAPPLICABILITY>{rate_fields}
+           <ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>Sales 5%</LEDGERNAME></ACCOUNTINGALLOCATIONS.LIST>
+           </ALLINVENTORYENTRIES.LIST></VOUCHER>"""
+        ledger = """<SOURCES><LEDGER><GSTTYPEOFSUPPLY>Goods</GSTTYPEOFSUPPLY>
+          <GSTDETAILS.LIST><APPLICABLEFROM>20261218</APPLICABLEFROM></GSTDETAILS.LIST></LEDGER></SOURCES>"""
+        evidence = {"item_invoice_example": voucher, "sales_tax_sources": ledger}
+        until = date(2026, 12, 20)
+        self.assertTrue(_verified_nil_rate_source(expected, evidence, until, "62052000"))
+        for original, replacement in (
+            ("<VCHGSTSTATUSISUNCERTAIN>No", "<VCHGSTSTATUSISUNCERTAIN>Yes"),
+            ("<GSTLEDGERSOURCE>Sales 5%", "<GSTLEDGERSOURCE>Other sales"),
+            ("<HSNSOURCETYPE>Stock Item", "<HSNSOURCETYPE>Ledger"),
+            ("<TEMPGSTCGSTRATE>0", "<TEMPGSTCGSTRATE>5"),
+            ("<GSTOVRDNSTOREDNATURE>System Inferred", "<GSTOVRDNSTOREDNATURE>Override"),
+        ):
+            with self.subTest(field=original):
+                self.assertFalse(_verified_nil_rate_source(expected, {
+                    **evidence, "item_invoice_example": voucher.replace(original, replacement),
+                }, until, "62052000"))
+        self.assertFalse(_verified_nil_rate_source(expected, {
+            **evidence, "sales_tax_sources": ledger.replace("20261218", "20261220"),
+        }, until, "62052000"))
+
     def test_missing_cess_does_not_become_zero(self):
         self.evidence["stock"] = self.evidence["stock"].replace("<GSTRATE>0</GSTRATE>", "", 1)
         with self.assertRaises(InvalidOperation):

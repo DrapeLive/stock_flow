@@ -226,6 +226,11 @@ def eligible_rules(connection, customer, day, *, rates=None, pending_item_rates=
                     rates_by_supply[jurisdiction] = {sum(rate for rate, _ in evidence)}
     def rate_matches(rule):
         mode = rule.get("invoice_representation") or connection.accounting_config.get("invoice_representation")
+        # A Nil Rated Item Invoice can source GST from its Sales ledger.
+        # Keep it in the preparation list so Tally can prove the effective source.
+        if (pending_item_rates and rates is None and mode == "INVENTORY"
+                and rule["treatment"] == "NIL" and not rule["voucher_class"]):
+            return True
         # Accounting Invoices get their tax treatment from the Sales ledger rather than the default stock item.
         verified_rates = rates if mode == "ACCOUNTING" else rates_by_supply[rule["supply"]]
         return (verified_rates == {Decimal(rule["rate"])} or verified_rates is None

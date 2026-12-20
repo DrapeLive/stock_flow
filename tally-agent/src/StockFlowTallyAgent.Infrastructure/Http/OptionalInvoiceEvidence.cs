@@ -324,19 +324,29 @@ public partial class XmlTallyDataSource
         }
         if (accounting) return;
 
-        if (requireItemWitness)
+        var ledgerNil = UsesLedgerNilRate(approved);
+        if (ledgerNil && (!recurringGstInvoice || invoice.GstTreatment != "NIL" || invoice.VoucherClass.Length != 0))
+            throw new InvalidOperationException("The approved Nil Rated ledger proof does not apply to this invoice.");
+        if (requireItemWitness || ledgerNil)
         {
             var pilot = facts.GetProperty("installed_gst_item_invoice");
             var referenceDate = pilot.TryGetProperty("reference_voucher_date", out var verifiedDate)
                 ? verifiedDate.GetString() : pilot.GetProperty("voucher_date").GetString();
             var date = DateTime.ParseExact(referenceDate!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
-            var witness = await RehearseInvoiceExchange(invoice, company, BuildVoucherCollectionRequest(
-                date, date, companyName, masterId: pilot.GetProperty("reference_master_id").GetInt32(), observation: true),
-                mockedExchange, ct, native: true);
+            var referenceId = pilot.GetProperty("reference_master_id").GetInt32();
+            var referenceRequest = ledgerNil ? ExactInvoiceObject(companyName, referenceId) : BuildVoucherCollectionRequest(
+                date, date, companyName, masterId: referenceId, observation: true);
+            var witness = await RehearseInvoiceExchange(invoice, company, referenceRequest, mockedExchange, ct, native: true);
             var sale = CollectionRows(witness, "VOUCHER", native: true).Single();
             var lines = approved.GetProperty("grouped_lines").EnumerateArray().ToArray();
             var referenceItems = lines.Length == 0 ? [] : InvoiceStockLines(sale, invoice.Lines[0].StockItemName);
             if (UniqueField(sale, "GUID") != pilot.GetProperty("reference_voucher_guid").GetString()
+                || ledgerNil && (ObservationField(sale, "MASTERID") != referenceId.ToString(CultureInfo.InvariantCulture)
+                    || ObservationField(sale, "ISOPTIONAL") != "No"
+                    || ObservationField(sale, "VCHGSTSTATUSISINCLUDED") != "Yes"
+                    || ObservationField(sale, "VCHGSTSTATUSISUNCERTAIN") != "No"
+                    || referenceItems.Length != sale.Elements().Count(row => row.HasElements &&
+                        row.Name.LocalName is "ALLINVENTORYENTRIES.LIST" or "INVENTORYENTRIES.LIST"))
                 || UniqueField(sale, "DATE") != date.ToString("yyyyMMdd", CultureInfo.InvariantCulture)
                 || UniqueField(sale, "VOUCHERTYPENAME") != invoice.VoucherType || !MatchesInvoiceClass(sale, invoice.VoucherClass)
                 || UniqueField(sale, "VCHENTRYMODE") != "Item Invoice" || ParseOptionalFlag(UniqueField(sale, "ISINVOICE")) != true
@@ -344,8 +354,35 @@ public partial class XmlTallyDataSource
                 || referenceItems.Length == 0 || lines.Length == 0
                 || referenceItems.Any(row => lines.Any(line =>
                     UniqueField(row, "STOCKITEMNAME") != line.GetProperty("tally_stock_item_name").GetString()
-                    || !InstalledInvoiceLineTaxMatches(row, line, invoice.GstTreatment))))
+                    || (ledgerNil ? !MatchesLedgerNilRate(row, invoice.SalesLedger, line.GetProperty("hsn").GetString())
+                                  : !InstalledInvoiceLineTaxMatches(row, line, invoice.GstTreatment)))))
                 throw new InvalidOperationException("The installed reference no longer proves this GST Item Invoice contract.");
+        }
+
+        if (ledgerNil)
+        {
+            var ledger = facts.GetProperty("ledgers").EnumerateArray()
+                .Single(entry => entry.GetProperty("name").GetString() == invoice.SalesLedger);
+            var id = MasterCaptureSync.RecordIdentity(ledger.GetProperty("guid").GetString()!, company);
+            var request = BuildCollectionRequest("StockFlowInvoiceSalesRate", "Ledger", companyName,
+                "Name", "GUID", "GSTTypeOfSupply", "GSTDetails", "HSNDetails",
+                "GSTDetails.StatewiseDetails.RateDetails.GSTRate", "GSTDetails.StatewiseDetails.RateDetails.GSTRatePerUnit");
+            var current = await RehearseInvoiceExchange(invoice, company, WithVoucherFilter(request, $"$GUID = \"{id}\""),
+                mockedExchange, ct, native: true);
+            var currentSales = RequireMaster(CollectionRows(current, "LEDGER", native: true), invoice.SalesLedger, id, company);
+            var invoiceDay = DateTime.ParseExact(invoice.InvoiceDate, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var activeRate = EffectiveInvoiceMasterHistory(currentSales, "GSTDETAILS.LIST", invoiceDay);
+            var activeHsn = EffectiveInvoiceMasterHistory(currentSales, "HSNDETAILS.LIST", invoiceDay);
+            var effective = activeRate is null ? null : ObservationField(activeRate, "APPLICABLEFROM");
+            if (ObservationField(currentSales, "GSTTYPEOFSUPPLY")?.TrimStart('\u0004').Trim() != "Goods"
+                || activeHsn is null || ObservationField(activeHsn, "SRCOFHSNDETAILS") != "As per Company/Group"
+                || effective is null || !DateTime.TryParseExact(effective, "yyyyMMdd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var from)
+                || !DateTime.TryParseExact(facts.GetProperty("installed_gst_item_invoice")
+                    .GetProperty("reference_voucher_date").GetString(), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var witnessDay) || from > witnessDay)
+                throw new InvalidOperationException("The Sales ledger GST treatment or HSN source changed.");
+            RequireCurrentInvoiceTaxRates(currentSales, default, invoice.InvoiceDate, "NIL");
         }
 
         var linesWithStock = approved.GetProperty("grouped_lines").EnumerateArray().ToArray();
@@ -380,7 +417,7 @@ public partial class XmlTallyDataSource
                 throw new InvalidOperationException("The approved stock unit or HSN changed.");
             if (verifyStockLocation && UniqueField(stock, "ISBATCHWISEON") != "No")
                 throw new InvalidOperationException("The approved item batch-management setting changed.");
-            if (recurringGstInvoice)
+            if (recurringGstInvoice && !ledgerNil)
                 RequireCurrentInvoiceTaxRates(stock, line, invoice.InvoiceDate, invoice.GstTreatment);
         }
 
@@ -424,9 +461,17 @@ public partial class XmlTallyDataSource
         .Where(row => row.HasElements && row.Name.LocalName is "ALLINVENTORYENTRIES.LIST" or "INVENTORYENTRIES.LIST")
         .Where(row => ObservationField(row, "STOCKITEMNAME") == item).ToArray();
 
+    private static string ExactInvoiceObject(string company, int masterId) => $"""
+        <ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Object</TYPE>
+        <SUBTYPE>Voucher</SUBTYPE><ID TYPE="Name">ID:{masterId.ToString(CultureInfo.InvariantCulture)}</ID>
+        </HEADER><BODY><DESC><STATICVARIABLES><SVCURRENTCOMPANY>{XmlEscape(company)}</SVCURRENTCOMPANY>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT></STATICVARIABLES><FETCHLIST><FETCH>*</FETCH>
+        </FETCHLIST></DESC></BODY></ENVELOPE>
+        """;
+
     internal async Task<Dictionary<string, string>> CaptureInvoiceLayoutAsync(string endpoint,
         CompanyXmlObservation company, string type, string voucherClass, string item, DateTime until,
-        JsonElement hints, CancellationToken ct, bool companyAlreadyVerified = false)
+        JsonElement hints, CancellationToken ct, bool companyAlreadyVerified = false, string? nilRateLedger = null)
     {
         var result = new Dictionary<string, string>();
         if (hints.ValueKind != JsonValueKind.Array || hints.GetArrayLength() > 3) return result;
@@ -454,14 +499,26 @@ public partial class XmlTallyDataSource
             var filter = string.Join(" OR ", identities.Keys.Select(id => FormattableString.Invariant($"$MasterID = {id}")));
             if (!companyAlreadyVerified)
                 await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
-            vouchers = CollectionRows(await PostXmlAsync(endpoint, WithVoucherFilter(query, filter), ct), "VOUCHER", native: true);
+            if (nilRateLedger is null)
+                vouchers = CollectionRows(await PostXmlAsync(endpoint, WithVoucherFilter(query, filter), ct), "VOUCHER", native: true);
+            else
+                foreach (var id in identities.Keys)
+                {
+                    var row = CollectionRows(await PostXmlAsync(endpoint, ExactInvoiceObject(company.Company, id), ct),
+                        "VOUCHER", native: true);
+                    if (row.Count > 1)
+                        throw new InvalidDataException("Tally returned more than one exact invoice witness.");
+                    vouchers.AddRange(row);
+                }
             if (!companyAlreadyVerified)
                 await RequireExactCompanyAsync(endpoint, company.Company, company.Guid, ct);
         }
 
         XElement? selectedVoucher = null;
         string[]? selectedAllocation = null;
-        foreach (var voucher in vouchers)
+        foreach (var voucher in vouchers.OrderByDescending(row => nilRateLedger is not null
+            && ObservationField(row, "VCHGSTSTATUSISINCLUDED") == "Yes"
+            && InvoiceStockLines(row, item).Any(line => ObservationField(line, "GSTLEDGERSOURCE") == nilRateLedger)))
         {
             if (!int.TryParse(ObservationField(voucher, "MASTERID"), NumberStyles.None, CultureInfo.InvariantCulture, out var master)
                 || !identities.Remove(master, out var identity) || ObservationField(voucher, "GUID") != identity.Guid)
@@ -693,9 +750,11 @@ public partial class XmlTallyDataSource
     {
         var voucherDate = DateTime.ParseExact(invoice.InvoiceDate, "yyyy-MM-dd", CultureInfo.InvariantCulture);
         // The installed export can omit an exact voucher when the requested date is outside its current period.
+        var ledgerNil = UsesLedgerNilRate(approved);
         var response = await RehearseInvoiceExchange(invoice, company,
-            BuildVoucherCollectionRequest(native ? null : voucherDate, native ? null : voucherDate,
-                invoice.TallyCompanyName, masterId: masterId, observation: native),
+            ledgerNil ? ExactInvoiceObject(invoice.TallyCompanyName, masterId)
+                : BuildVoucherCollectionRequest(native ? null : voucherDate, native ? null : voucherDate,
+                    invoice.TallyCompanyName, masterId: masterId, observation: native),
             mockedExchange, ct, native);
         var vouchers = CollectionRows(response, "VOUCHER", native);
         if (vouchers.Count != 1 || UniqueField(vouchers[0], "MASTERID") != masterId.ToString(CultureInfo.InvariantCulture))
@@ -778,7 +837,8 @@ public partial class XmlTallyDataSource
                     || ObservationField(row, "LEDGERGUID") is { Length: > 0 } guid && !MatchesApprovedMaster(guid, identity, company)))
                 throw new InvalidOperationException("The readback round-off ledger differs from the approved identity.");
         }
-        CompareInvoiceInventory(voucher, expected, lines, company, nativeGstItem, invoice.GstTreatment);
+        CompareInvoiceInventory(voucher, expected, lines, company, nativeGstItem, invoice.GstTreatment,
+            nilRateLedger: ledgerNil ? invoice.SalesLedger : null);
         var number = voucher.Elements("VOUCHERNUMBER").Any() ? UniqueField(voucher, "VOUCHERNUMBER") : "";
         return new OptionalInvoiceReadback(company.ToString("D"), masterId, identifier, number, expectOptional,
             JsonSerializer.SerializeToElement(ApprovedInvoiceAccounting(invoice, approved)), providerOnAccountAmount);
@@ -943,7 +1003,7 @@ public partial class XmlTallyDataSource
             .SelectMany(row => row.Elements("BILLALLOCATIONS.LIST")).Where(row => row.HasElements).ToArray();
 
     internal static void CompareInvoiceInventory(XElement voucher, XElement expected, JsonElement[] lines, Guid company,
-        bool nativeGstItem = false, string gstTreatment = "")
+        bool nativeGstItem = false, string gstTreatment = "", string? nilRateLedger = null)
     {
         var inventory = voucher.Elements().Where(row => (row.Name.LocalName is "ALLINVENTORYENTRIES.LIST" or "INVENTORYENTRIES.LIST") && row.HasElements).ToList();
         var targets = expected.Elements("ALLINVENTORYENTRIES.LIST").ToArray();
@@ -963,7 +1023,8 @@ public partial class XmlTallyDataSource
                 && Measure(UniqueField(row, "RATE"), '/') == Measure(UniqueField(target, "RATE"), '/')
                 && Amount(row, "AMOUNT") == Amount(target, "AMOUNT")
                 && (target.Element("GSTHSNNAME") is null || UniqueField(row, "GSTHSNNAME") == UniqueField(target, "GSTHSNNAME"))
-                && (nativeGstItem ? InstalledInvoiceLineTaxMatches(row, line, gstTreatment) :
+                && (nilRateLedger is not null ? MatchesLedgerNilRate(row, nilRateLedger, line.GetProperty("hsn").GetString())
+                    : nativeGstItem ? InstalledInvoiceLineTaxMatches(row, line, gstTreatment) :
                     line.GetProperty("gst_rate").ValueKind == JsonValueKind.Null ||
                     Amount(row, "GSTRATE") == ReadAmount(line.GetProperty("gst_rate").GetString() ?? "")));
             if (match < 0)
@@ -997,6 +1058,34 @@ public partial class XmlTallyDataSource
     private static bool HasOnlyZeroGstRates(XElement row) => row.Descendants().Where(field =>
         (field.Name.LocalName is "GSTRATE" or "GSTRATEPERUNIT") && !string.IsNullOrWhiteSpace(field.Value))
         .All(field => ReadAmount(field.Value.Trim()) == 0m);
+
+    private static bool UsesLedgerNilRate(JsonElement approved) =>
+        approved.TryGetProperty("installed_gst_item_invoice", out var pilot)
+        && pilot.TryGetProperty("nil_rate_source", out var rateSource)
+        && rateSource.GetString() == "SALES_LEDGER";
+
+    internal static bool MatchesLedgerNilRate(XElement line, string ledger, string? hsn)
+    {
+        if (string.IsNullOrWhiteSpace(hsn)) return false;
+        (string Field, string? Value)[] sources =
+        [
+            ("GSTOVRDNTAXABILITY", "Nil Rated"), ("GSTOVRDNTYPEOFSUPPLY", "Goods"),
+            ("GSTSOURCETYPE", "Ledger"), ("GSTLEDGERSOURCE", ledger),
+            ("HSNSOURCETYPE", "Stock Item"), ("HSNITEMSOURCE", ObservationField(line, "STOCKITEMNAME")),
+            ("GSTHSNNAME", hsn), ("GSTOVRDNSTOREDNATURE", "System Inferred"),
+            ("GSTRATEINFERAPPLICABILITY", "As per Masters/Company"),
+            ("GSTHSNINFERAPPLICABILITY", "As per Masters/Company"),
+        ];
+        var allocations = line.Elements("ACCOUNTINGALLOCATIONS.LIST").Where(row => row.HasElements).ToArray();
+        return sources.All(source => !string.IsNullOrWhiteSpace(source.Value) &&
+                ObservationField(line, source.Field)?.TrimStart('\u0004').Trim() == source.Value)
+            && allocations is [var allocation] && ObservationField(allocation, "LEDGERNAME") == ledger
+            && new[] { "TEMPGSTCGSTRATE", "TEMPGSTSGSTRATE", "TEMPGSTIGSTRATE",
+                "TEMPGSTSTATECESSRATE", "TEMPGSTCESSRATE", "TEMPGSTCESSQTYRATE" }
+                .All(field => decimal.TryParse(ObservationField(line, field), NumberStyles.Number,
+                    CultureInfo.InvariantCulture, out var rate) && rate == 0m)
+            && HasOnlyZeroGstRates(line);
+    }
 
     private static bool InstalledInvoiceLineTaxMatches(XElement row, JsonElement line, string treatment)
     {

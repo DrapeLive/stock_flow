@@ -1369,7 +1369,7 @@ public class TallySyncService
             try
             {
                 claim = await backend.FleetAsync(scoped, new { action = "claim_invoice_setup_check", stock_location_check = true,
-                    reuse_setup = true, transaction_sales_rules = true }, ct);
+                    reuse_setup = true, transaction_sales_rules = true, nil_rate_source_check = true }, ct);
             }
             catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict)
             {
@@ -1440,9 +1440,11 @@ public class TallySyncService
                         var parties = await source.CaptureInvoiceLedgersAsync(endpoint!, observed, [Identity("party")], ct,
                             companyAlreadyVerified: true);
                         string[] salesFields = ["Name", "GUID", "Parent", "GSTDetails", "HSNDetails"];
-                        if (accounting)
+                        var observeNilRateSource = check.TryGetProperty("observe_nil_rate_source", out var nilRate) && nilRate.GetBoolean();
+                        if (accounting || observeNilRateSource)
                             salesFields = [..salesFields, "AffectsStock", "GSTDetails.StatewiseDetails.RateDetails.GSTRate",
                                 "GSTDetails.StatewiseDetails.RateDetails.GSTRatePerUnit"];
+                        if (observeNilRateSource) salesFields = [..salesFields, "GSTTypeOfSupply"];
                         if (accounting && nonGst) salesFields = [..salesFields, "GSTApplicable", "IsNonGSTGoods"];
                         var sales = await source.CaptureExactInvoiceMasterAsync(endpoint!, observed, "Ledger", "LEDGER",
                             Identity("sales"), salesFields, ct);
@@ -1467,7 +1469,8 @@ public class TallySyncService
                             var layout = await source.CaptureInvoiceLayoutAsync(endpoint!, observed,
                                 selected.GetProperty("name").GetString()!, selected.GetProperty("class").GetString() ?? "",
                                 check.GetProperty("stock").GetProperty("name").GetString()!, until, candidates, ct,
-                                companyAlreadyVerified: true);
+                                companyAlreadyVerified: true,
+                                nilRateLedger: observeNilRateSource ? check.GetProperty("sales").GetProperty("name").GetString() : null);
                             foreach (var entry in layout) evidence.Add(entry.Key, entry.Value);
                         }
                         await source.RequireExactCompanyAsync(endpoint!, company, guid, ct);

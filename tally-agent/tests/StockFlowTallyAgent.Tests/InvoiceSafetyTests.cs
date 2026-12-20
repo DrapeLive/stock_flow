@@ -12,6 +12,33 @@ namespace StockFlowTallyAgent.Tests;
 
 public class InvoiceSafetyTests
 {
+    [Theory]
+    [InlineData("Ledger", "Stock Item", "0", true)]
+    [InlineData("Stock Item", "Stock Item", "0", false)]
+    [InlineData("Ledger", "Ledger", "0", false)]
+    [InlineData("Ledger", "Stock Item", "2.5", false)]
+    public void LedgerNilRatedReadbackRequiresEffectiveRateAndHsnSources(
+        string gstSource, string hsnSource, string cgst, bool matches)
+    {
+        var line = System.Xml.Linq.XElement.Parse($"""
+            <ALLINVENTORYENTRIES.LIST>
+              <STOCKITEMNAME>Example shirt</STOCKITEMNAME><GSTOVRDNTAXABILITY>Nil Rated</GSTOVRDNTAXABILITY>
+              <GSTOVRDNTYPEOFSUPPLY>Goods</GSTOVRDNTYPEOFSUPPLY><GSTSOURCETYPE>{gstSource}</GSTSOURCETYPE>
+              <GSTLEDGERSOURCE>Example sales</GSTLEDGERSOURCE><HSNSOURCETYPE>{hsnSource}</HSNSOURCETYPE>
+              <HSNITEMSOURCE>Example shirt</HSNITEMSOURCE><GSTHSNNAME>62052000</GSTHSNNAME>
+              <GSTOVRDNSTOREDNATURE>System Inferred</GSTOVRDNSTOREDNATURE>
+              <GSTRATEINFERAPPLICABILITY>As per Masters/Company</GSTRATEINFERAPPLICABILITY>
+              <GSTHSNINFERAPPLICABILITY>As per Masters/Company</GSTHSNINFERAPPLICABILITY>
+              <TEMPGSTCGSTRATE>{cgst}</TEMPGSTCGSTRATE><TEMPGSTSGSTRATE>0</TEMPGSTSGSTRATE><TEMPGSTIGSTRATE>0</TEMPGSTIGSTRATE>
+              <TEMPGSTSTATECESSRATE>0</TEMPGSTSTATECESSRATE><TEMPGSTCESSRATE>0</TEMPGSTCESSRATE><TEMPGSTCESSQTYRATE>0</TEMPGSTCESSQTYRATE>
+              <ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>Example sales</LEDGERNAME></ACCOUNTINGALLOCATIONS.LIST>
+            </ALLINVENTORYENTRIES.LIST>
+            """);
+        Assert.Equal(matches, XmlTallyDataSource.MatchesLedgerNilRate(line, "Example sales", "62052000"));
+        Assert.False(XmlTallyDataSource.MatchesLedgerNilRate(line, "Wrong ledger", "62052000"));
+        Assert.False(XmlTallyDataSource.MatchesLedgerNilRate(line, "Example sales", "62052001"));
+    }
+
     public InvoiceSafetyTests() => XmlTallyDataSource.ResetTestEndpoints();
     private static OutboundInvoice Invoice(bool taxed = false)
     {

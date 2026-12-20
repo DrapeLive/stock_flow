@@ -438,7 +438,9 @@ def _saved_shipment_setup(state, owner, expected):
             or not _adjustments_current(state, expected, verified)):
         return None
     tracking = bill_tracking_mode(state.connection_id, expected["revision"], expected["party"]["id"])
-    return {**{key: verified[key] for key in fields}, "status": "VERIFIED", "request": outcome.details["request"],
+    return {**{key: verified[key] for key in fields},
+            **({"nil_rate_source": verified["nil_rate_source"]} if "nil_rate_source" in verified else {}),
+            "status": "VERIFIED", "request": outcome.details["request"],
             "date": expected["date"], "saved_setup": True,
             "bill_wise": {"BILL_WISE": True, "NON_BILL_WISE": False}.get(tracking)}
 
@@ -1110,6 +1112,8 @@ def connector_action(state, owner, request):
         window["invoice_stock_location_check"] = request.data.get("stock_location_check") is True
         shared = (_shared_invoice_setup(state, owner, expected) if window["invoice_stock_location_check"]
                   and request.data.get("reuse_setup") is True else None)
+        if shared and shared[0].get("nil_rate_source") and request.data.get("nil_rate_source_check") is not True:
+            shared = None
         if shared:
             window["shared_invoice_setup"] = {"facts": shared[0], "checked_at": shared[1].isoformat()}
         state.save(update_fields=["installations"])
@@ -1117,12 +1121,17 @@ def connector_action(state, owner, request):
             key: value for key, value in expected.items() if key not in ("stock_allocation", "allocation_review")
         }
         if window["invoice_stock_location_check"] and expected.get("discover_item_invoice") and not shared:
-            if reviewed_item_layout(connection, expected):
+            observe_nil = ((expected.get("sales_rule") or {}).get("treatment") == "NIL"
+                           and not expected["voucher"]["class"]
+                           and request.data.get("nil_rate_source_check") is True)
+            if not observe_nil and reviewed_item_layout(connection, expected):
                 advertised = {**advertised, "discover_item_invoice": False}
             else:
                 from .invoice_stock_allocation import layout_candidates
 
                 advertised = {**advertised, "invoice_layout_candidates": layout_candidates(connection, expected)}
+                if observe_nil:
+                    advertised["observe_nil_rate_source"] = True
         return {"check": {"request": pk, **advertised, **({"party_only": True} if shared else {}),
                           **{key: approved[key] for key in ("company", "company_guid", "endpoint")},
                           "data_directory": runtime["data_directory"], "provider_version": runtime["provider_version"]}}
@@ -1257,15 +1266,28 @@ def verify_evidence(expected, evidence, *, check_stock_location=True):
         hsn = _value(active_hsn, "HSNCODE")
         if not valid_hsn(hsn) or _value(active_hsn, "SRCOFHSNDETAILS") != "Specify Details Here":
             raise ValueError("Tally did not provide an explicit HSN/SAC for the invoice date.")
-    rates = _verified_gst_rates(source, until, treatment, expected["taxes"])
+    ledger_nil = False
+    try:
+        rates = _verified_gst_rates(source, until, treatment, expected["taxes"])
+    except ValueError:
+        if (accounting or treatment != "NIL" or expected["voucher"]["class"] or not has_example
+                or not _verified_nil_rate_source(expected, evidence, until, hsn)):
+            raise
+        sales = _xml(evidence, "sales_tax_sources", "SOURCES").find("LEDGER")
+        rates = _verified_gst_rates(sales, until, treatment, expected["taxes"])
+        ledger_nil = True
     allocation = verify_class_evidence(expected, evidence, qualify_adjustments=bool(expected.get("sales_rule")))
-    party = (_verify_reusable_dependencies(expected, evidence, until)
+    party = (_verify_reusable_dependencies(expected, evidence, until, ledger_nil=ledger_nil)
              if expected.get("decision") or expected.get("sales_rule") else {})
     layout = None
     if has_example:
         from .invoice_stock_allocation import observed_invoice_layout
 
         layout = observed_invoice_layout(source, evidence, expected)
+        if ledger_nil:
+            if not layout:
+                raise ValueError("Tally did not verify the Nil Rated Item Invoice layout.")
+            layout["reference"]["nil_rate_source"] = "SALES_LEDGER"
     elif has_godowns:
         from .invoice_stock_allocation import sole_location_layout
 
@@ -1275,9 +1297,60 @@ def verify_evidence(expected, evidence, *, check_stock_location=True):
             **{f"{head.lower()}_rate": format(rate, "f") for head, rate in rates.items()},
             **allocation, **party, **({"stock_allocation_review": expected["allocation_review"]} if stock_allocation else {}),
             **({"item_invoice_layout": layout} if layout else {}),
+            **({"nil_rate_source": "SALES_LEDGER"} if ledger_nil else {}),
             **({"accounting_invoice_verified": True} if accounting else {}),
             "checked_at": timezone.now().isoformat(),
             "sha256": {key: sha256(value.encode()).hexdigest() for key, value in evidence.items()}}
+
+
+_NIL_RATE_OBSERVATIONS = (
+    "TEMPGSTCGSTRATE", "TEMPGSTSGSTRATE", "TEMPGSTIGSTRATE", "TEMPGSTSTATECESSRATE",
+    "TEMPGSTCESSRATE", "TEMPGSTCESSQTYRATE",
+)
+
+
+def _verified_nil_rate_source(expected, evidence, until, hsn):
+    """Confirm an ordinary, included native Item Invoice uses the two expected masters."""
+    voucher = _xml(evidence, "item_invoice_example", "VOUCHER")
+    if (_value(voucher, "VCHGSTSTATUSISINCLUDED") != "Yes"
+            or _value(voucher, "VCHGSTSTATUSISUNCERTAIN") != "No"
+            or _value(voucher, "ISOPTIONAL") != "No"):
+        return False
+    date_of_witness = datetime.strptime(_value(voucher, "DATE"), "%Y%m%d").date()
+    sources = _xml(evidence, "sales_tax_sources", "SOURCES")
+    sales = sources.find("LEDGER")
+    if (sales is None or not date_of_witness <= until
+            or _value(sales, "GSTTYPEOFSUPPLY").lstrip("\x04").strip() != "Goods"):
+        return False
+    history = _active(sales, "GSTDETAILS.LIST", until)
+    if datetime.strptime(_value(history, "APPLICABLEFROM"), "%Y%m%d").date() > date_of_witness:
+        return False
+    matches = [row for tag in ("ALLINVENTORYENTRIES.LIST", "INVENTORYENTRIES.LIST")
+               for row in voucher.findall(tag) if len(row)]
+    if not 1 <= len(matches) <= 50:
+        return False
+    for line in matches:
+        attributes = {
+            "STOCKITEMNAME": expected["stock"]["name"],
+            "GSTOVRDNTAXABILITY": "Nil Rated",
+            "GSTOVRDNTYPEOFSUPPLY": "Goods",
+            "GSTSOURCETYPE": "Ledger",
+            "GSTLEDGERSOURCE": expected["sales"]["name"],
+            "HSNSOURCETYPE": "Stock Item",
+            "HSNITEMSOURCE": expected["stock"]["name"],
+            "GSTHSNNAME": hsn,
+            "GSTOVRDNSTOREDNATURE": "System Inferred",
+            "GSTRATEINFERAPPLICABILITY": "As per Masters/Company",
+            "GSTHSNINFERAPPLICABILITY": "As per Masters/Company",
+        }
+        if any(_value(line, field) != value for field, value in attributes.items()):
+            return False
+        allocation = [row for row in line.findall("ACCOUNTINGALLOCATIONS.LIST") if len(row)]
+        if len(allocation) != 1 or _value(allocation[0], "LEDGERNAME") != expected["sales"]["name"]:
+            return False
+        if any(not _value(line, field) or Decimal(_value(line, field)) != 0 for field in _NIL_RATE_OBSERVATIONS):
+            return False
+    return True
 
 
 def _verified_gst_rates(source, until, treatment, taxes):
@@ -1488,7 +1561,7 @@ def verify_invoice_party(expected, evidence, until):
             **({"bill_credit_period": period} if period else {})}
 
 
-def _verify_reusable_dependencies(expected, evidence, until):
+def _verify_reusable_dependencies(expected, evidence, until, *, ledger_nil=False):
     party = verify_invoice_party(expected, evidence, until)
     sources = _xml(evidence, "sales_tax_sources", "SOURCES")
     ledger, group = sources.find("LEDGER"), sources.find("GROUP")
@@ -1502,6 +1575,8 @@ def _verify_reusable_dependencies(expected, evidence, until):
         raise ValueError("Tally did not confirm that the Sales ledger leaves stock unaffected in Accounting Invoice mode.")
     for row in ((group,) if expected.get("accounting_invoice") else (ledger, group)):
         for history, field in (("GSTDETAILS.LIST", "SRCOFGSTDETAILS"), ("HSNDETAILS.LIST", "SRCOFHSNDETAILS")):
+            if ledger_nil and row is ledger and history == "GSTDETAILS.LIST":
+                continue  # Independently verified as the effective Nil Rated source.
             if _value(_active(row, history, until), field) != "As per Company/Group":
                 raise ValueError("The Sales ledger hierarchy defines a competing GST or HSN rule.")
     supplier = _xml(evidence, "supplier", "TAXUNIT")
