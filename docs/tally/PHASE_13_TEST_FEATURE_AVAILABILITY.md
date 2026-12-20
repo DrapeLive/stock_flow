@@ -366,6 +366,14 @@ The signed connector 1.0.49 package contains the earlier ledger-level fix and th
 
 The supplier overview now totals independently verified per-ledger results once every supplier in the active population has same-date gross evidence, including approved zeros. Named-only, stale, missing and mixed-date evidence cannot produce a company total. This uses the existing supplier report and currency response. The revised PostgreSQL suite passed 15 focused cases, including the complete-coverage and withholding tests.
 
+#### Installed scheduled verification
+
+The existing Windows installation upgraded to signed 1.0.49. The running executable matched the package payload by SHA-256 and had a valid test signature. With the API and worker at `bcbb90af`, scheduled request 131 opened at 19:17:34 IST on 20 December 2026. The voucher census verified 2,119 rows, with zero new or revised vouchers and zero historical voucher detail reads. The connector verified seven additional customers and 19 additional suppliers, including two customers with reversed bill allocations. The extraction and publication round trip took 730 ms and 1,010 ms respectively. The provider window closed after the final outstanding plan at 19:18:13 IST. The observed interval contained 112 Tally XML requests and 11,412,502 response bytes. The longest request took 809 ms.
+
+The already-open Samsung screen updated automatically from 1,414 to 1,421 of 1,423 verified customer ledgers. Its ₹2,46,12,817.85 verified subtotal stayed unchanged. Screenshot `request-131-samsung-1421.png` in the 1.0.49 qualification directory has SHA-256 `f462e56171126ba86b4518e9f01b02c32b15e99fee53e5d9505a93d4be8a5bcc`. The supplier API returned `VERIFIED` for all 323 of 323 supplier ledgers, with gross INR payables of ₹5,10,35,918.69 as of 20 December 2026. That amount comes from the reconciled per-ledger publication. An independent company-wide Tally report comparison remains open.
+
+For the two remaining customer ledgers, the current native Bills export supplies named balances and the scoped Ledger Outstandings export leaves the On Account amounts blank. The synchronized history contains unallocated postings on both sides that net to zero. A net-zero difference cannot verify the outstanding gross debit and credit independently. The connector retained those observations for subsequent eligible syncs, and the app continues to identify the receivables amount as a verified subtotal.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
