@@ -507,6 +507,22 @@ String tallyText(dynamic value, [String fallback = 'Not provided']) {
   return text.isEmpty ? fallback : text;
 }
 
+String? tallyReceivablesCoverageText(Object? coverage) {
+  if (coverage is! Map || coverage['scope'] == 'COMPLETE') return null;
+  final eligible = coverage['eligible_ledgers'];
+  final verified = coverage['verified_ledgers'];
+  if (eligible is! int || eligible < 1 || verified is! int) return null;
+  final asOf = coverage['as_of'];
+  final totals = coverage['verified_by_currency'];
+  return [
+    '$verified of $eligible ledgers verified',
+    if (asOf is String) 'As of ${tallyDate(asOf)}',
+    if (totals is List)
+      for (final row in totals.whereType<Map>())
+        'Verified subtotal · ${row['currency']} ${row['receivable']}',
+  ].join('\n');
+}
+
 String tallyDate(dynamic value) {
   if (value == null) return 'Never';
   final parsed = DateTime.tryParse(value.toString());

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -98,12 +100,15 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
   List<dynamic> _connections = [];
   List<dynamic> _keys = [];
   String? _error;
+  Timer? _overviewRefresh;
+  int _overviewRequest = 0;
 
   @override
   void initState() {
     super.initState();
     ApiClient.commercialReadRevision.addListener(_onWorkspaceChanged);
     SyncSignals.instance.tallyStatus.addListener(_onTallyStatus);
+    SyncSignals.instance.financial.addListener(_onTallyStatus);
     _load();
   }
 
@@ -111,10 +116,13 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
   void dispose() {
     ApiClient.commercialReadRevision.removeListener(_onWorkspaceChanged);
     SyncSignals.instance.tallyStatus.removeListener(_onTallyStatus);
+    SyncSignals.instance.financial.removeListener(_onTallyStatus);
+    _overviewRefresh?.cancel();
     super.dispose();
   }
 
   void _onWorkspaceChanged() {
+    _overviewRefresh?.cancel();
     setState(() {
       _loading = true;
       _overview = {};
@@ -128,13 +136,18 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
   }
 
   void _onTallyStatus() {
-    if (!_loading && !ApiClient.commercialRefreshPending) {
-      _load(recoverWorkspace: false, background: true);
-    }
+    _overviewRefresh?.cancel();
+    _overviewRefresh = Timer(const Duration(milliseconds: 250), () {
+      if (mounted && !ApiClient.commercialRefreshPending) {
+        unawaited(_load(recoverWorkspace: false, background: true));
+      }
+    });
   }
 
   Future<void> _load({bool recoverWorkspace = true, bool background = false}) async {
     final revision = ApiClient.commercialReadRevision.value;
+    final request = ++_overviewRequest;
+    bool current() => mounted && revision == ApiClient.commercialReadRevision.value && request == _overviewRequest;
     if (!background) {
       setState(() {
         _loading = true;
@@ -148,7 +161,7 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
           : await repos.tally.connections();
       final keys =
           widget.advanced ? await repos.tally.connectorKeys() : <dynamic>[];
-      if (!mounted || revision != ApiClient.commercialReadRevision.value) return;
+      if (!current()) return;
       setState(() {
         _overview = overview;
         _connections = connections;
@@ -156,7 +169,7 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
         _loading = false;
       });
     } catch (e) {
-      if (!mounted || revision != ApiClient.commercialReadRevision.value) return;
+      if (!current()) return;
       final failure = ApiClient.mapError(e);
       final data = failure.data;
       if (recoverWorkspace &&
@@ -514,6 +527,7 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
     final active = _connections.whereType<Map>().firstOrNull;
     final currency = _overview['currency'];
     final receivable = _overview['total_receivable'];
+    final receivablesCoverage = tallyReceivablesCoverageText(_overview['receivables_coverage']);
     return TallyPage(
       title: 'Tally Integration',
       leading: BackButton(
@@ -571,6 +585,8 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
                         receivable != null)
                       TallyDetailRow(
                           'Total receivable', '$currency $receivable'),
+                    if (receivablesCoverage != null)
+                      TallyDetailRow('Receivables', receivablesCoverage),
                   ]),
             ),
             const SizedBox(height: 16),

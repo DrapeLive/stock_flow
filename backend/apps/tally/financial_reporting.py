@@ -464,7 +464,7 @@ def report_voucher_versions(company, customer_ids, *, period=None, **scope):
 
 
 def read_reports(company, customers, query, *, include_exposure, connection_id=None, voucher_customer=None,
-                 include_activity=True, include_bill_identity=False):
+                 include_activity=True, include_bill_identity=False, include_bills=True):
     now = timezone.now()
     ids = customers.keys()
     connections = ledger_associations(company, ids)
@@ -655,6 +655,8 @@ def read_reports(company, customers, query, *, include_exposure, connection_id=N
             **{key: row.source_evidence[key] for key in ("on_account_receivable", "on_account_credit", "report_scope")
                if key in row.source_evidence},
         }
+    if not include_bills:
+        return reports, period, attempts, published
     bills = [row.pk for row in history if row.connection_id not in official] + list(official.values())
     bill_rows = published_bill_rows(company, published=set(bills) | set(report_sources.values()),
                                    authorized_ledgers=authorized).filter(customer_id__in=connections).exclude(customer_id__in=inactive_customers)
@@ -779,6 +781,57 @@ def read_reports(company, customers, query, *, include_exposure, connection_id=N
         if report["vouchers"]:
             report["activity_scope"] = "COVERED_SUBTOTAL"
     return reports, period, attempts, published
+
+
+def customer_receivables_summary(company, request, *, connection_id=None):
+    with _reporting_operation(company.pk, committed_snapshot=True) as (context, _):
+        if "X-StockFlow-Workspace" in request.headers:
+            check_workspace(request, context)
+        ledgers = accounting(TallyLedger.objects.filter(is_customer=True), company, context=context)
+        if connection_id is not None:
+            ledgers = ledgers.filter(connection_id=connection_id)
+        eligible_count = ledgers.count()
+        people = dict(authorized_customers(request.user, company_id=company.pk).filter(
+            import_status="ACTIVE", tally_ledger_id__in=ledgers.values("pk"),
+        ).values_list("pk", "name"))
+        reports = {}
+        if people:
+            reports, _, _, _ = read_reports(company, people, {}, connection_id=connection_id, include_exposure=False,
+                                           include_activity=False, include_bills=False)
+    return _summarize_receivable_observations(reports, eligible_count)
+
+
+def _summarize_receivable_observations(reports, eligible_count):
+    by_date = defaultdict(dict)
+    for customer, report in reports.items():
+        rows = report["outstanding"]
+        if not rows and (scoped := report.get("ledger_outstandings")) and not scoped.get("report_scope"):
+            if all(field in scoped for field in ("on_account_receivable", "on_account_credit")):
+                rows = [scoped]
+        for row in rows:
+            source = row["source"]
+            as_of = source.get("aging_as_of") or source.get("accounting_as_of")
+            if as_of and source["freshness"] != "STALE":
+                by_date[as_of].setdefault(customer, []).append(row)
+
+    as_of = max(by_date, default=None)
+    verified = by_date.get(as_of, {})
+    by_currency = defaultdict(Counter)
+    for rows in verified.values():
+        for row in rows:
+            totals = by_currency[row["currency"]]
+            totals["receivable"] += Decimal(row["receivable"])
+            totals["credit"] += Decimal(row["credit"])
+    totals = [{"currency": currency, **{key: format(value, ".2f") for key, value in amounts.items()}}
+              for currency, amounts in sorted(by_currency.items())]
+    scope = "COMPLETE" if eligible_count and len(verified) == eligible_count else "PARTIAL" if verified else "UNAVAILABLE"
+    complete = totals if scope == "COMPLETE" else []
+    only = complete[0] if len(complete) == 1 else {}
+    return {"total_receivable": only.get("receivable"), "total_credit": only.get("credit"),
+            "currency": only.get("currency"), "totals_by_currency": complete,
+            "receivables_coverage": {"scope": scope, "verified_ledgers": len(verified),
+                                     "eligible_ledgers": eligible_count, "as_of": as_of,
+                                     "verified_by_currency": totals}}
 
 
 def _share_sql(rows):

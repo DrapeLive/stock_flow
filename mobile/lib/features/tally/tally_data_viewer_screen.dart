@@ -56,6 +56,9 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
   bool _vouchersDirty = false;
   int _voucherRead = 0;
   Timer? _voucherRefresh;
+  bool _outstandingDirty = false;
+  int _outstandingRead = 0;
+  Timer? _outstandingRefresh;
 
   @override
   void initState() {
@@ -63,7 +66,9 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
     _tabController = TabController(length: 8, vsync: this);
     _tabController.addListener(_watchLedgerPublications);
     _tabController.addListener(_refreshVisibleVouchers);
+    _tabController.addListener(_refreshVisibleOutstanding);
     SyncSignals.instance.vouchers.addListener(_onVoucherPublication);
+    SyncSignals.instance.financial.addListener(_onOutstandingPublication);
     ApiClient.commercialReadRevision.addListener(_scopeChanged);
     CatalogueSync.ledgerGroups.directoryRevision.addListener(_loadGroups);
     CatalogueSync.ledgerMasters.directoryRevision
@@ -79,8 +84,10 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
     CatalogueSync.ledgerMasters.directoryRevision
         .removeListener(_onLedgerProjection);
     SyncSignals.instance.vouchers.removeListener(_onVoucherPublication);
+    SyncSignals.instance.financial.removeListener(_onOutstandingPublication);
     _ledgerRefresh?.cancel();
     _voucherRefresh?.cancel();
+    _outstandingRefresh?.cancel();
     _retainedExpiry?.cancel();
     _tabController.dispose();
     _searchController.dispose();
@@ -252,6 +259,7 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
       _loading = false;
     });
     _watchRetainedExpiry();
+    _refreshVisibleOutstanding();
     _refreshVisibleVouchers();
   }
 
@@ -993,6 +1001,8 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
   }
 
   String _financialRollup(Map<String, dynamic> data) {
+    final coverage = tallyReceivablesCoverageText(data['receivables_coverage']);
+    if (coverage != null) return coverage;
     final totals = data['totals_by_currency'] as List<dynamic>? ?? [];
     if (totals.isEmpty) {
       return data['availability'] == 'VERIFIED_EMPTY'
@@ -1003,6 +1013,42 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
         .map((entry) =>
             "${entry['currency']} ${entry['receivable']} receivable · ${entry['credit']} credit")
         .join('\n');
+  }
+
+  void _onOutstandingPublication() {
+    _outstandingDirty = true;
+    _refreshVisibleOutstanding();
+  }
+
+  void _refreshVisibleOutstanding() {
+    if (!_outstandingDirty || _loading || _tabController.index != 4) return;
+    _outstandingRefresh?.cancel();
+    _outstandingRefresh = Timer(const Duration(milliseconds: 250), () async {
+      if (!mounted ||
+          _loading ||
+          _tabController.index != 4 ||
+          ApiClient.commercialRefreshPending) {
+        return;
+      }
+      final revision = _loadRevision;
+      final request = ++_outstandingRead;
+      _outstandingDirty = false;
+      try {
+        final summary = await repos.tally.outstandingSummary(
+          connectionId: _selectedConnection > 0 ? _selectedConnection : null,
+        );
+        if (mounted &&
+            revision == _loadRevision &&
+            request == _outstandingRead &&
+            !_outstandingDirty) {
+          setState(() => _outstandingData = summary);
+        }
+      } catch (_) {
+        if (mounted && revision == _loadRevision && request == _outstandingRead) {
+          _outstandingDirty = true;
+        }
+      }
+    });
   }
 
   Widget _buildOutstandingTab() {

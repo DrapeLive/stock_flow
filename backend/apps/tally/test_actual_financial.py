@@ -937,6 +937,32 @@ class ActualFinancialTests(ActivationFixture):
                                                             format="json", **headers(self.brand)))
         self.assertEqual(publication["published"], 12)
         self.assertEqual(order.status_code, 201, order.data)
+        overview = self.admin_api().get("/api/tally/overview/", **headers(self.brand))
+        self.assertEqual(overview.status_code, 200, overview.data)
+        self.assertIsNone(overview.data["total_receivable"])
+        coverage = overview.data["receivables_coverage"]
+        self.assertEqual((coverage["scope"], coverage["verified_ledgers"], coverage["eligible_ledgers"]),
+                         ("PARTIAL", 12, 13))
+        self.assertEqual(coverage["verified_by_currency"], [{"currency": "INR", "receivable": "1200.00", "credit": "600.00"}])
+
+        # A future sync can publish just one named-bill observation. That observation
+        # cannot replace the entire company population or prove the ledger's gross total.
+        named = {**reports[0], "namedBillsOnly": True, "rows": reports[0]["rows"][:1]}
+        single_plan = {**plan, "sync_id": str(uuid4()), "results": {}}
+        with self.settings(TALLY_ACTUAL_MASTER_BASELINE=self.scope), mock.patch(
+            "apps.tally.routine_financial.company_authority", return_value=decision,
+        ), mock.patch("apps.tally.master_sync.require_actual", return_value=self.scope), mock.patch(
+            "apps.tally.actual_financial.require_actual", return_value=self.scope,
+        ):
+            self.assertEqual(publish_group(state, self.scope, decision, terminal, self.first.agent, checkpoint,
+                                          single_plan, [named], {ledger_keys[0]: "UNAVAILABLE"})["published"], 1)
+        for path in ("overview", "outstanding/summary"):
+            summary = self.admin_api().get(f"/api/tally/{path}/", **headers(self.brand))
+            self.assertEqual(summary.status_code, 200, summary.data)
+            self.assertIsNone(summary.data["total_receivable"])
+            coverage = summary.data["receivables_coverage"]
+            self.assertEqual(coverage["verified_ledgers"], 11)
+            self.assertEqual(coverage["verified_by_currency"], [{"currency": "INR", "receivable": "1100.00", "credit": "550.00"}])
 
     def test_supplier_ledger_balance_does_not_claim_zero_outstanding(self):
         self.counter.parent_group = self.group
@@ -1939,6 +1965,9 @@ class ActualFinancialTests(ActivationFixture):
             self.assertTrue(self.connector_post(url + "/ledgers/", batch).data["duplicate"])
         self.assertEqual(self.summary()["total_receivable"], "80.00")
         self.assertEqual(self.summary()["total_credit"], "25.00")
+        overview = self.admin_api().get("/api/tally/overview/", **headers(self.brand))
+        self.assertEqual(overview.data["total_receivable"], "80.00")
+        self.assertEqual(overview.data["receivables_coverage"]["scope"], "COMPLETE")
         admin = self.admin_api().get(f"/api/tally/customers/{other.pk}/outstanding/", **headers(self.brand))
         self.assertEqual(admin.data["receivable_amount"], "0.00")
         self.assertEqual(admin.data["lines"][0]["on_account_credit"], "0.00")

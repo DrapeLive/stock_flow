@@ -87,6 +87,32 @@ void main() {
     expect(find.text('Bill-wise information unavailable'), findsOneWidget);
   });
 
+  testSessionWidgets('visible outstanding totals refresh their verified coverage',
+      (tester) async {
+    useTallSurface(tester);
+    final coverage = <String, dynamic>{
+      'scope': 'PARTIAL',
+      'verified_ledgers': 1,
+      'eligible_ledgers': 5,
+      'verified_by_currency': [
+        {'currency': 'INR', 'receivable': '50.00'},
+      ],
+    };
+    mockTabs(financialSummary: {'receivables_coverage': coverage});
+    await pumpScreen(tester, const TallyDataViewerScreen(), container);
+    await tester.pumpAndSettle();
+    final tab = find.widgetWithText(Tab, 'Outstanding');
+    await tester.ensureVisible(tab);
+    await tester.tap(tab);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('1 of 5 ledgers verified'), findsOneWidget);
+    coverage['verified_ledgers'] = 3;
+    SyncSignals.instance.financial.value++;
+    await tester.pump(const Duration(milliseconds: 260));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('3 of 5 ledgers verified'), findsOneWidget);
+  });
+
   testSessionWidgets('voucher publication refreshes only the visible voucher tab',
       (tester) async {
     useTallSurface(tester);

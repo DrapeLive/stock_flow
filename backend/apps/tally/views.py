@@ -31,7 +31,7 @@ from .invoice_reconciliation import (
 from .authentication import TallyAgentAuthentication, TallyApiKeyAuthentication
 from .financial_capture import FINANCIAL, SUPPLIER_PAYABLES, financial_lines, financial_snapshots, financial_totals, record_financial_problem, stage_financial_batch
 from .financial_reporting import (
-    FinancialReports, financial_attempt, ledger_posted_vouchers, movement_voucher_payload, posted_voucher_detail,
+    FinancialReports, customer_receivables_summary, financial_attempt, ledger_posted_vouchers, movement_voucher_payload, posted_voucher_detail,
     published_movement_versions, voucher_observation,
 )
 from .voucher_history import HISTORY, VERIFIED_SOURCE, bill_history, stage_financial_vouchers, voucher_versions
@@ -1395,7 +1395,7 @@ class AdminOverviewView(AccountingAdminWriteMixin, APIView):
             dataset_verification_connector=F("agent__identifier"),
             agent__is_preparation_only=True, agent__is_active=True, agent__revoked_at__isnull=True,
         ).exclude(agent__token_hash="").values("id", "name")
-        lines = current_outstanding(company)
+        receivables = customer_receivables_summary(company, request)
         last_success = (
             connections.order_by("-last_successful_sync_at")
             .values_list("last_successful_sync_at", flat=True)
@@ -1465,8 +1465,8 @@ class AdminOverviewView(AccountingAdminWriteMixin, APIView):
                 "latest_runs": latest_runs,
                 "is_stale": is_stale,
                 "stale_after_hours": stale_after().total_seconds() / 3600,
-                **_outstanding_totals(lines),
-                "customer_count": lines.count(),
+                **receivables,
+                "customer_count": receivables["receivables_coverage"]["verified_ledgers"],
                 "group_count": accounting(TallyLedgerGroup.objects.all(), company).filter(company=company, connection__company=company).count(),
                 "ledger_count": accounting(TallyLedger.objects.all(), company).filter(company=company, connection__company=company).count(),
                 "linked_customer_count": accounting(TallyLedger.objects.all(), company).filter(
@@ -3783,11 +3783,17 @@ class AdminOutstandingSummaryView(FinancialReports, AccountingAdminWriteMixin, A
         published = snapshots.order_by("-snapshot_at", "-pk").first()
         latest = attempts.select_related("sync_run").order_by("-sync_run__started_at", "-pk").first()
         freshness = getattr(settings, "TALLY_FINANCIAL_STALE_MINUTES", None)
+        availability = ("VERIFIED" if lines.exists() else "VERIFIED_EMPTY" if published
+                        and published.reconciliation.get("record_count") == 0 else "UNAVAILABLE")
+        totals = _outstanding_totals(lines)
+        if snapshots.filter(reconciliation__financial_capture__ledger_report=True).exists():
+            totals = customer_receivables_summary(company, request, connection_id=connection.pk if connection else None)
+            availability = {"COMPLETE": "VERIFIED", "PARTIAL": "PARTIAL", "UNAVAILABLE": "UNAVAILABLE"}[
+                totals["receivables_coverage"]["scope"]]
         return Response(
             {
-                **_outstanding_totals(lines),
-                "availability": ("VERIFIED" if lines.exists() else "VERIFIED_EMPTY" if published
-                                 and published.reconciliation.get("record_count") == 0 else "UNAVAILABLE"),
+                **totals,
+                "availability": availability,
                 "customer_count": lines.values("ledger_id").distinct().count(),
                 "snapshots": TallySnapshotSummarySerializer(snapshots, many=True).data,
                 "is_stale": published.snapshot_at < timezone.now() - timedelta(minutes=freshness)

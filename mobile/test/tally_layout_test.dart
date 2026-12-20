@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/features/profile/tally_settings_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_connector_setup_screen.dart';
 import 'package:stock_flow_admin/features/tally/tally_customer_admin_pages.dart';
@@ -96,6 +97,45 @@ void main() {
     expect(
         find.text('Legacy connector API keys').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'receivables shows coverage and refreshes on a financial publication',
+      (tester) async {
+    final data = <String, dynamic>{
+      'connections': [
+        {'id': 41, 'name': 'Test company'},
+      ],
+      'receivables_coverage': {
+        'scope': 'PARTIAL',
+        'verified_ledgers': 2,
+        'eligible_ledgers': 5,
+        'as_of': '2026-12-20',
+        'verified_by_currency': [
+          {'currency': 'INR', 'receivable': '100.00'},
+        ],
+      },
+    };
+    mockGet('/api/tally/overview/', body: data);
+    mockGet('/api/tally/sync-requests/',
+        body: {'results': []},
+        query: {'connection': 41, 'page': 1, 'page_size': 20});
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    await pumpScreen(tester, const TallySettingsScreen(), container);
+    await tester.pumpAndSettle();
+    expect(find.text('Total receivable'), findsNothing);
+    expect(find.textContaining('2 of 5 ledgers verified'), findsOneWidget);
+    expect(find.textContaining('Verified subtotal · INR 100.00'), findsOneWidget);
+
+    data['receivables_coverage'] = {'scope': 'COMPLETE'};
+    data['currency'] = 'INR';
+    data['total_receivable'] = '350.00';
+    SyncSignals.instance.financial.value++;
+    await tester.pump(const Duration(milliseconds: 260));
+    await tester.pumpAndSettle();
+    expect(find.text('Total receivable'), findsOneWidget);
+    expect(find.text('INR 350.00'), findsOneWidget);
   });
 
   testWidgets(
