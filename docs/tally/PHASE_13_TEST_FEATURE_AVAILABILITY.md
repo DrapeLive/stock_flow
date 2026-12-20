@@ -410,6 +410,8 @@ If a previously verified GSTIN disappears on a later capture, StockFlow clears i
 
 Thirteen focused PostgreSQL tests passed, including first-company activation and the subsequent verified master publication with no GSTIN. The connector suite passed 150 focused tests. One installed-fixture test was skipped.
 
+The existing test API and worker run `413bbb32`. HTTPS health passed, the existing database was retained, and the preceding service revisions remain available for rollback. The signed 1.0.51 Windows test MSI uses the existing upgrade family and test endpoint. Its SHA-256 is `f99f2cf6de1f6c76c33634217502fb4883dc689dbfc6738a7bade4a04c8db009`. At staging, Windows still reported 1.0.50 and the enrolled destination had no master checkpoint. The installed connector's automatic first import remains to be verified after upgrade.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
