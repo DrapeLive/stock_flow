@@ -649,7 +649,7 @@ class ActualFinancialTests(ActivationFixture):
         self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [ledger]), (set(), None))
 
     def test_outstanding_plan_prioritizes_changed_revisions_and_reserves_reconciliation_work(self):
-        from .ledger_outstandings import ATTEMPTS, DIRECT_PROFILE, GROUPED_WINDOW_SIZE, basis
+        from .ledger_outstandings import ATTEMPTS, DIRECT_PROFILE, GROUPED_WINDOW_SIZE, PAGE_SIZE, basis
 
         revision, epoch = (self.scope[key] for key in ("workspace_revision", "epoch"))
         run = TallySyncRun.objects.create(company=self.brand, connection=self.first, agent=self.first.agent,
@@ -681,6 +681,16 @@ class ActualFinancialTests(ActivationFixture):
         self.assertEqual(list(rerun["ledgers"]), [ledger_keys[-1]])
         changed_format = {**scope, "manual_customer_refresh": {"provider_version": "7.2"}}
         self.assertEqual(len(basis(state, changed_format, checkpoint, {}, revisions=marks)["ledgers"]), GROUPED_WINDOW_SIZE)
+        # Recently published named bills must get a bounded first gross read. A
+        # provider that already returned an unsupported format keeps its backoff.
+        named = {**prior, "direct": "SKIPPED", "published": True}
+        terminal.scheduling[ATTEMPTS] = {**dict.fromkeys(ledger_keys, prior),
+                                         **dict.fromkeys(ledger_keys[:PAGE_SIZE + 3], named)}
+        terminal.save(update_fields=["scheduling"])
+        gross_plan = basis(state, scope, checkpoint, {}, revisions=dict.fromkeys(ledger_keys, 1))["ledgers"]
+        self.assertEqual(len(gross_plan), PAGE_SIZE)
+        self.assertTrue(set(gross_plan) <= set(ledger_keys[:PAGE_SIZE + 3]))
+        self.assertTrue(all(entry["prefer_ledger_report"] for entry in gross_plan.values()))
         terminal.scheduling[ATTEMPTS] = dict.fromkeys(ledger_keys[:50], prior)
         terminal.save(update_fields=["scheduling"])
         refresh = basis(state, scope, checkpoint, {}, revisions=marks)

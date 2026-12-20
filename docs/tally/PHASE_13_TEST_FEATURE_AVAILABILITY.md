@@ -280,6 +280,8 @@ The summary now reads the existing authorized per-ledger publication history and
 
 Three focused disposable PostgreSQL tests passed, including complete gross coverage, a single named-bill delta after a multi-ledger capture, and concurrent order commits. Sixteen Flutter tests passed, including visible summary refresh. The existing connector still publishes outstanding coverage automatically. Some scoped `Ledger Outstandings` responses remain unsupported by the provider export path, so the company should show partial coverage until those amounts are independently verified. The read-only control for the recently regularized invoice returned one scoped bill successfully.
 
+The connector had recorded 235 skipped scoped reads in the active workspace after the grouped named-bill path, and those recent bill publications could postpone a first gross report for seven days. The existing planner now prioritizes the first gross read for these ledgers in bounded groups of up to 12 per window. Unsupported reports retain the existing retry controls. Four focused PostgreSQL tests passed with the planner regression enabled. After the summary deployment, three isolated checks returned ₹76,17,394.25 in verified gross receivables for 668 of 1,423 customer ledgers as of 20 December and returned no whole-company amount. Server-side summary calculation took 0.94, 1.32 and 1.10 seconds in those checks.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

@@ -381,13 +381,18 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
             return prior["at"] < cutoff
         return prior["at"] < now - timedelta(minutes=20)
 
+    # A grouped named-bill publication can succeed without attempting a gross report.
+    named_only = {key for key, prior in last_attempt.items()
+                  if revisions is not None and prior.get("published") and prior.get("direct") == "SKIPPED"}
+    first_gross = sorted((key for key in named_only if pending.get(key) == 2),
+                         key=lambda key: (last_attempt[key]["at"], key))[:PAGE_SIZE]
     # Backlog attempts survive closed or interrupted provider windows.
     untried = sorted(key for key, rank in pending.items() if rank == 2 and key not in last_attempt)
     retry = sorted(
         (key for key, rank in pending.items() if rank == 2 and key in last_attempt
-         and retry_due(last_attempt[key])), key=lambda key: (last_attempt[key]["at"], key),
+         and key not in first_gross and retry_due(last_attempt[key])), key=lambda key: (last_attempt[key]["at"], key),
     )
-    backlog = untried + retry if reconcile else []
+    backlog = first_gross + untried + retry if reconcile else []
     window_size = GROUPED_WINDOW_SIZE if revisions is not None else PAGE_SIZE
     reconciliation_waiting = bool(progress and previous and reconcile)
     reserved = min(BACKLOG_SLOTS, len(backlog)) if len(urgent) >= window_size or urgent and reconciliation_waiting else 0
@@ -396,6 +401,10 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
         selected += backlog[:reserved]
     else:
         selected += backlog[:window_size - len(selected)]
+    first_gross_reads = set((
+        [key for key in selected if key in named_only]
+        + [key for key in selected if revisions is not None and key not in last_attempt]
+    )[:PAGE_SIZE])
     observed = TallyCustomerOutstanding.objects.filter(
         company_id=state.connection.company_id,
         snapshot__connection_id=state.connection_id, snapshot__sync_run__workspace_revision=state.workspace_revision,
@@ -429,7 +438,7 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
         bulk = {key: candidates[key]["name"] for key in pending if key not in richer}
 
     def assignment(key):
-        ledger = {**candidates[key], "prefer_ledger_report": key in direct or key in discrepancies,
+        ledger = {**candidates[key], "prefer_ledger_report": key in direct or key in discrepancies or key in first_gross_reads,
                   "probe_missing": revisions is not None or pending[key] < 2 or key not in last_attempt,
                   "retain_scoped": key in direct and pending[key] == 2}
         if revisions is not None:
