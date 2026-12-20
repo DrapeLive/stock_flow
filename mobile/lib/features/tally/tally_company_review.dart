@@ -279,6 +279,7 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
     final ready = _switchReady(preview) && _error == null;
     final loading = _busy && preview == null;
     final outgoingScope = _scope(preview?['workspace'] as Map?);
+    final switchPause = preview?['switch_pause'] as String?;
     final standaloneSource =
         (preview?['current'] as Map?)?['mode'] == 'STANDALONE';
     final awaitingFirstLedgerSync =
@@ -372,11 +373,26 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
               child: OutlinedButton.icon(
                 onPressed: _busy
                     ? null
-                    : () => _pauseForSwitch(_selectedId!, outgoingScope),
+                    : () => _setSwitchPause(_selectedId!, outgoingScope),
                 icon: const Icon(Icons.pause_circle_outline),
                 label: const Text('Pause connector fleet'),
               ),
             ),
+          if (switchPause != null && outgoingScope != null) ...[
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                  'Resume the current company to finish pending work or return to normal operations.'),
+            ),
+            TextButton.icon(
+              onPressed: _busy || _confirming
+                  ? null
+                  : () => _setSwitchPause(_selectedId!, outgoingScope,
+                      resumePause: switchPause),
+              icon: const Icon(Icons.play_circle_outline),
+              label: const Text('Resume current company'),
+            ),
+          ],
         ]),
       ),
       const SizedBox(height: 10),

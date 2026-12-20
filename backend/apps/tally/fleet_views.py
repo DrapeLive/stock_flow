@@ -54,11 +54,7 @@ class AdminFleetView(AccountingAdminWriteMixin, APIView):
         elif action == "pause":
             return Response(fleet.open_pause(state, actor, request.data.get("purpose")))
         elif action == "resume":
-            if not state.pause or request.data.get("pause") != state.pause["id"] or not fleet.current_credential(state):
-                raise WorkBlocked("Choose the exact current pause.")
-            fleet.audit(state, "FLEET_RESUMED", actor, evidence=state.pause)
-            state.pause = {}
-            state.save(update_fields=["pause"])
+            return Response(fleet.resume_pause(state, actor, request.data.get("pause")))
         elif action == "recover_unstarted":
             return Response(fleet.recover_unstarted(state, actor, request.data), headers={"Cache-Control": "private, no-store"})
         elif action == "approve_replacement":

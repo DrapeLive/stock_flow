@@ -162,6 +162,36 @@ class FleetTests(ActivationFixture):
                 pending = admin.get(destination_url).data
                 self.assertIn({"code": "UNRESOLVED_INVOICE_JOB", "count": 1}, pending["blockers"])
                 self.assertEqual(pending["archive"]["pending_invoices"], 1)
+                self.assertFalse(pending["can_pause_for_switch"])
+                rejected = admin.post(destination_url, {"action": "pause_for_switch"}, format="json", **original)
+                self.assertEqual(rejected.status_code, 409, rejected.data)
+                self.job.status = "VALIDATION_ONLY"
+                self.job.save(update_fields=["status"])
+
+                # An invoice that needs attention after pausing must not trap the active workspace.
+                pause = admin.post(destination_url, {"action": "pause_for_switch"}, format="json", **original)
+                self.assertEqual(pause.status_code, 200, pause.data)
+                self.job.status = "QUEUED"
+                self.job.save(update_fields=["status"])
+                blocked = admin.get(destination_url).data
+                self.assertEqual(blocked["switch_pause"], pause.data["pause"])
+                self.assertNotIn("confirmation", blocked)
+                resume = {"action": "resume_after_switch_pause", "pause": pause.data["pause"]}
+                stale = admin.post(destination_url, resume, format="json",
+                                   **{**original, "HTTP_X_STOCKFLOW_WORKSPACE": f"{self.brand.pk}:dataset:{self.a.pk}@0"})
+                self.assertEqual(stale.status_code, 409, stale.data)
+                self.assertEqual(stale.data["code"], "workspace_revision_mismatch")
+                wrong_pause = admin.post(destination_url, {**resume, "pause": str(uuid4())}, format="json", **original)
+                self.assertEqual(wrong_pause.status_code, 409, wrong_pause.data)
+                resumed = admin.post(destination_url, resume, format="json", **original)
+                self.assertEqual(resumed.status_code, 200, resumed.data)
+                self.assertEqual(resumed.data["state"], "ACTIVE")
+                self.assertEqual(headers(self.brand), original)
+                self.job.refresh_from_db()
+                self.assertEqual(self.job.status, "QUEUED")
+                self.assertNotIn("switch_pause", admin.get(destination_url).data)
+                replay = admin.post(destination_url, resume, format="json", **original)
+                self.assertEqual(replay.status_code, 409, replay.data)
                 self.job.status = "VALIDATION_ONLY"
                 self.job.save(update_fields=["status"])
 

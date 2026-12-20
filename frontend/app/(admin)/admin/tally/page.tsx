@@ -56,6 +56,7 @@ type SwitchPreview = Workspace & {
   confirmation?: string;
   pin_required?: boolean;
   can_pause_for_switch?: boolean;
+  switch_pause?: string;
   accounting_suggestions?: { matches: { field: string; name: string; status: string }[] };
 };
 const switchBlockers: Record<string, string> = {
@@ -131,6 +132,7 @@ export default function TallyHealthPage() {
   const health = data?.integration_health;
   const schedule = data?.scheduling;
   const discovery = health?.discovery;
+  const switchPause = preview.data?.switch_pause;
 
   async function switchCompany(pause = false, pin?: string) {
     const approval = pin === undefined ? undefined : pinSwitch;
@@ -160,6 +162,23 @@ export default function TallyHealthPage() {
         : "The company could not be switched. Review the latest workspace status and try again.");
       setRefresh((value) => value + 1);
     } finally {
+      setSwitching(false);
+    }
+  }
+
+  async function resumeCurrentCompany(pause: string) {
+    const scope = workspaces.scope;
+    if (!selectedId || !scope || switching || captureCommercialWorkspace() !== scope) return;
+    setSwitching(true);
+    setSwitchError("");
+    try {
+      await api.post(`/api/tally/workspaces/${selectedId}/`, {
+        action: "resume_after_switch_pause", pause,
+      }, commercialRequest(scope));
+    } catch {
+      setSwitchError("The current company could not be resumed. Check the latest workspace status.");
+    } finally {
+      setRefresh((value) => value + 1);
       setSwitching(false);
     }
   }
@@ -322,6 +341,11 @@ export default function TallyHealthPage() {
               ))}
               {preview.data.can_pause_for_switch && <button type="button" className="rounded border px-3 py-2"
                 disabled={switching} onClick={() => void switchCompany(true)}>Pause connector fleet</button>}
+              {switchPause && <>
+                <p>Resume the current company to finish pending work or return to normal operations.</p>
+                <button type="button" className="rounded border px-3 py-2" disabled={switching}
+                  onClick={() => void resumeCurrentCompany(switchPause)}>Resume current company</button>
+              </>}
               {preview.data.confirmation && (
                 <button type="button" className="rounded border px-3 py-2"
                   disabled={switching} onClick={() => void switchCompany()}>{switching ? "Switching…" : "Confirm switch"}</button>

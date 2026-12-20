@@ -36,7 +36,7 @@ from .operating_scope import operational_connections
 from .permissions import IsTallyAdmin
 from .prepared_sync import KIND, approved_baselines, active_test_scope, prepared_scope
 from .setup_pairing import YEAR_ENROLLED
-from .scheduling import configured_intervals
+from .scheduling import WorkBlocked, configured_intervals
 from .switching_readiness import _readiness_in_snapshot
 
 
@@ -421,7 +421,9 @@ def _preview(context, destination, scopes, actor_id):
             preview["destination"]["financial_coverage"] = _financial_coverage(technical)
             preview["invoice_configuration"] = technical.accounting_config_state
         preview["can_pause_for_switch"] = bool(destination_state and not context.paused and state and not state.pause
-                                               and not blockers["SOURCE_VERIFIED_MASTER_REQUIRED"])
+                                               and set(blockers) == {"FLEET_DRAIN_REQUIRED"})
+        if state and not context.paused and state.pause.get("purpose") == "RETIREMENT":
+            preview["switch_pause"] = state.pause["id"]
         if state and destination_state and (suggestions := _accounting_suggestions(context, state.connection,
                                                                                   destination_state.connection)):
             preview["accounting_suggestions"] = suggestions
@@ -634,9 +636,19 @@ class WorkspaceSwitchView(APIView):
                 destination = self.destination(CommercialDataset.objects.filter(brand_id=brand), dataset_id)
                 preview, _, _, _ = _preview(context, destination, approved_baselines(brand), request.user.pk)
                 if not preview.get("can_pause_for_switch"):
-                    raise ValidationError("Review the next company's switch readiness before pausing the fleet.")
+                    raise WorkBlocked("Complete the other switch checks before pausing the connector fleet.")
                 source = operational_connections(brand, context=context).get()
                 return Response(fleet.open_pause(fleet.state_for(source), request.user, "RETIREMENT"), headers=PRIVATE)
+        if request.data.get("action") == "resume_after_switch_pause":
+            with commercial_operation(brand) as context:
+                check_workspace(request, context)
+                self.destination(CommercialDataset.objects.filter(brand_id=brand).exclude(pk=context.dataset_id),
+                                 dataset_id)
+                source = operational_connections(brand, context=context).first()
+                state = fleet.state_for(source) if source else None
+                if not state or state.pause.get("purpose") != "RETIREMENT":
+                    raise WorkBlocked("There is no company-switch pause to resume on this workspace.")
+                return Response(fleet.resume_pause(state, request.user, request.data.get("pause")), headers=PRIVATE)
         if request.data.get("archive_current") is not True:
             raise ValidationError("Confirm the archive preview using the current app.")
         try:

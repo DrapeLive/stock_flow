@@ -483,6 +483,15 @@ def open_pause(state, actor, purpose):
     return status(state)
 
 
+def resume_pause(state, actor, pause):
+    if not state.pause or pause != state.pause["id"] or not current_credential(state):
+        raise WorkBlocked("Choose the exact current pause.")
+    audit(state, "FLEET_RESUMED", actor, evidence=state.pause)
+    state.pause = {}
+    state.save(update_fields=["pause"])
+    return status(state)
+
+
 def blockers(state, *, record_limit=None, records=None, historical=False):
     def reason(code, installation=None, record=None):
         return {"code": code, "installation": installation, "record": record}

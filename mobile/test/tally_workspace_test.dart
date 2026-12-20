@@ -643,6 +643,48 @@ void main() {
         findsOneWidget);
     expect(find.text('Review and confirm'), findsNothing);
   });
+
+  testWidgets('can resume the current company while invoice work blocks switching',
+      (tester) async {
+    useTallSurface(tester);
+    final requests = <RequestOptions>[];
+    await _prepareRoutine(tester, requests: requests,
+        onPreview: (request, handler) {
+      final resumed = requests.isNotEmpty;
+      handler.resolve(Response(requestOptions: request, data: {
+        ..._routinePreview,
+        'confirmation': null,
+        'blockers': [
+          {'code': 'UNRESOLVED_INVOICE_JOB', 'count': 1},
+          {'code': 'FLEET_DRAIN_REQUIRED', 'count': 1},
+        ],
+        'fleet': resumed
+            ? {'state': 'ACTIVE'}
+            : {'state': 'DRAIN_BLOCKED', 'purpose': 'RETIREMENT'},
+        if (!resumed) 'switch_pause': 'current-pause',
+      }));
+    });
+    dioAdapter.onPost(_routinePath,
+        (server) => server.reply(200, {'state': 'ACTIVE'}), data: const JsonBody({
+      'action': 'resume_after_switch_pause',
+      'pause': 'current-pause',
+    }));
+    await _openChecks(tester);
+    final resume = find.text('Resume current company');
+    await tester.scrollUntilVisible(resume, 120);
+    await tester.tap(resume);
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(1));
+    expect(requests.single.headers['X-StockFlow-Workspace'], '8:dataset:2@3');
+    expect(requests.single.data, {
+      'action': 'resume_after_switch_pause',
+      'pause': 'current-pause',
+    });
+    expect(ApiClient.workspace, '8:dataset:2@3');
+    expect(resume, findsNothing);
+    expect(find.text('Pause connector fleet'), findsNothing);
+    expect(find.text('Switch not ready'), findsOneWidget);
+  });
 }
 
 const _routinePath = '/api/tally/workspaces/3/';

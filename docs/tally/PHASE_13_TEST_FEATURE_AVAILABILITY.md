@@ -374,6 +374,14 @@ The already-open Samsung screen updated automatically from 1,414 to 1,421 of 1,4
 
 For the two remaining customer ledgers, the current native Bills export supplies named balances and the scoped Ledger Outstandings export leaves the On Account amounts blank. The synchronized history contains unallocated postings on both sides that net to zero. A net-zero difference cannot verify the outstanding gross debit and credit independently. The connector retained those observations for subsequent eligible syncs, and the app continues to identify the receivables amount as a verified subtotal.
 
+### Recovering an outgoing company paused during a switch
+
+Previously the switch preview could offer a retirement pause while pending invoices or Optional vouchers still blocked readiness. That could prevent the outgoing connector from retrieving work needed to clear the blocker. The preview now offers the pause only when positive fleet drain is the sole remaining requirement. The server repeats that check before pausing.
+
+During a switch pause the Android and web safety checks offer **Resume current company**. The action uses the active workspace revision and the exact retirement pause, calls the existing audited fleet resume, and reloads readiness. Pending invoices, existing vouchers, connector journals and the company selection retain their state. A later switch needs its own positive fleet drain and current confirmation.
+
+The PostgreSQL handoff test verified an already-paused company can resume with an invoice still queued. It rejected a premature pause, a stale workspace, a different pause identifier and a replay. The same test completed the existing two-direction handoff with positive drain. Three focused PostgreSQL tests, 17 Flutter workspace tests and web TypeScript checking passed. A separate synthetic retirement test requires the dedicated lifecycle database role, which was absent from the regression environment.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
