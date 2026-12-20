@@ -456,6 +456,8 @@ The automatic installed retry completed financial publication 223 at 23:26:07 IS
 
 The installed phone still described the master schedule’s financial follow-ups as awaiting qualification. The status API now reports when vouchers, balances and outstanding follow the authorized master schedule, retaining the distinction between a disabled schedule and unavailable qualification. The Flutter status screen uses that runtime evidence. Six focused PostgreSQL scheduling cases and ten Flutter widget cases passed. The disposable PostgreSQL namespace emitted Redis listener errors for notifications unrelated to the status assertions.
 
+The test API and worker running `bb707a9b` reported all three components as automatically scheduled through master sync. Samsung build `0.2.113+143` no longer showed the qualification warning on the financial rows. The receivables view later showed 401 of 871 verified ledgers with the verified-subtotal label. Build 144, which includes the revised schedule-panel wording, ran out of Windows disk space during both the standard and ARM64-only Gradle builds. The existing Samsung installation and financial publication remained available. The proposed recursive build-cache cleanup was rejected by the local command policy.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
