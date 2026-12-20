@@ -354,6 +354,8 @@ Five remaining customer ledgers and 19 remaining supplier ledgers were observed 
 
 The 1.0.47 protocol can verify candidates with a zero opening. The 1.0.48 capability also supports matching an explicitly witnessed nonzero opening. Four customer ledgers still require separate bill-wise evidence. Two have blank On Account values beside named bills. Two others have allocations that fall outside the original signed bill range before returning to zero. Those cases require a native outstanding result or another independent reconciliation and stay pending. All 212 focused connector tests and 14 guarded PostgreSQL tests passed.
 
+Test API and worker `0eba0ed1` are healthy in the existing environment. The test-signed 1.0.48 MSI has SHA-256 `b0d3ebefbb962da4f2a91f50d46be2dbb637ee2d20e0977aace04d4eed4c7d96`. Its signed parser matched all five customer and 19 supplier candidates in two bounded read-only Tally master batches. Each case rejected a 1 INR opening mismatch. These controls did not publish balances. Ordinary scheduled acceptance remains required before counting them in reported totals.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.
