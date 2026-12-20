@@ -202,7 +202,7 @@ def retained_supplier_rows(company, context, connection_id, population, selected
                                     **dict.fromkeys(AMOUNTS, "0.00")})
             if not balance:
                 overview["ledger_balance"] = {"name": ledger.name, "currency": zero_source["currency"],
-                    "opening": "0.00", "closing": "0.00", "closing_side": "ZERO", "source": zero_source}
+                    "opening": zeros[native], "closing": "0.00", "closing_side": "ZERO", "source": zero_source}
             count = 0
         elif current:
             source = provenance(current.snapshot, now)
@@ -338,7 +338,7 @@ class SupplierPayablesView(FinancialReports, APIView):
                         raise NotFound()
                     return Response({**scope, "ledger": {"id": ledger.pk, "name": ledger.name, "currency": source["currency"],
                         "gross_payable": "0.00", "gross_debit": "0.00", "on_account_payable": "0.00", "on_account_debit": "0.00"},
-                        "ledger_balance": {"name": ledger.name, "currency": source["currency"], "opening": "0.00",
+                        "ledger_balance": {"name": ledger.name, "currency": source["currency"], "opening": verified[ledger.external_id],
                                            "closing": "0.00", "closing_side": "ZERO", "source": source}})
             if not owner:
                 return Response({**scope, "availability": "UNAVAILABLE", "coverage": "UNAVAILABLE",

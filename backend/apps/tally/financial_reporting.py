@@ -612,7 +612,7 @@ def read_reports(company, customers, query, *, include_exposure, connection_id=N
         if not owners:
             continue
         verified, zero_source = verified_inactive(company, connection_pk, snapshot.sync_run.workspace_revision, owners)
-        for native in verified:
+        for native, opening in verified.items():
             pk = owners[native]
             inactive_customers.add(pk)
             report = reports[pk]
@@ -621,7 +621,7 @@ def read_reports(company, customers, query, *, include_exposure, connection_id=N
             report["outstanding"] = [{"currency": currency, "source": zero_source, "receivable": "0.00", "credit": "0.00",
                                       "on_account_receivable": "0.00", "on_account_credit": "0.00"}]
             report["ledger_balance"] = [{"currency": currency, "source": zero_source, "closing_amount": "0.00",
-                                         "opening": {"amount": "0.00", "source": zero_source, "basis": "SAME_CAPTURE"},
+                                         "opening": {"amount": opening, "source": zero_source, "basis": "SAME_CAPTURE"},
                                          "closing_basis": "RECONCILED_ZERO"}]
 
     seen_bills, seen_vouchers = set(), set()

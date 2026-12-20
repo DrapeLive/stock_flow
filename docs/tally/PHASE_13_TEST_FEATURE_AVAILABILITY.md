@@ -336,6 +336,14 @@ The test API and worker ran `24bd7adc` with Windows connector 1.0.46 and Samsung
 
 Customer gross coverage increased from 1,325 to 1,351 of 1,423. The Samsung displayed the improved count and the same ₹2,46,12,817.85 verified receivables subtotal without using Sync Now. The screenshot is saved at `%LOCALAPPDATA%/StockFlow/qualification-builds/outstanding-1.0.46/request-129-samsung-1351.png` with SHA-256 `30243f3ecc01b85e116f19f15101a50141662f0bdd2a065bf60f300418dcdc16`. The remaining 72 customer ledgers consisted of 65 with unsupported-format results and seven with unavailable evidence. Supplier coverage remained 304 of 323, comprising 247 verified zeros and 57 current complete gross reports. The company-wide amounts are still unverified. At the end of verification, the local health endpoint and the connector's established HTTPS requests returned 200. Fresh HTTPS connections from the laptop shell timed out. The invoice setup catalogue still has no enabled Exempt, Non-GST or Accounting Invoice Sales Rule, and no new test vouchers were sent.
 
+### Outstanding fallback for fully settled opening bills
+
+A read-only probe on the isolated 100005 company found that one affected Ledger Outstandings response declared XML and contained 1,005 question-mark bytes plus a line ending. The sampled response contained no ledger or monetary records. Three independent native ledger master exports returned one, two and three stored opening bills respectively. Each sample's exact references, dates and signed opening amounts agreed with the retained payment allocations.
+
+The scheduled outstanding planner can now request those opening details through the existing bounded master export when a complete voucher census and an independent zero closing balance support settlement. It matches each opening reference, date and signed amount, the original opening total and the current ledger revision. This proof is unavailable to older connectors and does not extend the genuine financial-year successor evidence. The client continues to display the original opening balance with a zero outstanding amount. New provider and reconciliation checks remain pending for partially settled, unallocated or otherwise unsupported records.
+
+All 208 focused Windows connector tests and 14 guarded PostgreSQL tests passed. The test case covers rejecting mismatched opening details while preserving the ledger's signed opening balance after publication.
+
 ## Configuration decisions pending
 
 - Confirm the existing same-origin web route on `backendtest.xlapparals.in` and approve its deployment before changing browser cookie and proxy settings. Use only the test API and keep `/api/` and `/ws/` on the same origin as the existing Next.js frontend.

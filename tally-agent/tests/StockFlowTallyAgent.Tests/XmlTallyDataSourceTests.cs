@@ -51,6 +51,28 @@ public class XmlTallyDataSourceTests
     }
 
     [Theory]
+    [InlineData("Carry 1", "20260331", "-12.34", "1", true)]
+    [InlineData("Other", "20260331", "-12.34", "1", false)]
+    [InlineData("Carry 1", "20260330", "-12.34", "1", false)]
+    [InlineData("Carry 1", "20260331", "12.34", "1", false)]
+    [InlineData("Carry 1", "20260331", "-12.34", "2", false)]
+    public void SettledOpeningRequiresEveryNativeBillToMatch(string name, string day, string amount, string count, bool qualifies)
+    {
+        const string key = "0cb08f8c-463a-4ebd-9672-1cec700ff63c-00000008";
+        var ledger = XElement.Parse($"""
+            <LEDGER NAME="Customer"><GUID>{key}</GUID><MASTERID>8</MASTERID><ALTERID>371</ALTERID>
+              <OPENINGBALANCE>-12.34</OPENINGBALANCE><ISBILLWISEON>Yes</ISBILLWISEON>
+              <STOCKFLOWOPENINGBILLCOUNT>{count}</STOCKFLOWOPENINGBILLCOUNT>
+              <BILLALLOCATIONS.LIST><NAME>{name}</NAME><BILLDATE>{day}</BILLDATE><OPENINGBALANCE>{amount}</OPENINGBALANCE></BILLALLOCATIONS.LIST>
+            </LEDGER>
+            """);
+        var settlement = new XmlTallyDataSource.OpeningBill("Carry 1", new DateOnly(2026, 3, 31), -12.34m);
+        Assert.Equal(qualifies, XmlTallyDataSource.InactiveBillOpening(ledger, "Customer", key, settledBills: [settlement])?.AlterId == 371);
+        ledger.Add(new XElement(ledger.Element("BILLALLOCATIONS.LIST")!));
+        Assert.Null(XmlTallyDataSource.InactiveBillOpening(ledger, "Customer", key, settledBills: [settlement]));
+    }
+
+    [Theory]
     [InlineData("Automatic", "", "", "Automatic")]
     [InlineData("None", "<NAME>Default</NAME><NUMBERINGMETHOD>Automatic</NUMBERINGMETHOD>", "", "Automatic")]
     [InlineData("Automatic", "<NAME>Default</NAME><NUMBERINGMETHOD>Manual</NUMBERINGMETHOD>", "", "Manual")]

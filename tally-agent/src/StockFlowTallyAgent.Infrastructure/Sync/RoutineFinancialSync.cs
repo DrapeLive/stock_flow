@@ -40,7 +40,8 @@ internal static class RoutineFinancialSync
             : new Dictionary<string, long>();
         var plan = await backend.FleetAsync(settings, new
             { action = "ledger_outstandings_plan", supports_bulk = true, supports_bill_tracking = true, supports_inactive = true,
-              supports_non_bill_openings = true, ledger_revisions = ledgerRevisions, change_driven = true, after_plan = afterPlan }, ct);
+              supports_non_bill_openings = true, supports_settled_opening_bills = true, ledger_revisions = ledgerRevisions,
+              change_driven = true, after_plan = afterPlan }, ct);
         if (plan.GetProperty("company_guid").GetGuid() != company || plan.GetProperty("epoch").GetGuid() != epoch)
             throw new InvalidDataException("The outstanding plan belongs to a different Tally company or source generation.");
         var ledgers = plan.GetProperty("ledgers").EnumerateObject().ToArray();
@@ -108,12 +109,15 @@ internal static class RoutineFinancialSync
                     var prior = ledger.Value.GetProperty("prior");
                     if (prior.ValueKind == JsonValueKind.Object && revisions is not null
                         && revisions.TryGetValue(ledger.Name, out var revision)
-                        && revision.AlterId == prior.GetProperty("revision").GetInt64())
+                        && revision.AlterId == prior.GetProperty("revision").GetInt64()
+                        && !ledger.Value.TryGetProperty("opening_bills", out _))
                         observations.Add(ledger.Name, prior);
                     else
                         fresh.Add(ledger);
                 }
-                foreach (var batch in fresh.Chunk(96))
+                var batches = fresh.GroupBy(ledger => ledger.Value.TryGetProperty("opening_bills", out _))
+                    .SelectMany(group => group.Chunk(group.Key ? 16 : 96).Select(batch => (Ledgers: batch, IncludeBills: group.Key)));
+                foreach (var batch in batches)
                 {
                     ct.ThrowIfCancellationRequested();
                     if (await ShouldYieldAsync()) return bulkStatus + deferred;
@@ -121,20 +125,28 @@ internal static class RoutineFinancialSync
                     try
                     {
                         var openings = await source.ReadLedgerTrialOpeningsAsync(endpoint, name, from, asOf,
-                            batch.Select(ledger => ledger.Name).ToArray(), ct, stored: true, openingBills: true);
-                        foreach (var ledger in batch)
+                            batch.Ledgers.Select(ledger => ledger.Name).ToArray(), ct, stored: true, openingBills: true,
+                            includeOpeningBillRows: batch.IncludeBills);
+                        foreach (var ledger in batch.Ledgers)
                         {
                             var billWise = !ledger.Value.TryGetProperty("bill_wise", out var trackingMode) ||
                                 trackingMode.GetBoolean();
+                            var settledBills = batch.IncludeBills ? ledger.Value.GetProperty("opening_bills").EnumerateArray()
+                                .Select(bill => new XmlTallyDataSource.OpeningBill(bill.GetProperty("reference").GetString()!,
+                                    bill.GetProperty("date").Deserialize<DateOnly>(),
+                                    decimal.Parse(bill.GetProperty("amount").GetString()!, CultureInfo.InvariantCulture)))
+                                .ToArray() : null;
                             if (!openings.TryGetValue(ledger.Name, out var opening)
                                 || XmlTallyDataSource.InactiveBillOpening(opening, ledger.Value.GetProperty("name").GetString()!,
-                                    ledger.Name, billWise)
+                                    ledger.Name, billWise, settledBills)
                                     is not { } current
                                 || revisions?.GetValueOrDefault(ledger.Name) is { } expected && current != expected)
                                 continue;
                             var witness = opening.ToString(SaveOptions.DisableFormatting);
-                            observations[ledger.Name] = new { revision = current.AlterId,
-                                sha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(witness))).ToLowerInvariant() };
+                            var sha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(witness))).ToLowerInvariant();
+                            observations[ledger.Name] = batch.IncludeBills ? new { revision = current.AlterId, sha256,
+                                opening_balance = settledBills!.Sum(bill => bill.Amount).ToString("F2", CultureInfo.InvariantCulture) }
+                                : new { revision = current.AlterId, sha256 };
                         }
                     }
                     catch (UnsupportedLedgerOutstandingReportException)

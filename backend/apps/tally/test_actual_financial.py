@@ -135,7 +135,7 @@ class NativeSettlementEvidenceTests(SimpleTestCase):
         inactive = inactive_ledgers(iter(rows), len(rows), "2026-04-01", "2026-12-14", candidates,
                                     settled=settled, currency="INR")
         self.assertEqual(inactive, {"new-inactive"})
-        self.assertEqual(settled, {"fully-settled": "2026-05-03"})
+        self.assertEqual(settled, {"fully-settled": ("2026-05-03", [])})
         settled.clear()
         self.assertEqual(inactive_ledgers(iter(rows), len(rows) + 1, "2026-04-01", "2026-12-14", candidates,
                                          settled=settled, currency="INR"), set())
@@ -613,18 +613,18 @@ class ActualFinancialTests(ActivationFixture):
         with self.assertRaises(ValidationError):
             publish_inactive(state, self.scope, terminal, checkpoint, plan, {self.counter.external_id: report[ledger]})
         verified, source = verified_inactive(self.brand, self.first.pk, revision, [ledger])
-        self.assertEqual(verified, {ledger})
+        self.assertEqual(verified, {ledger: "0.00"})
         self.assertEqual(source["accounting_as_of"], as_of)
         repeat = TallySyncRequest.objects.create(company=self.brand, connection=self.first,
             workspace_revision=revision, status="COMPLETED")
         new_plan = {key: value for key, value in plan.items() if key != "results"}
         self.assertEqual(publish_inactive(state, self.scope, repeat, checkpoint, new_plan, report), published)
         self.assertEqual(repeat.scheduling["ledger_inactivity"]["reuses"], terminal.pk)
-        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [ledger])[0], {ledger})
-        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision + 1, [ledger]), (set(), None))
+        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [ledger])[0], {ledger: "0.00"})
+        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision + 1, [ledger]), ({}, None))
         master.digest = "d" * 64
         master.save(update_fields=["digest"])
-        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [ledger]), (set(), None))
+        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [ledger]), ({}, None))
         master.digest = plan["master"]
         master.save(update_fields=["digest"])
         run.completed_at = timezone.now()
@@ -646,7 +646,7 @@ class ActualFinancialTests(ActivationFixture):
         self.assertEqual(repaired["inactive"], {})
         checkpoint.source = {"epoch": str(uuid4())}
         checkpoint.save(update_fields=["source"])
-        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [ledger]), (set(), None))
+        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [ledger]), ({}, None))
 
     def test_outstanding_plan_prioritizes_changed_revisions_and_reserves_reconciliation_work(self):
         from .ledger_outstandings import ATTEMPTS, DIRECT_PROFILE, GROUPED_WINDOW_SIZE, PAGE_SIZE, basis
@@ -699,6 +699,7 @@ class ActualFinancialTests(ActivationFixture):
         self.assertTrue(set(refresh["ledgers"]) & set(ledger_keys[50:]))
 
     def test_settled_zero_requires_independent_closing_and_current_opening_evidence(self):
+        from rest_framework.exceptions import ValidationError
         from .ledger_outstandings import basis, publish_inactive, settled_zero_balances, verified_inactive
         from .models import TallyCustomerOutstanding
 
@@ -743,18 +744,40 @@ class ActualFinancialTests(ActivationFixture):
         self.assertNotIn(key, basis(state, self.scope, checkpoint, {}, **options)["inactive"])
         next_snapshot.reconciliation["outstanding_affected"] = []
         next_snapshot.save(update_fields=["reconciliation"])
-        self.assertEqual(settled_zero_balances(state, self.scope, checkpoint, {key: tomorrow}, options["revisions"]), set())
+        self.assertEqual(settled_zero_balances(state, self.scope, checkpoint, {key: (tomorrow, [])}, options["revisions"]), set())
         self.assertNotIn(key, basis(state, self.scope, checkpoint, {}, **{**options, "revisions": {}})["inactive"])
 
         plan = basis(state, self.scope, checkpoint, {}, **options)
         self.assertEqual(plan["inactive"][key]["basis"], "SETTLED")
         terminal = TallySyncRequest.objects.create(company=self.brand, connection=self.first, workspace_revision=revision,
             status="COMPLETED", completed_at=timezone.now())
-        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [key]), (set(), None))
+        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [key]), ({}, None))
         self.assertEqual(publish_inactive(state, self.scope, terminal, checkpoint, plan,
             {key: {"revision": 2, "sha256": "c" * 64}})["verified"], [key])
         verified, source = verified_inactive(self.brand, self.first.pk, revision, [key])
-        self.assertEqual((verified, source["zero_basis"], source["accounting_as_of"]), ({key}, "SETTLED", tomorrow))
+        self.assertEqual((verified, source["zero_basis"], source["accounting_as_of"]), ({key: "0.00"}, "SETTLED", tomorrow))
+
+        # The same closing zero can settle an opening bill if the connector
+        # independently verifies its original reference, date and amount.
+        opening_day = "2026-03-31"
+        original, receipt = TallyVoucherVersion.objects.filter(run=run).order_by("pk")
+        original.evidence = {**original.evidence, "accounting_effect": "NON_ACCOUNTING", "postings": []}
+        original.save(update_fields=["evidence"])
+        receipt.evidence["postings"][0]["allocations"][0].update(bill_reference="Opening 77", bill_date=opening_day)
+        receipt.save(update_fields=["evidence"])
+        TallyCustomerOutstanding.objects.filter(snapshot=snapshot, ledger=self.ledger).update(
+            source_evidence={"opening_balance": "-100.00"})
+        options["revisions"] = {key: 3}
+        self.assertNotIn(key, basis(state, self.scope, checkpoint, {}, **options)["inactive"])
+        options["supports_settled_opening_bills"] = True
+        plan = basis(state, self.scope, checkpoint, {}, **options)
+        self.assertEqual(plan["inactive"][key]["opening_bills"], [{"reference": "Opening 77", "date": opening_day, "amount": "-100.00"}])
+        self.assertEqual(plan["inactive"][key]["opening_balance"], "-100.00")
+        with self.assertRaises(ValidationError):
+            publish_inactive(state, self.scope, terminal, checkpoint, plan, {key: {"revision": 3, "sha256": "d" * 64}})
+        self.assertEqual(publish_inactive(state, self.scope, terminal, checkpoint, plan,
+            {key: {"revision": 3, "sha256": "d" * 64, "opening_balance": "-100.00"}})["verified"], [key])
+        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [key])[0], {key: "-100.00"})
 
     def test_non_bill_opening_requires_a_revised_ledger_and_complete_inactive_history(self):
         from rest_framework.exceptions import ValidationError
@@ -805,10 +828,10 @@ class ActualFinancialTests(ActivationFixture):
                                       supports_non_bill_openings=True)["inactive"])
         plan = basis(state, self.scope, checkpoint, {}, **options, supports_non_bill_openings=True)
         self.assertIn(inactive, plan["inactive"])
-        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [inactive, posted]), (set(), None))
+        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [inactive, posted]), ({}, None))
         self.assertEqual(publish_inactive(state, self.scope, terminal, checkpoint, plan,
             {inactive: {"revision": 4, "sha256": "c" * 64}})["verified"], [inactive])
-        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [inactive, posted])[0], {inactive})
+        self.assertEqual(verified_inactive(self.brand, self.first.pk, revision, [inactive, posted])[0], {inactive: "0.00"})
 
     def test_split_carry_in_zeros_require_verified_predecessor_gross_zero(self):
         from .ledger_outstandings import eligible_carry_in_zeros

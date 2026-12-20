@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
+using StockFlowTallyAgent.Core.Models;
 using StockFlowTallyAgent.Infrastructure.Sync;
 
 namespace StockFlowTallyAgent.Infrastructure.Http;
@@ -15,7 +16,7 @@ public partial class XmlTallyDataSource
 {
     internal async Task<IReadOnlyDictionary<string, XElement>> ReadLedgerTrialOpeningsAsync(string endpoint, string company,
         DateOnly from, DateOnly to, IReadOnlyList<string> identities, CancellationToken ct, bool stored = false,
-        Action<int>? observeBytes = null, bool openingBills = false)
+        Action<int>? observeBytes = null, bool openingBills = false, bool includeOpeningBillRows = false)
     {
         if (identities.Count < 1 || identities.Count > (stored ? 128 : 16))
             throw new ArgumentOutOfRangeException(nameof(identities));
@@ -32,8 +33,12 @@ public partial class XmlTallyDataSource
         var definition = xml.Descendants("COLLECTION").Single();
         definition.Add(new XElement("MAX", identities.Count + 1));
         if (stored && openingBills)
+        {
             definition.Add(new XElement("NATIVEMETHOD", "IsBillWiseOn"), new XElement("NATIVEMETHOD", "AlterID"),
                 new XElement("COMPUTE", "StockFlowOpeningBillCount : $$NumItems:BillAllocations"));
+            if (includeOpeningBillRows)
+                definition.Add(new XElement("FETCH", "BillAllocations.*"));
+        }
         var result = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
         XDocument reply;
         try
@@ -61,13 +66,38 @@ public partial class XmlTallyDataSource
         return result;
     }
 
-    internal static LedgerRevision? InactiveBillOpening(XElement row, string name, string identity, bool billWise = true)
+    internal sealed record OpeningBill(string Reference, DateOnly Date, decimal Amount);
+
+    internal static LedgerRevision? InactiveBillOpening(XElement row, string name, string identity, bool billWise = true,
+        IReadOnlyCollection<OpeningBill>? settledBills = null)
     {
-        if (TryLedgerOpening(row, "OPENINGBALANCE", name, identity, out var opening) && opening == 0
-            && row.Elements("ISBILLWISEON").Take(2).ToArray() is [var tracked] && tracked.Value.Trim() == (billWise ? "Yes" : "No")
-            && row.Elements("STOCKFLOWOPENINGBILLCOUNT").Take(2).ToArray() is [var count] && count.Value.Trim() == "0")
-            return ReadLedgerRevision(row);
-        return null;
+        if (!TryLedgerOpening(row, "OPENINGBALANCE", name, identity, out var opening)
+            || row.Elements("ISBILLWISEON").Take(2).ToArray() is not [var tracked]
+            || tracked.Value.Trim() != (billWise ? "Yes" : "No")
+            || row.Elements("STOCKFLOWOPENINGBILLCOUNT").Take(2).ToArray() is not [var count])
+            return null;
+        if (settledBills is null)
+            return opening == 0 && count.Value.Trim() == "0" ? ReadLedgerRevision(row) : null;
+        if (!billWise || settledBills.Count is 0 or > 1000 ||
+            !int.TryParse(count.Value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var billCount)
+            || billCount != settledBills.Count || opening != settledBills.Sum(bill => bill.Amount))
+            return null;
+
+        var expected = new HashSet<OpeningBill>(settledBills);
+        if (expected.Count != billCount)
+            return null;
+        foreach (var bill in row.Elements("BILLALLOCATIONS.LIST"))
+        {
+            if (bill.Elements("NAME").Take(2).ToArray() is not [var reference]
+                || bill.Elements("BILLDATE").Take(2).ToArray() is not [var date]
+                || bill.Elements("OPENINGBALANCE").Take(2).ToArray() is not [var amount]
+                || reference.HasElements || date.HasElements || amount.HasElements
+                || !DateOnly.TryParseExact(date.Value.Trim(), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+                || FinancialAmount.Parse(amount.Value).Value is not { } value || value == 0
+                || !expected.Remove(new(reference.Value.Trim(), day, value)))
+                return null;
+        }
+        return expected.Count == 0 ? ReadLedgerRevision(row) : null;
     }
 
     internal static ReviewedLedgerBalance? ReconcileInactiveLedger(XElement? row, string name, string identity,

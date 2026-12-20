@@ -99,7 +99,7 @@ def changed_party_ledgers(state, scope, checkpoint, since):
     return affected
 
 
-def inactive_ledgers(versions, count, start, end, candidates, *, settled=None, currency=None):
+def inactive_ledgers(versions, count, start, end, candidates, *, settled=None, currency=None, allow_opening_bills=False):
     """Classify only complete history. The caller still needs stored opening evidence."""
     inactive = set(candidates)
     books = defaultdict(lambda: defaultdict(list))
@@ -121,7 +121,8 @@ def inactive_ledgers(versions, count, start, end, candidates, *, settled=None, c
                     posted_currency = posting.get("currency") or row.get("base_currency") or currency
                     if (posted_currency != currency or not allocations
                             or any(not entry.get("bill_id") or not entry.get("bill_date")
-                                   or not start <= entry["bill_date"] <= row["voucher_date"]
+                                   or entry["bill_date"] > row["voucher_date"]
+                                   or (entry["bill_date"] < start and (not allow_opening_bills or entry["bill_type"] != "Agst Ref"))
                                    or entry["bill_type"] not in ("New Ref", "Agst Ref", "Advance")
                                    or (entry.get("currency") or posted_currency) != currency for entry in allocations)
                             or sum(Decimal(entry["amount"]) for entry in allocations) != Decimal(posting["amount"])):
@@ -133,9 +134,31 @@ def inactive_ledgers(versions, count, start, end, candidates, *, settled=None, c
     if observed != count:
         return set()
     if settled is not None:
-        settled.update({key: max(day for rows in bills.values() for _, day, _ in rows)
-                        for key, bills in books.items() if all(fully_settled(rows) for rows in bills.values())})
+        for key, bills in books.items():
+            opening_bills = settlement_openings(bills, start)
+            if opening_bills is not None:
+                settled[key] = (max(day for rows in bills.values() for _, day, _ in rows), opening_bills)
     return inactive
+
+
+def settlement_openings(bills, start):
+    openings = {}
+    for rows in bills.values():
+        if fully_settled(rows):
+            continue
+        first, _, first_amount = rows[0]
+        day = first["bill_date"]
+        reference = (first.get("bill_reference") or "").strip()
+        identity = (reference, day)
+        if (day >= start or not reference or len(reference) > 255 or reference.casefold() == "on account"
+                or identity in openings or not first_amount or any(
+                    item["bill_type"] != "Agst Ref" or item["bill_date"] != day
+                    or (item.get("bill_reference") or "").strip() != reference or amount * first_amount <= 0
+                    for item, _, amount in rows)):
+            return None
+        openings[identity] = -sum(amount for _, _, amount in rows)
+    return [{"reference": reference, "date": day, "amount": format(amount, ".2f")}
+            for (reference, day), amount in sorted(openings.items())] if len(openings) <= 1000 else None
 
 
 def fully_settled(rows):
@@ -166,11 +189,15 @@ def settled_zero_balances(state, scope, checkpoint, settled, revisions):
     verified = set()
     older = {}
     for key, opening, closing, books_from, day, completed in balances:
-        if opening != "0.00" or closing != 0:
+        last_posting, opening_bills = settled[key]
+        expected_opening = sum((Decimal(bill["amount"]) for bill in opening_bills), Decimal(0))
+        if opening != format(expected_opening, ".2f") or closing != 0:
+            continue
+        if opening_bills and (key not in revisions or books_from != start):
             continue
         if day == end:
             verified.add(key)
-        elif (key in revisions and books_from == start and settled[key] <= day
+        elif (key in revisions and books_from == start and last_posting <= day
               and completed is not None and completed <= checkpoint.publication.completed_at):
             older[key] = completed
     if older:
@@ -230,7 +257,7 @@ def latest_inactivity(requests):
 
 
 def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tracking=False, supports_inactive=False,
-          supports_non_bill_openings=False, revisions=None, change_driven=False):
+          supports_non_bill_openings=False, supports_settled_opening_bills=False, revisions=None, change_driven=False):
     from .financial_capture import financial_ledger_authority
 
     master = TallyMasterCheckpoint.objects.filter(connection_id=state.connection_id, workspace_revision=state.workspace_revision,
@@ -304,11 +331,13 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
     bill_candidates = {key for key in candidates if tracking[key] is not False} | non_bill_parties
     inactive = set()
     settled = set()
+    settled_openings = {}
     if supports_inactive:
+        allow_opening_bills = supports_settled_opening_bills and not state.connection.successor_review_id
         # Cached membership is only an acceleration of an immutable verified history and catalog.
         cache_key = "tally:zero-proofs:" + canonical_hash([
-            2, bool(progress), state.connection_id, state.workspace_revision, scope["epoch"], checkpoint.publication_id,
-            checkpoint.record_count, master.digest, checkpoint.source["period_start"], checkpoint.source["period_end"],
+            3, bool(progress), allow_opening_bills, state.connection_id, state.workspace_revision, scope["epoch"],
+            checkpoint.publication_id, checkpoint.record_count, master.digest, checkpoint.source["period_start"], checkpoint.source["period_end"],
         ])
         zero_history = cache.get(cache_key)
         if zero_history is None:
@@ -317,7 +346,7 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
             inactive_history = inactive_ledgers(versions.filter(run__company_id=state.connection.company_id)
                 .values_list("disposition", "evidence").iterator(chunk_size=500), checkpoint.record_count,
                 checkpoint.source["period_start"], checkpoint.source["period_end"], records,
-                settled=settled_history if progress else None, currency=plan["currency"])
+                settled=settled_history if progress else None, currency=plan["currency"], allow_opening_bills=allow_opening_bills)
             zero_history = inactive_history, settled_history
             cache.set(cache_key, zero_history, timeout=900)
         inactive_history, settled_history = zero_history
@@ -327,6 +356,11 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
                        if tracking[key] is True and key in settled_history}
         if settlements:
             settled = settled_zero_balances(state, scope, checkpoint, settlements, revisions or {})
+            for key in settled:
+                bills = settlements[key][1]
+                if bills:
+                    amount = sum(Decimal(bill["amount"]) for bill in bills)
+                    settled_openings[key] = {"opening_bills": bills, "opening_balance": format(amount, ".2f")}
         inactive.update(settled)
     inactivity = requests.filter(scheduling__ledger_inactivity__epoch=scope["epoch"],
                                  scheduling__ledger_inactivity__from=checkpoint.source["period_start"])
@@ -509,7 +543,7 @@ def basis(state, scope, checkpoint, window, *, supports_bulk=False, supports_tra
             "inactive": {key: {"name": candidates[key]["name"], "prior": prior_inactive.get(key),
                                **({"revision": revisions[key]} if progress and key in revisions else {}),
                                **({"bill_wise": False} if key in non_bill_parties else {}),
-                               **({"basis": "SETTLED"} if key in settled else {})}
+                               **({"basis": "SETTLED"} if key in settled else {}), **settled_openings.get(key, {})}
                          for key in sorted(inactive)},
             **({"bill_tracking": missing_tracking} if bulk and supports_tracking and missing_tracking else {}),
             "ledgers": {key: assignment(key) for key in selected},
@@ -550,6 +584,7 @@ def connector_action(state, scope, decision, terminal, window, request, checkpoi
                          supports_tracking=request.data.get("supports_bill_tracking") is True,
                          supports_inactive=request.data.get("supports_inactive") is True,
                          supports_non_bill_openings=request.data.get("supports_non_bill_openings") is True,
+                         supports_settled_opening_bills=request.data.get("supports_settled_opening_bills") is True,
                          revisions=revisions,
                          change_driven=request.data.get("change_driven") is True)
             if PROGRESS in plan:
@@ -720,6 +755,7 @@ def acknowledge_progress(terminal, identities):
 class InactiveOpening(serializers.Serializer):
     revision = serializers.IntegerField(min_value=0, max_value=9223372036854775807)
     sha256 = serializers.RegexField(r"\A[0-9a-f]{64}\Z")
+    opening_balance = serializers.RegexField(r"\A-?\d{1,18}\.\d{2}\Z", required=False)
 
 
 def publish_inactive(state, scope, terminal, checkpoint, plan, raw):
@@ -730,6 +766,8 @@ def publish_inactive(state, scope, terminal, checkpoint, plan, raw):
     if any("revision" in assigned[key] and assigned[key]["revision"] != row["revision"]
            for key, row in observations.items()):
         raise ValidationError("An inactive opening must match the observed ledger revision.")
+    if any(assigned[key].get("opening_balance") != row.get("opening_balance") for key, row in observations.items()):
+        raise ValidationError("A settled opening must match the planned opening bill total.")
     digest = canonical_hash(raw)
     results = plan.setdefault("results", {})
     if "inactive" in results:
@@ -841,29 +879,30 @@ def verified_inactive(company, connection_id, revision, identities):
             "publication__snapshot", "connection__successor_review",
         ).first()
     if not checkpoint or not (epoch := checkpoint.source.get("epoch")):
-        return set(), None
+        return {}, None
     master = TallyMasterCheckpoint.objects.filter(connection_id=connection_id, workspace_revision=revision,
         component="ledgers", recovery_reason="", source__epoch=epoch).first()
     if not master:
-        return set(), None
+        return {}, None
     _, evidence = latest_inactivity(TallySyncRequest.objects.filter(connection_id=connection_id, workspace_revision=revision,
         scheduling__ledger_inactivity__publication=checkpoint.publication_id, scheduling__ledger_inactivity__epoch=epoch,
         scheduling__ledger_inactivity__master=master.digest,
     ))
     if not evidence:
-        return set(), None
+        return {}, None
     verified = set(identities) & evidence["verified"].keys()
     if not verified:
-        return verified, None
+        return {}, None
     verified.difference_update(conflicting_outstanding(company.pk, connection_id, revision, epoch, evidence["as_of"], verified))
     verified = eligible_carry_in_zeros(checkpoint.connection, verified)
     if not verified:
-        return verified, None
+        return {}, None
     now = timezone.now()
     observed_at = parse_datetime(evidence["at"])
     source = provenance(checkpoint.publication.snapshot, now, observed_at=observed_at)
     bases = {evidence["verified"][key].get("basis", "INACTIVE") for key in verified}
-    return verified, {**source, "report": finance.OUTSTANDING, "source_as_of": observed_at,
+    openings = {key: evidence["verified"][key].get("opening_balance", "0.00") for key in verified}
+    return openings, {**source, "report": finance.OUTSTANDING, "source_as_of": observed_at,
                       "published_at": observed_at, "accounting_as_of": evidence["as_of"],
                       "period_end": evidence["as_of"], "source_completeness": "COMPLETE", "currency": evidence["currency"],
                       "zero_basis": next(iter(bases)) if len(bases) == 1 else "MIXED"}
