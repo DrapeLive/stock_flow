@@ -12,6 +12,7 @@ import '../../core/sync/sync_store.dart';
 import '../../core/utils/perf.dart';
 import '../../data/repositories.dart';
 import '../../providers.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_financial_archive.dart';
 import 'tally_ui.dart';
 
@@ -358,7 +359,7 @@ class _FinancialResultState extends State<_FinancialResult> {
         stream: _result,
         builder: (context, snapshot) {
           if (!snapshot.hasData && snapshot.connectionState != ConnectionState.done) {
-            return const LinearProgressIndicator();
+            return const LoadingSkeleton(layout: LoadingSkeletonLayout.dashboard, inline: true, count: 2);
           }
           final data = snapshot.data;
           if (_expired) {

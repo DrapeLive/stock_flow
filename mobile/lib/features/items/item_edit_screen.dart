@@ -12,6 +12,7 @@ import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import 'variant_form.dart';
 
@@ -367,7 +368,10 @@ class _ItemEditScreenState extends ConsumerState<ItemEditScreen> {
       backgroundColor: Colors.white,
       body: SafeArea(
         child: _loading
-            ? const PageLoading(label: 'Loading item$kEllipsis')
+            ? const LoadingSkeleton(
+                layout: LoadingSkeletonLayout.detail,
+                label: 'Loading item',
+              )
             : _loadError != null
                 ? EmptyState(
                     icon: Icons.error_outline,

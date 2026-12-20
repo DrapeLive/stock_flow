@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_ui.dart';
 
 class TallySyncLogsScreen extends StatefulWidget {
@@ -98,7 +99,7 @@ class _TallySyncLogsScreenState extends State<TallySyncLogsScreen> {
           ],
         ),
         body: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? const LoadingSkeleton(layout: LoadingSkeletonLayout.list)
             : Column(
                 children: [
                   Padding(

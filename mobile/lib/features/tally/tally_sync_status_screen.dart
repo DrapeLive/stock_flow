@@ -5,6 +5,7 @@ import '../../core/api/api_client.dart';
 import '../../core/sync/ledger_mirror.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_sync_control.dart';
 import 'tally_ui.dart';
 
@@ -264,7 +265,7 @@ class _TallySyncStatusScreenState extends State<TallySyncStatusScreen> {
         ),
       ],
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.dashboard)
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(

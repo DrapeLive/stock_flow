@@ -7,6 +7,7 @@ import '../../core/utils/formatters.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../shared/admin_shell.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import 'analytics_date_range_bar.dart';
 
@@ -143,7 +144,12 @@ class _AgentAnalyticsScreenState extends ConsumerState<AgentAnalyticsScreen> {
         ),
       );
     }
-    if (_loading && _data == null) return const PageLoading();
+    if (_loading && _data == null) {
+      return const LoadingSkeleton(
+        layout: LoadingSkeletonLayout.dashboard,
+        label: 'Loading agent analytics',
+      );
+    }
     if (_error != null && _data == null) {
       return EmptyState(
         icon: Icons.bar_chart,
@@ -159,7 +165,12 @@ class _AgentAnalyticsScreenState extends ConsumerState<AgentAnalyticsScreen> {
       );
     }
     final data = _data;
-    if (data == null) return const PageLoading();
+    if (data == null) {
+      return const EmptyState(
+        icon: Icons.bar_chart,
+        title: 'No analytics available',
+      );
+    }
 
     return RefreshIndicator(
       onRefresh: _fetch,

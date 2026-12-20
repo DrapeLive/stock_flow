@@ -12,6 +12,7 @@ import '../../core/sync/sync_signals.dart';
 import '../../core/sync/sync_store.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
 import 'tally_connector_setup_screen.dart';
@@ -946,7 +947,10 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
               ]),
           if (_switchNotice != null && _workspaceNeedsRefresh)
             TallyErrorBox(_switchNotice!),
-          if (_busy) const LinearProgressIndicator(),
+          if (_busy && _workspaces.isEmpty)
+            const LoadingSkeleton(layout: LoadingSkeletonLayout.cards, inline: true)
+          else if (_busy)
+            const LinearProgressIndicator(),
           if (_workspaceNeedsRefresh)
             FilledButton(
               onPressed: _busy ? null : _refreshWorkspace,

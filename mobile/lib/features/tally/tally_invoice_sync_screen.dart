@@ -6,6 +6,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/tally_invoice_status.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_ui.dart';
 
 class TallyInvoiceSyncScreen extends StatefulWidget {
@@ -556,7 +557,7 @@ class _TallyInvoiceSyncScreenState extends State<TallyInvoiceSyncScreen> {
               label: const Text('Queue invoice'),
             ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.cards)
           : Column(
               children: [
                 Padding(

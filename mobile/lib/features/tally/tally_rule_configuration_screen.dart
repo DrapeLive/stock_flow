@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/api_client.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_accounting_controls.dart';
 import 'tally_ui.dart';
 
@@ -327,7 +328,7 @@ class _TallyRuleConfigurationScreenState
                 onSaved: widget.onAccountingSaved,
               )
             : _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? const LoadingSkeleton(layout: LoadingSkeletonLayout.settings)
                 : Column(children: [
                     if (widget.connectionId == null)
                       Padding(

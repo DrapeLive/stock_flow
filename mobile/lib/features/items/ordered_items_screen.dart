@@ -9,6 +9,7 @@ import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../shared/admin_shell.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 
 class _ReqCustomer {
@@ -132,7 +133,10 @@ class _OrderedItemsScreenState extends ConsumerState<OrderedItemsScreen> {
           ),
           Expanded(
             child: _loading
-                ? const PageLoading(label: 'Loading item details…')
+                ? const LoadingSkeleton(
+                    layout: LoadingSkeletonLayout.detail,
+                    label: 'Loading item details',
+                  )
                 : _error != null
                     ? _ErrorState(
                         error: _error!,

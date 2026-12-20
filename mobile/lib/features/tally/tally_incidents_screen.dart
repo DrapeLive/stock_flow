@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_diagnostic_navigation.dart';
 import 'tally_ui.dart';
 
@@ -170,7 +171,7 @@ class _TallyIncidentsScreenState extends State<TallyIncidentsScreen> {
       body: _error != null
           ? Center(child: Text(_error!))
           : data == null
-              ? const Center(child: CircularProgressIndicator())
+              ? const LoadingSkeleton(layout: LoadingSkeletonLayout.cards)
               : ListView(
                   padding: const EdgeInsets.all(16),
                   children: [

@@ -10,6 +10,7 @@ import '../../core/utils/piece_counts.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
 import 'order_flow_utils.dart';
@@ -461,7 +462,7 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
     if (_loading) {
       return _guard(const Scaffold(
         backgroundColor: Colors.white,
-        body: Center(child: PageLoading(label: 'Loading item...')),
+        body: LoadingSkeleton(layout: LoadingSkeletonLayout.detail),
       ));
     }
     if (_notAssigned) return _guard(_messageScaffold(true));

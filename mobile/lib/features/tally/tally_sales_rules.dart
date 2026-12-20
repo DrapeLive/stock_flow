@@ -4,6 +4,7 @@ import '../../core/api/api_client.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_ui.dart';
 
 class TallySalesRules extends StatefulWidget {
@@ -101,7 +102,7 @@ class _TallySalesRulesState extends State<TallySalesRules> {
     final catalog = _settings.value?['catalog'] as Map?;
     if (catalog == null) {
       return _error == null
-          ? const Center(child: CircularProgressIndicator())
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.settings, inline: true, count: 2)
           : Column(children: [
               TallyErrorBox(_error!),
               TextButton(

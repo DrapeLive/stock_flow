@@ -16,6 +16,7 @@ import '../providers.dart';
 import '../models/models.dart';
 import '../features/items/catalogue_image_cache.dart';
 import '../features/items/catalogue_sync.dart';
+import 'loading_skeleton.dart';
 
 // ---------------------------------------------------------------------------
 // Status badge
@@ -402,24 +403,6 @@ class _StockFlowTextFieldState extends State<StockFlowTextField> {
   }
 }
 
-class PageLoading extends StatelessWidget {
-  const PageLoading({super.key, this.label});
-  final String? label;
-  @override
-  Widget build(BuildContext context) => Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(strokeWidth: 2.5),
-            if (label != null) ...[
-              const SizedBox(height: 12),
-              Text(label!, style: Theme.of(context).textTheme.bodySmall),
-            ],
-          ],
-        ),
-      );
-}
-
 class EmptyState extends StatelessWidget {
   const EmptyState(
       {super.key,
@@ -540,8 +523,10 @@ class AppImage extends StatelessWidget {
             image: ResizeImage.resizeIfNeeded(decodeSide, null, imageProvider),
             fit: fit,
           ),
-          placeholder: (_, __) =>
-              Container(color: AppColors.grayBg, child: _placeholder()),
+          placeholder: (_, __) => const LoadingSkeleton(
+            layout: LoadingSkeletonLayout.image,
+            label: 'Loading image',
+          ),
           errorWidget: (_, __, ___) => _placeholder(),
         );
       },
@@ -581,7 +566,9 @@ Future<void> showImagePreview(BuildContext context, String? path,
     barrierDismissible: true,
     barrierLabel: 'Close image preview',
     barrierColor: Colors.black.withValues(alpha: 0.88),
-    transitionDuration: const Duration(milliseconds: 200),
+    transitionDuration: MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 200),
     transitionBuilder: (_, animation, __, child) =>
         FadeTransition(opacity: animation, child: child),
     pageBuilder: (ctx, _, __) => _ImagePreview(
@@ -613,10 +600,12 @@ class _ImagePreview extends StatelessWidget {
                   fit: BoxFit.contain,
                   cacheManager: AppCache.imageCacheManager,
                   placeholder: (_, __) => const SizedBox(
-                    width: 34,
-                    height: 34,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2.5, color: Colors.white70),
+                    width: 128,
+                    height: 128,
+                    child: LoadingSkeleton(
+                      layout: LoadingSkeletonLayout.image,
+                      label: 'Loading image',
+                    ),
                   ),
                   errorWidget: (_, __, ___) => const Icon(
                     Icons.broken_image_outlined,
@@ -738,6 +727,12 @@ class _RetainedCataloguePhotoState extends State<_RetainedCataloguePhoto> {
     builder: (context, snapshot) {
       final image = snapshot.data;
       if (image == null || image.deadline <= DateTime.now().millisecondsSinceEpoch) {
+        if (image == null && snapshot.connectionState == ConnectionState.waiting) {
+          return const LoadingSkeleton(
+            layout: LoadingSkeletonLayout.image,
+            label: 'Loading image',
+          );
+        }
         return widget.placeholder;
       }
       return Image.file(image.file, fit: widget.fit, cacheWidth: widget.decodeSide,

@@ -18,6 +18,7 @@ import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
 import '../../shared/admin_shell.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../orders/local_order_draft.dart';
 import '../orders/order_flow_utils.dart';
@@ -472,6 +473,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final reading = CatalogueSync.ordersEnabled ? _readRetainedOrders() : Future<void>.value();
     setState(() {
       _loading = !_hasLiveOrderPage && !_hasRetainedOrderPage;
+      _checkingRetainedOrders = CatalogueSync.ordersEnabled;
       _error = null;
     });
     try {
@@ -479,6 +481,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         await reading;
         if (!mounted || gen != _loadOrdersGen ||
             revision != ApiClient.commercialReadRevision.value) return false;
+        setState(() => _checkingRetainedOrders = false);
         final offline = ref.read(connectivityProvider).valueOrNull == false;
         final canUseRetained = !_showUnreadOnly && _retainedOrders != null &&
             _retainedOrderQuery == key;
@@ -535,6 +538,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     }
     return _hasRetainedOrderPage;
   }
+
+  bool _checkingRetainedOrders = CatalogueSync.ordersEnabled;
 
   bool get _hasLiveOrderPage => _loadedOrderQuery == _orderQuery.cacheKey();
   bool get _hasRetainedOrderPage => _tab != AdminTab.drafts &&
@@ -989,10 +994,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           Expanded(
             child: isDrafts
                 ? _draftsBody(bottomPad)
-                : (_loading && filteredOrders.isEmpty
-                    ? PageLoading(
-                        label:
-                            'Loading ${activeTabName.toLowerCase()} orders...')
+                : (_loading && !_hasLiveOrderPage && !_hasRetainedOrderPage
+                    ? (_checkingRetainedOrders
+                        ? const SizedBox.expand()
+                        : const LoadingSkeleton(
+                        layout: LoadingSkeletonLayout.cards,
+                        label: 'Loading orders',
+                      ))
                     : _error != null && filteredOrders.isEmpty && !_hasRetainedOrderPage
                         ? SingleChildScrollView(
                             child: EmptyState(
@@ -1108,7 +1116,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       for (final draft in _localDrafts) (order: draft, isOwnDraft: true),
     ]..sort((a, b) => a.order.createdAt.compareTo(b.order.createdAt));
     if (_loading && drafts.isEmpty) {
-      return const PageLoading(label: 'Loading draft orders...');
+      return const LoadingSkeleton(
+        layout: LoadingSkeletonLayout.cards,
+        label: 'Loading draft orders',
+      );
     }
     if (_error != null && drafts.isEmpty) {
       return SingleChildScrollView(
@@ -1758,7 +1769,10 @@ class _CustomerPickerSheetState extends State<_CustomerPickerSheet> {
               ),
               Expanded(
                 child: _loading
-                    ? const Center(child: CircularProgressIndicator())
+                    ? const LoadingSkeleton(
+                        layout: LoadingSkeletonLayout.list,
+                        label: 'Loading customers',
+                      )
                     : ListView.builder(
                         itemCount: _items.length + 1,
                         itemBuilder: (ctx, i) {

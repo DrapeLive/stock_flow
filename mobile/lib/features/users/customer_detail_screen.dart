@@ -16,6 +16,7 @@ import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
 import '../../shared/admin_shell.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
 import '../tally/customer_ledger_screen.dart';
@@ -60,6 +61,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   ApiException? _customerError;
   bool _loadingAgents = false;
   bool _loadingOrders = true;
+  bool _loadingMoreOrders = false;
+  bool _hasOrderHistory = false;
   bool _orderHistoryUnavailable = false;
   bool _saving = false;
   bool _isEditing = false;
@@ -154,6 +157,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     _totalOrders = 0;
     if (!preserveHistoryPage) _page = 1;
     _loadingOrders = true;
+    _loadingMoreOrders = false;
+    _hasOrderHistory = false;
     _orderHistoryUnavailable = false;
     final revision = ApiClient.commercialReadRevision.value;
     // Session restoration can notify synchronously during the first build.
@@ -269,7 +274,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     if (CatalogueSync.ordersEnabled && _retained) unawaited(_loadOrders());
   }
 
-  Future<void> _loadOrders() async {
+  Future<void> _loadOrders({bool nextPage = false}) async {
     final read = ++_historyRead;
     final retained = _retained;
     final workspace = ApiClient.commercialReadRevision.value;
@@ -280,6 +285,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         pageNumber == _page && customer == widget.customerId;
     setState(() {
       _loadingOrders = true;
+      _loadingMoreOrders = nextPage;
       _orderHistoryUnavailable = false;
     });
     try {
@@ -297,6 +303,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
               const [];
           _totalOrders = saved?.count ?? 0;
           _loadingOrders = false;
+          _loadingMoreOrders = false;
+          _hasOrderHistory = saved != null;
         });
         if (saved != null) {
           _historyLease = Timer(
@@ -319,12 +327,15 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
         _orders = page.results.where((o) => o.status != 'DRAFT').toList();
         _totalOrders = page.count;
         _loadingOrders = false;
+        _loadingMoreOrders = false;
+        _hasOrderHistory = true;
       });
     } catch (_) {
       if (!current()) return;
       setState(() {
         _orderHistoryUnavailable = true;
         _loadingOrders = false;
+        _loadingMoreOrders = false;
       });
     }
   }
@@ -414,7 +425,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     return AdminScaffold(
       activePath: '/admin/users',
       body: _loading && _customer == null
-          ? const PageLoading()
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.detail)
           : _customer == null
               ? EmptyState(
                   icon:
@@ -620,8 +631,12 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
             ],
           ),
         ),
-        if (_loadingOrders)
-          const Center(child: CircularProgressIndicator())
+        if (_loadingOrders && !_hasOrderHistory)
+          const LoadingSkeleton(
+            layout: LoadingSkeletonLayout.cards,
+            inline: true,
+            count: 2,
+          )
         else if (_orderHistoryUnavailable)
           ListTile(
             title: const Text('Order history unavailable'),
@@ -643,6 +658,12 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           )
         else
           for (final o in _orders) _orderTile(o),
+        if (_loadingMoreOrders && _orders.isNotEmpty)
+          const LoadingSkeleton(
+            layout: LoadingSkeletonLayout.cards,
+            inline: true,
+            count: 1,
+          ),
         if (!_loadingOrders && !_orderHistoryUnavailable && _hasNext)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
@@ -650,7 +671,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
               child: OutlinedButton(
                 onPressed: () {
                   setState(() => _page += 1);
-                  _loadOrders();
+                  _loadOrders(nextPage: true);
                 },
                 child: const Text('Show More'),
               ),

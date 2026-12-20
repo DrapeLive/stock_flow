@@ -5,6 +5,7 @@ import '../../core/api/api_client.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_ui.dart';
 
 class TallyVoucherDetailScreen extends StatefulWidget {
@@ -174,8 +175,9 @@ class _TallyVoucherDetailScreenState extends State<TallyVoucherDetailScreen> {
       body: FutureBuilder<Map<String, dynamic>>(
         future: _detail,
         builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
+          if (!snapshot.hasData &&
+              snapshot.connectionState == ConnectionState.waiting) {
+            return const LoadingSkeleton(layout: LoadingSkeletonLayout.detail);
           }
           if (snapshot.hasError) {
             return Center(

@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/sync/sync_signals.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_diagnostic_navigation.dart';
 import 'tally_ui.dart';
 
@@ -167,7 +168,7 @@ class _TallyDiagnosticsScreenState extends State<TallyDiagnosticsScreen> {
         ),
       ],
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.settings)
           : _error != null
               ? Center(child: Text(_error!, textAlign: TextAlign.center))
               : finding == null

@@ -6,6 +6,7 @@ import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import 'order_flow_utils.dart';
 
@@ -177,8 +178,8 @@ class _OrderCreateSearchScreenState
   }
 
   Widget _body() {
-    if (_loading) {
-      return const Center(child: PageLoading(label: 'Loading items...'));
+    if (_loading && _entries.isEmpty) {
+      return const LoadingSkeleton(layout: LoadingSkeletonLayout.stock);
     }
     if (_error != null) {
       return _stateBox(

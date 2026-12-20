@@ -9,6 +9,7 @@ import '../../core/sync/sync_client.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../core/utils/tally_invoice_status.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../tally/tally_ui.dart';
 import 'tally_invoice_display.dart';
@@ -396,10 +397,10 @@ class _DispatchInvoiceReviewScreenState
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
+    if (_loading && _invoice == null) {
       return const TallyPage(
         title: 'Invoice',
-        body: Center(child: CircularProgressIndicator()),
+        body: LoadingSkeleton(layout: LoadingSkeletonLayout.detail),
       );
     }
     if (_invoice == null) {

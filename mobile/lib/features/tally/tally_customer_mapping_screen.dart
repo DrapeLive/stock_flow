@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/api_client.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_ui.dart';
 
 class TallyCustomerMappingScreen extends StatefulWidget {
@@ -203,7 +204,7 @@ class _TallyCustomerMappingScreenState
     return Material(
       type: MaterialType.transparency,
       child: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.list)
           : RefreshIndicator(
               onRefresh: _load,
               child: ListView(

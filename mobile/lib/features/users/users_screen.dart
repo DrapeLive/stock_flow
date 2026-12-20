@@ -13,6 +13,7 @@ import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../shared/admin_shell.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
 
@@ -114,6 +115,9 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
   final _firstContent = FirstContentTiming();
   List<Customer> _customers = const [];
   bool _loading = true;
+  bool _loadingMore = false;
+  bool _hasCustomerPage = false;
+  bool _checkingRetainedCustomers = CatalogueSync.directoryEnabled;
   String _search = '';
   Timer? _debounce;
   Timer? _publicationRefresh;
@@ -157,14 +161,21 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
   void _customerScopeChanged() {
     _request++;
     _customerLease?.cancel();
-    setState(() { _customers = []; _retainedCustomers = false; });
+    setState(() {
+      _customers = [];
+      _retainedCustomers = false;
+      _loadingMore = false;
+      _hasCustomerPage = false;
+      _checkingRetainedCustomers = CatalogueSync.directoryEnabled;
+    });
     if (!ApiClient.commercialRefreshPending) _fetch();
   }
 
-  Future<void> _fetch({bool force = false}) async {
+  Future<void> _fetch({bool force = false, bool nextPage = false}) async {
     final request = ++_request;
     final scope = ApiClient.commercialReadRevision.value;
     bool current() => mounted && request == _request && scope == ApiClient.commercialReadRevision.value;
+    if (_loadingMore != nextPage) setState(() => _loadingMore = nextPage);
     if (CatalogueSync.directoryEnabled) {
       final cached = await CatalogueSync.directory.readDirectory(limit: _pageSize,
           offset: (_page - 1) * _pageSize, search: _search).catchError((Object _) => null);
@@ -172,18 +183,29 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
       if (cached != null) {
         _customerLease?.cancel();
         _customerLease = Timer(Duration(milliseconds: cached.expiresAt - DateTime.now().millisecondsSinceEpoch), () {
-          if (mounted && _retainedCustomers) setState(() => _customers = []);
+          if (mounted && _retainedCustomers) {
+            setState(() {
+              _customers = [];
+              _hasCustomerPage = false;
+            });
+          }
         });
         setState(() {
           _retainedCustomers = true;
           _customers = cached.rows.map(CustomerRepo.fromSelection).toList();
           _total = cached.count;
           _loading = false;
+          _loadingMore = false;
+          _hasCustomerPage = true;
+          _checkingRetainedCustomers = false;
         });
         if (!force) {
           Perf.end('users:customers', 'TTC');
           return;
         }
+      }
+      if (_checkingRetainedCustomers) {
+        setState(() => _checkingRetainedCustomers = false);
       }
     }
     try {
@@ -196,12 +218,18 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
         _customers = page.results;
         _total = page.count;
         _loading = false;
+        _loadingMore = false;
+        _hasCustomerPage = true;
       });
       Perf.end('users:customers', 'TTC');
     } catch (error) {
       if (current()) setState(() {
-        if (const {401, 403, 409}.contains(ApiClient.mapError(error).statusCode)) _customers = [];
+        if (const {401, 403, 409}.contains(ApiClient.mapError(error).statusCode)) {
+          _customers = [];
+          _hasCustomerPage = false;
+        }
         _loading = false;
+        _loadingMore = false;
       });
     }
   }
@@ -220,7 +248,11 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading && _customers.isEmpty) return const PageLoading();
+    if (_loading && !_hasCustomerPage) {
+      return _checkingRetainedCustomers
+          ? const SizedBox.expand()
+          : const LoadingSkeleton(label: 'Loading customers');
+    }
     if (_customers.isNotEmpty) _firstContent.submit('customers', context);
     return RefreshIndicator(
       onRefresh: () async {
@@ -277,7 +309,7 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
               ),
             ),
           ),
-          if (_customers.isEmpty && !_loading)
+          if (_customers.isEmpty && (!_loading || _hasCustomerPage))
             Padding(
               padding: const EdgeInsets.only(top: 40),
               child: Center(
@@ -291,14 +323,16 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
               ),
             ),
           for (final c in _customers) _customerTile(c),
-          if (_hasNext)
+          if (_loadingMore)
+            const LoadingSkeleton(inline: true, count: 1)
+          else if (_hasNext)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Center(
                 child: OutlinedButton(
                   onPressed: () {
                     setState(() => _page += 1);
-                    _fetch();
+                    _fetch(nextPage: true);
                   },
                   child: const Text('Show More'),
                 ),
@@ -411,6 +445,7 @@ class _AgentsTabState extends ConsumerState<_AgentsTab> {
   List<Agent> _agents = const [];
   ({List<Map<String, dynamic>> rows, int count, int expiresAt})? _retained;
   bool _loading = true;
+  bool _hasLivePage = false;
   bool _unavailable = false;
   String _search = '';
   int _request = 0;
@@ -448,6 +483,7 @@ class _AgentsTabState extends ConsumerState<_AgentsTab> {
       _agents = const [];
       _retained = null;
       _loading = true;
+      _hasLivePage = false;
     });
     if (!ApiClient.commercialRefreshPending) {
       unawaited(_readRetained());
@@ -488,6 +524,7 @@ class _AgentsTabState extends ConsumerState<_AgentsTab> {
       setState(() {
         _agents = agents;
         _loading = false;
+        _hasLivePage = true;
         _unavailable = false;
       });
       Perf.end('users:agents', 'TTC');
@@ -496,6 +533,7 @@ class _AgentsTabState extends ConsumerState<_AgentsTab> {
         setState(() {
           _agents = const [];
           _loading = false;
+          _hasLivePage = false;
           _unavailable = true;
         });
       }
@@ -545,7 +583,7 @@ class _AgentsTabState extends ConsumerState<_AgentsTab> {
         ],
       );
     }
-    if (_loading && _agents.isEmpty) return const PageLoading();
+    if (_loading && !_hasLivePage) return const LoadingSkeleton();
     if (_unavailable) {
       return EmptyState(icon: Icons.cloud_off, title: 'Could not load agents',
           action: TextButton(onPressed: _fetch, child: const Text('Retry')));

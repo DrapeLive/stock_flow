@@ -10,6 +10,7 @@ import 'package:printing/printing.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import 'qr_label_pdf.dart';
 
@@ -171,7 +172,12 @@ final hasItem = widget.itemId != null;
             const SizedBox(height: 4),
             Expanded(
               child: _loading
-                  ? const PageLoading()
+                  ? LoadingSkeleton(
+                      layout: hasItem
+                          ? LoadingSkeletonLayout.grid
+                          : LoadingSkeletonLayout.stock,
+                      label: 'Loading printable labels',
+                    )
                   : _error != null
                       ? EmptyState(
                           icon: Icons.print,

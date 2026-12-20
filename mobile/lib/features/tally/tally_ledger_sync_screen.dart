@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_ui.dart';
 
 class TallyLedgerSyncScreen extends StatefulWidget {
@@ -256,7 +257,7 @@ class _TallyLedgerSyncScreenState extends State<TallyLedgerSyncScreen> {
         label: Text(disabled ? 'Queue ledger validation' : 'Queue customer'),
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.cards)
           : Column(
               children: [
                 Padding(

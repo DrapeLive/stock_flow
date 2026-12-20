@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_client.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import '../profile/tally_customer_administration.dart';
 import 'tally_sync_control.dart';
 import 'tally_ui.dart';
@@ -118,7 +119,9 @@ class _TallyCustomersAgentsScreenState
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
           children: [
-            if (_loading) const LinearProgressIndicator(),
+            if (_loading && _overview.isEmpty)
+              const LoadingSkeleton(
+                  layout: LoadingSkeletonLayout.dashboard, inline: true, count: 2),
             if (_error != null) TallyErrorBox(_error!),
             TallyCompanyCard(
                 company: company, onTap: () => _open(tallyWorkspacesPath)),
@@ -281,7 +284,7 @@ class _CustomerAdminPageState extends State<_CustomerAdminPage> {
         ),
       ],
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.settings)
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [

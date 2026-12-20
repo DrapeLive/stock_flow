@@ -8,6 +8,7 @@ import '../../core/sync/sync_signals.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_ui.dart';
 
 const _statuses = {
@@ -44,6 +45,8 @@ class CustomerLedgerOrdersState extends State<CustomerLedgerOrders> {
   var _hasMore = true;
   var _loading = false;
   var _generation = 0;
+  int? _ordersRevision;
+  bool _loadingAdditional = false;
   Timer? _searchTimer;
   String _search = '';
   String _status = '';
@@ -69,7 +72,9 @@ class CustomerLedgerOrdersState extends State<CustomerLedgerOrders> {
     _generation++;
     _nextPage = 1;
     _hasMore = true;
-    _orders.clear();
+    if (_ordersRevision != ApiClient.commercialReadRevision.value) {
+      _orders.clear();
+    }
     await _load(reset: true);
   }
 
@@ -84,6 +89,7 @@ class CustomerLedgerOrdersState extends State<CustomerLedgerOrders> {
 
     setState(() {
       _loading = true;
+      _loadingAdditional = !reset && _nextPage > 1;
       _error = null;
     });
     try {
@@ -92,6 +98,8 @@ class CustomerLedgerOrdersState extends State<CustomerLedgerOrders> {
             await repos.order.byCustomer(widget.customerId, page: _nextPage);
         if (!isCurrent()) return;
         setState(() {
+          if (_nextPage == 1) _orders.clear();
+          _ordersRevision = workspace;
           _orders
               .addAll(response.results.where((row) => row.status != 'DRAFT'));
           _nextPage++;
@@ -100,7 +108,14 @@ class CustomerLedgerOrdersState extends State<CustomerLedgerOrders> {
       } while (_hasMore && _filtering);
     } catch (error) {
       if (isCurrent()) {
-        setState(() => _error = ApiClient.mapError(error).message);
+        final failure = ApiClient.mapError(error);
+        setState(() {
+          if ({401, 403, 404}.contains(failure.statusCode)) {
+            _orders.clear();
+            _ordersRevision = null;
+          }
+          _error = failure.message;
+        });
       }
     } finally {
       if (isCurrent()) setState(() => _loading = false);
@@ -124,7 +139,8 @@ class CustomerLedgerOrdersState extends State<CustomerLedgerOrders> {
 
   @override
   Widget build(BuildContext context) {
-    final matches = _orders.where(_matches).toList();
+    final current = _ordersRevision == ApiClient.commercialReadRevision.value;
+    final matches = current ? _orders.where(_matches).toList() : <Order>[];
     final theme = Theme.of(context);
     return RefreshIndicator(
       onRefresh: refresh,
@@ -136,7 +152,7 @@ class CustomerLedgerOrdersState extends State<CustomerLedgerOrders> {
             children: [
               Expanded(
                 child: Text(
-                    _hasMore || _error != null
+                    _hasMore || _error != null || !current
                         ? 'Orders'
                         : 'Orders (${_orders.length})',
                     style: theme.textTheme.titleLarge
@@ -192,7 +208,13 @@ class CustomerLedgerOrdersState extends State<CustomerLedgerOrders> {
           ),
           const SizedBox(height: 8),
           for (final order in matches) _CustomerOrderRow(order: order),
-          if (_loading) const LinearProgressIndicator(),
+          if (_loading &&
+              (_loadingAdditional || !current))
+            LoadingSkeleton(
+              layout: LoadingSkeletonLayout.cards,
+              inline: true,
+              count: _loadingAdditional ? 2 : null,
+            ),
           if (_error != null) ...[
             TallyErrorBox(_error!),
             TextButton(onPressed: _load, child: const Text('Retry')),

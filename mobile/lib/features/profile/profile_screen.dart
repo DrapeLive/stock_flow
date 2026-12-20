@@ -11,6 +11,7 @@ import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
 import 'archived_item_card.dart';
@@ -30,6 +31,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   AuthUser? _profile;
 
   List<Item> _archivedItems = const [];
+  bool _archivedItemsAvailable = false;
   List<Order> _archivedOrders = const [];
   bool _archivesLoading = false;
   bool _orderArchiveAvailable = false;
@@ -84,7 +86,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   Future<void> _loadArchivedItems() async {
     try {
       final items = await repos.item.archived();
-      if (mounted) setState(() => _archivedItems = items);
+      if (mounted) {
+        setState(() {
+          _archivedItems = items;
+          _archivedItemsAvailable = true;
+        });
+      }
     } catch (_) {}
   }
 
@@ -473,11 +480,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Widget _archivesTab() {
-    if (_archivesLoading) {
-      return const Center(
-          child: CircularProgressIndicator(
-              strokeWidth: 2.5, color: AppColors.primary));
-    }
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -491,7 +493,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ),
         _sectionHeader('Archived Items'),
-        if (_archivedItems.isEmpty)
+        if (!_archivedItemsAvailable && _archivesLoading)
+          const LoadingSkeleton(
+            layout: LoadingSkeletonLayout.cards,
+            label: 'Loading archived items',
+            inline: true,
+            count: 1,
+            padding: EdgeInsets.zero,
+          )
+        else if (!_archivedItemsAvailable)
+          _emptyCard('Archived items are unavailable')
+        else if (_archivedItems.isEmpty)
           _emptyCard('No archived items')
         else
           ..._archivedItems.map((item) => ArchivedItemCard(
@@ -502,7 +514,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               )),
         const SizedBox(height: 20),
         _sectionHeader('Archived Orders'),
-        if (!_orderArchiveAvailable)
+        if (!_orderArchiveAvailable && _archivesLoading)
+          const LoadingSkeleton(
+            layout: LoadingSkeletonLayout.cards,
+            label: 'Loading archived orders',
+            inline: true,
+            count: 1,
+            padding: EdgeInsets.zero,
+          )
+        else if (!_orderArchiveAvailable)
           _emptyCard('Archived order history is unavailable')
         else if (_archivedOrders.isEmpty)
           _emptyCard('No archived orders')

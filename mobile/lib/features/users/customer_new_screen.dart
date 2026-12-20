@@ -9,6 +9,7 @@ import '../../core/utils/customer_gst.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../shared/admin_shell.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
 
@@ -209,7 +210,9 @@ class _CustomerNewScreenState extends ConsumerState<CustomerNewScreen> {
             ),
           ),
           if (_loading)
-            const Expanded(child: PageLoading())
+            const Expanded(
+              child: LoadingSkeleton(layout: LoadingSkeletonLayout.settings),
+            )
           else
             Expanded(
               child: ListView(

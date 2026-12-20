@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../shared/loading_skeleton.dart';
 import 'customer_ledger_screen.dart';
 import 'tally_financial_panel.dart';
 import 'tally_ui.dart';
@@ -106,7 +107,7 @@ class _TallyLedgerDetailScreenState extends State<TallyLedgerDetailScreen> {
             future: _detail,
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator());
+                return const LoadingSkeleton(layout: LoadingSkeletonLayout.ledger);
               }
               if (snapshot.hasError) {
                 return Center(

@@ -15,6 +15,7 @@ import 'providers.dart';
 Future<void> main() async {
   Perf.start('startup:orders');
   WidgetsFlutterBinding.ensureInitialized();
+  Perf.recordProfileFrames();
 
   Perf.start('startup:storage');
   await AppCache.init();

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/api_client.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import '../items/catalogue_sync.dart';
 import '../orders/order_status_screen.dart';
 import 'voucher_document_screen.dart';
@@ -372,7 +373,7 @@ class _ArchivePageState extends State<_ArchivePage> {
         builder: (context, state) {
           if (_invalidated) return const Text('Reopen this workspace to verify access to historical orders.');
           if (!state.hasData && !state.hasError && state.connectionState != ConnectionState.done) {
-            return const LinearProgressIndicator();
+            return const LoadingSkeleton(layout: LoadingSkeletonLayout.cards, inline: true, count: 2);
           }
           final data = state.data ?? {};
           if (data['_retained_until'] case final int expiresAt when _expiresAt != expiresAt) {

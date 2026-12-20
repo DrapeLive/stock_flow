@@ -8,6 +8,7 @@ import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/perf.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import '../items/catalogue_sync.dart';
 import 'tally_sync_control.dart';
 import 'tally_ui.dart';
@@ -344,8 +345,8 @@ class _TallyImportedMastersScreenState
               onPressed: _loading ? null : _load,
               icon: const Icon(Icons.refresh)),
         ],
-        body: _loading
-            ? const Center(child: CircularProgressIndicator())
+        body: _loading && _connectionId == null
+            ? const LoadingSkeleton(layout: LoadingSkeletonLayout.stock)
             : _error != null
                 ? Padding(padding: const EdgeInsets.all(16), child: TallyErrorBox(_error!))
                 : section != null

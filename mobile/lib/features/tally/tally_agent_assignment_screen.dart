@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import '../items/catalogue_sync.dart';
 import 'tally_group_settings_screen.dart';
 import 'tally_ui.dart';
@@ -30,6 +31,7 @@ class _TallyAgentAssignmentScreenState
   int? _connectionId;
   _AssignmentFilter _filter = _AssignmentFilter.all;
   bool _loading = true;
+  bool _hasLoadedGroups = false;
   bool _refreshPending = false;
   bool _loadedFromRetained = false;
   bool _showingEditor = false;
@@ -70,6 +72,7 @@ class _TallyAgentAssignmentScreenState
       if (connectionId != null && connectionId != _connectionId) {
         _connectionId = connectionId;
         _groups = [];
+        _hasLoadedGroups = false;
         _loadedFromRetained = false;
         _expiry?.cancel();
       }
@@ -93,6 +96,7 @@ class _TallyAgentAssignmentScreenState
           _connections = connections;
           _connectionId = selected;
           _groups = [];
+          _hasLoadedGroups = false;
           _loadedFromRetained = false;
         });
         _expiry?.cancel();
@@ -146,6 +150,7 @@ class _TallyAgentAssignmentScreenState
       setState(() {
         if (failure.statusCode == 401 || failure.statusCode == 403) {
           _groups = [];
+          _hasLoadedGroups = false;
           _expiry?.cancel();
         }
         _error = failure.message;
@@ -162,6 +167,7 @@ class _TallyAgentAssignmentScreenState
   }
 
   void _storeGroups(List<Map> groups) {
+    _hasLoadedGroups = true;
     final byExternalId = {
       for (final group in groups)
         if (group['external_id'] case final String id) id: group,
@@ -210,6 +216,7 @@ class _TallyAgentAssignmentScreenState
       _connectionId = null;
       _connections = [];
       _groups = [];
+      _hasLoadedGroups = false;
       _loading = false;
       _loadedFromRetained = false;
       _error = 'Reconnect to verify access to this company’s groups.';
@@ -388,8 +395,13 @@ class _TallyAgentAssignmentScreenState
                   ),
                 ),
               ),
-              if (_loading)
-                const SliverToBoxAdapter(child: LinearProgressIndicator()),
+              if (_loading && !_hasLoadedGroups)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16),
+                    child: LoadingSkeleton(inline: true),
+                  ),
+                ),
               if (_error != null)
                 SliverToBoxAdapter(
                   child: Padding(
@@ -397,7 +409,9 @@ class _TallyAgentAssignmentScreenState
                     child: TallyErrorBox(_error!),
                   ),
                 ),
-              if (groups.isEmpty && !_loading && _error == null)
+              if (groups.isEmpty &&
+                  (!_loading || _hasLoadedGroups) &&
+                  _error == null)
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: TallyEmpty(empty, icon: Icons.groups_outlined),

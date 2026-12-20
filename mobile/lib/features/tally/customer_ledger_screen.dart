@@ -11,6 +11,7 @@ import '../../core/sync/sync_signals.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/perf.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import '../items/catalogue_sync.dart';
 import 'accounting_pdf.dart';
 import 'customer_ledger_orders.dart';
@@ -599,7 +600,8 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       ]),
                     ),
                   ],
-                  if (_loading) const LinearProgressIndicator(),
+                  if (_loading && _data.isEmpty && _error == null)
+                    const LoadingSkeleton(layout: LoadingSkeletonLayout.ledger, inline: true),
                   if (_error != null) ...[
                     TallyErrorBox(_error!),
                     TextButton(

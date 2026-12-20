@@ -17,6 +17,40 @@ class Perf {
 
   static bool isRunning(String tag) => _sw.containsKey(tag);
 
+  /// Reports Flutter framework and raster timings in profile builds with
+  /// PERF_LOG enabled. Deliberately measures batches of rendered frames.
+  static void recordProfileFrames() {
+    if (!kProfileMode || !_releaseEnabled) return;
+    final build = <int>[];
+    final raster = <int>[];
+    final total = <int>[];
+
+    String summary(List<int> values) {
+      final over60 = values.where((time) => time > 16667).length;
+      final over120 = values.where((time) => time > 8333).length;
+      values.sort();
+      return 'p50=${values[59]}us p95=${values[113]}us '
+          'over60=$over60 over120=$over120';
+    }
+
+    WidgetsBinding.instance.addTimingsCallback((timings) {
+      for (final frame in timings) {
+        build.add(frame.buildDuration.inMicroseconds);
+        raster.add(frame.rasterDuration.inMicroseconds);
+        total.add(frame.totalSpan.inMicroseconds);
+        if (build.length == 120) {
+          log(
+              'profile:frames',
+              'n=120 build(${summary(build)}) '
+                  'raster(${summary(raster)}) total(${summary(total)})');
+          build.clear();
+          raster.clear();
+          total.clear();
+        }
+      }
+    });
+  }
+
   static void start(String tag) {
     if (!enabled) return;
     if (_sw.containsKey(tag)) return;
@@ -55,8 +89,8 @@ class FirstContentTiming {
       if (!context.mounted || route?.isCurrent == false) return;
       _watch = null;
       watch.stop();
-      Perf.log(
-          'frame:$tag', 'first populated frame submitted = ${watch.elapsedMilliseconds}ms');
+      Perf.log('frame:$tag',
+          'first populated frame submitted = ${watch.elapsedMilliseconds}ms');
     });
   }
 }

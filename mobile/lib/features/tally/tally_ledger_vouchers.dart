@@ -5,6 +5,7 @@ import '../../core/api/api_client.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/perf.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_ui.dart';
 
 class TallyLedgerVouchers extends StatefulWidget {
@@ -83,7 +84,7 @@ class _TallyLedgerVouchersState extends State<TallyLedgerVouchers> {
       _firstContent.submit('ledger-vouchers', context);
     }
     if (_data.isEmpty && _loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const LoadingSkeleton(layout: LoadingSkeletonLayout.ledger);
     }
     return ListView(
       padding: const EdgeInsets.all(16),

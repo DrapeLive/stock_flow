@@ -19,6 +19,7 @@ import '../../providers.dart';
 import '../../shared/scan_beep.dart';
 import '../../core/api/api_client.dart';
 import '../../core/utils/tally_invoice_status.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
 import 'order_flow_utils.dart';
@@ -1258,12 +1259,10 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   @override
   Widget build(BuildContext context) {
     final saved = _order == null ? _retained : null;
-    if (_loading && saved == null) {
-      return Scaffold(
+    if (_loading && _order == null && saved == null) {
+      return const Scaffold(
         backgroundColor: Colors.white,
-        body: Center(
-          child: PageLoading(label: 'Loading order #${widget.orderId}...'),
-        ),
+        body: LoadingSkeleton(layout: LoadingSkeletonLayout.detail),
       );
     }
     final order =

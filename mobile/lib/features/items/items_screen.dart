@@ -18,6 +18,7 @@ import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
 import '../../shared/admin_shell.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/scan_beep.dart';
 import '../../shared/widgets.dart';
 import 'display_order.dart';
@@ -77,6 +78,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   static const _pageSize = 40;
   int _visibleCount = _pageSize;
   bool _loading = true;
+  bool _checkingInitialCatalogue = AppConfig.localCatalogue;
   String? _error;
   bool _hasMoreCatalogue = false;
   bool _hasRetainedCatalogue = false;
@@ -174,13 +176,24 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     var matches = items.where((item) => _matchesStockTab(item, tab, groups, qr)).length;
     var more = false;
     int? expiry;
+    final measureInitial = _checkingInitialCatalogue && Perf.enabled;
+    final phase = measureInitial ? Stopwatch() : null;
+    var readMicros = 0;
+    var prepareMicros = 0;
+    var pagesRead = 0;
     try {
       do {
+        phase?.start();
         final cached = await CatalogueDatabase.instance.read(owner,
             limit: publication == null ? 2 * _pageSize : _pageSize,
             includeTotal: catalogueTotal == null,
             before: before, search: search, qr: qr,
             category: category);
+        if (phase != null) {
+          readMicros += phase.elapsedMicroseconds;
+          phase.reset();
+          pagesRead++;
+        }
         if (!current()) return;
         if (cached == null) {
           items.clear();
@@ -198,6 +211,7 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
           return;
         }
         publication = readPublication;
+        phase?.start();
         catalogueTotal ??= cached.total;
         if (expiry == null) {
           final options = jsonDecode(cached.state['options'] as String)
@@ -210,6 +224,11 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
         matches += rows.where((item) => _matchesStockTab(item, tab, groups, qr)).length;
         before = rows.lastOrNull?.id ?? before;
         more = cached.more;
+        if (phase != null) {
+          prepareMicros += phase.elapsedMicroseconds;
+          phase.reset();
+          phase.stop();
+        }
       } while (more && tab != StockTab.ordered && matches <= visible);
     } catch (_) {
       if (!current()) return;
@@ -258,6 +277,11 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       if (items.isNotEmpty || _showingRetainedStock) _loading = false;
     });
     if (items.isNotEmpty || retained) Perf.end('items', 'TTC');
+    if (measureInitial) {
+      Perf.log('inventory:local',
+          'pages=$pagesRead rows=${items.length} retained=$retained '
+          'read=${readMicros}us prepare=${prepareMicros}us');
+    }
   }
 
   Map<String, List<String>> _sizeGroups(Map<String, dynamic> options) => {
@@ -285,6 +309,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       Perf.end('items', 'TTC');
     }
     if (!mounted) return;
+    if (_checkingInitialCatalogue) {
+      setState(() => _checkingInitialCatalogue = false);
+    }
     unawaited(ItemSyncService.instance.refreshIfNeeded());
     try {
       final results = await Future.wait([
@@ -693,8 +720,13 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
             ),
           ),
           Expanded(
-            child: _loading && _items.isEmpty
-                ? const PageLoading()
+            child: _checkingInitialCatalogue && _items.isEmpty
+                ? const SizedBox.expand()
+                : _loading && _items.isEmpty && !_showingRetainedStock
+                ? const LoadingSkeleton(
+                    layout: LoadingSkeletonLayout.stock,
+                    label: 'Loading stock',
+                  )
                 : _error != null && _items.isEmpty && !_showingRetainedStock
                     ? EmptyState(
                         icon: Icons.cloud_off,
@@ -744,26 +776,31 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
           key is ValueKey<int> ? indices[key.value] : null,
       itemBuilder: (context, index) {
         if (index == visible.length) {
+          if (_loadingMore) {
+            return const LoadingSkeleton(
+              layout: LoadingSkeletonLayout.stock,
+              count: 1,
+              inline: true,
+              padding: EdgeInsets.zero,
+              label: 'Loading more items',
+            );
+          }
           return StockFlowButton(
-            label: _loadingMore
-                ? 'Loading…'
-                : _hasMoreCatalogue
-                    ? 'Show more'
-                    : 'Show More (${filtered.length - _visibleCount} remaining)',
-            onPressed: _loadingMore
-                ? null
-                : () {
-                    final needsPage = _hasMoreCatalogue &&
-                        filtered.length < _visibleCount + _pageSize;
-                    setState(() {
-                      _visibleCount += _pageSize;
-                      _loadingMore = needsPage;
-                    });
-                    if (needsPage) {
-                      _catalogueSearch?.cancel();
-                      unawaited(_readCatalogue(append: true));
-                    }
-                  },
+            label: _hasMoreCatalogue
+                ? 'Show more'
+                : 'Show More (${filtered.length - _visibleCount} remaining)',
+            onPressed: () {
+              final needsPage = _hasMoreCatalogue &&
+                  filtered.length < _visibleCount + _pageSize;
+              setState(() {
+                _visibleCount += _pageSize;
+                _loadingMore = needsPage;
+              });
+              if (needsPage) {
+                _catalogueSearch?.cancel();
+                unawaited(_readCatalogue(append: true));
+              }
+            },
             expand: false,
           );
         }
@@ -1000,7 +1037,10 @@ class _CategoryPickerSheetState extends State<_CategoryPickerSheet> {
 
   Widget _body() {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const LoadingSkeleton(
+        layout: LoadingSkeletonLayout.stock,
+        label: 'Loading items in this category',
+      );
     }
     if (_error != null) {
       return EmptyState(

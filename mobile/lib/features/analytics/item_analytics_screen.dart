@@ -7,6 +7,7 @@ import '../../core/utils/formatters.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../shared/admin_shell.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import 'analytics_date_range_bar.dart';
 
@@ -132,7 +133,10 @@ class _ItemAnalyticsScreenState extends ConsumerState<ItemAnalyticsScreen> {
 
   Widget _body() {
     if (_loading && _data == null) {
-      return const PageLoading(label: 'Loading item analytics...');
+      return const LoadingSkeleton(
+        layout: LoadingSkeletonLayout.dashboard,
+        label: 'Loading item analytics',
+      );
     }
     if (_error != null) {
       return EmptyState(
@@ -149,7 +153,12 @@ class _ItemAnalyticsScreenState extends ConsumerState<ItemAnalyticsScreen> {
       );
     }
     final data = _data;
-    if (data == null) return const PageLoading();
+    if (data == null) {
+      return const EmptyState(
+        icon: Icons.bar_chart,
+        title: 'No analytics available',
+      );
+    }
 
     return RefreshIndicator(
       onRefresh: _fetch,

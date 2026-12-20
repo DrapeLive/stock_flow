@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_ui.dart';
 
 class TallyGroupSettingsScreen extends StatefulWidget {
@@ -113,7 +114,7 @@ class _TallyGroupSettingsScreenState extends State<TallyGroupSettingsScreen> {
           ? const TallyEmpty(
               'The active workspace changed. Reopen the group from Agent Assignment.')
           : _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const LoadingSkeleton(layout: LoadingSkeletonLayout.list)
               : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(

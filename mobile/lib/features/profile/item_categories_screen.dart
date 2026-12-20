@@ -5,6 +5,7 @@ import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
 
@@ -230,8 +231,11 @@ class _ItemCategoriesScreenState extends State<ItemCategoriesScreen> {
   }
 
   Widget _body() {
-    if (_loading) {
-      return const PageLoading(label: 'Loading categories...');
+    if (_loading && _categories.isEmpty) {
+      return const LoadingSkeleton(
+        layout: LoadingSkeletonLayout.list,
+        label: 'Loading categories',
+      );
     }
     if (_loadError != null) {
       return EmptyState(

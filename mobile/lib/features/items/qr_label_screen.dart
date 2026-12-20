@@ -9,6 +9,7 @@ import 'package:printing/printing.dart';
 
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import 'qr_label_pdf.dart';
 
@@ -105,7 +106,10 @@ class _QrLabelScreenState extends ConsumerState<QrLabelScreen> {
       backgroundColor: Colors.white,
 body: SafeArea(
         child: _loading
-            ? const PageLoading()
+            ? const LoadingSkeleton(
+                layout: LoadingSkeletonLayout.detail,
+                label: 'Loading QR label',
+              )
             : _error != null
                 ? EmptyState(
                     icon: Icons.qr_code_2,

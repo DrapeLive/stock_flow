@@ -17,6 +17,7 @@ import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
 import '../../shared/admin_shell.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 
 enum _AnalyticsPreset { today, sevenDays, thirtyDays, custom }
@@ -513,7 +514,12 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     final data = retainedAt != null && (_dataFrom != _from || _dataTo != _to)
         ? null
         : _data;
-    if ((_loading || _refetching) && data == null) return const PageLoading();
+    if ((_loading || _refetching) && data == null) {
+      return const LoadingSkeleton(
+        layout: LoadingSkeletonLayout.dashboard,
+        label: 'Loading analytics',
+      );
+    }
     if (data == null) {
       return EmptyState(
         icon: Icons.bar_chart,

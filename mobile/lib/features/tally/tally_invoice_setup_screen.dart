@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_rule_configuration_screen.dart';
 import 'tally_sales_rules.dart';
 import 'tally_ui.dart';
@@ -193,7 +194,7 @@ class _TallyInvoiceSetupScreenState extends State<TallyInvoiceSetupScreen> {
               child: Text(_saving ? 'Saving…' : 'Save changes'),
             ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.settings)
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/api/api_client.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_ui.dart';
 
 class TallyStockMasterConfigurationScreen extends StatefulWidget {
@@ -445,7 +446,7 @@ class _TallyStockMasterConfigurationScreenState
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const LoadingSkeleton(layout: LoadingSkeletonLayout.settings);
     if (_error != null) return Center(child: Text(_error!));
     return Column(
       children: [

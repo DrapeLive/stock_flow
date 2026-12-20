@@ -12,6 +12,7 @@ import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
 import 'local_order_draft.dart';
@@ -247,7 +248,6 @@ class _OrderCreateCustomerScreenState
   }
 
   Widget _body() {
-    if (_loading) return const PageLoading(label: 'Loading customers...');
     if (_error != null) {
       return EmptyState(
         icon: Icons.cloud_off,
@@ -272,7 +272,9 @@ class _OrderCreateCustomerScreenState
           _presetCard(_preset!),
           const SizedBox(height: 12),
         ],
-        if (_customers.isEmpty)
+        if (_loading && _customers.isEmpty)
+          const LoadingSkeleton(inline: true)
+        else if (_customers.isEmpty)
           const SizedBox(
             height: 200,
             child: EmptyState(
@@ -286,17 +288,17 @@ class _OrderCreateCustomerScreenState
             _customerTile(customer),
             const SizedBox(height: 10),
           ],
-        if (_hasMore && _customers.isNotEmpty)
+        if (_loadingMore)
+          const LoadingSkeleton(inline: true, count: 1)
+        else if (_hasMore && _customers.isNotEmpty)
           SizedBox(
             width: double.infinity,
             child: OutlinedButton(
-              onPressed: _loadingMore
-                  ? null
-                  : () {
-                      setState(() => _page += 1);
-                      _load(append: true);
-                    },
-              child: Text(_loadingMore ? 'Loading...' : 'Show more'),
+              onPressed: () {
+                setState(() => _page += 1);
+                _load(append: true);
+              },
+              child: const Text('Show more'),
             ),
           ),
       ],

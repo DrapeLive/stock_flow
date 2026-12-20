@@ -8,6 +8,7 @@ import '../../core/sync/sync_signals.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import '../items/catalogue_sync.dart';
 import 'accounting_pdf.dart';
 import 'tally_ui.dart';
@@ -202,7 +203,7 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
                             )))
                     : ready
                         ? VoucherDocument(data: data)
-                        : const Center(child: CircularProgressIndicator()),
+                        : const LoadingSkeleton(layout: LoadingSkeletonLayout.detail),
           );
         },
       );

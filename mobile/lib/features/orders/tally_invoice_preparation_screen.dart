@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../../shared/loading_skeleton.dart';
 import '../../core/api/api_client.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../data/repositories.dart';
@@ -610,12 +611,14 @@ class _TallyInvoicePreparationScreenState
         )
       ],
       body: data == null
-          ? Center(
-              child: _loading
-                  ? const CircularProgressIndicator()
-                  : Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(_error ?? 'Invoice preview unavailable.')))
+          ? _loading
+              ? const LoadingSkeleton(layout: LoadingSkeletonLayout.detail)
+              : Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(_error ?? 'Invoice preview unavailable.'),
+                  ),
+                )
           : ListView(
               padding: const EdgeInsets.all(12),
               children: [

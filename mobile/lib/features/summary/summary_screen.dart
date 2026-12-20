@@ -9,7 +9,7 @@ import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
-import '../../shared/widgets.dart';
+import '../../shared/loading_skeleton.dart';
 
 const sizeRangePieceCount = <String, int>{
   '20-38': 10,
@@ -285,7 +285,10 @@ class _SummaryScreenState extends ConsumerState<SummaryScreen> {
         centerTitle: true,
       ),
       body: _loading && _items.isEmpty
-          ? const PageLoading(label: 'Loading inventory...')
+          ? const LoadingSkeleton(
+              layout: LoadingSkeletonLayout.stock,
+              label: 'Loading inventory',
+            )
           : _content(),
     );
   }

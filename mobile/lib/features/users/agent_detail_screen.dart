@@ -10,6 +10,7 @@ import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../shared/admin_shell.dart';
 import '../../shared/scan_beep.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 
 /// Mirrors `app/(admin)/admin/users/agents/[id]/page.tsx` +
@@ -281,8 +282,8 @@ class _AgentDetailScreenState extends ConsumerState<AgentDetailScreen> {
   Widget build(BuildContext context) {
     return AdminScaffold(
       activePath: '/admin/users',
-      body: _loading
-          ? const PageLoading()
+      body: _loading && _agent == null
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.detail)
           : _agent == null
               ? const EmptyState(
                   icon: Icons.person_off_outlined, title: 'Agent not found.')

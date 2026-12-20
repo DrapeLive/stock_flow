@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import 'tally_ui.dart';
 
 class TallyAccountingControls extends StatefulWidget {
@@ -652,7 +653,7 @@ class _TallyAccountingControlsState extends State<TallyAccountingControls> {
       'not applicable'
     }.contains(numbering.toLowerCase());
     return _loading
-        ? const Center(child: CircularProgressIndicator())
+        ? const LoadingSkeleton(layout: LoadingSkeletonLayout.settings)
         : ListView(
             padding: const EdgeInsets.all(16),
             children: [

@@ -14,6 +14,7 @@ import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
 import '../../models/models.dart';
 import '../../providers.dart';
+import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
 import 'local_order_draft.dart';
@@ -576,7 +577,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
     if (_loading) {
       return _guard(const Scaffold(
         backgroundColor: Colors.white,
-        body: Center(child: PageLoading(label: 'Loading order...')),
+        body: LoadingSkeleton(layout: LoadingSkeletonLayout.detail),
       ));
     }
     if (_loadError != null) return _guard(_errorScaffold(_loadError!));

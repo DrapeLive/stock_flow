@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_client.dart';
 import '../../core/sync/sync_signals.dart';
 import '../../data/repositories.dart';
+import '../../shared/loading_skeleton.dart';
 import '../items/catalogue_sync.dart';
 import 'tally_customer_mapping_screen.dart';
 import 'tally_financial_panel.dart';
@@ -669,7 +670,7 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
         const SizedBox(height: 8),
         Expanded(
           child: _ledgerLoading && results.isEmpty
-              ? const Center(child: CircularProgressIndicator())
+              ? const LoadingSkeleton(layout: LoadingSkeletonLayout.ledger)
               : results.isEmpty
                   ? const Center(child: Text('No ledgers found'))
                   : ListView.separated(
@@ -1187,8 +1188,13 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
                 },
         ),
       ],
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
+      body: _loading &&
+              _overviewData.isEmpty &&
+              _groupsData.isEmpty &&
+              _ledgersData.isEmpty &&
+              _vouchersData.isEmpty &&
+              _outstandingData.isEmpty
+          ? const LoadingSkeleton(layout: LoadingSkeletonLayout.dashboard)
           : NestedScrollView(
               headerSliverBuilder: (context, innerBoxIsScrolled) => [
                 SliverToBoxAdapter(
