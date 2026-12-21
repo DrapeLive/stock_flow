@@ -242,16 +242,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final revision = ApiClient.commercialReadRevision.value;
     final query = _orderQuery;
     final key = query.cacheKey();
+    bool current() => mounted &&
+        read == _retainedRead &&
+        key == _orderQuery.cacheKey() &&
+        revision == ApiClient.commercialReadRevision.value;
     final watch = Perf.enabled ? (Stopwatch()..start()) : null;
     try {
       final retained = await CatalogueSync.orders.readOrders(
         page: query.page, pageSize: query.pageSize, search: query.search ?? '', statuses: query.statuses,
         from: query.fromDate, to: query.toDate, agent: query.agent, customer: query.customer,
+        current: current,
       );
-      if (!mounted ||
-          read != _retainedRead ||
-          key != _orderQuery.cacheKey() ||
-          revision != ApiClient.commercialReadRevision.value) return;
+      if (!current()) return;
       if (watch != null) {
         Perf.log('orders:local', 'retained=${retained != null} read=${watch.elapsedMicroseconds}us');
       }

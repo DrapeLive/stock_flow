@@ -1,15 +1,18 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app.dart';
 import 'core/api/api_client.dart';
 import 'core/cache/app_cache.dart';
+import 'core/config/app_config.dart';
 import 'core/notifications/push_service.dart';
 import 'core/router/app_router.dart';
 import 'core/sync/ledger_mirror.dart';
 import 'core/utils/perf.dart';
+import 'data/catalogue_database.dart';
 import 'providers.dart';
 
 Future<void> main() async {
@@ -18,7 +21,14 @@ Future<void> main() async {
   Perf.recordProfileFrames();
 
   Perf.start('startup:storage');
-  await AppCache.init();
+  await AppCache.init(
+    warmRetainedStore: defaultTargetPlatform == TargetPlatform.android &&
+            AppConfig.localCatalogue &&
+            AppConfig.localDirectory &&
+            AppConfig.localOrders
+        ? () => unawaited(CatalogueDatabase.warmExistingProtectedStore())
+        : null,
+  );
   unawaited(LedgerMirror.discardLegacyDatabase().catchError((Object _) {}));
   Perf.end('startup:storage', 'local storage initialized');
   ApiClient.init();

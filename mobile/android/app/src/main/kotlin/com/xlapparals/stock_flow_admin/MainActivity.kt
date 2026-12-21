@@ -41,12 +41,17 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, "stockflow/offline-material",
             io.flutter.plugin.common.StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue())
             .setMethodCallHandler { call, result ->
-                if (call.method != "read") {
-                    result.notImplemented()
-                    return@setMethodCallHandler
-                }
                 try {
-                    result.success(readOfflineMaterial())
+                    when (call.method) {
+                        "read" -> result.success(readSecureMaterial(
+                            "device" to "stockflow.offline-installation",
+                            "anchor" to "stockflow.offline-catalogue-anchor"
+                        ))
+                        "readOrderStoreKey" -> result.success(readSecureMaterial(
+                            "key" to "stockflow.customer-directory-key"
+                        )["key"])
+                        else -> result.notImplemented()
+                    }
                 } catch (_: Exception) {
                     result.error("OFFLINE_MATERIAL_UNAVAILABLE", null, null)
                 }
@@ -76,12 +81,12 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    // Read the two grant values from the existing flutter_secure_storage 9.x
+    // Read retained-store material from the existing flutter_secure_storage 9.x
     // file. Keep these identifiers in sync with the pinned Android provider.
     // Reopen the encrypted store on each batch so Android still enforces key
     // availability. Session writes, issuer pinning and migrations stay with
     // the existing plugin.
-    private fun readOfflineMaterial(): Map<String, String?> {
+    private fun readSecureMaterial(vararg fields: Pair<String, String>): Map<String, String?> {
         val context = applicationContext
         val name = "FlutterSecureStorage"
         val raw = context.getSharedPreferences(name, Context.MODE_PRIVATE)
@@ -97,9 +102,8 @@ class MainActivity : FlutterActivity() {
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
         val prefix = "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIHNlY3VyZSBzdG9yYWdlCg_"
-        return mapOf(
-            "device" to preferences.getString(prefix + "stockflow.offline-installation", null),
-            "anchor" to preferences.getString(prefix + "stockflow.offline-catalogue-anchor", null)
-        )
+        return fields.associate { (field, key) ->
+            field to preferences.getString(prefix + key, null)
+        }
     }
 }

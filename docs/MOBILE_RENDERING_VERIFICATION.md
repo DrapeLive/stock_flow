@@ -187,3 +187,23 @@ During feature-enabled regression testing, session restoration could clear the c
 - Web passed all 181 tests with two workers. A catalogue wake test timed out on the initial run while other suites were active. Windows connector passed 707 tests and skipped two live-fixture cases on its rerun. Two transport timing assertions failed on the first concurrent run and passed both the focused retry and full rerun.
 - Earlier skeleton checks and the current automated reduced-motion, pagination and hidden ticker tests remain scoped evidence. Current-build controlled network latency, visual placeholder coverage on every screen, actual dropped frames and sustained CPU/raster measurements remain open.
 - Overall acceptance remains open. A second authorized client and approved product transactions are needed to measure actual committed changes across the live agent and administrator views. Physical QR also needs an operator and an authorized item code. Company activation, permission revocation and accounting scenarios retain their separate authorization and isolation requirements.
+
+## Cold retained Orders and search follow-up
+
+The Galaxy S22 ran the signed fixture with its existing agent session. Builds 168 and 170 used that same session and retained workspace, with eight process-cold runs per connectivity mode. The offline runs confirmed no default network, and the original radio settings were restored. Earlier builds used a separate run sequence.
+
+Build `0.2.113+168` came from `272e2e4f` and measured the read stages. Build `0.2.113+170` is the candidate from this change. Its APK SHA-256 is `4a544cab22b291450643e66d49bca0522e5718b6ddeab04a0f543cd3999c246e`. Package identity and signer were verified before upgrading `com.xlapparals.stock_flow_admin.fixture` in place.
+
+The baseline waited about 420–490 ms for the protected store on cold reads. The key lookup and SQLCipher opening accounted for most of that time. Queries generally took a few milliseconds. The candidate starts opening the existing database while session storage initializes and shares the same pending connection with all authorized readers. Android uses the existing encrypted-preferences read queue to retrieve the database key, with the regular storage provider available for compatibility. The protected store still rejects an unavailable key for an existing database and each retained read still verifies the entitlement before returning any records.
+
+| Metric (median / nearest-rank p95, ms) | 168 online | 170 online | 168 offline | 170 offline |
+| --- | ---: | ---: | ---: | ---: |
+| First retained Orders frame from screen state creation | 603.5 / 787 | 225 / 405 | 585.5 / 613 | 217.5 / 260 |
+| First retained Orders frame from Flutter startup marker | 908 / 1,093 | 669.5 / 861 | 909.5 / 932 | 678 / 735 |
+| Android cold activity launch | 863.5 / 905 | 992.5 / 1,088 | 877.5 / 881 | 1,011 / 1,049 |
+
+With eight samples, each p95 is also the sampled worst case. Flutter submitted populated Orders earlier in both modes while Android reported a slower activity launch. The 200 ms screen target remains open. The remaining cost is opening the encrypted database and validating the entitlement, with variation when other startup reads are active.
+
+The first candidate, build 169, exposed a separate search problem. Each keystroke queued a protected read, so a four-character input could wait for three obsolete entitlement checks before doing the current read. Build 170 skips superseded queued reads before checking entitlement or querying. Six matching four-character entries per build measured median/worst at 337.5/354 ms on 169 and 147.5/162 ms on 170. In six matching clears, median/worst moved from 107.5/122 ms to 88.5/133 ms. All samples used retained search. The 100 ms search target remains open; the already started entitlement check can still delay the latest read. Live-fallback debounce remains in place.
+
+Twenty-six focused Flutter checks passed across protected storage, offline entitlement, Orders tabs, filters and card rendering. The logout regression also verified that the prewarm callback is not called after definitive sign-out. Raw timing records are under `%LOCALAPPDATA%/StockFlow/mobile-application-acceptance` in files beginning `build168-admin-orders`, `build169-admin-orders` and `build170-admin-orders`. The filenames use the shared Orders route label. The profile and agent navigation confirmed the active agent role. This pass used no live commercial or accounting writes. A matched administrator comparison and full application acceptance remain open.

@@ -177,12 +177,17 @@ void main() {
     pendingWrite = null;
     await write;
     await logout;
-    await restart();
+    var warmups = 0;
+    await Hive.close();
+    await AppCache.init(warmRetainedStore: () => warmups++);
     expect(AppCache.sessionGet('access'), isNull);
+    expect(warmups, 0);
     failures.clear();
     await AppCache.saveSession(_replacement);
-    await restart();
+    await Hive.close();
+    await AppCache.init(warmRetainedStore: () => warmups++);
     expect(AppCache.sessionGet('access'), _replacement['access']);
+    expect(warmups, 1);
     expect(AppCache.sessionBox.containsKey('refresh'), isFalse);
   });
 

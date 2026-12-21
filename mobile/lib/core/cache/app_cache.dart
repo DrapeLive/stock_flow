@@ -108,11 +108,12 @@ class AppCache {
     }
   }
 
-  static Future<void> init() async {
+  static Future<void> init({VoidCallback? warmRetainedStore}) async {
     commercialWorkspaceConfirmed = false;
     final dir = await getApplicationDocumentsDirectory();
     Hive.init(dir.path);
     sessionBox = await Hive.openBox(sessionBoxName);
+    if (sessionBox.get(_signedOutKey) != true) warmRetainedStore?.call();
     prefsBox = await Hive.openBox(prefsBoxName);
     itemSyncBox = await Hive.openBox(itemSyncBoxName);
     syncBox = await Hive.openBox(syncBoxName);

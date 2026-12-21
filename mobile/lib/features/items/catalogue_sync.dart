@@ -483,16 +483,21 @@ class CatalogueSync {
 
   Future<RetainedOrderPage?> readOrders({int page = 1, int pageSize = 50,
       String search = '', List<String> statuses = const [], String? from, String? to,
-      int? agent, int? customer, int? dataset, bool dispatchedArchive = false}) async {
+      int? agent, int? customer, int? dataset, bool dispatchedArchive = false,
+      bool Function()? current}) async {
     final identity = _owner();
     if (!ordersEnabled || !_ordersProjection || identity == null ||
         (entity == 'order-archives') != (dataset != null)) return null;
     final revision = ApiClient.commercialReadRevision.value;
+    bool authorized() => identity == _owner() &&
+        revision == ApiClient.commercialReadRevision.value &&
+        current?.call() != false;
     final limit = pageSize.clamp(1, 100);
     final result = await _store.orderPage(identity, limit: limit, offset: (max(1, page) - 1) * limit,
         search: search, statuses: statuses, from: from, to: to, agent: isAgent ? null : agent,
-        customer: customer, dataset: dataset, dispatchedArchive: dispatchedArchive);
-    return identity == _owner() && revision == ApiClient.commercialReadRevision.value ? result : null;
+        customer: customer, dataset: dataset, dispatchedArchive: dispatchedArchive,
+        current: authorized);
+    return authorized() ? result : null;
   }
 
   Future<({CatalogueRow payload, int savedAt, int expiresAt})?> readOrderDetail(

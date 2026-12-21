@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart' as cipher;
@@ -28,11 +29,22 @@ class CatalogueDatabase {
   static Future<bool> protectedStoreExists() async =>
       cipher.databaseExists(await _protectedPath());
 
-  Future<Database> _db() async {
+  static Future<void> warmExistingProtectedStore() async {
     try {
-      return await (_opening ??= _open());
+      if (await protectedStoreExists()) await openProtectedStore();
     } catch (_) {
-      _opening = null;
+      // The normal read still enforces the storage and entitlement checks.
+    }
+  }
+
+  static const _androidMaterial = MethodChannel('stockflow/offline-material');
+
+  Future<Database> _db() async {
+    final pending = _opening ??= _open();
+    try {
+      return await pending;
+    } catch (_) {
+      if (identical(_opening, pending)) _opening = null;
       rethrow;
     }
   }
@@ -53,7 +65,18 @@ class CatalogueDatabase {
         aOptions: AndroidOptions(encryptedSharedPreferences: true));
     const keyName = 'stockflow.customer-directory-key';
     final trace = Perf.enabled ? (Stopwatch()..start()) : null;
-    var key = await secure.read(key: keyName);
+    String? key;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        key = await _androidMaterial.invokeMethod<String>('readOrderStoreKey');
+      } on MissingPluginException {
+        // Older installs can use the existing secure storage plugin.
+      } on PlatformException catch (error) {
+        if (error.code != 'OFFLINE_MATERIAL_UNAVAILABLE') rethrow;
+        // The plugin owns legacy key migration and does not reset on failure.
+      }
+    }
+    key ??= await secure.read(key: keyName);
     final keyRead = trace?.elapsedMicroseconds ?? 0;
     final path = await _protectedPath();
     if (key == null) {
@@ -412,7 +435,7 @@ class CatalogueDatabase {
   Future<({List<CatalogueRow> rows, int count, Map<String, int> counts, int savedAt, int expiresAt})?> orderPage(
       String owner, {required int limit, required int offset, String search = '',
       List<String> statuses = const [], String? from, String? to, int? agent, int? customer, int? dataset,
-      bool dispatchedArchive = false}) async {
+      bool dispatchedArchive = false, bool Function()? current}) async {
     final trace = Perf.enabled ? (Stopwatch()..start()) : null;
     final db = await _db();
     final opened = trace?.elapsedMicroseconds ?? 0;
@@ -422,12 +445,13 @@ class CatalogueDatabase {
     var queried = opened;
     var decoded = opened;
     final result = await db.transaction((tx) async {
+      if (current?.call() == false) return null;
       entered = trace?.elapsedMicroseconds ?? 0;
       final saved = await state(owner, tx);
       stateRead = trace?.elapsedMicroseconds ?? 0;
       final expiresAt = await _readDeadline(saved);
       authorized = trace?.elapsedMicroseconds ?? 0;
-      if (saved == null || expiresAt == null) return null;
+      if (saved == null || expiresAt == null || current?.call() == false) return null;
       final options = jsonDecode(saved['options'] as String) as Map;
       if (options['profile'] != 'native-history-v1') return null;
       if (dataset != null && !(options['generations'] as List? ?? const [])
