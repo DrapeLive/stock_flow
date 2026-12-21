@@ -291,6 +291,7 @@ class AddOrderItemSerializer(serializers.Serializer):
     qr_code = serializers.UUIDField()
     quantity = serializers.IntegerField(min_value=1)
     expected_absent = serializers.BooleanField(required=False, default=False)
+    expected_status = serializers.ChoiceField(choices=("DRAFT", "EDITING"), required=False)
     size_group = serializers.CharField()
     size = serializers.CharField(required=False, default="")
 

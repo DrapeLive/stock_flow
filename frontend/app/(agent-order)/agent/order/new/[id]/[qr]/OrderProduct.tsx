@@ -368,11 +368,21 @@ export default function ProductDetailPage({ local }: { local?: LocalOrder }) {
                 // ── Update quantity for duplicate variant+size ────────────────────────
                 await orderApi.updateItem(existingSameVariant.id, {
                     quantity: existingSameVariant.quantity + quantity,
+                    expected_quantity: existingSameVariant.quantity,
+                    expected_size_group: existingSameVariant.size_group,
+                    expected_status: "DRAFT",
                 }, orderId);
                 toastSuccess("Quantity Updated");
             } else if (isEditMode && editingItemId) {
                 // ── Edit existing item ───────────────────────────────────────────────
-                await orderApi.updateItem(editingItemId, { quantity }, orderId);
+                const line = existingOrderItems.find((item) => item.id === editingItemId);
+                if (!line) throw new Error("This item is no longer in the cart.");
+                await orderApi.updateItem(editingItemId, {
+                    quantity,
+                    expected_quantity: line.quantity,
+                    expected_size_group: line.size_group,
+                    expected_status: "DRAFT",
+                }, orderId);
                 toastSuccess("Item Updated");
             } else {
                 // ── Add new item — no extra getOne() round-trip ──────────────────────
@@ -380,6 +390,8 @@ export default function ProductDetailPage({ local }: { local?: LocalOrder }) {
                     qr_code: selectedVariant.qr_code,
                     quantity,
                     size_group: selectedSizeGroup,
+                    expected_absent: true,
+                    expected_status: "DRAFT",
                 });
             }
 

@@ -355,6 +355,7 @@ class OrderRepo {
     required int quantity,
     required String sizeGroup,
     bool expectedAbsent = false,
+    String? expectedStatus,
   }) async {
     try {
       final response = await ApiClient.dio.post(
@@ -365,6 +366,7 @@ class OrderRepo {
           'quantity': quantity,
           'size_group': sizeGroup,
           if (expectedAbsent) 'expected_absent': true,
+          if (expectedStatus != null) 'expected_status': expectedStatus,
         },
       );
       await _invalidateOrders();
@@ -511,6 +513,7 @@ class OrderRepo {
     String? expectedDeliveryDate,
     int? preferredTransport,
     String? notes,
+    int? detailsRevision,
   }) async {
     try {
       final res = await ApiClient.dio.post(
@@ -520,6 +523,7 @@ class OrderRepo {
           'expected_delivery_date': expectedDeliveryDate,
           'preferred_transport': preferredTransport,
           'notes': notes,
+          if (detailsRevision != null) 'details_revision': detailsRevision,
         },
       );
       final data = res.data;
@@ -690,11 +694,19 @@ class OrderRepo {
     }
   }
 
-  Future<void> deleteItem(int orderId, int itemId) async {
+  Future<void> deleteItem(int orderId, int itemId,
+      {OrderItem? expected, String? expectedStatus}) async {
     try {
       await ApiClient.dio.delete(
         '/api/orders/$orderId/delete-item/$itemId/',
         options: _draftWorkspace(orderId),
+        queryParameters: {
+          if (expected != null) ...{
+            'expected_quantity': expected.quantity,
+            'expected_size_group': expected.sizeGroup,
+          },
+          if (expectedStatus != null) 'expected_status': expectedStatus,
+        },
       );
       await _invalidateOrders();
     } catch (e) {

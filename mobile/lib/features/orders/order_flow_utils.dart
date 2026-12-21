@@ -67,6 +67,7 @@ class OrderDraftSession {
   static LocalOrderDraft? local;
   static final cartRevision = ValueNotifier<int>(0);
   static List<OrderItem>? cartItems;
+  static String? cartStatus;
   static bool mutating = false;
   static bool refreshNeeded = false;
   static String? mutationError;
@@ -95,18 +96,23 @@ class OrderDraftSession {
     try {
       final confirmed = await write();
       if (!current()) return;
-      cartItems = confirmed ?? before;
-      refreshNeeded = confirmed == null;
+      if (confirmed == null) {
+        requireReconciliation();
+      } else {
+        cartItems = confirmed;
+      }
     } catch (error) {
       if (!current()) return;
       final failure = ApiClient.mapError(error);
-      cartItems = before;
-      mutationError = failure.message;
-      refreshNeeded = failure.isNetwork ||
+      final uncertain = failure.isNetwork ||
           failure.statusCode == null ||
-          failure.statusCode == 404 ||
-          failure.statusCode == 409 ||
           (failure.statusCode ?? 0) >= 500;
+      if (!uncertain) cartItems = before;
+      if (uncertain || {401, 403, 404, 409}.contains(failure.statusCode)) {
+        requireReconciliation(failure);
+      } else {
+        mutationError = failure.message;
+      }
     } finally {
       if (identical(binding, _binding)) {
         mutating = false;
@@ -115,14 +121,22 @@ class OrderDraftSession {
     }
   }
 
-  static void replaceCart(List<OrderItem> items) {
+  static void requireReconciliation([ApiException? failure]) {
+    refreshNeeded = true;
+    mutationError = failure?.statusCode == 409 ? failure!.message : null;
+    if (!mutating) cartRevision.value++;
+  }
+
+  static void replaceCart(List<OrderItem> items, {String? status}) {
     cartItems = items;
+    cartStatus = status ?? cartStatus;
     refreshNeeded = false;
   }
 
   static void _resetCart() {
     _binding = Object();
     cartItems = null;
+    cartStatus = null;
     mutating = false;
     refreshNeeded = false;
     mutationError = null;

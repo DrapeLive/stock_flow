@@ -482,10 +482,15 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
     if (local == null && orderId != null) {
       if (OrderDraftSession.mutating ||
           OrderDraftSession.refreshNeeded ||
-          ApiClient.commercialRefreshPending) return;
+          ApiClient.commercialRefreshPending) {
+        setState(() => _validationError =
+            'Wait for the cart to confirm its last change before trying again.');
+        return;
+      }
       final existing = _existingItem(variant.id, group);
       final before = OrderDraftSession.cartItems ?? _items;
       final quantity = _quantity;
+      final expectedStatus = OrderDraftSession.cartStatus;
       final line = existing?.copyWith(quantity: quantity) ??
           OrderItem(
             id: -1,
@@ -514,9 +519,15 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
                   qrCode: variant.qrCode!,
                   quantity: quantity,
                   sizeGroup: group,
-                  expectedAbsent: true)
+                  expectedAbsent: true,
+                  expectedStatus: expectedStatus)
               : await repos.order.updateItem(
-                  existing.id, {'quantity': quantity},
+                  existing.id, {
+                    'quantity': quantity,
+                    'expected_quantity': existing.quantity,
+                    'expected_size_group': existing.sizeGroup,
+                    if (expectedStatus != null) 'expected_status': expectedStatus,
+                  },
                   draftOrderId: orderId);
           return confirmed == null ? null : withLine(confirmed);
         },

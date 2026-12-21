@@ -41,22 +41,44 @@ void main() {
       expect(OrderDraftSession.mutationError, isNull);
     });
 
-    test('rolls back rejection and requires a read after uncertain writes',
-        () async {
-      for (final failure in [
-        ApiException('Insufficient stock', statusCode: 400),
-        ApiException('Connection lost', isNetwork: true),
-      ]) {
+    test('rolls back confirmed shortage and stale line rejection', () async {
+      for (final code in [400, 409]) {
         await OrderDraftSession.mutate(
           draftId: 12,
           before: const [confirmed],
           optimistic: const [],
-          write: () async => throw failure,
+          write: () async => throw ApiException('Cart changed', statusCode: code),
         );
         expect(OrderDraftSession.cartItems, [confirmed]);
-        expect(OrderDraftSession.mutationError, failure.message);
-        expect(OrderDraftSession.refreshNeeded, failure.isNetwork);
+        expect(OrderDraftSession.mutationError, 'Cart changed');
+        expect(OrderDraftSession.refreshNeeded, code == 409);
       }
+    });
+
+    test('keeps an uncertain change pending until the server cart is read',
+        () async {
+      await OrderDraftSession.mutate(
+        draftId: 12,
+        before: const [confirmed],
+        optimistic: const [],
+        write: () async => throw ApiException('Connection lost', isNetwork: true),
+      );
+      expect(OrderDraftSession.cartItems, isEmpty);
+      expect(OrderDraftSession.refreshNeeded, isTrue);
+      var writes = 0;
+      await OrderDraftSession.mutate(
+        draftId: 12,
+        before: const [],
+        optimistic: const [pending],
+        write: () async {
+          writes++;
+          return const [confirmed];
+        },
+      );
+      expect(writes, 0);
+      OrderDraftSession.replaceCart(const [confirmed], status: 'DRAFT');
+      expect(OrderDraftSession.cartItems, [confirmed]);
+      expect(OrderDraftSession.refreshNeeded, isFalse);
     });
   });
 

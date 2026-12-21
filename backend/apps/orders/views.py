@@ -524,6 +524,23 @@ def _delivery_fields(data):
     return values
 
 
+def _cart_line_conflict(data, order, line):
+    if any(
+        field in data and str(data[field]) != str(current)
+        for field, current in (
+            ("expected_quantity", line.quantity),
+            ("expected_size_group", line.size_group),
+            ("expected_status", order.status),
+        )
+    ):
+        return Response(
+            {"error": "This order line changed on another session. Check the latest cart before retrying.",
+             "code": "cart_line_changed"},
+            status=status.HTTP_409_CONFLICT,
+        )
+    return None
+
+
 def _merge_reserved_order_lines(order):
     groups = {}
     for line in order.items.filter(stock_reserved=True, item__isnull=False, variant__isnull=False).order_by("pk"):
@@ -1054,6 +1071,13 @@ class SaveEditView(OrderCommercialWriteMixin, APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        delivery = _delivery_fields(request.data)
+        revision = delivery.pop("details_revision", None)
+        if revision is not None and revision != order.details_revision:
+            return Response({"error": "This editing session changed. Reopen the order before saving.",
+                             "details_revision": order.details_revision},
+                            status=status.HTTP_409_CONFLICT)
+
         with transaction.atomic():
             for snap in order.reservation_snapshot:
                 item_type = snap["item_type"]
@@ -1116,8 +1140,8 @@ class SaveEditView(OrderCommercialWriteMixin, APIView):
                 order_item.stock_reserved = True
                 order_item.save(update_fields=["stock_reserved"])
 
-            delivery = _delivery_fields(request.data)
-            delivery.pop("details_revision", None)
+            if request.data.get("merge_duplicates") is True:
+                _merge_reserved_order_lines(order)
             for field, value in delivery.items():
                 setattr(order, field, value)
             order.reservation_snapshot = []
@@ -2515,6 +2539,10 @@ class AddOrderItemView(OrderCommercialWriteMixin, APIView):
                 denied = _edit_access_error(request.user, order)
                 if denied:
                     return denied
+            expected_status = serializer.validated_data.get("expected_status")
+            if expected_status is not None and expected_status != order.status:
+                return Response({"error": "The order state changed. Check the latest cart.",
+                                 "code": "cart_line_changed"}, status=status.HTTP_409_CONFLICT)
             locked_existing = order.items.first()
             if locked_existing and locked_existing.item_type != item.type:
                 return Response(
@@ -2582,6 +2610,9 @@ class DeleteOrderItemView(OrderCommercialWriteMixin, APIView):
             )
 
         order_item = get_object_or_404(OrderItem.objects.select_for_update(), id=item_id, order=order)
+        conflict = _cart_line_conflict(request.query_params, order, order_item)
+        if conflict is not None:
+            return conflict
 
         if order.status not in ("DRAFT", "EDITING"):
             if order_item.item is not None and not order_item.item.is_deleted:
@@ -2799,7 +2830,10 @@ class OrderItemViewSet(OrderCommercialWriteMixin, ModelViewSet):
         initial = self.get_object()
         order = get_object_or_404(Order.objects.select_for_update(), pk=initial.order_id)
         order_item = get_object_or_404(OrderItem.objects.select_for_update(), pk=initial.pk)
-        if set(request.data) - {"quantity", "size_group", "packed_quantity"}:
+        if set(request.data) - {
+            "quantity", "size_group", "packed_quantity",
+            "expected_quantity", "expected_size_group", "expected_status",
+        }:
             raise ValidationError("Remove and re-add an item to change its product or variant.")
         if "packed_quantity" in request.data and request.user.role != "ADMIN":
             return Response({"error": "Only Admin can pack order items."}, status=403)
@@ -2809,6 +2843,10 @@ class OrderItemViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 {"error": "You can only edit your own draft orders"},
                 status=status.HTTP_403_FORBIDDEN,
             )
+
+        conflict = _cart_line_conflict(request.data, order, order_item)
+        if conflict is not None:
+            return conflict
 
         if order.status not in ["DRAFT", "EDITING", "PENDING", "PACKED"]:
             return Response(

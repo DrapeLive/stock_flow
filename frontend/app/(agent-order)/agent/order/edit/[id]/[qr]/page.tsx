@@ -210,6 +210,8 @@ export default function EditProductDetailPage() {
           qr_code: qrCode,
           quantity,
           size_group: selectedSizeGroup,
+          expected_absent: true,
+          expected_status: "EDITING",
         });
         setExistingOrderItems((prev) => [
           ...prev,

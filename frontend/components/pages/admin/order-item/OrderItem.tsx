@@ -29,6 +29,7 @@ type Props = {
   isDispatching?: boolean;
   onPackedChange?: () => void;
   onDeleteItem?: (itemId: number) => void;
+  onItemUpdated?: (item: OrderItemType) => void;
   removeDraftItem?: (itemId: number) => Promise<void>;
   editDraftItem?: (item: OrderItemType) => void;
   status?: string;
@@ -44,6 +45,7 @@ const OrderItem: React.FC<Props> = ({
   isDispatching,
   onPackedChange,
   onDeleteItem,
+  onItemUpdated,
   removeDraftItem,
   editDraftItem,
   status,
@@ -151,7 +153,15 @@ const OrderItem: React.FC<Props> = ({
     try {
       setLoading(true);
       if (removeDraftItem) await removeDraftItem(itemId);
-      else if (orderId) await orderApi.deleteItem(orderId, itemId);
+      else if (orderId) {
+        const line = orderItems?.find((item) => item.id === itemId);
+        if (!line) return;
+        await orderApi.deleteItem(orderId, itemId, {
+          expected_quantity: line.quantity,
+          expected_size_group: line.size_group,
+          expected_status: status,
+        });
+      }
       setOrderItems((prev) => prev?.filter((item) => item.id !== itemId));
       if (onDeleteItem) onDeleteItem(itemId);
     } catch (err) {
@@ -246,24 +256,26 @@ const OrderItem: React.FC<Props> = ({
         editPackedQty,
         editQuantity * editPieceCount,
       );
-      await orderApi.updateItem(editingItem.id, {
+      const line = await orderApi.updateItem(editingItem.id, {
         quantity: editQuantity,
         size_group: editSizeGroup,
-        packed_quantity: newPackedQty,
+        ...(isPacking && { packed_quantity: newPackedQty }),
+        expected_quantity: editingItem.quantity,
+        expected_size_group: editingItem.size_group,
+        expected_status: status,
       });
+      const updated = {
+        ...editingItem,
+        quantity: line.quantity,
+        size_group: line.size_group,
+        packed_quantity: line.packed_quantity,
+        piece_count: line.piece_count,
+        stock_reserved: line.stock_reserved,
+      };
       setOrderItems((prev) =>
-        prev?.map((item) =>
-          item.id === editingItem.id
-            ? {
-                ...item,
-                quantity: editQuantity,
-                size_group: editSizeGroup,
-                packed_quantity: newPackedQty,
-                piece_count: editPieceCount,
-              }
-            : item,
-        ),
+        prev?.map((item) => item.id === editingItem.id ? updated : item),
       );
+      onItemUpdated?.(updated);
       toastSuccess("Item updated successfully");
     } catch (err: any) {
       console.error("Error updating item:", err);

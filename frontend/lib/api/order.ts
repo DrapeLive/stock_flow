@@ -161,9 +161,16 @@ export const orderApi = {
     return api.delete(`/api/orders/${id}/`).then((r) => r.data);
   },
 
-  deleteItem(orderId: number, itemId: number): Promise<void> {
+  deleteItem(orderId: number, itemId: number, expected?: {
+    expected_quantity: number;
+    expected_size_group?: string;
+    expected_status?: string;
+  }): Promise<void> {
     return api
-      .delete(`/api/orders/${orderId}/delete-item/${itemId}/`, draftRequest(orderId))
+      .delete(`/api/orders/${orderId}/delete-item/${itemId}/`, {
+        ...draftRequest(orderId),
+        ...(expected && { params: expected }),
+      })
       .then((r) => r.data);
   },
 
@@ -236,6 +243,8 @@ export const orderApi = {
       expected_delivery_date?: string | null;
       preferred_transport?: number | null;
       notes?: string | null;
+      details_revision?: number;
+      merge_duplicates?: boolean;
     },
   ): Promise<{ message: string; order_id: number }> {
     return api

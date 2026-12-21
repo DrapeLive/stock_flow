@@ -103,6 +103,8 @@ export interface AddOrderItemRequest {
   qr_code: string;
   quantity: number;
   size_group: string;
+  expected_absent?: boolean;
+  expected_status?: "DRAFT" | "EDITING";
 }
 
 export interface UpdateOrderRequest {
@@ -125,6 +127,9 @@ export interface UpdateOrderItemRequest {
   quantity?: number;
   packed_quantity?: number;
   variant?: number | null;
+  expected_quantity?: number;
+  expected_size_group?: string;
+  expected_status?: string;
 }
 
 export type OrderAllResponse = Order[];

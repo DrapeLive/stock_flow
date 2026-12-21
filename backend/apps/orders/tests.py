@@ -2205,6 +2205,29 @@ class AdminDraftEndToEndTests(DraftTestBase):
         self.assertEqual(self._stock(self.variant), 5)
         self.assertFalse(draft.items.exists())
 
+    def test_stale_cart_mutations_leave_the_current_reservation_intact(self):
+        draft = self.make_draft(created_by=self.agent_user, agent=self.agent)
+        AgentItem.objects.get_or_create(agent=self.agent, variant=self.variant)
+        ItemVariantSize.objects.create(item_variant=self.variant, size="M,L,XL", stock=5)
+        self.client.credentials(**get_auth_header(self.agent_user))
+        add = f"/api/orders/{draft.pk}/add-item/"
+        body = {"qr_code": str(self.variant.qr_code), "size_group": "M,L,XL", "quantity": 2}
+        self.assertEqual(self.client.post(add, {**body, "expected_status": "EDITING"}, format="json").status_code, 409)
+        self.assertEqual(self.client.post(add, {**body, "expected_status": "DRAFT"}, format="json").status_code, 201)
+        line = draft.items.get()
+        expected = {"expected_quantity": 2, "expected_size_group": line.size_group,
+                    "expected_status": "DRAFT"}
+        patch = f"/api/orders/order-items/{line.pk}/"
+        remove = f"/api/orders/{draft.pk}/delete-item/{line.pk}/"
+        self.assertEqual(self.client.patch(patch, {**expected, "quantity": 3}, format="json").status_code, 200)
+        self.assertEqual(self.client.patch(patch, {**expected, "quantity": 1}, format="json").status_code, 409)
+        self.assertEqual(self.client.delete(remove, query_params=expected).status_code, 409)
+        self.assertEqual(draft.items.get().quantity, 3)
+        self.assertEqual(self._stock(self.variant), 2)
+        self.assertEqual(self.client.post(f"/api/orders/{draft.pk}/place-order/", {}, format="json").status_code, 200)
+        self.assertEqual(self.client.patch(patch, {**expected, "expected_quantity": 3, "quantity": 1}, format="json").status_code, 409)
+        self.assertEqual(self._stock(self.variant), 2)
+
 
 class NotifyFailureResilienceTests(DraftTestBase):
     """A broker outage must never change the HTTP response or business state."""
@@ -2555,6 +2578,25 @@ class OrderEditFlowTests(DraftTestBase):
         self.assertIsNone(order.editing_started_at)
         self.assertIsNone(order.previous_edit_status)
         self.assertEqual(order.items.count(), 1)
+
+    def test_edit_save_merges_in_the_reservation_transaction(self):
+        order = self._variant_stock(quantity=5, stock=100)
+        self.client.credentials(**get_auth_header(self.agent_user))
+        self.assertEqual(self.client.post(f"/api/orders/{order.id}/start-edit/").status_code, 200)
+        order.refresh_from_db()
+        self.make_order_item(order, quantity=2)
+        path = f"/api/orders/{order.id}/save-edit/"
+        body = {"merge_duplicates": True, "details_revision": order.details_revision}
+        stale = self.client.post(path, {**body, "details_revision": order.details_revision - 1}, format="json")
+        self.assertEqual(stale.status_code, 409, stale.data)
+        self.assertEqual(order.items.count(), 2)
+        stock = ItemVariantSize.objects.get(item_variant=self.variant, size="M,L,XL")
+        self.assertEqual(stock.stock, 100)
+        saved = self.client.post(path, body, format="json")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual(order.items.get().quantity, 7)
+        stock.refresh_from_db()
+        self.assertEqual(stock.stock, 98)
 
     def test_cancel_edit_restores_snapshot_and_reverts_status(self):
         order = self._variant_stock(quantity=5, stock=100)

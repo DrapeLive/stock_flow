@@ -272,7 +272,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
         throw const FormatException(
             'This draft belongs to a different customer.');
       }
-      OrderDraftSession.replaceCart(order.items);
+      OrderDraftSession.replaceCart(order.items, status: order.status);
       setState(() {
         _customer = customer;
         _order = order;
@@ -386,6 +386,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
             _expectedDate == null ? null : toApiDate(_expectedDate!),
         preferredTransport: _preferredTransport,
         notes: _notes.isEmpty ? null : _notes,
+        detailsRevision: _detailsRevision,
       );
       _editCommitted = true;
       OrderDraftSession.clear();
@@ -505,7 +506,10 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
         AppToast.error(context, e.message);
       }
       if (mounted) setState(() => _placing = false);
-      if (mounted && e.isNetwork) unawaited(_reloadOrder());
+      if (mounted &&
+          (e.isNetwork || e.statusCode == null || (e.statusCode ?? 0) >= 500)) {
+        OrderDraftSession.requireReconciliation();
+      }
     } catch (e) {
       if (mounted) {
         AppToast.error(context, e.toString().replaceFirst('Exception: ', ''));
@@ -543,7 +547,8 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
           before: before,
           optimistic: remaining,
           write: () async {
-            await repos.order.deleteItem(draftId, item.id);
+            await repos.order.deleteItem(draftId, item.id,
+                expected: item, expectedStatus: _order?.status);
             return remaining;
           },
         );
@@ -570,12 +575,13 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       final order = await repos.order.getOne(orderId);
       if (!current() || cartRevision != OrderDraftSession.cartRevision.value)
         return;
-      if (!_isEdit && order.status != 'DRAFT') {
+      if (order.status != (_isEdit ? 'EDITING' : 'DRAFT')) {
+        _editCommitted = true;
         OrderDraftSession.clear();
         context.go('/admin/order/status/$orderId');
         return;
       }
-      OrderDraftSession.replaceCart(order.items);
+      OrderDraftSession.replaceCart(order.items, status: order.status);
       setState(() => _order = order);
     } catch (error) {
       if (!current()) return;
@@ -631,8 +637,8 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
   }
 
   Future<void> _handleLeave() async {
+    if (_placing || OrderDraftSession.mutating) return;
     if (_local != null) {
-      if (_placing) return;
       try {
         if (_saveDebounce?.isActive == true) {
           _saveDebounce!.cancel();
@@ -649,6 +655,10 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
     // without saving must cancel the backend edit so the order goes back to
     // its previous status (not stuck in EDITING).
     if (_isEdit) {
+      if (OrderDraftSession.refreshNeeded) {
+        await _reloadOrder();
+        return;
+      }
       if (!_editCommitted) {
         final orderId = OrderDraftSession.orderId;
         if (orderId != null) {
@@ -745,7 +755,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
                     OrderDraftSession.refreshNeeded))
               ListTile(
                 title: Text(OrderDraftSession.mutationError ??
-                    'Confirm the latest draft before making more changes.'),
+                    'Checking the last change. Confirm the latest order before continuing.'),
                 trailing: OrderDraftSession.refreshNeeded
                     ? TextButton(
                         onPressed: _reloadOrder,

@@ -55,7 +55,8 @@ export default function EditOrderPage() {
       Array<{ id: number; quantity: number; item_name: string }>
     >();
     for (const item of orders.items) {
-      const key = `${item.item?.id ?? "unknown"}-${item.variant ?? "none"}-${item.size_group ?? "none"}`;
+      if (!item.item || item.variant == null) continue;
+      const key = JSON.stringify([item.item.id, item.variant, item.size_group, item.item_type, item.item_price]);
       const group = map.get(key) || [];
       group.push({
         id: item.id,
@@ -104,57 +105,24 @@ export default function EditOrderPage() {
       0,
     ) || 0;
 
-  const handleSaveChanges = async () => {
-    if (duplicateGroups.length > 0) {
+  const saveChanges = async (mergeDuplicates: boolean) => {
+    if (placingOrder || !orders) return;
+    if (!mergeDuplicates && duplicateGroups.length > 0) {
       setShowMergeWarning(true);
       return;
     }
 
-    setPlacingOrder(true);
-    try {
-      await orderApi.saveEdit(Number(id), {
-        expected_delivery_date: expectedDeliveryDate || null,
-        preferred_transport: preferredTransport
-          ? parseInt(preferredTransport)
-          : null,
-        notes: notes || null,
-      });
-      toastSuccess("Order saved successfully!");
-      router.push(`/agent/order/status/${id}`);
-    } catch (error) {
-      const axiosError = error as AxiosError<PlaceOrderError>;
-      if (axiosError.response?.data?.out_of_stock_items) {
-        setOutOfStockItems(axiosError.response.data.out_of_stock_items);
-        setShowOutOfStockModal(true);
-      } else {
-        toastError(axiosError.response?.data?.error || "Failed to save order");
-      }
-    } finally {
-      setPlacingOrder(false);
-    }
-  };
-
-  const handleProceedWithSave = async () => {
     setShowMergeWarning(false);
-
     setPlacingOrder(true);
     try {
-      for (const group of duplicateGroups) {
-        const firstItemId = group.items[0].id;
-        await orderApi.updateItem(firstItemId, { quantity: group.total }, Number(id));
-        for (let i = 1; i < group.items.length; i++) {
-          await orderApi.deleteItem(Number(id), group.items[i].id);
-        }
-      }
-      const res = await orderApi.getOne(Number(id));
-      setOrders(res);
-
       await orderApi.saveEdit(Number(id), {
         expected_delivery_date: expectedDeliveryDate || null,
         preferred_transport: preferredTransport
           ? parseInt(preferredTransport)
           : null,
         notes: notes || null,
+        details_revision: orders.details_revision,
+        merge_duplicates: mergeDuplicates,
       });
       toastSuccess("Order saved successfully!");
       router.push(`/agent/order/status/${id}`);
@@ -338,6 +306,15 @@ export default function EditOrderPage() {
                 items={orders.items}
                 isDeletable={true}
                 isEditable={true}
+                status={orders.status}
+                onDeleteItem={(itemId) => setOrders((current) => current && ({
+                  ...current,
+                  items: current.items.filter((line) => line.id !== itemId),
+                }))}
+                onItemUpdated={(item) => setOrders((current) => current && ({
+                  ...current,
+                  items: current.items.map((line) => line.id === item.id ? item : line),
+                }))}
                 outOfStockItemIds={outOfStockItemIds}
               />
             </div>
@@ -351,7 +328,7 @@ export default function EditOrderPage() {
               totalSets={totalSets}
               totalPieces={totalPieces}
               totalPrice={totalMoney}
-              onPlaceOrder={handleSaveChanges}
+              onPlaceOrder={() => saveChanges(false)}
               isLoading={placingOrder}
               buttonText="Save Changes"
             />
@@ -516,7 +493,7 @@ export default function EditOrderPage() {
                   Cancel
                 </button>
                 <button
-                  onClick={handleProceedWithSave}
+                  onClick={() => saveChanges(true)}
                   disabled={placingOrder}
                   className="flex-1 py-3 rounded-xl bg-primary text-white font-bold text-sm hover:opacity-90 transition-opacity disabled:opacity-50"
                 >
