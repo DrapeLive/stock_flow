@@ -510,6 +510,27 @@ def _agent_invoice(invoice):
     return result
 
 
+def _agent_can_view_sale(evidence, category, native):
+    if not native or evidence.get("party_ledger_guid") != native:
+        return False
+    if category == "sales":
+        return True
+    if category != "other":
+        return False
+    # A custom voucher type can be unclassified until its parent catalogue
+    # is qualified. Use exact invoice evidence for limited presentation
+    # without changing its reporting category.
+    source = evidence.get("invoice") or {}
+    items = source.get("item_lines") or []
+    if source.get("entry_mode", "").strip().casefold() != "item invoice" or not items:
+        return False
+    if any(item.get("direction") not in (None, "", "OUT") for item in items):
+        return False
+    party = [line for line in source.get("ledger_lines", []) if line["is_party"]]
+    amount = _invoice_decimal(party[0]["amount"]) if len(party) == 1 else None
+    return amount is not None and amount < 0
+
+
 def _voucher_document(request, company, actor, context, ledger, voucher_id):
     query = request.query_params
     version = query.get("version", "")
@@ -585,7 +606,7 @@ def _voucher_document(request, company, actor, context, ledger, voucher_id):
     allocations = [a for post in postings for a in post["allocations"]
                    if eligible_allocations and (actor.role == "ADMIN" or post["ledger_guid"] == native)]
     category = voucher_category(evidence["voucher_type"], qualified_catalog(ledger.connection).get("categories", {}))
-    assigned_sale = category == "sales" and evidence.get("party_ledger_guid") == native
+    assigned_sale = _agent_can_view_sale(evidence, category, native)
     detail_state = voucher_detail_state(evidence) if safe or assigned_sale else "RESTRICTED"
     if detail_state == "PENDING":
         cache.set(voucher_backfill_key(ledger.connection_id, context.provenance), row.external_id, 3600)

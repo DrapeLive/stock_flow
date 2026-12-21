@@ -1438,7 +1438,7 @@ class ActualFinancialTests(ActivationFixture):
                          "SOURCE_UNAVAILABLE")
 
     def test_agent_sales_invoice_exposes_only_the_assigned_customers_invoice(self):
-        voucher = {**self.voucher_row(), "voucher_type": "Sales"}
+        voucher = {**self.voucher_row(), "voucher_type": "Regional Sales Invoice"}
         item = {"tally_stock_item_name": "Sample shirt", "billed_quantity": "2 pcs",
                 "actual_quantity": "2 pcs", "source_rate": "10.00/pcs",
                 "source_amount": "19.00", "discount": "5", "hsn": "", "direction": "OUT"}
@@ -1465,6 +1465,7 @@ class ActualFinancialTests(ActivationFixture):
         response = agent.get(path, query, **headers(self.brand))
         self.assertEqual(response.status_code, 200, response.data)
         document = response.data
+        self.assertEqual(document["category"], "other")
         self.assertEqual(document["source_detail_state"], "AVAILABLE")
         self.assertEqual(document["voucher_format"], "Item Invoice")
         self.assertEqual(document["item_lines"][0]["quantity_pieces"], "2")

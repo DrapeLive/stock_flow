@@ -482,7 +482,9 @@ class LedgerMirror {
       }
       if (!await authorized()) return null;
       onStatementReady?.call();
-    } else if ((!agent || saved?['_agent_invoice_documents'] == true) &&
+    } else if ((!agent ||
+            (saved?['_agent_invoice_documents'] == true &&
+                saved?['_agent_unclassified_invoice_documents'] == true)) &&
         saved?['_voucher_history_checked_limit'] ==
         LedgerDocumentStore.maxBytes) {
       final coverage = saved?['_voucher_history_coverage'] as Map?;
@@ -518,10 +520,21 @@ class LedgerMirror {
       for (var i = 0; i < vouchers.length; i++) {
         if (!current()) return null;
         final key = keys[i];
-        final upgrade = agent && saved?['_agent_invoice_documents'] != true &&
-            vouchers[i]['category'] == 'sales' && stored[key] != null;
+        final category = vouchers[i]['category'];
+        final (documentFlag, historyFlag) = switch (category) {
+          'sales' => ('_agent_invoice_document', '_agent_invoice_documents'),
+          'other' => (
+              '_agent_unclassified_invoice_document',
+              '_agent_unclassified_invoice_documents'
+            ),
+          _ => (null, null),
+        };
+        final upgrade = agent &&
+            historyFlag != null &&
+            saved?[historyFlag] != true &&
+            stored[key] == true;
         final currentDocument = !upgrade ||
-            (await LedgerDocumentStore.read(db, key))?['_agent_invoice_document'] == true;
+            (await LedgerDocumentStore.read(db, key))?[documentFlag] == true;
         if (stored[key] == true && currentDocument) {
           retained++;
           continue;
@@ -535,7 +548,7 @@ class LedgerMirror {
         if (document.isEmpty) continue;
         final payload = LedgerDocumentStore.encode({
           ...document,
-          if (agent && vouchers[i]['category'] == 'sales') '_agent_invoice_document': true,
+          if (agent && documentFlag != null) documentFlag: true,
         });
         final storedCurrent = await db.transaction((tx) async {
           if (!current()) return false;
@@ -571,6 +584,7 @@ class LedgerMirror {
             'payload': jsonEncode({
               ...record,
               if (agent) '_agent_invoice_documents': pending == 0,
+              if (agent) '_agent_unclassified_invoice_documents': pending == 0,
               '_voucher_history_ready': retained == total,
               if (pending == 0)
                 '_voucher_history_checked_limit': LedgerDocumentStore.maxBytes,
