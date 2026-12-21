@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:sqflite/sqflite.dart' show DatabaseExecutor;
 
 import '../../core/api/api_client.dart';
 import '../../core/cache/app_cache.dart';
@@ -367,7 +368,11 @@ class CatalogueSync {
         : null;
   }
 
-  Future<RetainedLedgerTarget?> retainedLedger(int customer) async {
+  Future<RetainedLedgerTarget?> retainedLedger(int customer) =>
+      withRetainedLedger(customer, (target, _) async => target);
+
+  Future<T?> withRetainedLedger<T>(
+      int customer, Future<T?> Function(RetainedLedgerTarget, DatabaseExecutor) read) async {
     if (!_customerFinance ||
         !AppConfig.localFinancial ||
         _revokingCustomers.contains(customer) ||
@@ -375,20 +380,34 @@ class CatalogueSync {
     final owner = _owner();
     if (owner == null) return null;
     final generation = _generation;
-    final saved = await _store.directoryRecord(owner, customer).catchError((Object _) => null);
-    final target = saved?.row['ledger_history'];
-    if (generation != _generation ||
-        owner != _owner() ||
-        _revokingCustomers.contains(customer) ||
-        ApiClient.commercialRefreshPending ||
-        target is! Map ||
-        target['ledger_id'] is! int ||
-        target['revision'] is! String) return null;
-    return (
-      ledger: target['ledger_id'] as int,
-      revision: target['revision'] as String,
-      expiresAt: saved!.expiresAt,
-    );
+    bool current() => generation == _generation &&
+        owner == _owner() &&
+        !_revokingCustomers.contains(customer) &&
+        !ApiClient.commercialRefreshPending;
+    final db = await CatalogueDatabase.openProtectedStore();
+    final result = await db.transaction((tx) async {
+      final saved = await _store
+          .directoryRecord(owner, customer, transaction: tx)
+          .catchError((Object _) => null);
+      final target = saved?.row['ledger_history'];
+      if (!current() ||
+          saved == null ||
+          target is! Map ||
+          target['ledger_id'] is! int ||
+          target['revision'] is! String) {
+        return null;
+      }
+      final value = await read((
+        ledger: target['ledger_id'] as int,
+        revision: target['revision'] as String,
+        expiresAt: saved.expiresAt,
+      ), tx);
+      return (value: value, expiresAt: saved.expiresAt);
+    });
+    return result != null && current() &&
+            result.expiresAt > DateTime.now().millisecondsSinceEpoch
+        ? result.value
+        : null;
   }
 
   Future<void> invalidateCustomerFinance(int customer) async {

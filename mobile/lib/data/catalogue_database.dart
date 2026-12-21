@@ -692,9 +692,9 @@ class CatalogueDatabase {
   }
 
   Future<({CatalogueRow row, int savedAt, int expiresAt})?> directoryRecord(
-      String owner, int id) async {
-    final db = await _db();
-    return db.transaction((tx) async {
+      String owner, int id, {DatabaseExecutor? transaction}) async {
+    Future<({CatalogueRow row, int savedAt, int expiresAt})?> read(
+        DatabaseExecutor tx) async {
       final active = await state(owner, tx);
       final expiresAt = await _readDeadline(active);
       if (expiresAt == null) return null;
@@ -710,7 +710,10 @@ class CatalogueDatabase {
               savedAt: active['saved_at'] as int,
               expiresAt: expiresAt,
             );
-    });
+    }
+
+    if (transaction != null) return read(transaction);
+    return (await _db()).transaction(read);
   }
 
   Future<void> forgetDirectoryRecord(String owner, int id) async {

@@ -134,9 +134,8 @@ class LedgerMirror {
 
   Future<LedgerData?> read(
       String scope, int page, String category, String search,
-      {RetainedLedgerTarget? history}) async {
-    final db = await _open();
-    return db.transaction((txn) async {
+      {RetainedLedgerTarget? history, DatabaseExecutor? transaction}) async {
+    Future<LedgerData?> readPage(DatabaseExecutor txn) async {
       final meta = await txn
           .query('ledger_meta', where: 'scope = ?', whereArgs: [scope]);
       if (meta.isEmpty) return null;
@@ -193,31 +192,25 @@ class LedgerMirror {
         'previous': page > 1 ? page - 1 : null,
         'results': rows.map((row) => _json(row['payload'])).toList(),
       };
-    });
+    }
+    if (transaction != null) return readPage(transaction);
+    return (await _open()).transaction(readPage);
   }
 
   Future<LedgerData?> readHistory(int ledger, int customer, int page,
       String category, String search) async {
     final session = sessionScope();
     if (session == null || !enabled) return null;
-    final target = await CatalogueSync.finance.retainedLedger(customer);
-    if (target == null || target.ledger != ledger || sessionScope() != session) {
-      return null;
-    }
-    final data = await read(_historyScope(session, ledger, customer), page,
-        category, search, history: target);
-    final current = await CatalogueSync.finance.retainedLedger(customer);
-    if (data == null ||
-        current == null ||
-        sessionScope() != session ||
-        current.ledger != ledger ||
-        current.revision != target.revision) {
-      return null;
-    }
-    return {
-      ...data,
-      '_retained_until': min(target.expiresAt, current.expiresAt),
-    };
+    await _open();
+    // Read the grant-bound directory record and ledger version in the same
+    // protected snapshot. The directory revision cannot change between reads.
+    final data = await CatalogueSync.finance
+        .withRetainedLedger(customer, (target, tx) async {
+          if (target.ledger != ledger || sessionScope() != session) return null;
+          return read(_historyScope(session, ledger, customer), page, category,
+              search, history: target, transaction: tx);
+        });
+    return sessionScope() == session ? data : null;
   }
 
   Future<bool> refresh(String scope, String session, LedgerMirrorFetch fetch,
