@@ -858,7 +858,8 @@ class Customer {
   final int? tallyLedgerId;
   final List<String>? placeOfSupplyWarning;
 
-  factory Customer.fromJson(Map<String, dynamic> json) => Customer(
+  factory Customer.fromJson(Map<String, dynamic> json,
+          {int? navigationLedgerId}) => Customer(
         id: asInt(json['id']) ?? 0,
         name: s(json['name']),
         address: json['address'] as String?,
@@ -881,8 +882,8 @@ class Customer {
         gstTreatment: json['gst_treatment'] as String?,
         ledgerSyncEligible: json['ledger_sync_eligible'] as bool?,
         ledgerStatusLabel: json['ledger_status_label'] as String?,
-        tallyLedgerId:
-            json['tally_group'] is Map ? asInt(json['tally_ledger']) : null,
+        tallyLedgerId: navigationLedgerId ??
+            (json['tally_group'] is Map ? asInt(json['tally_ledger']) : null),
         placeOfSupplyWarning:
             (json['place_of_supply_warning'] as List?)?.cast<String>(),
       );

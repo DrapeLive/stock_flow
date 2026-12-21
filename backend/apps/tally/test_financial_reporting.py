@@ -402,10 +402,21 @@ class FinancialReportingTests(fixtures.ActivationFixture):
         self.assertEqual([row["id"] for row in assigned["rows"]], [self.customer.pk])
         self.assertEqual(assigned["rows"][0]["ledger_history"]["ledger_id"], self.ledger.pk)
         self.assertNotEqual(assigned["scope"], first["scope"])
+
+        def customer_directory(actor):
+            response = self.admin_api(actor).get("/api/sync/snapshot/", {
+                "entity": "customers", "protocol": "2", "profile": "native-v1",
+            }, **headers(self.brand))
+            self.assertEqual(response.status_code, 200, response.data)
+            return {row["id"]: row for row in response.data["rows"]}
+
+        self.assertEqual(customer_directory(self.admin)[self.customer.pk]["navigation_ledger_id"], self.ledger.pk)
+        self.assertEqual(customer_directory(self.agent.user)[self.customer.pk]["navigation_ledger_id"], self.ledger.pk)
         other = Agent.objects.create(user=fixtures.user(self.brand, "projection-other", role="AGENT"))
         self.assertEqual(page(other.user, since=first["cursor"], scope=first["scope"])["mode"], "reset")
         self.assertEqual(page(other.user, since=assigned["cursor"], scope=assigned["scope"])["mode"], "reset")
         self.assertEqual(page(other.user)["rows"], [])
+        self.assertEqual(customer_directory(other.user), {})
         self.assertEqual(page(other.user, snapshot=first["next_snapshot"])["mode"], "reset")
 
         self.capture_balances([self.row("32000.00")])
@@ -424,6 +435,7 @@ class FinancialReportingTests(fixtures.ActivationFixture):
             action="invalidated", scope=f"agent:{self.agent.pk}",
         ).exists())
         self.assertEqual(page(self.agent.user)["rows"], [])
+        self.assertEqual(customer_directory(self.agent.user), {})
         self.assertEqual(self.get(f"ledgers/{self.ledger.pk}/statement/", actor=self.agent.user,
                                   params={"customer": self.customer.pk}).status_code, 404)
 

@@ -54,7 +54,7 @@ def _workspace_projection(request, agent, limit, entity, queryset, serialize, *,
     elif entity == "customer":
         scope += ":labels-1"
         if profile:
-            scope += f":{profile}"
+            scope += f":{profile}:ledger-link-1"
     rows = queryset(user, context)
     if profile != NATIVE_ORDER_PROFILE:
         flush_publication_changes(company)
@@ -101,11 +101,17 @@ def customer_directory(request, agent, limit):
     def serialize(customers, count):
         group = {}
         if profile:
-            group["group_path"] = Case(When(
+            owned = Q(
                 tally_ledger__company_id=request.user.brand_id,
                 tally_ledger__connection__company_id=request.user.brand_id,
                 tally_ledger__connection__dataset_id=F("dataset_id"),
-                then=F("tally_ledger__group_path"),
+            )
+            group["group_path"] = Case(When(owned, then=F("tally_ledger__group_path")))
+            group["navigation_ledger_id"] = Case(When(
+                owned,
+                tally_ledger__customer_id=F("pk"),
+                tally_ledger__connection__in=operational_connections(request.user.brand_id),
+                then=F("tally_ledger_id"),
             ))
         rows = list(customers.order_by("pk").values(
             "id", "name", "state", "is_active", "agent_id", "tally_ledger_id", "preferred_transport_id",

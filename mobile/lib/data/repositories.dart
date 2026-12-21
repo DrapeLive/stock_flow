@@ -1233,7 +1233,7 @@ class CustomerRepo {
         ...row,
         'agent': row['agent_id'],
         'tally_ledger': row['tally_ledger_id']
-      });
+      }, navigationLedgerId: asInt(row['navigation_ledger_id']));
 
   Future<({Paginated<Customer> page, int expiresAt})?> retainedSelection(
       {required int page,

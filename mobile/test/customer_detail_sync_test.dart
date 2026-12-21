@@ -23,6 +23,7 @@ void main() {
       'id': 7,
       'name': 'Fixture customer',
       'agent_id': 3,
+      'tally_ledger_id': 9,
       'profile': {
         'address': 'Projected address',
         'contact': '0000000100',
@@ -33,6 +34,8 @@ void main() {
     expect(projected.address, 'Projected address');
     expect(projected.gstRegistrationType, 'CONSUMER');
     expect(projected.agent, 3);
+    expect(projected.tallyLedgerId, isNull);
+    expect(CustomerRepo.fromSelection({...row, 'navigation_ledger_id': 9}).tallyLedgerId, 9);
     final newer = CustomerRepo.fromSelection({...row, 'address': 'Updated address'});
     expect(newer.address, 'Updated address');
   });
