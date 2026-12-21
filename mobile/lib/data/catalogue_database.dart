@@ -52,7 +52,9 @@ class CatalogueDatabase {
     const secure = FlutterSecureStorage(
         aOptions: AndroidOptions(encryptedSharedPreferences: true));
     const keyName = 'stockflow.customer-directory-key';
+    final trace = Perf.enabled ? (Stopwatch()..start()) : null;
     var key = await secure.read(key: keyName);
+    final keyRead = trace?.elapsedMicroseconds ?? 0;
     final path = await _protectedPath();
     if (key == null) {
       if (await cipher.databaseExists(path)) {
@@ -62,7 +64,8 @@ class CatalogueDatabase {
       key = base64UrlEncode(List<int>.generate(32, (_) => random.nextInt(256)));
       await secure.write(key: keyName, value: key);
     }
-    return cipher.openDatabase(path,
+    final fileReady = trace?.elapsedMicroseconds ?? 0;
+    final db = await cipher.openDatabase(path,
         password: key,
         version: 8,
         onConfigure: _configure,
@@ -75,6 +78,11 @@ class CatalogueDatabase {
       if (from < 7) await _indexFinancialBills(db);
       if (from < 8) await _indexOrderHistory(db);
     });
+    if (trace != null) {
+      Perf.log('retained:db', 'protected open key=${keyRead}us '
+          'path=${fileReady-keyRead}us cipher=${trace.elapsedMicroseconds-fileReady}us');
+    }
+    return db;
   }
 
   Future<void> _configure(Database db) async {
@@ -405,10 +413,20 @@ class CatalogueDatabase {
       String owner, {required int limit, required int offset, String search = '',
       List<String> statuses = const [], String? from, String? to, int? agent, int? customer, int? dataset,
       bool dispatchedArchive = false}) async {
+    final trace = Perf.enabled ? (Stopwatch()..start()) : null;
     final db = await _db();
-    return db.transaction((tx) async {
+    final opened = trace?.elapsedMicroseconds ?? 0;
+    var entered = opened;
+    var stateRead = opened;
+    var authorized = opened;
+    var queried = opened;
+    var decoded = opened;
+    final result = await db.transaction((tx) async {
+      entered = trace?.elapsedMicroseconds ?? 0;
       final saved = await state(owner, tx);
+      stateRead = trace?.elapsedMicroseconds ?? 0;
       final expiresAt = await _readDeadline(saved);
+      authorized = trace?.elapsedMicroseconds ?? 0;
       if (saved == null || expiresAt == null) return null;
       final options = jsonDecode(saved['options'] as String) as Map;
       if (options['profile'] != 'native-history-v1') return null;
@@ -438,10 +456,20 @@ class CatalogueDatabase {
       final count = Sqflite.firstIntValue(await tx.rawQuery('SELECT COUNT(*) FROM catalogue_items WHERE $where', args))!;
       final groups = dataset == null ? await tx.rawQuery('SELECT category, COUNT(*) AS count FROM catalogue_items '
           'WHERE $base AND order_partial = 0 GROUP BY category', baseArgs) : const <Map<String, Object?>>[];
-      return (rows: rows.map((row) => jsonDecode(row['card'] as String) as CatalogueRow).toList(), count: count,
+      queried = trace?.elapsedMicroseconds ?? 0;
+      final payloads = rows.map((row) => jsonDecode(row['card'] as String) as CatalogueRow).toList();
+      decoded = trace?.elapsedMicroseconds ?? 0;
+      return (rows: payloads, count: count,
         counts: {for (final row in groups) row['category'] as String: row['count'] as int},
         savedAt: saved['saved_at'] as int, expiresAt: expiresAt);
     });
+    if (trace != null && result != null) {
+      Perf.log('retained:db', 'orders open=${opened}us queue=${entered-opened}us '
+          'state=${stateRead-entered}us entitlement=${authorized-stateRead}us '
+          'query=${queried-authorized}us decode=${decoded-queried}us '
+          'close=${trace.elapsedMicroseconds-decoded}us');
+    }
+    return result;
   }
 
   Future<void> _indexVoucherSummaries(Database db) async {
