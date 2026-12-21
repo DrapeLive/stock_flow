@@ -130,38 +130,18 @@ class LocalOrderSubmissionTests(TestCase):
         self.size.refresh_from_db()
         self.assertEqual(self.size.stock, 0)
 
-    def test_restock_notification_requires_full_stock_and_deduplicates(self):
-        from apps.orders.tasks import notify_restocked_demand
-
-        self.body["stock_policy"] = "adjust-stock-v1"
-        self.body["items"][0]["quantity"] = 7
-        self.assertEqual(self.submit().status_code, 200)
-        with mock.patch("apps.orders.tasks.notify_user_safely") as send:
-            for stock in (1, 2, 2):
-                ItemVariantSize.objects.filter(pk=self.size.pk).update(stock=stock)
-                with self.captureOnCommitCallbacks(execute=True):
-                    notify_restocked_demand()
-                self.assertEqual(send.call_count, int(stock == 2))
-
-    @skipUnless(connection.vendor == "postgresql", "restock targeting uses PostgreSQL JSON containment")
-    def test_stock_increase_dispatch_targets_only_changed_variant(self):
+    def test_stock_replenishment_preserves_stock_without_enqueuing_restock_notices(self):
         from apps.items.services import adjust_variant_stock
         from apps.orders.tasks import notify_restocked_demand
 
-        self.body["stock_policy"] = "adjust-stock-v1"
-        self.body["items"][0]["quantity"] = 7
-        self.assertEqual(self.submit().status_code, 200)
         with mock.patch("apps.notification.utils.queue_safely") as queue:
             with self.captureOnCommitCallbacks(execute=True):
                 adjust_variant_stock(self.variant.pk, [self.size.size], 2)
-            self.assertEqual(queue.call_args.args,
-                             (notify_restocked_demand, (self.agent_user.brand_id, self.variant.pk), {}))
-        with mock.patch("apps.orders.tasks.notify_user_safely") as send:
-            with self.captureOnCommitCallbacks(execute=True):
-                notify_restocked_demand(self.agent_user.brand_id, self.variant.pk + 1)
+            with self.assertNumQueries(0):
                 notify_restocked_demand(self.agent_user.brand_id, self.variant.pk)
-                notify_restocked_demand(self.agent_user.brand_id, self.variant.pk)
-            send.assert_called_once()
+        queue.assert_not_called()
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 7)
 
     def test_policy_updates_require_admin_and_do_not_recalculate_confirmed_receipts(self):
         self.body["stock_policy"] = "adjust-stock-v1"
