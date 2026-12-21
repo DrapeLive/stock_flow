@@ -438,6 +438,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
       final report = await repos.dashboard.overview(
         from,
         to,
+        agentOnly: ref.read(sessionProvider)?.user.role == 'AGENT',
         forceRefresh: forceRefresh,
         offline: ref.read(connectivityProvider).valueOrNull == false,
         onRetained: _data == null || _dataFrom != from || _dataTo != to
@@ -503,13 +504,15 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _presetBar(),
-          Expanded(child: _body()),
+          Expanded(child: _body(
+            isAgent: ref.watch(sessionProvider.select((s) => s?.user.role == 'AGENT')),
+          )),
         ],
       ),
     );
   }
 
-  Widget _body() {
+  Widget _body({required bool isAgent}) {
     final retainedAt = _retainedAt;
     final data = retainedAt != null && (_dataFrom != _from || _dataTo != _to)
         ? null
@@ -550,12 +553,12 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
               ),
             ),
           _donutCard(data.kpis),
-          if (retainedAt == null) _valueCards(data.kpis),
+          if (retainedAt == null) _valueCards(data.kpis, isAgent: isAgent),
           _trendCard(data.trend),
           _timeMetricsCard(data.timeMetrics),
           if (retainedAt == null) _topCard('Top Customers',
               rows: data.topCustomers, color: const Color(0xFF3B82F6)),
-          if (retainedAt == null) _topCard(
+          if (retainedAt == null && !isAgent) _topCard(
             'Top Agents',
             rows: data.topAgents,
             color: const Color(0xFF3B82F6),
@@ -565,7 +568,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
           ),
           if (retainedAt == null) _topItemsCard(
             data.topItems,
-            onTap: () => context.push(
+            onTap: isAgent ? null : () => context.push(
               '/admin/analytics/items?from=$_dataFrom&to=$_dataTo',
             ),
           ),
@@ -631,30 +634,31 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     );
   }
 
-  Widget _valueCards(AnalyticsKpis kpis) {
+  Widget _valueCards(AnalyticsKpis kpis, {required bool isAgent}) {
     final value = kpis.totalValue ?? 0;
     final sets = kpis.totalSets ?? 0;
     final pieces = kpis.totalPieces ?? 0;
     final setsFormat = NumberFormat.decimalPattern('en_IN');
     const masked = '$kBullet$kBullet$kBullet$kBullet';
+    final unlocked = isAgent || _valueUnlocked;
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
             child: _KpiTile(
-              valueText: _valueUnlocked ? formatInrInt(value) : masked,
+              valueText: unlocked ? formatInrInt(value) : masked,
               label: 'Total Order Value',
-              locked: !_valueUnlocked,
+              locked: !unlocked,
               onUnlock: _unlockValues,
             ),
           ),
           Expanded(
             child: _KpiTile(
-              valueText: _valueUnlocked ? setsFormat.format(sets) : masked,
+              valueText: unlocked ? setsFormat.format(sets) : masked,
               label: 'Total Sets Ordered',
-              subtext: _valueUnlocked ? formatPieces(pieces) : null,
-              locked: !_valueUnlocked,
+              subtext: unlocked ? formatPieces(pieces) : null,
+              locked: !unlocked,
               onUnlock: _unlockValues,
             ),
           ),

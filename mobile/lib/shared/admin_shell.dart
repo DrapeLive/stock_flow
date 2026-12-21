@@ -29,6 +29,8 @@ class AdminNavBar extends ConsumerWidget {
       iconActive: Icons.local_shipping),
     (label: 'Items', path: '/admin/items', icon: Icons.inventory_2_outlined,
       iconActive: Icons.inventory_2),
+    (label: 'Stats', path: '/admin/analytics', icon: Icons.bar_chart,
+      iconActive: Icons.bar_chart),
   ];
 
   bool _isActive(String path) {

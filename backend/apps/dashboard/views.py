@@ -1,5 +1,6 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
+from rest_framework.exceptions import PermissionDenied
 from django.db.models import Count, OuterRef, Q, Subquery, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
@@ -9,7 +10,7 @@ from datetime import timedelta
 from apps.orders.models import Order, OrderItem, OrderLog
 from apps.orders.utils import get_piece_count
 from apps.agents.models import Agent
-from apps.accounts.permissions import IsAdmin, admin_business
+from apps.accounts.permissions import IsAdmin, IsAgent, admin_business
 from apps.business.commercial_views import check_workspace
 from apps.business.datasets import actor_context
 from apps.orders.views import tenant_orders
@@ -52,6 +53,7 @@ class AdminDashboardView(APIView):
 
 class AdminAnalyticsView(APIView):
     permission_classes = [IsAdmin]
+    own_orders_only = False
 
     @extend_schema(
         summary="Analytics KPIs, trend, top lists and dispatch time metrics",
@@ -97,10 +99,19 @@ class AdminAnalyticsView(APIView):
             from_date = (today - timedelta(days=30)).isoformat()
 
         pinned = request.headers.get("X-StockFlow-Workspace") is not None
-        context = actor_context(request.user) if pinned else None
+        if self.own_orders_only and not Agent.objects.filter(
+            user=request.user, is_active=True,
+            user__brand__is_active=True, user__is_superuser=False,
+        ).exists():
+            raise PermissionDenied()
+        context = actor_context(request.user) if pinned or self.own_orders_only else None
         if context is not None:
             check_workspace(request, context)
         order_qs = tenant_orders(request.user, context=context)
+        if self.own_orders_only:
+            order_qs = order_qs.filter(agent__user=request.user).filter(
+                ~Q(status="DRAFT") | Q(created_by=request.user)
+            )
         if biz:
             order_qs = order_qs.filter(items__item_type=biz).distinct()
 
@@ -302,11 +313,11 @@ class AdminAnalyticsView(APIView):
                 {'id': c['customer_id'], 'name': c['customer__name'], 'count': c['count']}
                 for c in top_customers
             ],
-            'top_agents': [
+            'top_agents': [] if self.own_orders_only else [
                 {'id': a['agent_id'], 'username': a['agent__user__username'], 'count': a['count']}
                 for a in top_agents
             ],
-            'agent_analytics': agent_analytics,
+            'agent_analytics': {} if self.own_orders_only else agent_analytics,
             'item_analytics': item_analytics,
             'top_items': [
                 {'name': i['item_name'], 'qty': i['qty']}
@@ -318,3 +329,8 @@ class AdminAnalyticsView(APIView):
             check_workspace(request, actor_context(request.user))
         add_never_cache_headers(response)
         return response
+
+
+class AgentAnalyticsView(AdminAnalyticsView):
+    permission_classes = [IsAgent]
+    own_orders_only = True

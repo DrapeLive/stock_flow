@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http_mock_adapter/http_mock_adapter.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/core/cache/app_cache.dart';
 import 'package:stock_flow_admin/core/router/app_router.dart';
@@ -43,6 +44,9 @@ void main() {
     addTearDown(container.dispose);
     final router = container.read(routerProvider);
     addTearDown(router.dispose);
+    mockGet('/api/dashboard/agent-analytics/',
+        query: {'from': Matchers.any, 'to': Matchers.any},
+        body: analyticsJson());
     mockGet('/api/customers/',
         query: const {'page': 1, 'page_size': 50},
         body: {
@@ -66,7 +70,7 @@ void main() {
     expect(find.text('CUSTOMERS'), findsOneWidget);
     expect(find.text('ORDERS'), findsOneWidget);
     expect(find.text('ITEMS'), findsOneWidget);
-    expect(find.text('STATS'), findsNothing);
+    expect(find.text('STATS'), findsOneWidget);
     await tester.tap(find.text('CUSTOMERS'));
     await tester.pumpAndSettle();
     expect(router.routeInformationProvider.value.uri.path, '/admin/users');
@@ -86,6 +90,15 @@ void main() {
     expect(find.textContaining('Stock In'), findsOneWidget);
     expect(find.textContaining('Stock Out'), findsOneWidget);
     expect(find.textContaining(RegExp(r'^Ordered(?: |$)')), findsNothing);
+    await tester.tap(find.text('STATS'));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/admin/analytics');
+    await tester.scrollUntilVisible(find.text('TOTAL ORDER VALUE'), 150);
+    expect(find.text('₹15,000', findRichText: true), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('TOP CUSTOMERS'), 200);
+    expect(find.text('XL Fashions'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('TOP ITEMS'), 200);
+    expect(find.text('TOP AGENTS'), findsNothing);
     for (final path in [
       '/admin/users/agents/1',
       '/admin/items/edit/3',
@@ -94,6 +107,7 @@ void main() {
       '/admin/tally/ledger?ledger=3',
       '/admin/tally/voucher/2?ledger=3&version=1',
       '/admin/invoice/7',
+      '/admin/analytics/items',
     ]) {
       router.go(path);
       await tester.pumpAndSettle();

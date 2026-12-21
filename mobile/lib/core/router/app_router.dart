@@ -61,7 +61,7 @@ import 'route_observer.dart';
 // Agents use the same commercial screens. Only these shared routes are
 // available to them, including customer-scoped voucher documents.
 const _agentRoutes = {
-  '/admin', '/admin/users', '/admin/items', '/admin/profile',
+  '/admin', '/admin/users', '/admin/items', '/admin/profile', '/admin/analytics',
   '/admin/users/customers/:id',
   '/admin/order/new', '/admin/order/new/:id', '/admin/order/new/:id/scan',
   '/admin/order/new/:id/search', '/admin/order/new/:id/pick/:itemId',

@@ -1116,6 +1116,51 @@ class AnalyticsDraftTests(DraftTestBase):
         self.assertEqual(trend_total, 1)
 
 
+class AgentAnalyticsTests(DraftTestBase):
+    analytics_url = "/api/dashboard/agent-analytics/"
+
+    def test_totals_and_rankings_include_only_the_signed_in_agents_orders(self):
+        self.make_order_item(self.order, quantity=7)
+        self.make_draft(created_by=self.agent_user, with_item=True)
+        self.make_draft(created_by=self.admin_user)
+        other_user = User.objects.create_user(
+            username="other-agent", role="AGENT", brand=self.brand
+        )
+        other_agent = Agent.objects.create(user=other_user, contact="3333333333")
+        other_customer = Customer.objects.create(
+            name="Other Customer", contact="4444444444", agent=other_agent
+        )
+        other_order = Order.objects.create(
+            customer=other_customer, agent=other_agent, status="PENDING"
+        )
+        self.make_order_item(other_order, quantity=50)
+
+        self.client.force_authenticate(user=self.agent_user)
+        response = self.client.get(self.analytics_url, self.analytics_range())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["kpis"]["total"], 1)
+        self.assertEqual(response.data["kpis"]["draft"], 1)
+        self.assertEqual(response.data["kpis"]["total_value"], 10500)
+        self.assertEqual(response.data["top_items"], [{"name": "Classic Shirt", "qty": 7}])
+        self.assertEqual(response.data["top_customers"], [{
+            "id": self.customer.id, "name": self.customer.name, "count": 1,
+        }])
+        self.assertEqual(sum(point["count"] for point in response.data["trend"]), 1)
+        self.assertEqual(response.data["top_agents"], [])
+        self.assertEqual(response.data["agent_analytics"], {})
+        self.assertEqual(
+            self.client.get("/api/dashboard/analytics/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_disabled_agent_is_denied(self):
+        self.agent.is_active = False
+        self.agent.save(update_fields=["is_active"])
+        self.client.force_authenticate(user=self.agent_user)
+        self.assertEqual(self.client.get(self.analytics_url).status_code, status.HTTP_403_FORBIDDEN)
+
+
 class AnalyticsKPITotalsTests(DraftTestBase):
     """kpis.total_sets / total_pieces / total_value over placed orders."""
 

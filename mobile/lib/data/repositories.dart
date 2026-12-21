@@ -1627,8 +1627,9 @@ class DashboardRepo {
     bool forceRefresh = false,
     void Function(DashboardOverview)? onRetained,
     bool offline = false,
+    bool agentOnly = false,
   }) async {
-    if (!LedgerMirror.enabled) {
+    if (!LedgerMirror.enabled && !agentOnly) {
       return (
         data: await analytics(from, to, forceRefresh: forceRefresh),
         savedAt: null,
@@ -1639,7 +1640,7 @@ class DashboardRepo {
     final revision = ApiClient.commercialReadRevision.value;
     final session = LedgerMirror.sessionScope();
     final owner = CatalogueSync.owner();
-    final scope = session == null || owner == null
+    final scope = !LedgerMirror.enabled || session == null || owner == null
         ? null
         : LedgerMirror.reportScope(session, ['dashboard', owner, from, to]);
     final store = LedgerMirror.instance;
@@ -1681,7 +1682,7 @@ class DashboardRepo {
 
     try {
       final response = await ApiClient.getCommercial<Map<String, dynamic>>(
-        '/api/dashboard/analytics/',
+        agentOnly ? '/api/dashboard/agent-analytics/' : '/api/dashboard/analytics/',
         workspace: workspace,
         queryParameters: {'from': from, 'to': to},
       );
