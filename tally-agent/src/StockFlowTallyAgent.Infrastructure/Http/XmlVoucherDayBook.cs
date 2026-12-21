@@ -89,42 +89,52 @@ public partial class XmlTallyDataSource
 
     private XElement? VerifiedBulkVoucher(XElement book, XElement item)
     {
-        var reference = new XElement(book);
-        var candidate = new XElement(item);
-        if (!reference.Elements("ALLLEDGERENTRIES.LIST").Any(line => line.Element("LEDGERNAME") is not null)
-            && candidate.Elements("ALLLEDGERENTRIES.LIST").Any(line => line.Element("LEDGERNAME") is not null))
+        var candidate = item;
+        if (!book.Elements("ALLLEDGERENTRIES.LIST").Any(line => line.Element("LEDGERNAME") is not null)
+            && item.Elements("ALLLEDGERENTRIES.LIST").Any(line => line.Element("LEDGERNAME") is not null))
         {
             // Item invoices can expose both expanded ledger entries and the item-accounting view.
             // Compare the view exported by Day Book only if the other view agrees on signed amounts.
+            candidate = new XElement(item);
             candidate.Elements("ALLLEDGERENTRIES.LIST").Remove();
             if (!EquivalentPostingViews(ParseDayBookVoucher(item), ParseDayBookVoucher(candidate)))
                 return null;
         }
-        var comparison = new XElement(candidate);
-        RemoveZeroDiscounts(reference);
-        RemoveZeroDiscounts(comparison);
+        var reference = WithoutZeroDiscounts(book);
+        var comparison = WithoutZeroDiscounts(candidate);
         // Day Book can leave a rate blank where the detailed ledger line explicitly exports zero.
         // Normalize only the comparison. Keep the detailed rate in the stored voucher.
         static IEnumerable<XElement> LedgerLines(XElement voucher) => voucher.Elements()
             .Where(row => row.Name.LocalName is "ALLLEDGERENTRIES.LIST" or "LEDGERENTRIES.LIST");
-        foreach (var (reported, detailed) in LedgerLines(reference).Zip(LedgerLines(comparison)))
-            if (reported.Name == detailed.Name && reported.Element("LEDGERNAME")?.Value == detailed.Element("LEDGERNAME")?.Value
-                && string.IsNullOrWhiteSpace(reported.Element("GSTTAXRATE")?.Value)
-                && detailed.Elements("GSTTAXRATE").ToArray() is [var rate]
-                && decimal.TryParse(rate.Value.Trim(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount)
-                && amount == 0)
-                rate.Remove();
+        if (ReferenceEquals(comparison, candidate) && LedgerLines(reference).Zip(LedgerLines(comparison))
+                .Any(pair => RedundantZeroRate(pair.First, pair.Second) is not null))
+            comparison = new XElement(candidate);
+        if (!ReferenceEquals(comparison, candidate))
+            foreach (var (reported, detailed) in LedgerLines(reference).Zip(LedgerLines(comparison)))
+                RedundantZeroRate(reported, detailed)?.Remove();
         if (!XNode.DeepEquals(VoucherFields(reference, includeAllocations: true), VoucherFields(comparison, includeAllocations: true)))
             return null;
         // The retained invoice projection also covers display fields outside the posting comparison.
         return JsonSerializer.Serialize(LedgerVoucherSync.ReadInvoice(reference))
             == JsonSerializer.Serialize(LedgerVoucherSync.ReadInvoice(comparison)) ? candidate : null;
 
-        static void RemoveZeroDiscounts(XElement voucher)
+        static XElement WithoutZeroDiscounts(XElement voucher)
         {
-            voucher.Descendants("DISCOUNT").Where(field => decimal.TryParse(field.Value.Trim().TrimEnd('%'),
-                NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value) && value == 0).Remove();
+            static bool IsZeroDiscount(XElement field) => decimal.TryParse(field.Value.Trim().TrimEnd('%'),
+                NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value) && value == 0;
+
+            if (!voucher.Descendants("DISCOUNT").Any(IsZeroDiscount)) return voucher;
+            var comparison = new XElement(voucher);
+            comparison.Descendants("DISCOUNT").Where(IsZeroDiscount).Remove();
+            return comparison;
         }
+
+        static XElement? RedundantZeroRate(XElement reported, XElement detailed) =>
+            reported.Name == detailed.Name && reported.Element("LEDGERNAME")?.Value == detailed.Element("LEDGERNAME")?.Value
+                && string.IsNullOrWhiteSpace(reported.Element("GSTTAXRATE")?.Value)
+                && detailed.Elements("GSTTAXRATE").ToArray() is [var rate]
+                && decimal.TryParse(rate.Value.Trim(), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount)
+                && amount == 0 ? rate : null;
 
         static bool EquivalentPostingViews(Voucher left, Voucher right)
         {
