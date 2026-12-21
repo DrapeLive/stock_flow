@@ -418,6 +418,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isAgent = ref.watch(sessionProvider.select((s) => s?.user.role == 'AGENT'));
     final linkedLedger = _retained ? _retainedLedgerId : _customer?.tallyLedgerId;
     if (linkedLedger case final int ledgerId
         when !widget.profileOnly && _customerError == null) {
@@ -455,12 +456,11 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
                       : TextButton(
                           onPressed: _load, child: const Text('Retry')),
                 )
-              : _body(),
+              : _body(isAgent: isAgent),
     );
   }
 
-  Widget _body() {
-    final isAgent = ref.watch(sessionProvider.select((s) => s?.user.role == 'AGENT'));
+  Widget _body({required bool isAgent}) {
     if (_customer case final Customer saved when _retained) {
       return ListView(
         children: [
