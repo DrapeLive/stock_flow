@@ -1690,7 +1690,7 @@ class AdminVoucherListView(FinancialReports, AccountingAdminWriteMixin, APIView)
         if voucher_type:
             qs = qs.filter(voucher_type=voucher_type)
         response = _paginated_list_response(
-            qs.order_by("-voucher_date", "voucher_number"),
+            qs.order_by("-voucher_date", "voucher_number", "pk"),
             request,
             self,
             TallyVoucherSerializer,

@@ -56,6 +56,9 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
   String? _ledgerPublication;
   bool _vouchersDirty = false;
   int _voucherRead = 0;
+  int _voucherPage = 1;
+  bool _voucherLoading = false;
+  String _voucherSearch = '';
   Timer? _voucherRefresh;
   bool _outstandingDirty = false;
   int _outstandingRead = 0;
@@ -178,6 +181,7 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
       _ledgerPage = 1;
       _ledgerLoading = false;
       _ledgerSearch = '';
+      _voucherLoading = false;
     });
     final connectionId = _selectedConnection > 0 ? _selectedConnection : null;
     final errors = <String>[];
@@ -243,8 +247,12 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
           (data) => _outstandingCustomersData = data),
       load(
           'Vouchers',
-          () => repos.tally.vouchers(connectionId: connectionId, pageSize: 500),
-          (data) => _vouchersData = data),
+          () => repos.tally.vouchers(connectionId: connectionId,
+              search: _voucherSearch, pageSize: _pageSize),
+          (data) {
+            _voucherPage = 1;
+            _vouchersData = data;
+          }),
       load('Invoice sync', () => repos.tally.invoiceSyncJobs(pageSize: 500),
           (data) => _invoiceJobsData = data),
     ]);
@@ -388,31 +396,60 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
     });
   }
 
-  Future<void> _loadVouchers({bool background = false}) async {
+  Future<void> _loadVouchers({bool background = false, bool append = false}) async {
+    if (append && (_loading || _voucherLoading || _vouchersData['next'] == null)) {
+      return;
+    }
     final revision = _loadRevision;
     final read = ++_voucherRead;
+    final page = append ? _voucherPage + 1 : 1;
+    final query = !append && !background
+        ? _searchController.text.trim()
+        : _voucherSearch;
     bool current() => mounted && revision == _loadRevision && read == _voucherRead;
+    setState(() {
+      _voucherLoading = true;
+      if (query != _voucherSearch) {
+        _voucherSearch = query;
+        _voucherPage = 1;
+        _vouchersData = {};
+      }
+    });
     try {
-      final query = _searchController.text.trim();
       final res = await repos.tally.vouchers(
         connectionId: _selectedConnection > 0 ? _selectedConnection : null,
         search: query.isEmpty ? null : query,
+        page: page,
         pageSize: _pageSize,
       );
       if (!current()) return;
+      if (append && res['count'] != _vouchersData['count']) {
+        await _loadVouchers(background: true);
+        return;
+      }
       setState(() {
-        _vouchersData = res;
+        _voucherPage = page;
+        _vouchersData = append ? {
+          ...res,
+          'results': [
+            ...(_vouchersData['results'] as List? ?? []),
+            ...?(res['results'] as List?),
+          ],
+        } : res;
       });
       _watchRetainedExpiry();
     } catch (e) {
       if (!current()) return;
       final problem = ApiClient.mapError(e);
-      final denied = problem.statusCode == 401 || problem.statusCode == 403;
+      final denied = problem.statusCode == 401 || problem.statusCode == 403 ||
+          problem.statusCode == 409;
       if (background && !denied) return;
       setState(() {
         if (denied) _vouchersData = {};
         _error = problem.message;
       });
+    } finally {
+      if (current()) setState(() => _voucherLoading = false);
     }
   }
 
@@ -454,6 +491,9 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
     _outstandingData = {};
     _outstandingCustomersData = {};
     _vouchersData = {};
+    _voucherPage = 1;
+    _voucherLoading = false;
+    _voucherSearch = '';
     _overviewData = {};
     _ledgerPublication = null;
   }
@@ -777,7 +817,11 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
         const SizedBox(height: 8),
         Expanded(
           child: results.isEmpty
-              ? const Center(child: Text('No vouchers found'))
+              ? Center(child: Text(_voucherLoading
+                  ? 'Loading vouchers…'
+                  : _vouchersData.containsKey('count')
+                      ? 'No vouchers found'
+                      : 'Voucher history is unavailable'))
               : ListView.separated(
                   itemCount: results.length,
                   separatorBuilder: (c, i) => const Divider(height: 1),
@@ -811,12 +855,20 @@ class _TallyDataViewerScreenState extends ConsumerState<TallyDataViewerScreen>
                   },
                 ),
         ),
-        if (count > results.length)
+        if (count > 0)
           Padding(
-            padding: const EdgeInsets.all(16),
-            child: ElevatedButton(
-              onPressed: () => _loadVouchers(),
-              child: const Text('Load more'),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text('${results.length} of $count vouchers'),
+                if (_vouchersData['next'] != null)
+                  ElevatedButton(
+                    onPressed: _voucherLoading ? null : () => _loadVouchers(append: true),
+                    child: Text(_voucherLoading ? 'Loading…' : 'Load more'),
+                  ),
+              ],
             ),
           ),
       ],

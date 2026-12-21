@@ -55,7 +55,7 @@ void main() {
         query: {if (connectionId != null) 'connection': connectionId, 'page': 1, 'page_size': 20},
         body: empty);
     mockGet('/api/tally/sync-runs/', query: query, body: empty);
-    mockGet('/api/tally/vouchers/', query: query, body: empty);
+    mockGet('/api/tally/vouchers/', query: {...query, 'page_size': 50}, body: empty);
     mockGet('/api/tally/outstanding/customers/', query: query, body: empty);
     mockGet('/api/tally/outstanding/summary/',
         query: {if (connectionId != null) 'connection': connectionId},
@@ -136,16 +136,17 @@ void main() {
     await pumpScreen(tester, const TallyDataViewerScreen(), container);
     await tester.pumpAndSettle();
     final signal = SyncSignals.instance.vouchers;
+    final initialReads = reads;
     signal.value = {9};
     await tester.pump(const Duration(milliseconds: 200));
-    expect(reads, 0);
+    expect(reads, initialReads);
     final tab = find.widgetWithText(Tab, 'Vouchers');
     await tester.ensureVisible(tab);
     await tester.tap(tab);
     signal.value = {9};
     signal.value = {9};
     await tester.pumpAndSettle();
-    expect(reads, 1);
+    expect(reads, initialReads + 1);
     expect(find.text('Published voucher'), findsOneWidget);
 
     number = 'Newly published voucher';
@@ -157,7 +158,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     expect(visible, findsOneWidget);
-    expect(reads, 2);
+    expect(reads, initialReads + 2);
     final elapsed = tester.binding.clock.now().difference(start).inMilliseconds;
     debugPrint('P07 signal to visible voucher list, simulated frame clock: ${elapsed}ms');
   });
@@ -399,5 +400,45 @@ void main() {
     expect(find.text('Later ledger'), findsOneWidget);
     expect(find.text('2 of 2 ledgers'), findsOneWidget);
     expect(find.text('Load more'), findsNothing);
+  });
+
+  testSessionWidgets('voucher pages append and search restarts pagination',
+      (tester) async {
+    useTallSurface(tester);
+    mockTabs();
+    mockGet('/api/tally/vouchers/', query: {'page': 1, 'page_size': 50}, body: {
+      'count': 2,
+      'next': '/api/tally/vouchers/?page=2',
+      'results': [{'id': 1, 'voucher_number': 'V-100'}],
+    });
+    mockGet('/api/tally/vouchers/', query: {'page': 2, 'page_size': 50}, body: {
+      'count': 2,
+      'next': null,
+      'results': [{'id': 2, 'voucher_number': 'V-101'}],
+    });
+    mockGet('/api/tally/vouchers/',
+        query: {'search': 'V-101', 'page': 1, 'page_size': 50},
+        body: {
+          'count': 1,
+          'results': [{'id': 2, 'voucher_number': 'V-101'}],
+        });
+    await pumpScreen(tester, const TallyDataViewerScreen(), container);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(Tab, 'Vouchers'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 of 2 vouchers'), findsOneWidget);
+    await tester.tap(find.text('Load more'));
+    await tester.pumpAndSettle();
+    expect(find.text('V-100'), findsOneWidget);
+    expect(find.text('V-101'), findsOneWidget);
+    expect(find.text('2 of 2 vouchers'), findsOneWidget);
+    expect(find.text('Load more'), findsNothing);
+
+    final search = find.widgetWithText(TextField, 'Search vouchers...');
+    await tester.enterText(search, 'V-101');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('V-100'), findsNothing);
+    expect(find.text('1 of 1 vouchers'), findsOneWidget);
   });
 }
