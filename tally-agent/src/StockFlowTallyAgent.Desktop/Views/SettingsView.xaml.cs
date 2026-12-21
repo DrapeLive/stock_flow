@@ -40,6 +40,10 @@ public partial class SettingsView : UserControl
         TallySyncService sync, ConnectorSetup setup)
     {
         InitializeComponent();
+#if !STOCKFLOW_TEST_PUBLISHER_BUILD
+        TrustedNetworkOption.IsEnabled = false;
+        TrustedNetworkOption.Visibility = Visibility.Collapsed;
+#endif
 #if STOCKFLOW_TEST_BUILD
         TestRegistrationPanel.Visibility = Visibility.Visible;
         DsnBox.IsEnabled = ConnectionStringBox.IsEnabled = CompatibleDsnBox.IsEnabled = false;
@@ -162,7 +166,12 @@ public partial class SettingsView : UserControl
                 .Select(entry => $"{entry.At.ToLocalTime():g} · {entry.Action}"));
         if (loadSelection && result.Configured)
         {
-            NetworkSecurityMode.SelectedIndex = result.Mode switch { "Trusted" => 1, "Administrator" => 2, _ => 0 };
+            NetworkSecurityMode.SelectedIndex = result.Mode switch
+            {
+                "Trusted" when TrustedNetworkOption.IsEnabled => 1,
+                "Administrator" => 2,
+                _ => 0,
+            };
             NetworkDevices.Items.Clear();
             foreach (var device in result.Devices ?? []) NetworkDevices.Items.Add(device);
             NetworkTrustedAddresses.Text = NetworkDevices.Items.Count == 0 ? result.Trusted : "";

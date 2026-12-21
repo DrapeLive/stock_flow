@@ -111,6 +111,16 @@ function Get-State {
     [pscustomobject]@{ Mode='Administrator'; Trusted=''; Devices=@() }
 }
 
+function Test-TrustedNetworkRelease([string] $ReleaseFile) {
+    try {
+        $release = Get-Content -LiteralPath $ReleaseFile -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        return ($release.testSigning -is [bool] -and $release.testSigning -and
+            $release.origin -ceq 'https://backendtest.xlapparals.in')
+    } catch {
+        return $false
+    }
+}
+
 function Read-Expiry($Value) {
     if ($Value -is [datetime] -or $Value -is [datetimeoffset]) { return ([datetimeoffset]$Value).ToUniversalTime() }
     [datetimeoffset]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()
@@ -260,6 +270,9 @@ function Get-Verification($State, [switch] $IgnoreGuard) {
     } elseif (!$IgnoreGuard -and (Read-Owned 'transition' 'ActiveStore')) {
         $status = 'Unsafe'
         $detail = 'A firewall change was interrupted. Apply or restore the configuration to finish recovery.'
+    } elseif ($State.Mode -eq 'Trusted' -and !$trustedNetworkAvailable) {
+        $status = 'Unsafe'
+        $detail = 'Trusted Network is restricted to the StockFlow test connector. Apply Local only to remove test grants.'
     } elseif ($State.Devices.ExpiresAt -and (@(Get-LiveDevices $State.Devices).Count -ne @($State.Devices).Count -or
         (Read-ExpiryTask).State -notin 'Ready','Running','Queued')) {
         $status = 'Unsafe'
@@ -301,6 +314,8 @@ function Get-Verification($State, [switch] $IgnoreGuard) {
         VerifiedAt=[datetime]::UtcNow.ToString('o') }
 }
 
+$trustedNetworkAvailable = $PSCommandPath -ieq $installedHelper -and
+    (Test-TrustedNetworkRelease (Join-Path $installedDirectory 'verifier-release.json'))
 $current = Get-State
 if ($Operation -eq 'Inspect') {
     Get-Verification $current | ConvertTo-Json -Compress -Depth 8
@@ -320,7 +335,7 @@ try {
     $state = Get-ItemProperty -LiteralPath $statePath -ErrorAction SilentlyContinue
     $target = if ($Operation -eq 'Expire') {
         if ($current.Mode -ne 'Trusted' -or !$current.Devices.ExpiresAt) { return }
-        $remaining = @(Get-LiveDevices $current.Devices)
+        $remaining = @(if ($trustedNetworkAvailable) { Get-LiveDevices $current.Devices })
         if ($remaining.Count -eq @($current.Devices).Count) { return }
         [pscustomobject]@{ Mode=$(if ($remaining.Count) {'Trusted'} else {'Local'}); Trusted=''; Devices=$remaining }
     } elseif ($Operation -eq 'Restore') {
@@ -333,6 +348,9 @@ try {
             $decoded.Devices | Where-Object { $_ }
         })
         [pscustomobject]@{ Mode=$Mode; Trusted=$Trusted; Devices=$devices }
+    }
+    if ($target.Mode -eq 'Trusted' -and !$trustedNetworkAvailable) {
+        throw 'Trusted Network is restricted to the StockFlow test connector.'
     }
     if (!$target.PSObject.Properties['Devices']) { $target | Add-Member -NotePropertyName Devices -NotePropertyValue @() }
     if ($target.Mode -eq 'Trusted' -and @($target.Devices | Where-Object { $_ }).Count) {

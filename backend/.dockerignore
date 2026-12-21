@@ -14,6 +14,7 @@ staticfiles/
 **/*.7z
 **/*.bak
 **/*.backup
+**/*.cms
 **/*.db
 **/*.db-journal
 **/*.db-shm
@@ -27,6 +28,7 @@ staticfiles/
 **/*.log
 **/*.p12
 **/*.pem
+**/*.pending
 **/*.pfx
 **/*.rar
 **/*.sql

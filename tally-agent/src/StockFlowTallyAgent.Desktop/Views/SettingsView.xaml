@@ -217,7 +217,7 @@
                   <ComboBox x:Name="NetworkSecurityMode" SelectedIndex="0" Margin="0,6,0,8"
                             SelectionChanged="NetworkSecurityMode_Changed">
                       <ComboBoxItem Content="Local only (recommended)" Tag="Local"/>
-                      <ComboBoxItem Content="Trusted network" Tag="Trusted"/>
+                      <ComboBoxItem x:Name="TrustedNetworkOption" Content="Trusted network" Tag="Trusted"/>
                       <ComboBoxItem Content="Administrator managed" Tag="Administrator"/>
                   </ComboBox>
                   <StackPanel x:Name="TrustedNetworkPanel" Visibility="Collapsed">

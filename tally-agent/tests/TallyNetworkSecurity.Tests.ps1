@@ -13,7 +13,7 @@ if (!$roleCheck -or $roleCheck.Arguments[0].Extent.Text -ne '[Security.Principal
     throw 'Firewall changes require the built-in administrator role on the current Windows token.'
 }
 Add-Type -AssemblyName System.Numerics
-foreach ($name in 'ConvertTo-Number','ConvertTo-Address','Get-Range','Get-Plan','Read-Expiry','Normalize-Devices','Get-LiveDevices','Test-TrustedOverlap') {
+foreach ($name in 'ConvertTo-Number','ConvertTo-Address','Get-Range','Get-Plan','Read-Expiry','Normalize-Devices','Get-LiveDevices','Test-TrustedOverlap','Test-TrustedNetworkRelease') {
     $declaration = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -69,3 +69,18 @@ if (!(Test-TrustedOverlap $legacy @('192.168.1.8/32')) -or
     throw 'Explicit block conflicts must account for address family, range overlap and symbolic scopes.'
 }
 'Existing firewall rule overlap checks passed.'
+
+$profile = [IO.Path]::GetTempFileName()
+try {
+    foreach ($unapproved in '{', '{"origin":"https://backendtest.xlapparals.in","testSigning":false}',
+        '{"origin":"https://backendtest.xlapparals.in","testSigning":"true"}',
+        '{"origin":"https://example.org","testSigning":true}') {
+        [IO.File]::WriteAllText($profile, $unapproved)
+        if (Test-TrustedNetworkRelease $profile) { throw 'An unapproved release enabled Trusted Network.' }
+    }
+    [IO.File]::WriteAllText($profile, '{"origin":"https://backendtest.xlapparals.in","testSigning":true}')
+    if (!(Test-TrustedNetworkRelease $profile)) { throw 'The isolated test release lost its qualification path.' }
+}
+finally { [IO.File]::Delete($profile) }
+if (Test-TrustedNetworkRelease $profile) { throw 'A missing release manifest enabled Trusted Network.' }
+'Trusted Network release gate checks passed.'
