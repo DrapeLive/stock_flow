@@ -2154,6 +2154,10 @@ class AdminDraftEndToEndTests(DraftTestBase):
             )
             self.assertEqual(add.status_code, status.HTTP_201_CREATED)
 
+        self.assertEqual(self._stock(self.variant), 97)
+        self.assertEqual(self._stock(variant2), 96)
+        self.assertEqual(OrderItem.objects.filter(order_id=order_id, stock_reserved=True).count(), 2)
+
         place = self.client.post(
             f"/api/orders/{order_id}/place-order/", {}, format="json"
         )
@@ -2171,6 +2175,30 @@ class AdminDraftEndToEndTests(DraftTestBase):
         payload = agent_list.data
         rows = payload["results"] if isinstance(payload, dict) else payload
         self.assertIn(order_id, [row["id"] for row in rows])
+
+    def test_agent_draft_reserves_changes_and_releases_removed_line(self):
+        draft = self.make_draft(created_by=self.agent_user, agent=self.agent)
+        AgentItem.objects.get_or_create(agent=self.agent, variant=self.variant)
+        ItemVariantSize.objects.create(item_variant=self.variant, size="M,L,XL", stock=5)
+        self.client.credentials(**get_auth_header(self.agent_user))
+        path = f"/api/orders/{draft.pk}/add-item/"
+        body = {"qr_code": str(self.variant.qr_code), "size_group": "M,L,XL", "quantity": 2}
+        self.assertEqual(self.client.post(path, {**body, "quantity": -1}, format="json").status_code, 400)
+        response = self.client.post(path, body, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        line = draft.items.get()
+        self.assertTrue(line.stock_reserved)
+        self.assertEqual(self._stock(self.variant), 3)
+        for quantity, expected in ((4, 1), (1, 4)):
+            response = self.client.patch(
+                f"/api/orders/order-items/{line.pk}/", {"quantity": quantity}, format="json",
+            )
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(self._stock(self.variant), expected)
+        response = self.client.delete(f"/api/orders/{draft.pk}/delete-item/{line.pk}/")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self._stock(self.variant), 5)
+        self.assertFalse(draft.items.exists())
 
 
 class NotifyFailureResilienceTests(DraftTestBase):

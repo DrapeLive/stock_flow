@@ -20,6 +20,15 @@ export function openLocalOrder(customer: number) {
   window.location.hash = `order/${customer}`;
 }
 
+export async function hasSavedLocalOrder(
+  user: AuthUser | null, customer: number, workspace: string,
+) {
+  const identity = catalogueOwner(user);
+  if (!identity) return false;
+  const owner = JSON.stringify([...JSON.parse(identity), user?.brand_id]);
+  return Boolean(await readCompanyLocalDraft(owner, workspace, customer));
+}
+
 export type LocalOrder = {
   customer: DirectoryCustomer;
   draft: LocalDraft;

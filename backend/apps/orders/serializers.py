@@ -289,7 +289,7 @@ class AdminDraftOrderSerializer(OrderSerializer):
 
 class AddOrderItemSerializer(serializers.Serializer):
     qr_code = serializers.UUIDField()
-    quantity = serializers.IntegerField()
+    quantity = serializers.IntegerField(min_value=1)
     size_group = serializers.CharField()
     size = serializers.CharField(required=False, default="")
 

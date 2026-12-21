@@ -2457,6 +2457,9 @@ class AddOrderItemView(OrderCommercialWriteMixin, APIView):
         qty = serializer.validated_data["quantity"]
         size_group = serializer.validated_data["size_group"]
 
+        if item.brand_id != self.commercial_brand(request):
+            raise ValidationError({"qr_code": "This item is outside your company."})
+
         # D1: admins can build their own drafts without item assignments.
         if request.user.role == "AGENT" and not AgentItem.objects.filter(
             agent=request.user.agent, variant__item=item, variant=variant
@@ -2495,6 +2498,11 @@ class AddOrderItemView(OrderCommercialWriteMixin, APIView):
                     {"error": "You can only add items to your own draft orders"},
                     status=status.HTTP_403_FORBIDDEN,
                 )
+            validate_customer_access(request.user, order.customer)
+            if order.status != "DRAFT":
+                denied = _edit_access_error(request.user, order)
+                if denied:
+                    return denied
             locked_existing = order.items.first()
             if locked_existing and locked_existing.item_type != item.type:
                 return Response(

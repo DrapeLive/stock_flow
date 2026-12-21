@@ -170,15 +170,17 @@ class _OrderCreateCustomerScreenState
     if (_creating) return;
     setState(() => _creating = true);
     try {
-      final local = await LocalOrderDraft.open(customer);
+      final offline = await ref.read(connectivityProvider.future) == false;
+      if (!mounted) return;
+      final local =
+          await LocalOrderDraft.open(customer, existingOnly: !offline);
       if (!mounted) return;
       if (local != null) {
         OrderDraftSession.startLocal(local);
         context.pushReplacement('/admin/order/new/${customer.id}');
         return;
       }
-      if (CatalogueSync.ordersEnabled &&
-          ref.read(connectivityProvider).valueOrNull == false) {
+      if (CatalogueSync.ordersEnabled && offline) {
         throw Exception('Reconnect to refresh access to this customer.');
       }
       final order = await repos.order.create(

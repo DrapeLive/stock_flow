@@ -9,7 +9,7 @@ import { orderApi } from "@/lib/api/order";
 import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
 import { useAuth } from "@/context/AuthContext";
 import { localOrdersEnabled, useCustomerDirectory } from "@/lib/sync/useCatalogue";
-import { openLocalOrder } from "@/lib/sync/localOrderDraft";
+import { hasSavedLocalOrder, openLocalOrder } from "@/lib/sync/localOrderDraft";
 import { buildOrderCreatePayload, extractErrorMessage } from "@/lib/orderFlow";
 import { toastError } from "@/lib/toast";
 import type { CustomerAllResponse } from "@/types/customer";
@@ -122,20 +122,24 @@ export default function AdminCustomerSelect() {
 
   const handleSelect = async (customerId: number, agentId: number) => {
     if (creatingRef.current) return;
-    if (localOrdersEnabled && await retainedCustomer(customerId).catch(() => null)) {
-      openLocalOrder(customerId);
-      return;
-    }
-    if (localOrdersEnabled && !navigator.onLine) {
-      toastError("Reconnect to refresh access to this customer.");
-      return;
-    }
     creatingRef.current = true;
-    setCreating(true);
     try {
+      const retained = localOrdersEnabled ? await retainedCustomer(customerId).catch(() => null) : null;
+      if (retained && (!navigator.onLine ||
+          await hasSavedLocalOrder(user, customerId, retained.workspace).catch(() => false))) {
+        openLocalOrder(customerId);
+        return;
+      }
+      if (localOrdersEnabled && !navigator.onLine) {
+        toastError("Reconnect to refresh access to this customer.");
+        return;
+      }
+      const selectedWorkspace = loaded?.workspace ?? workspace;
+      if (selectedWorkspace !== captureCommercialWorkspace()) throw new Error("The workspace changed.");
+      setCreating(true);
       const res = await orderApi.create(
         buildOrderCreatePayload(customerId, agentId),
-        loaded?.workspace ?? workspace,
+        selectedWorkspace,
       );
       if (res.id) localStorage.setItem("orderKey", String(res.id));
       router.push(`/admin/order/new/${customerId}`);
@@ -147,8 +151,9 @@ export default function AdminCustomerSelect() {
           "Failed to create order",
         ),
       );
-      creatingRef.current = false;
       setCreating(false);
+    } finally {
+      creatingRef.current = false;
     }
   };
 

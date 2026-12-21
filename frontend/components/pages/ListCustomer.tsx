@@ -12,7 +12,7 @@ import { orderApi } from "@/lib/api/order";
 import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
 import { syncClient } from "@/lib/sync/syncClient";
 import { localOrdersEnabled, useCustomerDirectory } from "@/lib/sync/useCatalogue";
-import { openLocalOrder } from "@/lib/sync/localOrderDraft";
+import { hasSavedLocalOrder, openLocalOrder } from "@/lib/sync/localOrderDraft";
 import { toastError } from "@/lib/toast";
 import Pagination from "../ui/Pagination";
 import { PaginatedResponse } from "@/types/global";
@@ -34,6 +34,7 @@ const ListCustomer: React.FC = () => {
   const [lastSync, setLastSync] = useState<Date | null>(null);
   const [loaded, setLoaded] = useState<{ viewer?: string; workspace: string | null }>();
   const requestNumber = useRef(0);
+  const creating = useRef(false);
   const lease = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [expired, setExpired] = useState(0);
 
@@ -121,18 +122,24 @@ const ListCustomer: React.FC = () => {
   };
 
   const handleSubmit = async (id: number) => {
-    if (localOrdersEnabled && await retainedCustomer(id).catch(() => null)) {
-      openLocalOrder(id);
-      return;
-    }
-    if (localOrdersEnabled && !navigator.onLine) {
-      toastError("Reconnect to refresh access to this customer.");
-      return;
-    }
+    if (creating.current) return;
+    creating.current = true;
     try {
+      const retained = localOrdersEnabled ? await retainedCustomer(id).catch(() => null) : null;
+      if (retained && (!navigator.onLine ||
+          await hasSavedLocalOrder(user, id, retained.workspace).catch(() => false))) {
+        openLocalOrder(id);
+        return;
+      }
+      if (localOrdersEnabled && !navigator.onLine) {
+        toastError("Reconnect to refresh access to this customer.");
+        return;
+      }
       setLoading(true);
       const workspace = loaded?.workspace ?? null;
+      if (workspace !== captureCommercialWorkspace()) throw new Error("The workspace changed.");
       const res = await agentApi.getProfile(user!.id);
+      if (workspace !== captureCommercialWorkspace()) throw new Error("The workspace changed.");
       const res1 = await orderApi.create({
         customer: id,
         status: "DRAFT",
@@ -143,6 +150,8 @@ const ListCustomer: React.FC = () => {
     } catch {
       toastError("Could not create order. Refresh the customer list and review your selection before retrying.");
       setLoading(false);
+    } finally {
+      creating.current = false;
     }
   };
 

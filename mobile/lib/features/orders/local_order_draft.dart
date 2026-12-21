@@ -47,7 +47,8 @@ class LocalOrderDraft {
       !ApiClient.commercialRefreshPending &&
       (ApiClient.workspace == null || ApiClient.workspace == workspace);
 
-  static Future<LocalOrderDraft?> open(Customer customer) async {
+  static Future<LocalOrderDraft?> open(Customer customer,
+      {bool existingOnly = false}) async {
     if (!CatalogueSync.ordersEnabled) return null;
     final owner = CatalogueSync.retainedOwner();
     final workspace = SyncStore.instance.workspace;
@@ -60,7 +61,7 @@ class LocalOrderDraft {
       customer: customer.id,
     ))
         .singleOrNull;
-    if (!draft.sameScope) return null;
+    if (!draft.sameScope || (existingOnly && saved == null)) return null;
     final result = saved == null
         ? draft
         : LocalOrderDraft._(owner, workspace, customer, saved.data,
