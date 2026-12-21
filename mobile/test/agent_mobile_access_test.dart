@@ -58,6 +58,12 @@ void main() {
     expect(router.routeInformationProvider.value.uri.path, '/admin/users');
     expect(find.text('Agents'), findsNothing);
     expect(find.text('Add Customer'), findsNothing);
+    await tester.tap(find.text('ITEMS'));
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/admin/items');
+    expect(find.textContaining('Stock In'), findsOneWidget);
+    expect(find.textContaining('Stock Out'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^Ordered(?: |$)')), findsNothing);
     for (final path in [
       '/admin/users/agents/1',
       '/admin/items/edit/3',

@@ -698,13 +698,14 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                     active: _tab == StockTab.outOfStock,
                     onTap: () => _selectTab(StockTab.outOfStock),
                   ),
-                  _TabChip(
-                    label: _hasOrderedItems
-                        ? 'Ordered (${ordered.length})'
-                        : 'Ordered',
-                    active: _tab == StockTab.ordered,
-                    onTap: () => _selectTab(StockTab.ordered),
-                  ),
+                  if (!isAgent)
+                    _TabChip(
+                      label: _hasOrderedItems
+                          ? 'Ordered (${ordered.length})'
+                          : 'Ordered',
+                      active: _tab == StockTab.ordered,
+                      onTap: () => _selectTab(StockTab.ordered),
+                    ),
                 ],
               ),
             ),
