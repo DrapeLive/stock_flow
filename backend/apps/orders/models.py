@@ -108,6 +108,19 @@ class LocalOrderSubmission(models.Model):
         ]
 
 
+class OrderDemandLineState(models.Model):
+    receipt = models.ForeignKey(LocalOrderSubmission, on_delete=models.CASCADE, related_name="demand_line_states")
+    line = models.PositiveIntegerField()
+    notified_at = models.DateTimeField(null=True)
+    follow_up = models.ForeignKey(Order, null=True, on_delete=models.SET_NULL, related_name="+")
+    fulfilled_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["receipt", "line"], name="unique_order_demand_line"),
+        ]
+
+
 class OrderLog(models.Model):
     ACTION_CHOICES = (
         ("ORDER_SUBMITTED", "Order Submitted"),

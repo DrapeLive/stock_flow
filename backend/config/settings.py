@@ -206,6 +206,10 @@ TALLY_SYNTHETIC_INCIDENT_ALERT_REASONS = ()
 TALLY_SYNTHETIC_INCIDENT_NOTICE_POLICIES = {}
 
 CELERY_BEAT_SCHEDULE = {
+    "unfulfilled-order-restock-notifications": {
+        "task": "apps.orders.tasks.notify_restocked_demand",
+        "schedule": 120,
+    },
     "recover-tally-incidents": {
         "task": "apps.tally.tasks.recover_diagnostic_incidents",
         "schedule": 60,

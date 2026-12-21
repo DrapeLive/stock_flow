@@ -56,6 +56,20 @@ def adjust_variant_stock(variant_id, sizes, quantity):
     item = ItemVariant.objects.select_related("item").get(pk=variant_id).item
     if not update_stock_status(item):
         record_change(item.brand_id or 0, "item_variant", variant_id, "updated")
+    if quantity > 0:
+        schedule_restock_demand(item.brand_id, variant_id)
+
+
+def schedule_restock_demand(company_id, variant_id):
+    if not company_id:
+        return
+
+    def enqueue():
+        from apps.notification.utils import queue_safely
+        from apps.orders.tasks import notify_restocked_demand
+        queue_safely(notify_restocked_demand, (company_id, variant_id), {})
+
+    transaction.on_commit(enqueue, robust=True)
 
 
 def delete_item_keep_history(item):

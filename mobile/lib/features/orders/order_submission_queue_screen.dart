@@ -192,6 +192,7 @@ class _UnfulfilledDemandScreen extends StatefulWidget {
 
 class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
   List<Map<String, dynamic>> _orders = const [];
+  bool _followingUp = false;
   final _customer = TextEditingController();
   final _agent = TextEditingController();
   DateTimeRange? _dates;
@@ -234,6 +235,87 @@ class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
   }
 
   void _refresh() => _load();
+
+  Future<void> _followUp(int order, int line) async {
+    final workspace = ApiClient.workspace;
+    final scope = ApiClient.commercialReadRevision.value;
+    if (_followingUp || workspace == null) return;
+    bool current() =>
+        mounted &&
+        workspace == ApiClient.workspace &&
+        scope == ApiClient.commercialReadRevision.value;
+    final path = '/api/orders/$order/demand-follow-up/';
+    setState(() => _followingUp = true);
+    try {
+      final preview = (await ApiClient.getCommercial<Map<String, dynamic>>(path,
+              workspace: workspace, queryParameters: {'line': line}))
+          .data!;
+      if (!mounted || !current()) return;
+      if (preview['order_id'] != null) {
+        _refresh();
+        return;
+      }
+      if ((preview['available'] as int) < (preview['quantity'] as int)) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('The full unfulfilled quantity is not yet in stock.'),
+        ));
+        return;
+      }
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => ValueListenableBuilder<int>(
+          valueListenable: ApiClient.commercialReadRevision,
+          builder: (_, revision, __) => revision != scope
+              ? AlertDialog(
+                  title: const Text('Workspace changed'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(dialog, false),
+                        child: const Text('Close'))
+                  ],
+                )
+              : AlertDialog(
+                  title: const Text('Create follow-up order?'),
+                  content: Text(
+                      '${preview['name']} · ${preview['size_group']}\n'
+                      '${preview['quantity']} sets at ₹${preview['price']} per piece'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(dialog, false),
+                        child: const Text('Cancel')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(dialog, true),
+                        child: const Text('Place follow-up')),
+                  ],
+                ),
+        ),
+      );
+      if (accepted != true || !current()) return;
+      final response = await ApiClient.dio.post<Map<String, dynamic>>(path,
+          data: {'line': line, 'expected_price': preview['price']},
+          options: ApiClient.pinWorkspace(workspace));
+      if (!mounted || !current()) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(
+                'Follow-up order #${response.data!['order_id']} confirmed')),
+      );
+      _refresh();
+    } catch (error) {
+      if (!mounted || !current()) return;
+      final response = error is DioException ? error.response?.data : null;
+      final message =
+          response is Map ? response['error'] ?? response['detail'] : null;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+        message is String
+            ? message
+            : 'Could not confirm the follow-up. Check the latest demand before retrying.',
+      )));
+    } finally {
+      if (mounted) setState(() => _followingUp = false);
+    }
+  }
 
   String _dateParam(DateTime date) => date.toIso8601String().split('T').first;
 
@@ -327,7 +409,8 @@ class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
                         ? 'Date range'
                         : '${_dateParam(_dates!.start)} – ${_dateParam(_dates!.end)}')),
                 TextButton(
-                    onPressed: _applyFilters, child: const Text('Apply filters')),
+                    onPressed: _applyFilters,
+                    child: const Text('Apply filters')),
                 TextButton(
                     onPressed: _clearFilters, child: const Text('Clear')),
               ]),
@@ -363,9 +446,19 @@ class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
                               ListTile(
                                 title: Text('${line['name']}'),
                                 subtitle: Text(
-                                    '${line['size_group']} · ₹${line['price']}'),
-                                trailing:
-                                    Text('${line['unfulfilled']} unfulfilled'),
+                                    '${line['size_group']} · ₹${line['price']} · ${line['unfulfilled']} unfulfilled'),
+                                trailing: (order['fulfilled_lines'] as List? ??
+                                            const [])
+                                        .contains(line['line'])
+                                    ? const Text('Followed up')
+                                    : TextButton(
+                                        onPressed: _followingUp
+                                            ? null
+                                            : () => _followUp(
+                                                order['order_id'] as int,
+                                                line['line'] as int),
+                                        child: const Text('Follow up'),
+                                      ),
                               ),
                           ],
                         ));

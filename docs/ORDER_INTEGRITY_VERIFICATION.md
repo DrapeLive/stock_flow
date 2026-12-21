@@ -65,3 +65,15 @@ On build 176, an administrator prepared a one-set order for the existing Test it
 The persistent backend had one matching order, one durable submission receipt, one submission audit row and one reserved set of nine pieces. The post-test stock was six for each of the three required size components, consistent with the pre-test availability of seven sets. Wi-Fi and cellular data were restored to their original enabled state. No separate stock edit or Tally action was made.
 
 Open acceptance includes restock-specific notifications, follow-up ordering, installed standalone PWA queueing, handset reboot, installed lost-response replay, installed multi-agent contention and workspace or permission changes, plus controlled submission-latency and mixed-workload measurements. The broad PostgreSQL run reported 152 passes and one replay-response assertion failure before that assertion was corrected and the focused suite passed. Later broad PostgreSQL and full-web runs did not produce completed summaries in this session.
+
+## Final OR-15 continuation from 935e4852
+
+Unfulfilled Demand now previews current stock and price for a selected line. Placing a follow-up uses the normal scoped order submission transaction and requires the full remaining line quantity. The server revalidates the current price, customer and item authorization, active workspace and stock. A unique demand-line record points to the committed follow-up. Retries return that order, and the original reconciliation and requested quantities remain available.
+
+Committed increases in stock enqueue a variant-scoped check with the existing Celery worker. The periodic schedule also checks outstanding demand. A review notice is queued only after all stock components can fill the remaining line and the agent can still see the order, customer and item. A unique line record prevents duplicate dispatch by overlapping workers. Notification delivery remains subject to the existing best-effort push transport. The persistent fixture uses the stock-change trigger because its Celery schedule is empty.
+
+The broad PostgreSQL order suite passed all 155 cases. After adding the stock-change trigger, 88 focused PostgreSQL order and inventory tests passed with disposable writable media. The full web suite passed all 182 cases. Dart analysis of the changed screen passed. Graphify was updated.
+
+Only the new persistent migration `orders.0031_orderdemandlinestate` was applied this cycle. The pre-migration dump is `follow-up-rollout/rollback-20261221-140919.dump` under the existing OR-15 evidence directory, SHA-256 `c4d61c5dfd53dba8ddcdc63a78fd718f833550f7255548959c7058f70be3385c`. The new follow-up route is permitted for the test agent with the normal backend authorization checks. The existing public test endpoint again returned HTTP 401 to an unauthenticated HTTPS request.
+
+For the new follow-up UI, profile build `0.2.113+177` is staged at `D:/dev-cache/stockflow-development-builds/or15-migration/stockflow-fixture-profile-177.apk`, SHA-256 `876f5725b14b2c972550111d14165662dba21ba13b35ae3b7a413edb3ee1014d`. The original Samsung build 176 remains in use for the agent queue and reboot test.

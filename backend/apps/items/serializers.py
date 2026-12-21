@@ -14,7 +14,7 @@ from apps.business.models import Brand
 from apps.orders.utils import SIZE_MAPPING
 
 from .models import Item, ItemCategory, ItemVariant, ItemVariantSize
-from .services import touch_catalog
+from .services import schedule_restock_demand, touch_catalog
 
 KIDS_SIZES = set()
 for sizes in SIZE_MAPPING.get("kids", {}).values():
@@ -307,6 +307,7 @@ class CreateItemSerializer(serializers.Serializer):
 
     def _update_sizes(self, variant, sizes_data):
         existing_sizes = {s.size: s for s in variant.sizes.all()}
+        restocked = False
 
         for size_data in sizes_data:
             size_name = size_data["size"]
@@ -315,11 +316,13 @@ class CreateItemSerializer(serializers.Serializer):
                 existing = existing_sizes[size_name]
                 new_stock = size_data.get("stock", existing.stock)
                 if existing.stock != new_stock:
+                    restocked |= new_stock > existing.stock
                     existing.stock = new_stock
                     existing.stock_updated_at = timezone.now()
                     existing.save()
                 del existing_sizes[size_name]
             else:
+                restocked |= size_data.get("stock", 0) > 0
                 ItemVariantSize.objects.create(
                     item_variant=variant,
                     size=size_name,
@@ -329,6 +332,8 @@ class CreateItemSerializer(serializers.Serializer):
 
         for size in existing_sizes.values():
             size.delete()
+        if restocked:
+            schedule_restock_demand(variant.item.brand_id, variant.pk)
 
 
 UpdateItemSerializer = CreateItemSerializer

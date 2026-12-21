@@ -5,6 +5,7 @@ from functools import partial
 from json import JSONDecodeError, loads
 from logging import getLogger
 from re import fullmatch
+from uuid import uuid4
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -45,7 +46,8 @@ from apps.tally.dispatch_readiness import (
     dispatch_accounting_readiness, dispatch_freshness_policy, dispatch_sales_ledger_options,
     master_publication_id, remembered_dispatch_masters, stockflow_only_dispatch_available,
 )
-from apps.orders.models import DispatchInvoice, DispatchInvoiceAudit, LocalOrderSubmission, OfflineOrderPolicy, Order, OrderItem, OrderLog, UserViewedOrder
+from apps.orders.demand import available_demand_quantity, available_demand_variant
+from apps.orders.models import DispatchInvoice, DispatchInvoiceAudit, LocalOrderSubmission, OfflineOrderPolicy, Order, OrderDemandLineState, OrderItem, OrderLog, UserViewedOrder
 from apps.orders.serializers import (
     AddOrderItemSerializer,
     AdminDraftOrderSerializer,
@@ -1263,15 +1265,69 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
         rows = LocalOrderSubmission.objects.filter(
             order_id__in=visible.order_by().values("pk"),
             reconciliation__has_key="adjustments",
-        ).exclude(reconciliation__adjustments=[]).order_by("-pk")
+        ).exclude(reconciliation__adjustments=[]).order_by("-pk").prefetch_related("demand_line_states")
         page = self.paginate_queryset(rows)
         orders = visible.filter(pk__in=[receipt.order_id for receipt in page]).select_related("customer")
         by_id = {order.pk: order for order in orders}
         return self.get_paginated_response([
             {"order_id": receipt.order_id, "customer_name": by_id[receipt.order_id].customer.name,
-             "submitted_at": by_id[receipt.order_id].submitted_at, **receipt.reconciliation}
+             "submitted_at": by_id[receipt.order_id].submitted_at, **receipt.reconciliation,
+             "fulfilled_lines": [row.line for row in receipt.demand_line_states.all() if row.fulfilled_at]}
             for receipt in page if receipt.order_id in by_id
         ])
+
+    @action(detail=True, methods=["get", "post"], url_path="demand-follow-up",
+            permission_classes=[IsAgentOrAdmin])
+    def demand_follow_up(self, request, pk=None):
+        user = request.user
+        context = actor_context(user).require()
+        check_workspace(request, context)
+        data = request.query_params if request.method == "GET" else request.data
+        line_number = serializers.IntegerField(min_value=1).run_validation(data.get("line"))
+        source = get_object_or_404(readable_orders(user, tenant_orders(user)).filter(
+            customer__in=authorized_customers(user),
+            logs__action="ORDER_ADJUSTED",
+        ), pk=pk)
+        receipts = LocalOrderSubmission.objects.filter(order_id=source.pk, reconciliation__has_key="adjustments")
+        if request.method == "POST":
+            receipts = receipts.select_for_update()
+        receipt = get_object_or_404(receipts)
+        adjustment = next((line for line in receipt.reconciliation["adjustments"]
+                           if line["line"] == line_number and line["unfulfilled"] > 0), None)
+        if adjustment is None:
+            raise ValidationError({"line": "No unfulfilled quantity exists for this line."})
+        state = receipt.demand_line_states.filter(line=line_number, fulfilled_at__isnull=False).first()
+        if state is not None:
+            if state.follow_up_id is None:
+                return Response({"error": "This demand was already followed up."}, status=409)
+            order = get_object_or_404(readable_orders(user, tenant_orders(user)), pk=state.follow_up_id)
+            return Response({"order_id": order.pk, "already_created": True})
+        if source.status in {"DRAFT", "CANCELLED"}:
+            raise ValidationError({"order": "This order is no longer eligible for a follow-up."})
+        variant = available_demand_variant(user, adjustment)
+        if variant is None:
+            raise ValidationError({"line": "This item is no longer available to you."})
+        if request.method == "GET":
+            return Response({
+                "name": variant.item.name, "price": str(variant.item.price),
+                "size_group": adjustment["size_group"], "quantity": adjustment["unfulfilled"],
+                "available": available_demand_quantity(variant, adjustment["size_group"]),
+            }, headers={"Cache-Control": "private, no-store"})
+        serializer = LocalOrderSubmissionSerializer(data={
+            "customer": source.customer_id, "operation": uuid4(),
+            "items": [{
+                "qr_code": variant.qr_code, "size_group": adjustment["size_group"],
+                "quantity": adjustment["unfulfilled"], "expected_price": data.get("expected_price"),
+            }],
+        })
+        serializer.is_valid(raise_exception=True)
+        result = self._submit_local_order(user, context, serializer.validated_data)
+        if result.status_code < 400:
+            OrderDemandLineState.objects.update_or_create(
+                receipt=receipt, line=line_number,
+                defaults={"follow_up_id": result.data["order_id"], "fulfilled_at": timezone.now()},
+            )
+        return result
 
     @action(detail=False, methods=["post"], url_path="submit-local-draft", permission_classes=[IsAgentOrAdmin])
     def submit_local_draft(self, request):
@@ -1285,7 +1341,10 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
 
         serializer = LocalOrderSubmissionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        draft = serializer.validated_data
+        return self._submit_local_order(user, context, serializer.validated_data)
+
+    def _submit_local_order(self, user, context, draft):
+        workspace = f"{user.brand_id}:{context.event_scope}"
         customer = get_object_or_404(authorized_customers(user), pk=draft["customer"])
         validate_customer_access(user, customer)
         digest = canonical_hash(draft)
