@@ -228,19 +228,18 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
             saved = await mirror.readHistory(widget.ledgerId, customer, page,
                 category, search.toLowerCase());
           }
-          final customer = widget.customerId;
-          final target = customer == null ? null : await CatalogueSync.finance.retainedLedger(customer);
           fromBackfill = saved != null;
-          if (customer != null && target?.ledger != widget.ledgerId) {
-            saved = null;
-            fromBackfill = false;
-          } else {
-            final retained = saved ?? await mirror.read(scope, page, category, search.toLowerCase());
-            if (retained != null && target != null) {
-              retained['_retained_until'] = min(
-                  retained['_retained_until'] as int, target.expiresAt);
+          if (!fromBackfill) {
+            final customer = widget.customerId;
+            final target = customer == null
+                ? null : await CatalogueSync.finance.retainedLedger(customer);
+            if (customer == null || target?.ledger == widget.ledgerId) {
+              saved = await mirror.read(scope, page, category, search.toLowerCase());
+              if (saved != null && target != null) {
+                saved['_retained_until'] = min(
+                    saved['_retained_until'] as int, target.expiresAt);
+              }
             }
-            saved = retained;
           }
         } catch (_) {
           // A local storage error can still fall back to the online ledger.

@@ -115,8 +115,10 @@ class _TallyImportedMastersScreenState
     final connection = _connectionId;
     if (connection == null || _loading) return;
     final revision = ApiClient.commercialReadRevision.value;
-    final stock = await CatalogueSync.stockItems.accountingPage(connectionId: connection, page: 1, pageSize: 500);
-    final units = await CatalogueSync.units.accountingPage(connectionId: connection, page: 1, pageSize: 500);
+    final [stock, units] = await Future.wait([
+      CatalogueSync.stockItems.accountingPage(connectionId: connection, page: 1, pageSize: 500),
+      CatalogueSync.units.accountingPage(connectionId: connection, page: 1, pageSize: 500),
+    ]);
     if (!mounted || connection != _connectionId || revision != ApiClient.commercialReadRevision.value) return;
     setState(() {
       if (stock != null) {

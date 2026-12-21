@@ -151,7 +151,8 @@ class LedgerMirror {
         return null;
       }
       final expected = summary['_retained_row_count'];
-      if (expected is int && await _rowCount(txn, scope) != expected) {
+      final completeCount = expected is int ? await _rowCount(txn, scope) : null;
+      if (completeCount != null && completeCount != expected) {
         return null;
       }
       final categories = switch (category) {
@@ -171,9 +172,10 @@ class LedgerMirror {
         ...categories,
         if (search.isNotEmpty) ...[search, search, search]
       ];
-      final count = Sqflite.firstIntValue(await txn.rawQuery(
-              'SELECT COUNT(*) FROM ledger_rows WHERE $filter', args)) ??
-          0;
+      final count = categories.isEmpty && search.isEmpty && completeCount != null
+          ? completeCount
+          : (Sqflite.firstIntValue(await txn.rawQuery(
+                'SELECT COUNT(*) FROM ledger_rows WHERE $filter', args)) ?? 0);
       final rows = await txn.query('ledger_rows',
           columns: ['payload'],
           where: filter,
@@ -203,8 +205,17 @@ class LedgerMirror {
     final data = await read(_historyScope(session, ledger, customer), page,
         category, search, history: target);
     final current = await CatalogueSync.finance.retainedLedger(customer);
-    return sessionScope() == session && current?.ledger == ledger &&
-        current?.revision == target.revision ? data : null;
+    if (data == null ||
+        current == null ||
+        sessionScope() != session ||
+        current.ledger != ledger ||
+        current.revision != target.revision) {
+      return null;
+    }
+    return {
+      ...data,
+      '_retained_until': min(target.expiresAt, current.expiresAt),
+    };
   }
 
   Future<bool> refresh(String scope, String session, LedgerMirrorFetch fetch,

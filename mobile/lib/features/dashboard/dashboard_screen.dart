@@ -173,9 +173,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     _draftCustomerFilter = _customerFilter;
     Perf.start('dash:counts');
     Perf.start('dash:orders');
-    _loadAgents();
     _loadCounts();
-    _loadCustomers();
     _loadOrders();
     if (_tab != AdminTab.drafts) _loadDrafts();
     SyncSignals.instance.orders.addListener(_onOrdersChanged);
@@ -215,6 +213,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         _loadedOrderQuery = null;
         _allIds = const [];
         _viewedIds = const {};
+        _agents = const [];
+        _customers = const [];
         _drafts = const [];
         _ownDrafts = const [];
         _draftCount = 0;
@@ -230,6 +230,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         }
         _loadOrders();
         _loadCounts();
+        if (_showFilters) _loadFilterOptions();
         if (_tab != AdminTab.drafts) _loadDrafts();
       }
     });
@@ -241,6 +242,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final revision = ApiClient.commercialReadRevision.value;
     final query = _orderQuery;
     final key = query.cacheKey();
+    final watch = Perf.enabled ? (Stopwatch()..start()) : null;
     try {
       final retained = await CatalogueSync.orders.readOrders(
         page: query.page, pageSize: query.pageSize, search: query.search ?? '', statuses: query.statuses,
@@ -250,6 +252,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           read != _retainedRead ||
           key != _orderQuery.cacheKey() ||
           revision != ApiClient.commercialReadRevision.value) return;
+      if (watch != null) {
+        Perf.log('orders:local', 'retained=${retained != null} read=${watch.elapsedMicroseconds}us');
+      }
       final page = retained == null
           ? null
           : (
@@ -312,7 +317,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   void _onCustomersChanged() {
-    if (mounted) _loadCustomers();
+    if (mounted && _showFilters) _loadCustomers();
   }
 
   @override
@@ -362,21 +367,32 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     AppCache.prefs.put('admin_filters', parts.join('&'));
   }
 
+  void _loadFilterOptions() {
+    if (!CatalogueSync.ordersEnabled || !CatalogueSync.isAgent) _loadAgents();
+    _loadCustomers();
+  }
+
   Future<void> _loadAgents() async {
+    final revision = ApiClient.commercialReadRevision.value;
     try {
       final agents = await repos.agent.list(options: true);
-      if (mounted) setState(() => _agents = agents);
+      if (mounted && revision == ApiClient.commercialReadRevision.value) {
+        setState(() => _agents = agents);
+      }
     } catch (_) {}
   }
 
   Future<void> _loadCustomers() async {
+    final revision = ApiClient.commercialReadRevision.value;
     try {
       final customers = await repos.customer.list(pageSize: 50);
       final mapped = customers.results
           .map(
               (c) => SimpleCustomer(id: c.id, name: c.name, contact: c.contact))
           .toList();
-      if (mounted) setState(() => _customers = mapped);
+      if (mounted && revision == ApiClient.commercialReadRevision.value) {
+        setState(() => _customers = mapped);
+      }
     } catch (_) {}
   }
 
@@ -771,6 +787,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         _draftCustomerFilter = _customerFilter;
       }
     });
+    if (_showFilters) _loadFilterOptions();
   }
 
   void _clearFilters() {
@@ -851,6 +868,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   Future<void> _pickCustomer() async {
+    if (_customers.isEmpty) await _loadCustomers();
+    if (!mounted) return;
     final selected = await showModalBottomSheet<SimpleCustomer>(
       context: context,
       isScrollControlled: true,
@@ -1486,7 +1505,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<int?>(
-          value: _draftAgentFilter,
+          value: _agents.any((agent) => agent.id == _draftAgentFilter)
+              ? _draftAgentFilter
+              : null,
           isExpanded: true,
           hint: const Text('All Agents',
               style: TextStyle(fontSize: 13, color: Color(0xFF9CA3AF))),
