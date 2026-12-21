@@ -122,14 +122,55 @@ public class XmlTallyDataSourceHttpTests
             };
         });
         var unsupported = new HashSet<string>();
-        Assert.Empty(await _dataSource.ReadDayBookVoucherBatchesAsync(endpoint, "Books", rows, book, unsupported, default));
-        var result = await _dataSource.ReadDayBookVoucherBatchesAsync(endpoint, "Books", rows, book, unsupported, default);
+        var sizes = new Dictionary<string, int>();
+        Assert.Empty(await _dataSource.ReadDayBookVoucherBatchesAsync(endpoint, "Books", rows, book, unsupported, sizes, default));
+        var result = await _dataSource.ReadDayBookVoucherBatchesAsync(endpoint, "Books", rows, book, unsupported, sizes, default);
         var kept = Assert.Single(result);
         Assert.Equal(11, kept.Key);
         Assert.Equal("REF1", Assert.Single(Assert.Single(kept.Value.LedgerEntries).BillAllocations).BillName);
         Assert.Contains("<DISCOUNT>0</DISCOUNT>", kept.Value.RawXml);
         Assert.Contains("<GSTTAXRATE>0</GSTTAXRATE>", kept.Value.RawXml);
         Assert.DoesNotContain("ALLLEDGERENTRIES.LIST", kept.Value.RawXml);
+    }
+
+    [Fact]
+    public async Task VoucherDetailWindowsReuseTheQualifiedBatchSizeForTheSameType()
+    {
+        const string endpoint = "http://127.0.0.1:9000";
+        var company = Guid.NewGuid();
+        var rows = Enumerable.Range(1, 24).Select(id => new VoucherCensusRow(
+            new(id, $"{company:D}-{id:x8}"), id, new DateTime(2026, 4, id <= 12 ? 1 : 2), false, false, "Journal"))
+            .ToArray();
+        var book = rows.ToDictionary(row => row.MasterId, row => XElement.Parse($"""
+            <VOUCHER><GUID>{row.Key.Identity}</GUID><MASTERID>{row.MasterId}</MASTERID><ALTERID>{row.Key.Marker}</ALTERID>
+              <DATE>{row.Date:yyyyMMdd}</DATE><VOUCHERTYPENAME>Journal</VOUCHERTYPENAME>
+              <ISOPTIONAL>No</ISOPTIONAL><ISCANCELLED>No</ISCANCELLED>
+              <LEDGERENTRIES.LIST><LEDGERNAME>Expense</LEDGERNAME><AMOUNT>-25</AMOUNT><ISDEEMEDPOSITIVE>Yes</ISDEEMEDPOSITIVE></LEDGERENTRIES.LIST>
+              <LEDGERENTRIES.LIST><LEDGERNAME>Capital</LEDGERNAME><AMOUNT>25</AMOUNT><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE></LEDGERENTRIES.LIST>
+            </VOUCHER>
+            """));
+        var requests = new List<long[]>();
+        _mockHandler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(),
+            ItExpr.IsAny<CancellationToken>()).Returns(async (HttpRequestMessage request, CancellationToken ct) =>
+        {
+            var query = XDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var ids = query.Descendants("SYSTEM").Single().Value.Split(" OR ")
+                .Select(clause => long.Parse(clause["$MasterID = ".Length..])).ToArray();
+            requests.Add(ids);
+            var reply = new XElement("ENVELOPE", new XElement("HEADER", new XElement("STATUS", "1")),
+                new XElement("BODY", new XElement("DATA",
+                    new XElement("COLLECTION", ids.Select(id => book[id])))));
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(reply.ToString()) };
+        });
+        var sizes = new Dictionary<string, int> { ["Journal"] = 12 };
+        foreach (var day in rows.Chunk(12))
+        {
+            var observed = await _dataSource.ReadDayBookVoucherBatchesAsync(endpoint, "Books", day, book,
+                new HashSet<string>(), sizes, default);
+            Assert.Equal(day.Select(row => row.MasterId), observed.Keys);
+        }
+        Assert.Equal(2, requests.Count);
+        Assert.All(requests, ids => Assert.Equal(12, ids.Length));
     }
 
     [Theory]

@@ -11,10 +11,9 @@ public partial class XmlTallyDataSource
 {
     internal async Task<Dictionary<long, Voucher>> ReadDayBookVoucherBatchesAsync(string endpoint, string company,
         IReadOnlyList<VoucherCensusRow> rows, IReadOnlyDictionary<long, XElement> book,
-        ISet<string> unsupportedTypes, CancellationToken ct)
+        ISet<string> unsupportedTypes, Dictionary<string, int> batchSizes, CancellationToken ct)
     {
         var found = new Dictionary<long, Voucher>();
-        var batchSize = 4;
         var unavailable = 0;
         var disagree = 0;
         var invalid = 0;
@@ -23,6 +22,7 @@ public partial class XmlTallyDataSource
         {
             if (unsupportedTypes.Contains(group.Key)) continue;
             var remaining = group.ToArray();
+            var batchSize = batchSizes.GetValueOrDefault(group.Key, 4);
             for (var offset = 0; offset < remaining.Length;)
             {
                 var batch = remaining.Skip(offset).Take(batchSize).ToArray();
@@ -44,7 +44,6 @@ public partial class XmlTallyDataSource
                     unsupportedTypes.Add(group.Key);
                     break;
                 }
-                batchSize = NextVoucherBatchSize(batchSize, Stopwatch.GetElapsedTime(start), bytes);
                 var collection = xml.Root?.Element("BODY")?.Element("DATA")?.Element("COLLECTION");
                 if (xml.Root?.Element("HEADER")?.Element("STATUS")?.Value.Trim() != "1" || collection is null)
                 {
@@ -56,6 +55,11 @@ public partial class XmlTallyDataSource
                 if (details.Count > batch.Length || details.Any(row => !batch.Any(expected => expected.MasterId == row.Key)))
                     throw new InvalidDataException("The exact voucher batch returned an identity outside the requested scope.");
 
+                var next = NextVoucherBatchSize(batchSize, Stopwatch.GetElapsedTime(start), bytes);
+                if (next <= batchSize || (batch.Length == batchSize && details.Count == batch.Length
+                        && details.All(group => group.Count() == 1)))
+                    batchSize = next;
+                batchSizes[group.Key] = batchSize;
                 foreach (var row in batch)
                 {
                     if (details[row.MasterId].ToArray() is not [var item])

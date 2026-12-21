@@ -105,6 +105,7 @@ internal static class LiveFinancialVerification
         var backfillBytes = 0;
         var unmatchedBackfills = 0;
         var unsupportedBulkTypes = new HashSet<string>(StringComparer.Ordinal);
+        var bulkBatchSizes = new Dictionary<string, int>(StringComparer.Ordinal);
         var bulkVoucherCount = 0;
         var namedVoucherCount = 0;
         var voucherTiming = Stopwatch.StartNew();
@@ -136,7 +137,8 @@ internal static class LiveFinancialVerification
                         batchBook.Add(entry.Key, entry.Value);
                 }
             }
-            var bulk = await source.ReadDayBookVoucherBatchesAsync(endpoint, name, batchHeaders, batchBook, unsupportedBulkTypes, ct);
+            var bulk = await source.ReadDayBookVoucherBatchesAsync(endpoint, name, batchHeaders, batchBook,
+                unsupportedBulkTypes, bulkBatchSizes, ct);
             foreach (var (day, book, bookDigest, saved, hasChanges) in reports)
             {
                 var daily = sourceDays[day.Key];

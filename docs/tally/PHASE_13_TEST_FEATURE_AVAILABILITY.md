@@ -672,3 +672,23 @@ The disposable PostgreSQL handoff test verified cancellation, stale revision and
 The existing test API and worker were updated in place from the reviewed changes in `57fde090`. Migration `tally.0068_sync_request_cancelled` applied to the persistent test database as a choices-only migration. Both service checks passed and the test health endpoint returned HTTP 200. A read-only check found one eligible outgoing request and confirmed that the volume fixture still retained publication 395.
 
 The Samsung test fixture was upgraded in place to signed profile build `0.2.113+188` under `com.xlapparals.stock_flow_admin.fixture`. The signer matched build 187, the app launched successfully, and the APK read back from the phone matched SHA-256 `687b697b0f8d746802d5079822ad1f17078653436b03a90a60e8c590de5b5d5d`. The installed test request was left for the administrator to stop through Company review.
+
+### Installed initial capture profile and voucher-detail batching
+
+When the previously verified company returned at workspace revision 15, the switch preview temporarily showed 14 pending invoice findings before its first financial checkpoint. All 14 original execution receipts matched verified voucher versions from revision 9 in the same company and source epoch. The new readiness check consults only the latest prior reconciled checkpoint when the current revision has none. It requires a matching active enrollment, protocol, company GUID, epoch and exact original receipt. A held result in the current verified publication remains blocking. Both focused PostgreSQL invoice projection tests passed. The isolated API and worker received the correction and the test health check passed.
+
+The existing 1.0.58 connector performed an initial financial capture automatically after reactivation. Publication 398 verified 2,123 vouchers and 2,123 affected ledgers. These are single-run phase measurements from the connector log.
+
+| Phase | Elapsed |
+| --- | ---: |
+| Native master verification, seven components | 6.34 s |
+| Typed opening voucher census | 22.05 s |
+| Voucher detail extraction and verification | 197.60 s |
+| Affected ledger verification | 16.22 s |
+| Closing census | 11.03 s |
+| Staging round trips, nine voucher and nine ledger pages | 65.53 s |
+| Finalization round trip | 31.38 s |
+
+The voucher detail phase made 208 Day Book requests (160,179,907 response bytes), 416 compact collection requests (19,152,524 bytes), and 246 named object requests (12,280,627 bytes). The connector accepted 1,877 voucher details from compact batches. The timing includes transport, pacing and provider work. This run did not record comparable CPU or peak memory.
+
+Each financial capture now retains its adaptive compact detail batch size by voucher type across the existing four-day windows. The provider limits, Day Book comparison and named-object fallback still apply. A short final batch cannot increase the next window's target size. Seven focused connector tests passed, including the test that reuses a 12-row batch size across consecutive windows. A matched installed timing run is still required.
