@@ -472,7 +472,7 @@ def _imported_invoice(source, company_name, ledger_name, *, category="sales", ha
         adjustments = tax + rounding + charges
         # Some exports also repeat the item sales ledger directly. Report an invoice subtotal
         # only when the displayed lines and adjustments agree with the original party total.
-        if ("total" not in totals or all(line["amount"] is not None for line in adjustments)
+        if ("total" in totals and all(line["amount"] is not None for line in adjustments)
                 and subtotal + sum(Decimal(line["amount"]) for line in adjustments) == Decimal(totals["total"])):
             totals["subtotal"] = _amount_text(subtotal)
     units = {line["unit"] for line in items}
@@ -490,6 +490,24 @@ def _imported_invoice(source, company_name, ledger_name, *, category="sales", ha
         "totals": totals, "total_quantity": total_quantity,
         **({"e_invoice": source["e_invoice"]} if source.get("e_invoice") else {}),
     }
+
+
+def _agent_invoice(invoice):
+    # Exclude narrative, other accounts, private counterparty details and IRN
+    # from the assigned customer's read-only invoice presentation.
+    result = {
+        key: invoice[key]
+        for key in ("voucher_format", "voucher_class", "source_item_detail",
+                    "taxes", "rounding", "totals", "total_quantity")
+        if key in invoice
+    }
+    if "item_lines" in invoice:
+        keys = ("tally_stock_item_name", "actual_quantity", "billed_quantity",
+                "quantity_pieces", "unit", "rate", "amount", "source_rate",
+                "source_amount", "discount", "hsn", "direction")
+        result["item_lines"] = [{key: item[key] for key in keys if key in item}
+                                for item in invoice["item_lines"]]
+    return result
 
 
 def _voucher_document(request, company, actor, context, ledger, voucher_id):
@@ -516,10 +534,7 @@ def _voucher_document(request, company, actor, context, ledger, voucher_id):
                 "voucher_type": facts["voucher_type"], "voucher_number": readback["voucher_number"],
                 "voucher_date": facts["invoice_date"], "observed_at": action.created_at,
                 "invoice_reference": action.job.invoice_number, "currency": "INR"}
-        if actor.role == "AGENT":
-            return {**summary, "source_detail_state": "RESTRICTED",
-                    "postings": [{"ledger_name": ledger.name, "debit": facts["total"]}] if regular else []}
-        return {**summary, "source_detail_state": "AVAILABLE", "order_reference": str(action.job.order_id),
+        invoice = {**summary, "source_detail_state": "AVAILABLE", "order_reference": str(action.job.order_id),
                 "item_lines": facts["lines"] if facts["representation"] == "INVENTORY" else [],
                 "particulars": ([{"ledger": facts["sales_ledger"], "amount": facts["subtotal"]}]
                                 if facts["representation"] == "ACCOUNTING" else []),
@@ -527,7 +542,13 @@ def _voucher_document(request, company, actor, context, ledger, voucher_id):
                              {"ledger_name": facts["sales_ledger"], "credit": facts["subtotal"]},
                              *({"ledger_name": tax["ledger"], "credit": tax["amount"]} for tax in facts["tax_allocations"])],
                 "totals": {key: facts[key] for key in ("subtotal", "discount", "total", "tax")},
-                "taxes": facts["tax_allocations"]}
+                "taxes": facts["tax_allocations"],
+                "rounding": [facts["round_off"]] if facts.get("round_off") else []}
+        if actor.role == "AGENT":
+            return {**summary, **_agent_invoice(invoice), "source_detail_state": "AVAILABLE",
+                    "voucher_format": "Item Invoice" if facts["representation"] == "INVENTORY" else "Accounting Invoice",
+                    "postings": [{"ledger_name": ledger.name, "debit": facts["total"]}] if regular else []}
+        return invoice
     voucher_versions = versions.select_related("run__snapshot").filter(voucher_id=voucher_id)
     if query.get("latest") == "1":
         row = voucher_versions.exclude(evidence__state="RETIRED").first()
@@ -564,7 +585,8 @@ def _voucher_document(request, company, actor, context, ledger, voucher_id):
     allocations = [a for post in postings for a in post["allocations"]
                    if eligible_allocations and (actor.role == "ADMIN" or post["ledger_guid"] == native)]
     category = voucher_category(evidence["voucher_type"], qualified_catalog(ledger.connection).get("categories", {}))
-    detail_state = voucher_detail_state(evidence) if safe else "RESTRICTED"
+    assigned_sale = category == "sales" and evidence.get("party_ledger_guid") == native
+    detail_state = voucher_detail_state(evidence) if safe or assigned_sale else "RESTRICTED"
     if detail_state == "PENDING":
         cache.set(voucher_backfill_key(ledger.connection_id, context.provenance), row.external_id, 3600)
     receipt = (_tally_sides(postings)["debit"] if category == "receipts"
@@ -582,7 +604,10 @@ def _voucher_document(request, company, actor, context, ledger, voucher_id):
         bank_ledger = ", ".join(bank_names) or None
     party_name = names.get(evidence.get("party_ledger_guid"), ledger.name)
     invoice = (_imported_invoice(evidence["invoice"], ledger.connection.name, party_name,
-                                category=category, has_postings=bool(postings)) if safe and "invoice" in evidence else {})
+                                category=category, has_postings=bool(postings))
+               if (safe or assigned_sale) and "invoice" in evidence else {})
+    if not safe:
+        invoice = _agent_invoice(invoice)
     if (invoice and bank_ledger and debit_keys == {evidence["party_ledger_guid"]}
             and {post["ledger_guid"] for post in postings if Decimal(post["amount"]) > 0} == {native}):
         # In receipt exports Tally may designate the receiving bank as its party.
@@ -595,9 +620,10 @@ def _voucher_document(request, company, actor, context, ledger, voucher_id):
             "receipt_amount": receipt, "bank_ledger": bank_ledger,
             "currency": evidence.get("base_currency") or (postings[0]["currency"] if postings else None),
             "reference": evidence["reference_number"] if safe else None,
-            "item_lines": _voucher_item_lines(evidence) if safe else [],
-            "voucher_format": evidence.get("entry_mode") or evidence.get("persisted_view") if safe else None,
-            "source_item_detail": safe and "item_lines" in evidence,
+            "item_lines": _voucher_item_lines(evidence) if safe or assigned_sale else [],
+            "voucher_format": (evidence.get("entry_mode") or evidence.get("persisted_view")
+                               if safe or assigned_sale else None),
+            "source_item_detail": (safe or assigned_sale) and "item_lines" in evidence,
             "source_detail_state": detail_state,
             "narration": evidence.get("narration") if safe else None,
             "postings": [{"ledger_name": names.get(post["ledger_guid"], "Ledger unavailable"),

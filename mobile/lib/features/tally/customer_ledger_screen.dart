@@ -717,13 +717,19 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
           _balanceBar(
               'Closing Balance', summary['closing'], summary['currency']),
           if (accountingMap(summary['outstanding']) case final outstanding
-              when outstanding['amount'] == '0.00' &&
-                  outstanding['credit'] == '0.00')
+              when hasAmount(outstanding['amount']))
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: _balanceBar(
                   'Outstanding', outstanding['amount'], outstanding['currency'],
                   balance: false),
+            ),
+          if (accountingMap(summary['outstanding']) case final outstanding
+              when hasAmount(outstanding['credit']) && outstanding['credit'] != '0.00')
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: _balanceBar('Outstanding credit', outstanding['credit'],
+                  outstanding['currency'], balance: false),
             ),
           if (!hasAmount(summary['closing']) &&
               hasAmount(summary['latest_closing']))

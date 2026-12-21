@@ -485,3 +485,13 @@ Six focused regressions passed against disposable PostgreSQL with the database i
 - Supply the missing 726 matching Brand 1 image files if they are available in an authorized archive. Image paths remain intact. The attached 1,310 images serve through the existing restricted test API.
 - Provide test push credentials and a Firebase client registered for the existing Samsung fixture package, plus an approved test password-recovery delivery route. No live-provider credentials were enabled.
 - Use the self-signed MSI for operator-led testing on this laptop. The customer MSI requires approved trusted publisher signing and release verification. [Windows signing and installed evidence](PHASE_13_S07_CONNECTOR_RELEASE_SIGNING.md)
+
+## Agent sign-in and customer finance verification
+
+The restored test API had a deployment-only allowlist of agent user IDs. Sign-in returned the same HTTP 401 used for invalid credentials before checking the password for an agent outside that list. On operator authorization, the existing test middleware now admits active agents with active, non-superuser AGENT accounts in the configured active test business. Login, token renewal and authenticated test requests use the same eligibility rule. The Django password check and agent customer and workspace authorization still apply. The runtime check matched nine eligible agents. A newly created agent no longer needs a separate fixture allowlist entry.
+
+The isolated middleware now forwards GET and HEAD for the existing customer-scoped outstanding report to Django, which rechecks the customer's assignment. Test agents still cannot use this route to write. The test API and worker passed Django system checks. No database migration was needed.
+
+Agent voucher details were limited by the server response, which explicitly withheld inventory lines and totals even when the Tally publication contained them. The shared voucher screen now receives the permitted item lines, tax and rounding for verified sales belonging to the assigned customer. It keeps customer-only postings and bill allocations, and excludes bank ledger details, internal notes and unrelated customer data. Accounting-only sales keep their original representation. The encrypted history worker refreshes existing agent sales documents in place and preserves ledger cursors and unrelated documents. The shared ledger shows verified outstanding and outstanding credit instead of displaying only the verified-zero case.
+
+Four focused PostgreSQL tests and 21 Flutter document, storage and order-form tests passed. Fresh agent sign-in and complete two-phone ledger and invoice acceptance are still pending.

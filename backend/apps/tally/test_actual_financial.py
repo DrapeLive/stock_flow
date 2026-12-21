@@ -1437,6 +1437,46 @@ class ActualFinancialTests(ActivationFixture):
         self.assertEqual(actual.voucher_detail_state({"invoice": {**details, "entry_mode": "Item Invoice"}}),
                          "SOURCE_UNAVAILABLE")
 
+    def test_agent_sales_invoice_exposes_only_the_assigned_customers_invoice(self):
+        voucher = {**self.voucher_row(), "voucher_type": "Sales"}
+        item = {"tally_stock_item_name": "Sample shirt", "billed_quantity": "2 pcs",
+                "actual_quantity": "2 pcs", "source_rate": "10.00/pcs",
+                "source_amount": "19.00", "discount": "5", "hsn": "", "direction": "OUT"}
+        voucher["invoice"] = {
+            "source_observed": True, "entry_mode": "Item Invoice", "voucher_class": "",
+            "party_name": self.ledger.name, "party_address": "", "party_gstin": "",
+            "narration": "Private accounting notes", "item_lines": [item],
+            "ledger_lines": [
+                {"ledger": self.ledger.name, "amount": "-20.00", "is_party": True, "tax_rate": ""},
+                {"ledger": "CGST", "amount": "0.48", "is_party": False, "tax_rate": "2.5"},
+                {"ledger": "SGST", "amount": "0.48", "is_party": False, "tax_rate": "2.5"},
+                {"ledger": "Round Off", "amount": "0.04", "is_party": False, "tax_rate": ""},
+            ],
+        }
+        scope, body, batch, url = self.prepare(actual.HISTORY, [voucher], movement_currency="INR")
+        with self.settings(TALLY_ACTUAL_MASTER_BASELINE=scope):
+            self.start_batch(body, batch, url)
+            finalized = self.connector_post(url + "/finalize/")
+            self.assertEqual(finalized.status_code, 200, finalized.data)
+        version = TallyFinancialCheckpoint.objects.get().publication.voucher_versions.get()
+        path = f"/api/tally/ledgers/{self.ledger.pk}/vouchers/{version.voucher_id}/"
+        query = {"version": version.pk, "kind": "capture", "customer": self.customer.pk}
+        agent = self.admin_api(self.agent.user)
+        response = agent.get(path, query, **headers(self.brand))
+        self.assertEqual(response.status_code, 200, response.data)
+        document = response.data
+        self.assertEqual(document["source_detail_state"], "AVAILABLE")
+        self.assertEqual(document["voucher_format"], "Item Invoice")
+        self.assertEqual(document["item_lines"][0]["quantity_pieces"], "2")
+        self.assertEqual(document["item_lines"][0]["discount"], "5")
+        self.assertEqual(document["totals"], {"subtotal": "19.00", "total": "20.00"})
+        self.assertEqual(document["rounding"][0]["amount"], "0.04")
+        self.assertEqual([tax["amount"] for tax in document["taxes"]], ["0.48", "0.48"])
+        self.assertIsNone(document["narration"])
+        self.assertEqual({posting["ledger_name"] for posting in document["postings"]}, {self.ledger.name})
+        self.assertEqual(agent.get(path, {**query, "customer": self.customer.pk + 1},
+                                   **headers(self.brand)).status_code, 404)
+
     def test_open_customer_invoice_follows_a_cancelled_capture(self):
         original = {**self.voucher_row(), "voucher_type": "Sales"}
         cancelled = {**original, "alter_id": original["alter_id"] + 1, "state": "CANCELLED",
