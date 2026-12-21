@@ -361,60 +361,96 @@ public partial class XmlTallyDataSource : ITallyDataSource
 
     internal async Task<Dictionary<long, VoucherCensusRow>> ReadTypedVoucherCensusAsync(string url, string company,
         Guid companyGuid, DateTime from, DateTime to, IReadOnlyList<string> types, CancellationToken ct,
-        IEnumerable<VoucherCensusRow>? retainedAnchors = null, int anchorPageSize = 80)
+        IEnumerable<VoucherCensusRow>? retainedAnchors = null, int anchorPageSize = 80,
+        bool qualifyUnion = false, bool groupUnion = false)
     {
-        const int limit = 96;
+        var limit = qualifyUnion ? 256 : 96;
         if (anchorPageSize < 1 || anchorPageSize >= limit)
             throw new ArgumentOutOfRangeException(nameof(anchorPageSize));
         if (types.Count == 0 || types.Distinct(StringComparer.OrdinalIgnoreCase).Count() != types.Count)
             throw new InvalidDataException("A complete voucher type catalog is required for this read.");
         var result = new Dictionary<long, VoucherCensusRow>();
         var anchors = (retainedAnchors ?? []).ToLookup(row => row.VoucherType);
-        foreach (var type in types)
+        if (qualifyUnion)
         {
-            var boundaries = anchors[type].Select(row => row.Key.Marker).Where(marker => marker < int.MaxValue)
+            if (types.Count > 64)
+                throw new InvalidDataException("The voucher type catalog exceeds the union qualification limit.");
+            if (!groupUnion)
+                await ReadPartitionAsync(types, anchors.SelectMany(group => group));
+            else
+            {
+                var partition = new List<string>();
+                var expectedRows = 0;
+                foreach (var type in types.OrderByDescending(type => anchors[type].Count()))
+                {
+                    var count = anchors[type].Count();
+                    if (partition.Count > 0 && expectedRows + count > anchorPageSize)
+                    {
+                        await ReadPartitionAsync(partition, partition.SelectMany(type => anchors[type]));
+                        partition.Clear();
+                        expectedRows = 0;
+                    }
+                    partition.Add(type);
+                    expectedRows += count;
+                }
+                if (partition.Count > 0)
+                    await ReadPartitionAsync(partition, partition.SelectMany(type => anchors[type]));
+            }
+            return result;
+        }
+        foreach (var type in types)
+            await ReadPartitionAsync([type], anchors[type]);
+        return result;
+
+        async Task ReadPartitionAsync(IReadOnlyList<string> partition, IEnumerable<VoucherCensusRow> prior)
+        {
+            var boundaries = prior.Select(row => row.Key.Marker).Where(marker => marker < int.MaxValue)
                 .Distinct().Order().Chunk(anchorPageSize).Where(page => page.Length == anchorPageSize).Select(page => page[^1]);
+            var allowedTypes = partition.ToHashSet(StringComparer.Ordinal);
+            var metadata = VoucherMetadata(company, from, to, qualifyUnion ? null : partition[0]);
             var lower = 0L;
             foreach (var upper in boundaries)
             {
-                await ReadRangeAsync(type, lower, upper);
+                await ReadRangeAsync(lower, upper);
                 lower = upper;
             }
-            await ReadRangeAsync(type, lower, null);
-        }
-        return result;
+            await ReadRangeAsync(lower, null);
 
-        async Task ReadRangeAsync(string type, long lower, long? upper)
-        {
-            var query = BoundAlterCollection(VoucherMetadata(company, from, to, type), lower, upper, null, limit, dates: (from, to));
-            var rows = await ReadVoucherAlterHeadersAsync(url, query, ct);
-            if (rows.Length > limit)
-                throw new InvalidDataException("Tally exceeded the requested voucher page size.");
-            if (rows.Any(row => (long?)row.Element("ALTERID") > int.MaxValue))
-                throw new InvalidDataException("The installed provider exceeded the proven voucher marker range.");
-            if (rows.Length == limit)
+            async Task ReadRangeAsync(long lower, long? upper)
             {
-                var pivot = rows.Select(row => (long?)row.Element("ALTERID") ?? 0).Order().ElementAt(limit / 2);
-                if (pivot <= lower || pivot >= (upper ?? int.MaxValue))
-                    throw new InvalidDataException("A native marker tie exceeded its verified page capacity.");
-                await ReadRangeAsync(type, lower, pivot);
-                await ReadRangeAsync(type, pivot, upper);
-                return;
-            }
-            foreach (var row in rows)
-            {
-                var id = (row.Element("GUID")?.Value ?? "").Trim().ToLowerInvariant();
-                var key = new TallyAlterKey((long?)row.Element("ALTERID") ?? 0, id);
-                var master = (long?)row.Element("MASTERID") ?? 0;
-                var date = ParseTallyDate(row.Element("DATE")?.Value);
-                if (!InsideWindow(key, companyGuid, lower, upper ?? int.MaxValue) || master is <= 0 or > uint.MaxValue
-                    || !id.EndsWith($"-{master:x8}", StringComparison.Ordinal))
-                    throw new InvalidDataException("The voucher type page returned an identity outside the exact company or marker bounds.");
-                if (row.Element("VOUCHERTYPENAME")?.Value != type || date < from || date > to)
-                    throw new InvalidDataException($"Tally returned a voucher outside the requested type or dates ({date:yyyy-MM-dd}).");
-                if (!result.TryAdd(master, new(key, master, date, ReadFlag(row, "ISCANCELLED"), ReadFlag(row, "ISOPTIONAL"), type))
-                    || result.Count > 100_000)
-                    throw new InvalidDataException("The voucher type page duplicated an identity or exceeded the capture capacity.");
+                var query = BoundAlterCollection(metadata, lower, upper, null, limit, dates: (from, to));
+                if (qualifyUnion)
+                    query = BuildVoucherUnionRequest(query, partition);
+                var rows = await ReadVoucherAlterHeadersAsync(url, query, ct);
+                if (rows.Length > limit)
+                    throw new InvalidDataException("Tally exceeded the requested voucher page size.");
+                if (rows.Any(row => (long?)row.Element("ALTERID") > int.MaxValue))
+                    throw new InvalidDataException("The installed provider exceeded the proven voucher marker range.");
+                if (rows.Length == limit)
+                {
+                    var pivot = rows.Select(row => (long?)row.Element("ALTERID") ?? 0).Order().ElementAt(limit / 2);
+                    if (pivot <= lower || pivot >= (upper ?? int.MaxValue))
+                        throw new InvalidDataException("A native marker tie exceeded its verified page capacity.");
+                    await ReadRangeAsync(lower, pivot);
+                    await ReadRangeAsync(pivot, upper);
+                    return;
+                }
+                foreach (var row in rows)
+                {
+                    var id = (row.Element("GUID")?.Value ?? "").Trim().ToLowerInvariant();
+                    var key = new TallyAlterKey((long?)row.Element("ALTERID") ?? 0, id);
+                    var master = (long?)row.Element("MASTERID") ?? 0;
+                    var date = ParseTallyDate(row.Element("DATE")?.Value);
+                    if (!InsideWindow(key, companyGuid, lower, upper ?? int.MaxValue) || master is <= 0 or > uint.MaxValue
+                        || !id.EndsWith($"-{master:x8}", StringComparison.Ordinal))
+                        throw new InvalidDataException("The voucher type page returned an identity outside the exact company or marker bounds.");
+                    var type = row.Element("VOUCHERTYPENAME")?.Value ?? "";
+                    if (!allowedTypes.Contains(type) || date < from || date > to)
+                        throw new InvalidDataException($"Tally returned a voucher outside the requested type or dates ({date:yyyy-MM-dd}).");
+                    if (!result.TryAdd(master, new(key, master, date, ReadFlag(row, "ISCANCELLED"), ReadFlag(row, "ISOPTIONAL"), type))
+                        || result.Count > 100_000)
+                        throw new InvalidDataException("The voucher type page duplicated an identity or exceeded the capture capacity.");
+                }
             }
         }
     }

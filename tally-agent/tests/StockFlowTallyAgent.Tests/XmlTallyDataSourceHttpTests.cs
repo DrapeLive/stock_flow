@@ -1577,6 +1577,35 @@ public class XmlTallyDataSourceHttpTests
     }
 
     [Fact]
+    public async Task QualificationUnionKeepsTypedChildrenAndExplicitDates()
+    {
+        var company = Guid.NewGuid();
+        var requests = new List<string>();
+        SetupCapturedSingleResponse(HttpStatusCode.OK,
+            "<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION>" +
+            $"<VOUCHER><GUID>{company}-00000001</GUID><MASTERID>1</MASTERID><ALTERID>2</ALTERID>" +
+            "<DATE>20250401</DATE><ISCANCELLED>No</ISCANCELLED><ISOPTIONAL>Yes</ISOPTIONAL>" +
+            "<VOUCHERTYPENAME>Sales &amp; Returns</VOUCHERTYPENAME></VOUCHER></COLLECTION></DATA></BODY></ENVELOPE>", requests);
+        var rows = await _dataSource.ReadTypedVoucherCensusAsync("http://127.0.0.1:9099", "Books",
+            company, new(2025, 4, 1), new(2026, 12, 21), ["Sales & Returns", "Empty Type"],
+            default, anchorPageSize: 224, qualifyUnion: true);
+        Assert.True(Assert.Single(rows).Value.Optional);
+        var request = System.Xml.Linq.XDocument.Parse(Assert.Single(requests));
+        Assert.Equal("Export", request.Descendants("TALLYREQUEST").Single().Value);
+        Assert.Equal("Date", request.Descendants("SVFROMDATE").Single().Attribute("TYPE")?.Value);
+        Assert.Equal("256", request.Descendants("MAX").Single().Value);
+        Assert.Equal(new[] { "\"Empty Type\"", "\"Sales & Returns\"" },
+            request.Descendants("CHILDOF").Select(row => row.Value).Order(StringComparer.Ordinal));
+        Assert.Equal(2, request.Descendants("TYPE").Count(row => row.Value == "Vouchers : VoucherType"));
+        Assert.Equal(3, request.Descendants("FILTER").Count());
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => _dataSource.ReadTypedVoucherCensusAsync(
+            "http://127.0.0.1:9099", "Books", company, new(2025, 4, 1), new(2026, 12, 21),
+            ["Sales\"Invalid"], default, qualifyUnion: true));
+        Assert.Single(requests);
+    }
+
+    [Fact]
     public async Task ShortRetainedVoucherRangeIncludesNewerRowsInOneRequest()
     {
         var company = Guid.NewGuid();

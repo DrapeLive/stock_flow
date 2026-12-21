@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
@@ -53,6 +54,8 @@ class Program
             return await CaptureMasterEvidenceAsync(args);
         if (args.FirstOrDefault() == "--compare-ledgers")
             return await CompareLedgersAsync(args);
+        if (args.FirstOrDefault() == "--compare-voucher-census" && OperatingSystem.IsWindows())
+            return await CompareVoucherCensusAsync(args);
         if (args.FirstOrDefault() == "--prepare-qualification-profile")
             return await PrepareQualificationProfileAsync(args);
         if (args.FirstOrDefault() == "--qualify-customer-device")
@@ -178,7 +181,7 @@ class Program
             foreach (var component in XmlTallyDataSource.MasterObjectTypes.Keys)
             {
                 var path = Path.Combine(args[3], component + ".xml");
-                if (File.Exists(path))
+                if (File.Exists(path + ".dpapi") || File.Exists(path))
                     captures[component] = ReadLocalExport(path);
             }
             using var transport = new HttpClient();
@@ -270,6 +273,8 @@ class Program
                     pair => new { count = pair.Value.RecordCount, digest = pair.Value.DetailDigest })));
                 return 0;
             }
+            if (!OperatingSystem.IsWindows())
+                throw new PlatformNotSupportedException("Protected evidence export requires Windows.");
             Dictionary<string, XDocument> captures;
             if (invoiceOnly)
             {
@@ -283,10 +288,7 @@ class Program
                     : await source.CaptureMasterEvidenceAsync(args[1], identity, default, customersOnly: args[0] == "--customer-evidence");
             }
             foreach (var (component, xml) in captures)
-            {
-                using var output = new FileStream(Path.Combine(args[3], component + ".xml"), FileMode.CreateNew);
-                xml.Save(output, SaveOptions.DisableFormatting);
-            }
+                WriteProtectedExport(Path.Combine(args[3], component + ".xml.dpapi"), xml);
             Console.WriteLine(JsonSerializer.Serialize(new { captured = captures.Keys }));
             return 0;
         }
@@ -294,6 +296,116 @@ class Program
         {
             Console.Error.WriteLine($"Master evidence capture failed ({ex.GetType().Name}).");
             return 1;
+        }
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    static async Task<int> CompareVoucherCensusAsync(string[] args)
+    {
+        if (args is not [_, var name, var directory, var companyId, var start, var end]
+            || !Guid.TryParse(companyId, out var expectedCompany)
+            || !DateOnly.TryParseExact(start, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var from)
+            || !DateOnly.TryParseExact(end, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var to)
+            || to < from)
+        {
+            Console.Error.WriteLine("Usage: --compare-voucher-census <name> <exact-data-directory> <guid> <from> <through>");
+            return 2;
+        }
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(12));
+        var ct = timeout.Token;
+        var first = from.ToDateTime(TimeOnly.MinValue);
+        var last = to.ToDateTime(TimeOnly.MinValue);
+        const string endpoint = "http://127.0.0.1:9000";
+        using var http = XmlTallyDataSource.LocalReadOnlyClient(endpoint);
+        var log = new CensusDiagnostics();
+        var source = new XmlTallyDataSource(http) { QualificationLog = log };
+        try
+        {
+            var types = await VerifyScopeAsync();
+            var anchors = await ReadAsync("reference-seed", [], union: false);
+            var baseline = await ReadAsync("typed", anchors.Values, union: false);
+            var candidate = await ReadAsync("union", baseline.Values, union: true);
+            var groupsMatch = true;
+            foreach (var sample in Enumerable.Range(1, 3))
+            {
+                var label = $"grouped-union-{sample}";
+                var grouped = await ReadAsync(label, baseline.Values, union: true, grouped: true);
+                groupsMatch &= ReportCoverage(label, grouped);
+            }
+            var closing = await ReadAsync("typed-closing", baseline.Values, union: false);
+            if (!types.SequenceEqual(await VerifyScopeAsync(), StringComparer.Ordinal)
+                || !Matches(baseline, closing))
+                throw new InvalidDataException("Source coverage changed during comparison.");
+            var unionMatches = ReportCoverage("union", candidate);
+            return unionMatches && groupsMatch ? 0 : 1;
+
+            bool ReportCoverage(string label, Dictionary<long, VoucherCensusRow> rows)
+            {
+                var absent = baseline.Keys.Count(id => !rows.ContainsKey(id));
+                var extra = rows.Keys.Count(id => !baseline.ContainsKey(id));
+                var different = baseline.Count(pair => rows.TryGetValue(pair.Key, out var header) && header != pair.Value);
+                Console.WriteLine($"{label} coverage: missing={absent} unexpected={extra} different={different}");
+                return absent == 0 && extra == 0 && different == 0;
+            }
+
+            async Task<string[]> VerifyScopeAsync()
+            {
+                var company = await LocalTallyDiscovery.VerifySelectionAsync(endpoint, name, ct);
+                if (company.Id != expectedCompany)
+                    throw new InvalidDataException("The selected company does not match the expected GUID.");
+                await LocalTallyDiscovery.VerifyInitialCompanyDirectoryAsync(company, directory, ct);
+                return (await source.ReadVoucherTypesForCompanyAsync(endpoint, name, ct))
+                    .Select(type => type.Name).Order(StringComparer.Ordinal).ToArray();
+            }
+
+            async Task<Dictionary<long, VoucherCensusRow>> ReadAsync(
+                string label, IEnumerable<VoucherCensusRow> prior, bool union, bool grouped = false)
+            {
+                log.Reset();
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                var rows = await source.ReadTypedVoucherCensusAsync(endpoint, name, expectedCompany, first, last,
+                    types, ct, prior, anchorPageSize: union ? 224 : 80, qualifyUnion: union, groupUnion: grouped);
+                await source.CompleteTerminalVoucherCensusAsync(endpoint, name, expectedCompany, last, types, rows, ct);
+                Console.WriteLine($"{label}: rows={rows.Count} requests={log.Requests} bytes={log.Bytes}"
+                    + $" elapsedMs={timer.ElapsedMilliseconds} pacingMs={log.PacingMs} headersMs={log.HeadersMs}");
+                return rows;
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Voucher census comparison failed ({ex.GetType().Name}).");
+            return 1;
+        }
+
+        static bool Matches(Dictionary<long, VoucherCensusRow> left, Dictionary<long, VoucherCensusRow> right) =>
+            left.Count == right.Count && left.All(pair => right.TryGetValue(pair.Key, out var row) && row == pair.Value);
+    }
+
+    private sealed class CensusDiagnostics : IFileLogger
+    {
+        public int Requests { get; private set; }
+        public long Bytes { get; private set; }
+        public long PacingMs { get; private set; }
+        public long HeadersMs { get; private set; }
+        public string LogFilePath => "";
+        public void Reset() => (Requests, Bytes, PacingMs, HeadersMs) = (0, 0, 0, 0);
+        public void Error(string message, Exception? ex = null) { }
+        public void Info(string message)
+        {
+            if (!message.StartsWith("TallyXML requestId=", StringComparison.Ordinal)) return;
+            Requests++;
+            Bytes += Metric("responseBytes");
+            PacingMs += Metric("waitMs");
+            HeadersMs += Metric("headersMs");
+
+            long Metric(string name)
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(message, $@"\b{name}=(\d+)");
+                return match.Success && long.TryParse(match.Groups[1].Value, out var value) ? value : 0;
+            }
         }
     }
 
@@ -322,8 +434,45 @@ class Program
         }
     }
 
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    static void WriteProtectedExport(string path, XDocument xml)
+    {
+        using var plain = new MemoryStream();
+        xml.Save(plain, SaveOptions.DisableFormatting);
+        var bytes = plain.ToArray();
+        try
+        {
+            var protectedBytes = ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser);
+            using var output = new FileStream(path, FileMode.CreateNew);
+            output.Write(protectedBytes);
+            output.Flush(flushToDisk: true);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+            CryptographicOperations.ZeroMemory(plain.GetBuffer());
+        }
+    }
+
     static XDocument ReadLocalExport(string path)
     {
+        var protectedPath = path.EndsWith(".dpapi", StringComparison.OrdinalIgnoreCase) ? path : path + ".dpapi";
+        if (File.Exists(protectedPath))
+        {
+            if (!OperatingSystem.IsWindows())
+                throw new PlatformNotSupportedException("Protected evidence import requires Windows.");
+            var bytes = ProtectedData.Unprotect(File.ReadAllBytes(protectedPath), null, DataProtectionScope.CurrentUser);
+            try
+            {
+                using var buffer = new MemoryStream(bytes, writable: false);
+                using var reader = XmlReader.Create(buffer, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
+                return XDocument.Load(reader);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(bytes);
+            }
+        }
         using var input = File.OpenText(path);
         using var cleaned = new StringReader(XmlTallyDataSource.StripInvalidXmlCharacters(input.ReadToEnd()));
         using var xml = XmlReader.Create(cleaned, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });

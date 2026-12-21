@@ -295,12 +295,39 @@ public partial class XmlTallyDataSource
         SpecifyVoucherCollectionDates(document);
         if (voucherType is null)
             return document.ToString(SaveOptions.DisableFormatting);
+        document.Descendants("COLLECTION").Single().Add(VoucherTypeChild(voucherType),
+            new XElement("NATIVEMETHOD", "VoucherTypeName"));
+        return document.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static XElement VoucherTypeChild(string voucherType)
+    {
         if (string.IsNullOrWhiteSpace(voucherType) || voucherType.Length > 256
             || voucherType.Any(c => char.IsControl(c) || c is '"' or '\\'))
             throw new InvalidDataException("The native voucher type cannot be represented in a child collection.");
-        document.Descendants("COLLECTION").Single().Add(new XElement("CHILDOF", $"\"{voucherType}\""),
-            new XElement("NATIVEMETHOD", "VoucherTypeName"));
-        return document.ToString(SaveOptions.DisableFormatting);
+        return new XElement("CHILDOF", $"\"{voucherType}\"");
+    }
+
+    // Qualification only. Native child collections retain the voucher type
+    // scope used by the reference reader, including Optional vouchers.
+    private static string BuildVoucherUnionRequest(string boundedRequest, IReadOnlyList<string> types)
+    {
+        var request = XDocument.Parse(boundedRequest);
+        var union = request.Descendants("COLLECTION").Single();
+        union.Element("TYPE")!.Remove();
+        union.Add(new XElement("NATIVEMETHOD", "VoucherTypeName"));
+        var names = new List<string>(types.Count);
+        foreach (var type in types)
+        {
+            var name = FormattableString.Invariant($"StockFlowVoucherChild{names.Count}");
+            names.Add(name);
+            union.AddAfterSelf(new XElement("COLLECTION", new XAttribute("NAME", name),
+                new XElement("TYPE", "Vouchers : VoucherType"), VoucherTypeChild(type),
+                new XElement("FILTER", "StockFlowExactMaster"),
+                union.Elements("NATIVEMETHOD").Select(method => new XElement(method))));
+        }
+        union.Add(new XElement("COLLECTION", string.Join(", ", names)));
+        return request.ToString(SaveOptions.DisableFormatting);
     }
 
     private static void SpecifyVoucherCollectionDates(XDocument request)
