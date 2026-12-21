@@ -618,7 +618,9 @@ def publish_vouchers(run, capture, ledger_rows=()):
     from .ledger_voucher_sync import BROWSING_SOURCE
     from .ledger_outstandings import voucher_dependencies
     from .services import SyncConflict
-    from .voucher_history import VERIFIED_SOURCE, _find_vouchers, _projection, _protected_references, _staged
+    from .voucher_history import (
+        VERIFIED_SOURCE, _find_vouchers, _persist_projection_batch, _projection, _protected_references, _staged,
+    )
 
     paged = is_paged(capture)
     rows = _staged(run, stream=paged)
@@ -705,6 +707,7 @@ def publish_vouchers(run, capture, ledger_rows=()):
                             or bool(capture.get("routine_authority") and capture.get("verifier_signature")))
     chunks = batched(rows.iterator(chunk_size=200), 200) if paged else (rows,)
     for chunk in chunks:
+        projection_batch = ([], defaultdict(list), timezone.now()) if paged else None
         targets = _find_vouchers(run, [row.external_id for row in chunk])
         matching_jobs = defaultdict(list)
         archived_executions = {}
@@ -823,11 +826,15 @@ def publish_vouchers(run, capture, ledger_rows=()):
                     **{key: evidence[key] for key in ("alter_id", "voucher_date", "voucher_number", "voucher_type", "reference_number")},
                     "party_ledger_name": party.name if party else "", "is_cancelled": evidence["state"] == "CANCELLED",
                     "is_optional": evidence["state"] == "OPTIONAL", "source_transport": VERIFIED_SOURCE,
-                })
+                }, projection_batch=projection_batch)
             row.voucher = target
             if movements_verified and cp and row.disposition == "VERIFIED":
                 outstanding_affected.update(voucher_dependencies(old.evidence if old else {}, evidence))
             outcomes[row.disposition] += 1
+        if projection_batch is not None:
+            _persist_projection_batch(run, projection_batch)
+            for row in chunk:
+                row.voucher_id = row.voucher.pk if row.voucher is not None else None
         TallyVoucherVersion.objects.bulk_update(chunk, ("voucher", "disposition", "evidence"), batch_size=100)
     if balances and not paged:
         scoped = _ledgers(run, balances, capture["company_guid"])

@@ -708,12 +708,22 @@ class ActualFinancialTests(ActivationFixture):
                 finalize_sync(run, actor=self.first.agent)
             self.assertEqual(TallyFinancialCheckpoint.objects.get(pk=checkpoint.pk).publication_id, checkpoint.publication_id)
             self.assertEqual(upload("ledgers", "rows", 1, ledger_pages[1]).status_code, 200)
-            self.assertEqual(finalize_sync(run, actor=self.first.agent).status, "COMPLETED")
+            start = perf_counter()
+            with CaptureQueriesContext(connection) as finalization:
+                self.assertEqual(finalize_sync(run, actor=self.first.agent).status, "COMPLETED")
+            projection_writes = sum(
+                query["sql"].startswith(('INSERT INTO "tally_tallyvoucher" ', 'UPDATE "tally_tallyvoucher" '))
+                for query in finalization.captured_queries
+            )
+            print(f"PAGED_DELTA_FINALIZATION elapsed_ms={(perf_counter() - start) * 1000:.1f} "
+                  f"queries={len(finalization)} projection_writes={projection_writes}")
+            self.assertLess(projection_writes, 20)
             self.assertEqual(finalize_sync(run, actor=self.first.agent).status, "COMPLETED")
         checkpoint.refresh_from_db()
         self.assertEqual((checkpoint.publication_id, checkpoint.record_count), (run.pk, 1002))
         self.assertEqual(run.snapshot.customer_outstandings.get(ledger=self.counter).signed_balance, 126)
         self.assertEqual(run.voucher_versions.count(), 1001)
+        self.assertEqual(run.voucher_versions.filter(voucher__sync_run=run).count(), 1001)
 
     def check_initial_connected_finance(self, with_voucher, *, reactivation=False):
         from rest_framework.exceptions import PermissionDenied, ValidationError

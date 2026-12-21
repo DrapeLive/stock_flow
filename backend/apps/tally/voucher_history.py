@@ -203,6 +203,19 @@ def _bulk_update_batches(model, rows, fields, size):
         model.objects.bulk_update(rows[start:start + size], fields)
 
 
+def _persist_projection_batch(run, projection_batch):
+    created, refreshed, seen_at = projection_batch
+    TallyVoucher.objects.bulk_create(created, batch_size=500)
+    for changes, projections in refreshed.items():
+        if changes:
+            _bulk_update_batches(TallyVoucher, projections, (*changes, "sync_run", "last_seen_at", "updated_at"), 500)
+        else:
+            for offset in range(0, len(projections), 500):
+                TallyVoucher.objects.filter(pk__in=[row.pk for row in projections[offset:offset + 500]]).update(
+                    sync_run=run, last_seen_at=seen_at, updated_at=seen_at,
+                )
+
+
 def _link_published_versions(run, versions):
     if connection.vendor != "postgresql":
         _bulk_update_batches(TallyVoucherVersion, versions, ("voucher",), 500)
@@ -631,16 +644,7 @@ def publish_financial_vouchers(run, snapshot, capture):
         if not window:
             version.save(update_fields=["voucher", "disposition", "evidence"])
     if window:
-        created, refreshed, seen_at = projection_batch
-        TallyVoucher.objects.bulk_create(created, batch_size=500)
-        for changes, projections in refreshed.items():
-            if changes:
-                _bulk_update_batches(TallyVoucher, projections, (*changes, "sync_run", "last_seen_at", "updated_at"), 500)
-            else:
-                for start in range(0, len(projections), 500):
-                    TallyVoucher.objects.filter(pk__in=[row.pk for row in projections[start:start + 500]]).update(
-                        sync_run=run, last_seen_at=seen_at, updated_at=seen_at,
-                    )
+        _persist_projection_batch(run, projection_batch)
         # Normal staged versions already carry their immutable evidence and verified disposition.
         _link_published_versions(run, versions)
         reviewed = [row for row in versions if row.disposition == "HELD" or row.evidence.get("protected_job_id")]
