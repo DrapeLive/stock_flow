@@ -31,7 +31,8 @@ Future<({ItemQR item, Map<String, dynamic>? options, int expiresAt})?>
       ApiClient.commercialRefreshPending) return null;
   final expiresAt = result.state['expires_at'] as int;
   if (expiresAt <= DateTime.now().millisecondsSinceEpoch) return null;
-  final entry = ItemStockEntry.fromJson(result.rows.single);
+  final row = result.rows.single;
+  final entry = ItemQR.fromJson(row);
   final variant = qr.isEmpty
       ? entry.variants.firstOrNull
       : entry.variants
@@ -45,6 +46,7 @@ Future<({ItemQR item, Map<String, dynamic>? options, int expiresAt})?>
         name: entry.name,
         type: entry.type,
         price: entry.price,
+        description: entry.description,
         variants: entry.variants,
         matchedVariantId: variant?.id),
     options:

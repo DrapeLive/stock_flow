@@ -15,6 +15,8 @@ class SyncSignals {
   final ValueNotifier<List<SyncEvent>> catalogue =
       ValueNotifier<List<SyncEvent>>([]);
   final ValueNotifier<int> customers = ValueNotifier<int>(0);
+  final ValueNotifier<SyncEvent?> customerAccessRemoved =
+      ValueNotifier<SyncEvent?>(null);
   final ValueNotifier<int> agents = ValueNotifier<int>(0);
   final ValueNotifier<int> financial = ValueNotifier<int>(0);
   final ValueNotifier<Set<int>> vouchers = ValueNotifier<Set<int>>({});

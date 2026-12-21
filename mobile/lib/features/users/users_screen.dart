@@ -381,6 +381,7 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
 
   Widget _customerTile(Customer c) {
     void openLedger(int id) {
+      Perf.start('tap:customer-ledger', restart: true);
       if (CatalogueSync.isAgent) {
         context.push('/admin/tally/ledger?ledger=$id&customer=${c.id}');
       } else {

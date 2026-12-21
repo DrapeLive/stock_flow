@@ -411,17 +411,25 @@ class SyncClient with WidgetsBindingObserver {
       }
       _scheduleItemSync();
     } else if (event.entity == 'customer' && event.entityId != null) {
-      if (LedgerMirror.enabled && event.isRemoval) {
+      if (event.isRemoval) {
         final session = LedgerMirror.sessionScope();
-        await CatalogueSync.finance.invalidateCustomerFinance(event.entityId!);
-        repos.tally.clearLedgerHistoryStatus();
-        if (session != null) {
-          await LedgerMirror.instance.forgetCustomer(session, event.entityId!);
-        }
-        notify(SyncSignals.instance.financial);
-        if (CatalogueSync.isAgent) {
-          await CatalogueSync.ledgerMasters.invalidateMasterEntitlement();
-          await CatalogueSync.ledgerGroups.invalidateMasterEntitlement();
+        final invalidateFinance =
+            CatalogueSync.finance.invalidateCustomerFinance(event.entityId!);
+        final invalidateProfile = CatalogueSync.directoryEnabled
+            ? CatalogueSync.directory.forgetCustomerDetail(event.entityId!)
+            : Future<void>.value();
+        SyncSignals.instance.customerAccessRemoved.value = event;
+        await Future.wait([invalidateFinance, invalidateProfile]);
+        if (LedgerMirror.enabled) {
+          repos.tally.clearLedgerHistoryStatus();
+          if (session != null) {
+            await LedgerMirror.instance.forgetCustomer(session, event.entityId!);
+          }
+          notify(SyncSignals.instance.financial);
+          if (CatalogueSync.isAgent) {
+            await CatalogueSync.ledgerMasters.invalidateMasterEntitlement();
+            await CatalogueSync.ledgerGroups.invalidateMasterEntitlement();
+          }
         }
       }
       if (CatalogueSync.ordersEnabled && event.isRemoval) {
@@ -429,9 +437,6 @@ class SyncClient with WidgetsBindingObserver {
         SyncSignals.instance.orderDetails.value = {};
       }
       if (CatalogueSync.directoryEnabled) {
-        if (event.isRemoval) {
-          await CatalogueSync.directory.forgetCustomerDetail(event.entityId!);
-        }
         refresh(CatalogueSync.directory);
       } else {
         await _refresh(

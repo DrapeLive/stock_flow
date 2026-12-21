@@ -1813,7 +1813,7 @@ class TallyRepo {
   }
 
   Future<void> syncLedgerHistory() {
-    if (!LedgerMirror.enabled || CatalogueSync.isAgent ||
+    if (!LedgerMirror.enabled ||
         ApiClient.workspace == null || CatalogueSync.owner() == null) {
       return Future.value();
     }

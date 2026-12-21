@@ -181,10 +181,12 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
       List<ItemStockEntry> stockItems = const [];
       var lastKnown = false;
       final offline = ref.read(connectivityProvider).valueOrNull == false;
-      final draftItems = await local?.items() ?? const <OrderItem>[];
-      final retained = _verifyItemAccess
-          ? null
-          : await retainedOrderItem(qr: widget.qr, itemId: widget.itemId);
+      final (draftItems, retained) = await (
+        local?.items() ?? Future.value(const <OrderItem>[]),
+        _verifyItemAccess
+            ? Future.value(null)
+            : retainedOrderItem(qr: widget.qr, itemId: widget.itemId),
+      ).wait;
       if (!mounted ||
           read != _read ||
           revision != ApiClient.commercialReadRevision.value ||
@@ -312,7 +314,12 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
       if (!mounted ||
           read != _read ||
           revision != ApiClient.commercialReadRevision.value) return;
-      final api = ApiClient.mapError(e);
+      final failure = switch (e) {
+        ParallelWaitError(errors: (final AsyncError? draft, final AsyncError? item)) =>
+          draft?.error ?? item?.error ?? e,
+        _ => e,
+      };
+      final api = ApiClient.mapError(failure);
       setState(() {
         _loading = false;
         _data = null;

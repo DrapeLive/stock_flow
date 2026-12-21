@@ -13,6 +13,7 @@ import 'package:printing/printing.dart';
 // ignore: depend_on_referenced_packages
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/core/sync/sync_event.dart';
 import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/core/utils/formatters.dart';
 import 'package:stock_flow_admin/features/tally/accounting_pdf.dart';
@@ -630,6 +631,32 @@ void main() {
     expect(find.text('EX/12-CANCELLED'), findsNothing);
     await tester.pump(refreshDelay);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('customer access removal hides an open ledger before reloading',
+      (tester) async {
+    useTallSurface(tester);
+    const query = {'customer': 12, 'page': 1, 'category': 'all'};
+    mockGet(_statement, query: query, body: _ledger([_row(17, 'Receipt')]));
+    await tester.pumpWidget(const MaterialApp(
+        home: CustomerLedgerScreen(ledgerId: 7, customerId: 12)));
+    await tester.pumpAndSettle();
+    final content = find.text('Example Clothing');
+    expect(content, findsWidgets);
+
+    void revoke(int customer) {
+      SyncSignals.instance.customerAccessRemoved.value = SyncEvent(
+          eventId: 'removed-$customer', sequence: customer, entity: 'customer',
+          entityId: customer, action: 'invalidated', scope: 'company');
+    }
+
+    revoke(20);
+    await tester.pump();
+    expect(content, findsWidgets);
+    revoke(12);
+    await tester.pump();
+    expect(content, findsNothing);
+    expect(find.text('Access to this customer ledger has changed.'), findsOneWidget);
   });
 
   testWidgets('preview and native share recheck the document and share one PDF',

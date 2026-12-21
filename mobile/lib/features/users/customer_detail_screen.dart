@@ -83,6 +83,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   void initState() {
     super.initState();
     SyncSignals.instance.customers.addListener(_onCustomersPublished);
+    SyncSignals.instance.customerAccessRemoved.addListener(_customerAccessRemoved);
     if (CatalogueSync.directoryEnabled) {
       ApiClient.commercialReadRevision.addListener(_changeScope);
       CatalogueSync.orders.directoryRevision.addListener(_refreshRetainedOrders);
@@ -112,6 +113,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   @override
   void dispose() {
     SyncSignals.instance.customers.removeListener(_onCustomersPublished);
+    SyncSignals.instance.customerAccessRemoved.removeListener(_customerAccessRemoved);
     ApiClient.commercialReadRevision.removeListener(_changeScope);
     CatalogueSync.orders.directoryRevision.removeListener(_refreshRetainedOrders);
     _retainedLease?.cancel();
@@ -141,6 +143,11 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     });
   }
 
+  void _customerAccessRemoved() {
+    if (SyncSignals.instance.customerAccessRemoved.value?.entityId ==
+        widget.customerId) _changeScope();
+  }
+
   void _changeScope({bool preserveHistoryPage = false}) {
     _read++;
     _historyLease?.cancel();
@@ -150,6 +157,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     _loading = true;
     _retained = false;
     _retainedLedgerId = null;
+    _pendingRetainedLedgerLink = false;
     _isEditing = false;
     _agents = const [];
     _agent = null;

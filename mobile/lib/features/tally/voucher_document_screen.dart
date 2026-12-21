@@ -66,6 +66,7 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
     if (widget.customerId != null) {
       SyncSignals.instance.customers.addListener(_refresh);
       SyncSignals.instance.financial.addListener(_financialChanged);
+      SyncSignals.instance.customerAccessRemoved.addListener(_customerAccessRemoved);
     }
   }
 
@@ -75,6 +76,7 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
     if (widget.customerId != null) {
       SyncSignals.instance.customers.removeListener(_refresh);
       SyncSignals.instance.financial.removeListener(_financialChanged);
+      SyncSignals.instance.customerAccessRemoved.removeListener(_customerAccessRemoved);
     }
     _publicationRefresh?.cancel();
     _expiry?.cancel();
@@ -95,6 +97,11 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
     _publicationRefresh?.cancel();
     _publicationRefresh = Timer(
         const Duration(milliseconds: 250), () => _refresh(keepVisible: true));
+  }
+
+  void _customerAccessRemoved() {
+    if (SyncSignals.instance.customerAccessRemoved.value?.entityId ==
+        widget.customerId) _refresh();
   }
 
   void _scopeChanged() {
@@ -201,6 +208,7 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
                       ),
                     ),
                     child: AccountingPdfActions(
+                        customerId: widget.customerId,
                         load: () => _load(allowOffline: false)),
                   )
                 : null,

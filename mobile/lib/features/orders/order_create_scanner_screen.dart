@@ -44,9 +44,9 @@ class _OrderCreateScannerScreenState
         revision == ApiClient.commercialReadRevision.value;
     try {
       final local = OrderDraftSession.localFor(widget.customerId);
-      if (local != null) {
-        await local.requireAccess();
-      } else {
+      // The picker checks the local customer's entitlement before rendering
+      // the item or its draft lines. Open the route while that read runs.
+      if (local == null) {
         if (OrderDraftSession.customerId != widget.customerId ||
             OrderDraftSession.orderId == null) {
           throw Exception('Order session not found. Please restart the order.');

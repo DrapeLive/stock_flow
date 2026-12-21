@@ -85,7 +85,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   final _firstPacking = FirstContentTiming();
   _OrderTab _tab = _OrderTab.packing;
   Order? _order;
-  ({Map<String, dynamic> payload, int savedAt, int expiresAt})? _retained;
+  ({Order order, Map<String, dynamic> payload, int savedAt})? _retained;
   Timer? _retainedExpiry;
   bool _loading = true;
   bool _packingMode = false;
@@ -129,7 +129,6 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     super.initState();
     Perf.start('ostatus');
     _load();
-    _loadTransports();
     SyncSignals.instance.transports.addListener(_refreshTransportOptions);
     CatalogueSync.transports.directoryRevision.addListener(_readTransportOptions);
     SyncSignals.instance.orderDetails.addListener(_onOrderChanged);
@@ -232,14 +231,29 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     }
   }
 
-  void _refreshTransportOptions() => _loadTransports(forceRefresh: true);
-  void _readTransportOptions() => _loadTransports();
+  bool _needsTransportLabels(Order order) =>
+      (order.preferredTransport != null &&
+          (order.preferredTransportName ?? '').isEmpty) ||
+      (order.transportCompany != null &&
+          (order.transportCompanyName ?? '').isEmpty);
+
+  void _refreshTransportOptions() => _readTransportOptions(forceRefresh: true);
+
+  void _readTransportOptions({bool forceRefresh = false}) {
+    final order = _order;
+    if (_dispatching || (order != null && _needsTransportLabels(order))) {
+      unawaited(_loadTransports(forceRefresh: forceRefresh));
+    }
+  }
 
   Future<void> _loadTransports({bool forceRefresh = false}) async {
+    final orderId = widget.orderId;
+    final revision = ApiClient.commercialReadRevision.value;
     try {
       final transports =
           await repos.transport.active(forceRefresh: forceRefresh);
-      if (mounted) {
+      if (mounted && orderId == widget.orderId &&
+          revision == ApiClient.commercialReadRevision.value) {
         _transportOptions.value = transports;
         setState(() {
           final pref = _order?.preferredTransport;
@@ -289,8 +303,15 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
             return;
           }
           _retainedExpiry?.cancel();
+          final retained = saved == null
+              ? null
+              : (
+                  order: Order.fromJson(saved.payload),
+                  payload: saved.payload,
+                  savedAt: saved.savedAt,
+                );
           setState(() {
-            _retained = saved;
+            _retained = retained;
             if (localOnly) {
               _loading = false;
               _error = saved == null ? 'This order has not been saved for offline viewing or access has expired.' : null;
@@ -302,7 +323,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                 milliseconds:
                     saved.expiresAt - DateTime.now().millisecondsSinceEpoch),
             () {
-              if (mounted && identical(_retained, saved)) {
+              if (mounted && identical(_retained, retained)) {
                 setState(() {
                   _retained = null;
                   _error = 'Reconnect to verify access to this order.';
@@ -349,6 +370,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
           }
           _loading = false;
         });
+        _readTransportOptions();
         _loadInvoiceSync(order);
         Perf.end('ostatus', 'TTC');
       }
@@ -613,13 +635,17 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         dispatchType = selectedType;
       }
 
+      if (!mounted || orderId != widget.orderId) return;
+      final loadingTransports = _loadTransports();
+      final salesOptions =
+          await repos.order.dispatchSalesLedgers(orderId, workspace);
+      await loadingTransports;
+      if (!mounted || orderId != widget.orderId ||
+          workspace != ApiClient.workspace || ApiClient.commercialRefreshPending) return;
       var transport = _dispatchTransport;
       var transportLabel =
           _transports.where((row) => row.id == transport).firstOrNull?.name;
       var lr = _lrNumber;
-      if (!mounted || orderId != widget.orderId) return;
-      final salesOptions =
-          await repos.order.dispatchSalesLedgers(orderId, workspace);
       final salesLedgerRequired = salesOptions['required'] == true;
       final stockFlowOnlyAvailable =
           salesOptions['stockflow_only_available'] == true;
@@ -1282,8 +1308,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         ),
       );
     }
-    final order =
-        _order ?? (saved == null ? null : Order.fromJson(saved.payload));
+    final order = _order ?? saved?.order;
     if (order == null) {
       return Scaffold(
         backgroundColor: Colors.white,
@@ -1305,24 +1330,11 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     }
     final isAgent = ref.watch(sessionProvider.select((s) => s?.user.role == 'AGENT'));
     final shownItems = isAgent ? order.items : _shownItems(order.items);
-    _firstContent.submit('order-detail', context);
+    _firstContent.submit('order-detail', context,
+        navigationTag: 'tap:order-detail');
     if (!isAgent && _tab == _OrderTab.packing && shownItems.isNotEmpty) {
       _firstPacking.submit('packing', context);
     }
-    final transports = saved == null
-        ? _transports
-        : [
-            if (order.preferredTransport != null &&
-                order.preferredTransportName != null)
-              Transport(
-                  id: order.preferredTransport!,
-                  name: order.preferredTransportName!),
-            if (order.transportCompany != null &&
-                order.transportCompanyName != null)
-              Transport(
-                  id: order.transportCompany!,
-                  name: order.transportCompanyName!),
-          ];
     final savedLogs = saved == null
         ? null
         : (saved.payload['history'] as List?)
@@ -1379,7 +1391,10 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                       ),
                     ),
                   ),
-                _OrderSummaryCard(order: order, transports: transports, archiveDataset: widget.archiveDataset),
+                _OrderSummaryCard(
+                    order: order,
+                    transports: saved == null ? _transports : const [],
+                    archiveDataset: widget.archiveDataset),
                 if (saved == null && widget.archiveDataset == null && order.status != 'DRAFT')
                   Align(
                     alignment: Alignment.centerLeft,
@@ -1450,6 +1465,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                   expanded: _logsExpanded,
                   loading: saved == null && _logsLoading,
                   logs: saved == null ? _logs : savedLogs ?? const [],
+                  retained: saved != null,
                   onToggle: () {
                     setState(() => _logsExpanded = !_logsExpanded);
                     if (saved == null && !_logsExpanded) _loadLogs();
@@ -1832,9 +1848,10 @@ class _OrderSummaryCard extends StatelessWidget {
     }
   }
 
-  String _label(int? id) => transports
-      .firstWhere((t) => t.id == id, orElse: () => Transport(id: -1, name: ''))
-      .name;
+  String _label(int? id, String? recordedName) =>
+      transports.where((t) => t.id == id).firstOrNull?.name ??
+      recordedName ??
+      '';
 
   @override
   Widget build(BuildContext context) {
@@ -1842,8 +1859,10 @@ class _OrderSummaryCard extends StatelessWidget {
     final agent = order.agent;
     final status = OrderStatus.from(order.status);
     final expected = order.expectedDeliveryDate ?? '';
-    final preferred = _label(order.preferredTransport);
-    final dispatchTransport = _label(order.transportCompany);
+    final preferred =
+        _label(order.preferredTransport, order.preferredTransportName);
+    final dispatchTransport =
+        _label(order.transportCompany, order.transportCompanyName);
     final lrNumber = order.lrNumber ?? '';
 
     return Container(
@@ -2415,11 +2434,13 @@ class _OrderLogsSection extends StatelessWidget {
     required this.loading,
     required this.logs,
     required this.onToggle,
+    required this.retained,
   });
   final bool expanded;
   final bool loading;
   final List<OrderLog> logs;
   final VoidCallback onToggle;
+  final bool retained;
 
   @override
   Widget build(BuildContext context) {
@@ -2438,9 +2459,9 @@ class _OrderLogsSection extends StatelessWidget {
                 children: [
                   const Icon(Icons.history, size: 16, color: Color(0xFF4B5563)),
                   const SizedBox(width: 8),
-                  const Text(
-                    'View Activity Logs',
-                    style: TextStyle(
+                  Text(
+                    retained ? 'Latest saved activity' : 'View Activity Logs',
+                    style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w500,
                         color: Color(0xFF4B5563)),

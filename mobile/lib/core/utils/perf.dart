@@ -51,9 +51,9 @@ class Perf {
     });
   }
 
-  static void start(String tag) {
+  static void start(String tag, {bool restart = false}) {
     if (!enabled) return;
-    if (_sw.containsKey(tag)) return;
+    if (!restart && _sw.containsKey(tag)) return;
     _sw[tag] = Stopwatch()..start();
   }
 
@@ -78,7 +78,7 @@ class FirstContentTiming {
   Stopwatch? _watch;
   bool _scheduled = false;
 
-  void submit(String tag, BuildContext context) {
+  void submit(String tag, BuildContext context, {String? navigationTag}) {
     final watch = _watch;
     if (watch == null || _scheduled) return;
     final route = ModalRoute.of(context);
@@ -89,6 +89,9 @@ class FirstContentTiming {
       if (!context.mounted || route?.isCurrent == false) return;
       _watch = null;
       watch.stop();
+      if (navigationTag != null) {
+        Perf.end(navigationTag, 'tap callback to populated frame');
+      }
       Perf.log('frame:$tag',
           'first populated frame submitted = ${watch.elapsedMilliseconds}ms');
     });

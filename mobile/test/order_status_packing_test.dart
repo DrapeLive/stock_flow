@@ -124,6 +124,24 @@ void main() {
     addTearDown(container.dispose);
   });
 
+  testSessionWidgets('Order summary uses the recorded transport name',
+      (tester) async {
+    var transportReads = 0;
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(onRequest: (options, next) {
+      if (options.path == '/api/transports/active/') transportReads++;
+      next.next(options);
+    }));
+    useTallSurface(tester);
+    final order = _packedOrderJson()
+      ..['preferred_transport'] = 17
+      ..['preferred_transport_name'] = 'Recorded transport';
+
+    await _pumpOrderStatus(tester, container, order);
+
+    expect(find.text('Recorded transport'), findsOneWidget);
+    expect(transportReads, 0);
+  });
+
   testSessionWidgets('agent summary shows all items without warehouse controls',
       (tester) async {
     useTallSurface(tester);

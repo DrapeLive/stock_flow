@@ -11,6 +11,7 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/sync/sync_signals.dart';
 import '../../core/utils/formatters.dart';
 import 'tally_ui.dart';
 
@@ -503,9 +504,11 @@ class AccountingPdfActions extends StatefulWidget {
   const AccountingPdfActions(
       {super.key,
       required this.load,
+      this.customerId,
       this.statement = false,
       this.enabled = true});
   final Future<AccountingData> Function() load;
+  final int? customerId;
   final bool statement;
   final bool enabled;
 
@@ -520,7 +523,15 @@ class _AccountingPdfActionsState extends State<AccountingPdfActions> {
     if (_busy) return;
     setState(() => _busy = true);
     final scope = ApiClient.commercialReadRevision.value;
+    final customerId = widget.customerId;
+    final removed = SyncSignals.instance.customerAccessRemoved;
+    final customerAccess = ValueNotifier(true);
+    void revokeCustomerAccess() {
+      if (removed.value?.entityId == customerId) customerAccess.value = false;
+    }
+    if (customerId != null) removed.addListener(revokeCustomerAccess);
     bool current() =>
+        customerAccess.value &&
         scope == ApiClient.commercialReadRevision.value &&
         !ApiClient.commercialRefreshPending;
     try {
@@ -544,9 +555,12 @@ class _AccountingPdfActionsState extends State<AccountingPdfActions> {
       final filename = accountingFilename(data, statement: widget.statement);
       if (preview) {
         await Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (context) => ValueListenableBuilder(
-                valueListenable: ApiClient.commercialReadRevision,
-                builder: (context, _, child) => TallyPage(
+            builder: (context) => AnimatedBuilder(
+                animation: Listenable.merge([
+                  ApiClient.commercialReadRevision,
+                  customerAccess,
+                ]),
+                builder: (context, child) => TallyPage(
                       title: 'PDF preview',
                       body: mounted && current()
                           ? PdfPreview(
@@ -600,6 +614,8 @@ class _AccountingPdfActionsState extends State<AccountingPdfActions> {
         ));
       }
     } finally {
+      if (customerId != null) removed.removeListener(revokeCustomerAccess);
+      customerAccess.dispose();
       if (mounted) setState(() => _busy = false);
     }
   }

@@ -1144,6 +1144,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                             _viewedIds.contains(o.id),
                                         pulse: _pulse,
                                         onTap: () async {
+                                          Perf.start('tap:order-detail',
+                                              restart: true);
                                           if (savedRows.isEmpty) _markViewed(o);
                                           await context.push(
                                               '/admin/order/status/${o.id}');

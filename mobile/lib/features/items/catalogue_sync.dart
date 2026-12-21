@@ -370,7 +370,6 @@ class CatalogueSync {
   Future<RetainedLedgerTarget?> retainedLedger(int customer) async {
     if (!_customerFinance ||
         !AppConfig.localFinancial ||
-        isAgent ||
         _revokingCustomers.contains(customer) ||
         ApiClient.commercialRefreshPending) return null;
     final owner = _owner();
@@ -380,6 +379,7 @@ class CatalogueSync {
     final target = saved?.row['ledger_history'];
     if (generation != _generation ||
         owner != _owner() ||
+        _revokingCustomers.contains(customer) ||
         ApiClient.commercialRefreshPending ||
         target is! Map ||
         target['ledger_id'] is! int ||

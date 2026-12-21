@@ -111,6 +111,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     ApiClient.commercialReadRevision.addListener(_workspaceChanged);
     SyncSignals.instance.financial.addListener(_scheduleReload);
     SyncSignals.instance.customers.addListener(_scheduleReload);
+    SyncSignals.instance.customerAccessRemoved.addListener(_customerAccessRemoved);
     _load();
   }
 
@@ -119,6 +120,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     ApiClient.commercialReadRevision.removeListener(_workspaceChanged);
     SyncSignals.instance.financial.removeListener(_scheduleReload);
     SyncSignals.instance.customers.removeListener(_scheduleReload);
+    SyncSignals.instance.customerAccessRemoved.removeListener(_customerAccessRemoved);
     _debounce?.cancel();
     _updates?.cancel();
     _savedLease?.cancel();
@@ -129,6 +131,22 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
   }
 
   void _reload() => unawaited(_load());
+
+  void _customerAccessRemoved() {
+    if (SyncSignals.instance.customerAccessRemoved.value?.entityId !=
+        widget.customerId || widget.customerId == null) return;
+    _generation++;
+    _updates?.cancel();
+    _debounce?.cancel();
+    _savedLease?.cancel();
+    setState(() {
+      _data = {};
+      _offline = false;
+      _loading = false;
+      _ordersOpened = _showOrders = false;
+      _error = 'Access to this customer ledger has changed.';
+    });
+  }
 
   void _scheduleReload() {
     _updates?.cancel();
@@ -360,7 +378,8 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
   @override
   Widget build(BuildContext context) {
     if (!_showOrders && _data.isNotEmpty && _error == null) {
-      _firstContent.submit('customer-ledger', context);
+      _firstContent.submit('customer-ledger', context,
+          navigationTag: 'tap:customer-ledger');
     }
     final linked = widget.customerId != null && !widget.embedded;
     final complete = _data['complete'] == true;
@@ -386,6 +405,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
           data: FilledButtonThemeData(style: _orangeButton()),
           child: AccountingPdfActions(
             load: _statementPdfData,
+            customerId: widget.customerId,
             statement: true,
             enabled: complete && !_offline && !_loading && _error == null,
           ),
