@@ -287,6 +287,23 @@ public class XmlStabilityTests
     }
 
     [Fact]
+    public async Task VoucherHeadersRejectAWellFormedBodyShorterThanDeclared()
+    {
+        const string response = "<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY><DATA><COLLECTION/></DATA></BODY></ENVELOPE>";
+        var handler = new Handler((_, _) => Task.FromResult(response), xml =>
+        {
+            var content = new StringContent(xml, Encoding.UTF8, "text/xml");
+            content.Headers.ContentLength = Encoding.UTF8.GetByteCount(xml) + 1;
+            return content;
+        });
+        var source = new XmlTallyDataSource(new HttpClient(handler));
+        var day = new DateTime(2026, 12, 12);
+        await Assert.ThrowsAsync<IOException>(() => source.ReadTypedVoucherCensusAsync(
+            Url, "Acme", Guid.NewGuid(), day, day, ["Sales"], default));
+        Assert.True(XmlTallyDataSource.IsProviderHeld(Url));
+    }
+
+    [Fact]
     public async Task LedgerOutstandingsSkipsAnUnsupportedIdentityReplyWithoutHoldingTheCompany()
     {
         var company = Guid.NewGuid();

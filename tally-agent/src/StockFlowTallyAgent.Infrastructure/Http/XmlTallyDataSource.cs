@@ -1360,8 +1360,8 @@ public partial class XmlTallyDataSource : ITallyDataSource
 
             XDocument xml;
             // A framed, read-only report can finish successfully at the transport layer and still return unusable data.
-            if (outstandingReport && declared is not null && declared != size)
-                throw new IOException("Tally did not finish sending Ledger Outstandings.");
+            if (declared is not null && declared != size)
+                throw new IOException("Tally did not finish sending the declared XML response.");
             var reportCompleted = (outstandingReport || allowEmptyReport) && verifyRecovery is null && operation == "export" && size > 0
                 && (declared == size || declared is null && response.Headers.TransferEncodingChunked == true)
                 && !deadline.IsCancellationRequested;
