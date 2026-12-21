@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -82,13 +84,19 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
   });
 
-  test('renders a PDF for all 57 lines and keeps the order totals', () async {
+  test('embeds the supplied logo in the multipage order form PDF', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     final form = OrderForm.fromJson(_formJson());
     expect(form.pieces, 456);
     expect(form.taxPaise, 1140000);
     expect(form.cells(form.order.items.first).last, '4,000.00');
-    final bytes = await renderOrderForm(form, null);
+    final logo = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAE'
+      'hQGAhKmMIQAAAABJRU5ErkJggg==',
+    );
+    final bytes = await renderOrderForm(form, logo);
     expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+    expect(
+        RegExp(r'/Subtype\s*/Image\b').hasMatch(latin1.decode(bytes)), isTrue);
   });
 }

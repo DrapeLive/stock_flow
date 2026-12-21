@@ -1,13 +1,12 @@
 import 'dart:typed_data';
 
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:printing/printing.dart';
 
 import '../../core/api/api_client.dart';
-import '../../core/config/app_config.dart';
 import '../../core/utils/status_maps.dart';
+import '../../data/company_logo.dart';
 import '../../shared/widgets.dart';
 import 'order_form.dart';
 
@@ -56,7 +55,7 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
       );
       final form = OrderForm.fromJson(response.data!);
       if (!mounted || !_current || revision != _revision) return;
-      final logoRequest = _loadLogo(form.brand['logo_url']);
+      final logoRequest = loadCompanyLogo(form.brand['logo_url']);
       setState(() {
         _form = form;
         _logoRequest = logoRequest;
@@ -70,30 +69,6 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
     } finally {
       if (mounted && revision == _revision) setState(() => _loading = false);
     }
-  }
-
-  Future<Uint8List?> _loadLogo(Object? url) async {
-    try {
-      final origin = Uri.parse(AppConfig.baseUrl);
-      final uri = origin.resolve(url?.toString() ?? '');
-      if (uri.scheme != origin.scheme ||
-          uri.origin != origin.origin ||
-          uri.userInfo.isNotEmpty ||
-          !uri.path.startsWith('/media/brands/')) {
-        return null;
-      }
-      final response = await ApiClient.dio.get<List<int>>(
-        uri.path,
-        options: Options(responseType: ResponseType.bytes),
-      );
-      final data = response.data;
-      if (data != null && data.length <= 1024 * 1024) {
-        return Uint8List.fromList(data);
-      }
-    } catch (_) {
-      // The order content is available even when the logo isn't.
-    }
-    return null;
   }
 
   Future<void> _pdf({required bool share}) async {

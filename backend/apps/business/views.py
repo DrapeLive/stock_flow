@@ -1,16 +1,17 @@
 from django.utils import timezone
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 from rest_framework.permissions import IsAuthenticated
-from apps.accounts.permissions import IsSuperuser, check_admin_pin
+from apps.accounts.permissions import IsAdmin, IsSuperuser, check_admin_pin
 from apps.items.models import Item
 from apps.accounts.models import User
 from .models import Brand
 from apps.customers.models import Customer
-from .serializers import BrandSerializer
+from .serializers import BrandSerializer, CompanyLogoSerializer
 
 
 class BrandViewSet(ModelViewSet):
@@ -18,9 +19,28 @@ class BrandViewSet(ModelViewSet):
     serializer_class = BrandSerializer
 
     def get_permissions(self):
+        if self.action == 'company_profile':
+            return [IsAdmin()]
         if self.request.method in ['POST', 'PUT', 'PATCH', 'DELETE']:
             return [IsSuperuser()]
         return [IsAuthenticated()]
+
+    @action(detail=False, methods=['get', 'patch'], url_path='profile')
+    @transaction.atomic
+    def company_profile(self, request):
+        brands = self.get_queryset()
+        if request.method == 'PATCH':
+            brands = brands.select_for_update()
+        brand = get_object_or_404(brands, pk=request.user.brand_id)
+        context = self.get_serializer_context()
+        if request.method == 'PATCH':
+            serializer = CompanyLogoSerializer(brand, data=request.data, context=context)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+        return Response(
+            CompanyLogoSerializer(brand, context=context).data,
+            headers={'Cache-Control': 'private, no-store'},
+        )
 
     @action(detail=True, methods=["get"])
     def delete_info(self, request, pk=None):

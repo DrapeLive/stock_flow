@@ -15,6 +15,7 @@ import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
 import 'archived_item_card.dart';
+import 'company_logo_card.dart';
 
 /// Mirrors `components/pages/profile/ProfilePage.tsx` (admin context).
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -183,7 +184,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             _header(user, displayName, profileOnly: profileOnly),
             Expanded(
               child: profileOnly || _tab == 'profile'
-                  ? _profileTab(user, displayName)
+                  ? _profileTab(user, displayName, sessionUser)
                   : _tab == 'settings'
                       ? _settingsTab()
                       : _archivesTab(),
@@ -290,7 +291,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
-  Widget _profileTab(AuthUser user, String displayName) {
+  Widget _profileTab(AuthUser user, String displayName, AuthUser? sessionUser) {
     final infoRows = <({
       IconData icon,
       Color iconBg,
@@ -324,6 +325,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (sessionUser?.role == 'ADMIN' && sessionUser?.brandId != null) ...[
+          CompanyLogoCard(key: ValueKey((sessionUser!.id, sessionUser.brandId))),
+          const SizedBox(height: 12),
+        ],
         Container(
           decoration: BoxDecoration(
             color: Colors.white,

@@ -5,7 +5,6 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../core/utils/formatters.dart';
-import '../../core/utils/status_maps.dart';
 import '../../models/models.dart';
 
 class OrderForm {
@@ -27,10 +26,11 @@ class OrderForm {
   int get taxPaise => (subtotalPaise * gstRate / 100).round();
   String get brandName =>
       s(brand['name']).isEmpty ? 'StockFlow' : s(brand['name']);
-  String get address => [
+  List<String> get addressLines => [
         s(brand['address_line1']),
         s(brand['address_line2']),
-      ].where((line) => line.isNotEmpty).join(', ');
+      ].where((line) => line.isNotEmpty).toList();
+  String get address => addressLines.join(', ');
   String get date {
     final date = DateTime.tryParse(order.createdAt);
     return date == null ? '' : DateFormat('d MMM y').format(date.toLocal());
@@ -46,7 +46,7 @@ class OrderForm {
 
   static const columns = ['Item', 'Size', 'Price', 'Qty', 'Amount'];
 
-  List<String> cells(OrderItem line) {
+  List<String> cells(OrderItem line, {bool forPdf = false}) {
     final rate = num.tryParse(line.itemPrice ?? '');
     final perSet = line.pieceCount ?? 1;
     final number =
@@ -59,8 +59,13 @@ class OrderForm {
       ].join(' '),
       line.displaySizeGroup ?? '—',
       if (rate == null) '—' else number.format(rate),
-      '${line.quantity}×$perSet',
-      if (rate == null) '—' else number.format(rate * line.quantity * perSet),
+      forPdf ? '${line.quantity} x $perSet' : '${line.quantity}×$perSet',
+      if (rate == null)
+        '—'
+      else if (forPdf)
+        formatInr(rate * line.quantity * perSet)
+      else
+        number.format(rate * line.quantity * perSet),
     ];
   }
 }
@@ -85,112 +90,114 @@ Future<Uint8List> _buildPdf(
       // A missing or unsupported logo leaves the company name visible.
     }
   }
-  pw.Widget contact(String label, String name, String? number) => pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: [
-          pw.Text(label, style: const pw.TextStyle(color: PdfColors.grey700)),
-          pw.Text(name, style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
-          if ((number ?? '').isNotEmpty) pw.Text(number!),
-        ],
-      );
-  pw.Widget amount(String label, String value, {bool emphasis = false}) =>
-      pw.Padding(
-        padding: const pw.EdgeInsets.symmetric(vertical: 3),
-        child: pw.Row(
-          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-          children: [
-            pw.Text(label,
-                style: pw.TextStyle(
-                    fontWeight:
-                        emphasis ? pw.FontWeight.bold : pw.FontWeight.normal)),
-            pw.Text(value,
-                style: pw.TextStyle(
-                    fontWeight:
-                        emphasis ? pw.FontWeight.bold : pw.FontWeight.normal)),
-          ],
-        ),
-      );
+  final status = form.order.status;
+  final date = DateTime.tryParse(form.order.createdAt)?.toLocal();
+  final customer = form.order.customer;
+  final agent = form.order.agent;
+  final boldText = pw.TextStyle(fontWeight: pw.FontWeight.bold);
+
+  pw.Widget contact(String label, String name, String? number) =>
+      pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        pw.Text(label, style: boldText),
+        pw.Text(name),
+        if (number?.isNotEmpty ?? false) pw.Text(number!),
+      ]);
+
   pdf.addPage(pw.MultiPage(
     pageFormat: PdfPageFormat.a4,
-    // The table paginates across the entire order.
     maxPages: form.order.items.length + 2,
-    margin: const pw.EdgeInsets.all(34),
+    margin: const pw.EdgeInsets.all(56),
     theme: pw.ThemeData.withFont(
-        base: pw.Font.ttf(regular), bold: pw.Font.ttf(bold)),
-    footer: (context) => pw.Align(
-      alignment: pw.Alignment.centerRight,
-      child: pw.Text('${context.pageNumber} / ${context.pagesCount}',
-          style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+      base: pw.Font.ttf(regular),
+      bold: pw.Font.ttf(bold),
     ),
     build: (_) => [
-      pw.Row(children: [
-        if (mark != null)
-          pw.Padding(
-            padding: const pw.EdgeInsets.only(right: 16),
-            child:
-                pw.Image(mark, width: 58, height: 58, fit: pw.BoxFit.contain),
-          ),
-        pw.Expanded(
-            child: pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
-          children: [
-            pw.Text(form.brandName,
-                style:
-                    pw.TextStyle(fontSize: 21, fontWeight: pw.FontWeight.bold)),
-            if (form.address.isNotEmpty) pw.Text(form.address),
-            if (s(form.brand['phone']).isNotEmpty)
-              pw.Text(s(form.brand['phone'])),
-            if (s(form.brand['email']).isNotEmpty)
-              pw.Text(s(form.brand['email'])),
-          ],
-        )),
-      ]),
-      pw.Divider(height: 24, color: PdfColors.grey400),
-      pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-        pw.Text('Purchase order #${form.order.id}',
-            style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
-        pw.Text(form.date),
-      ]),
-      if (OrderStatus.from(form.order.status) != OrderStatus.unknown)
-        pw.Text(OrderStatus.from(form.order.status).label),
-      pw.SizedBox(height: 14),
-      pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-        pw.Expanded(
-            child: contact('Customer', form.order.customer.name,
-                form.order.customer.contact)),
-        if (form.order.agent.id != 0)
+      pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children: [
+          if (mark != null)
+            pw.Padding(
+              padding: const pw.EdgeInsets.only(right: 16),
+              child: pw.Image(mark,
+                  width: 100, height: 100, fit: pw.BoxFit.contain),
+            ),
           pw.Expanded(
-              child: contact(
-                  'Agent', form.order.agent.name, form.order.agent.contact)),
-      ]),
-      pw.SizedBox(height: 16),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.end,
+              children: [
+                pw.Text(form.brandName,
+                    textAlign: pw.TextAlign.right,
+                    style: boldText.copyWith(fontSize: 22)),
+                pw.SizedBox(height: 5),
+                for (final line in form.addressLines)
+                  pw.Text(line, textAlign: pw.TextAlign.right),
+                if (s(form.brand['phone']).isNotEmpty)
+                  pw.Text(s(form.brand['phone']),
+                      textAlign: pw.TextAlign.right),
+                if (s(form.brand['email']).isNotEmpty)
+                  pw.Text(s(form.brand['email']),
+                      textAlign: pw.TextAlign.right),
+              ],
+            ),
+          ),
+        ],
+      ),
+      pw.SizedBox(height: 15),
+      pw.Divider(height: 18, color: PdfColors.black, thickness: .8),
+      pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.center,
+        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+        children: [
+          pw.Text('ORDER FORM', style: boldText.copyWith(fontSize: 18)),
+          pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
+            pw.Text('Order Form #${form.order.id}'),
+            if (status != null && status.isNotEmpty)
+              pw.Text('Status : $status'),
+            if (date != null)
+              pw.Text('Date : ${DateFormat('dd/MM/yyyy').format(date)}'),
+          ]),
+        ],
+      ),
+      pw.SizedBox(height: 22),
+      contact('CUSTOMER', customer.name, customer.contact),
+      if (agent.id != 0) ...[
+        pw.SizedBox(height: 20),
+        contact('AGENT', agent.name, agent.contact),
+      ],
+      pw.SizedBox(height: 20),
       pw.TableHelper.fromTextArray(
         headers: OrderForm.columns,
-        data: form.order.items.map(form.cells).toList(),
-        columnWidths: const {0: pw.FlexColumnWidth(2.4)},
-        cellAlignments: const {
-          2: pw.Alignment.centerRight,
-          3: pw.Alignment.centerRight,
-          4: pw.Alignment.centerRight,
+        data: form.order.items
+            .map((line) => form.cells(line, forPdf: true))
+            .toList(),
+        columnWidths: const {
+          0: pw.FlexColumnWidth(30),
+          1: pw.FlexColumnWidth(15),
+          2: pw.FlexColumnWidth(18),
+          3: pw.FlexColumnWidth(13),
+          4: pw.FlexColumnWidth(24),
         },
-        headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
-        headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
-        border: const pw.TableBorder(
-          horizontalInside: pw.BorderSide(color: PdfColors.grey300, width: .5),
+        cellAlignment: pw.Alignment.centerLeft,
+        cellPadding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+        border: pw.TableBorder.all(color: PdfColors.black, width: .65),
+      ),
+      pw.SizedBox(height: 20),
+      pw.Align(
+        alignment: pw.Alignment.centerRight,
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.end,
+          children: [
+            pw.Text('TOTAL PIECES : ${form.pieces}'),
+            pw.Text('SUBTOTAL : ${form.subtotal}'),
+            pw.Text('${form.taxLabel} : ${form.tax}'),
+            pw.SizedBox(height: 5),
+            pw.Text('TOTAL : ${form.total}',
+                style: boldText.copyWith(fontSize: 16)),
+          ],
         ),
       ),
-      pw.SizedBox(height: 12),
-      pw.Container(
-        alignment: pw.Alignment.centerRight,
-        child: pw.SizedBox(
-            width: 225,
-            child: pw.Column(children: [
-              amount('Subtotal', form.subtotal),
-              amount(form.taxLabel, form.tax),
-              pw.Divider(color: PdfColors.grey400),
-              amount('Order total', form.total, emphasis: true),
-            ])),
-      ),
+      pw.SizedBox(height: 30),
+      pw.Center(child: pw.Text('Thank you for your business!')),
     ],
   ));
   return pdf.save();
