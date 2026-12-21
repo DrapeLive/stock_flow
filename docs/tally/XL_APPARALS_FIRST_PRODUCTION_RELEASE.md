@@ -1,0 +1,77 @@
+# XL Apparals first production release
+
+**NO-GO.** This runbook prepares the release. Execute production actions only after the named blockers are closed and deployment is explicitly approved. Trusted Network and further speed work are deferred.
+
+## Release preflight
+
+| Surface | Current evidence and gate |
+| --- | --- |
+| Windows | The 1.0.66 test MSI passed publisher, product and upgrade-family checks. First use on the Windows test host requires a checked migration, verifier identity, preserved receipts and checkpoint, Local-only inspection and an automatic sync after restart. Customer signing and its approved SQLCipher runtime remain separate. |
+| Storage and recovery | The last elevated evidence showed C: and D: fully encrypted with protection Off. The owner must verify recovery escrow and authorize any protector change. Confirm active protection for every production database, media, staging and connector volume. Qualify recovery against an approved independent host. |
+| Android | The release gate requires the approved Android signer and standard package identity. No production signer was present in this session. Run update continuity and offline acceptance on the actual signed artifact. |
+| Web and backend | Build candidates can be prepared locally. The production host, origin, credentials, storage identities and isolated deployment proof require operator confirmation. Verify same-origin HTTPS, WSS, browser sessions and installed PWA behavior. |
+| Accounting and offline | Existing test evidence remains scoped to its test build and workspace. Freeze accounting claims during cutover. Prove exact first-company enrollment, ledger and voucher reconciliation, restart recovery, retained access and realtime catch-up on the approved release. |
+
+For release signing, independent recovery and the connector rollback boundary, use [Tally storage and recovery gates](PHASE_13_RECOVERY_GATES.md). For the mobile, browser and realtime acceptance scope, use [mandatory offline and realtime gates](../OFFLINE_REALTIME_RELEASE_GATES.md).
+
+## Windows test upgrade
+
+The DPAPI rollback snapshot `pre-upgrade-20261222-013157.db.dpapi` lives with the 1.0.66 test MSI in the local development build directory. Its SQLite integrity check passed. It contains 29,118,464 bytes, 56 settings rows and 18 acknowledged ledger records. The plaintext SHA-256 is `5c83c30ea9ca427c9ec03bcfdc0c0e086267a482b23602e25c0d6d186cfd76fa`. The existing backup utility decrypted it and matched the hash under the original Windows user. The snapshot was taken through SQLite with no plaintext staging file. It is a same-account rollback artifact. Preserve it separately from an independent recovery archive.
+
+Exit the old connector from the tray after sync is idle and verify the protected verifier is neither running nor queued. If new work has been committed since the snapshot, refresh and verify the rollback backup before migration. Install signed 1.0.66 as administrator under the original Windows account. Confirm the installed verifier uses the matching test profile and endpoint. Open the connector as the original Windows user. Check the encrypted database header and key file, identity, local receipts, queued work and server checkpoints. Inspect Local-only policy and wait for the scheduler to complete a normal sync. An app version or successful installer exit alone cannot pass these checks.
+
+The test workspace baseline was `dataset:1@19`, publication 460 with 2,123 vouchers. The earlier disposable fixture retained publication 453 with 1,003 vouchers. They are distinct acceptance scopes. Do not switch the active workspace as part of migration verification.
+
+## Build and stage
+
+Use the committed release revision throughout. Stage the single configurable customer MSI through the approved publisher and runtime inputs documented in the recovery runbook. Keep the test MSI restricted to the test backend. Supply the Android signing variables through the approved runner as documented in [Android release signing](PHASE_13_S03_ANDROID_RELEASE_SIGNING.md).
+
+```powershell
+# Android. Run from mobile after setting the approved HTTPS API origin.
+flutter build apk --release --dart-define="API_BASE_URL=$approvedApiOrigin" `
+    --dart-define=REALTIME_SYNC=true --dart-define=LOCAL_CATALOGUE=true `
+    --dart-define=LOCAL_DIRECTORY=true --dart-define=LOCAL_ORDERS=true `
+    --dart-define=LOCAL_FINANCIAL=true --dart-define=ROTATING_SESSIONS=true
+& $aapt dump badging $productionApk
+& $apksigner verify --print-certs $productionApk
+
+# Web. Run from frontend with the locked dependencies installed.
+$env:NEXT_PUBLIC_BROWSER_SESSION='true'
+$env:NEXT_PUBLIC_LOCAL_CATALOGUE='true'
+$env:NEXT_PUBLIC_LOCAL_DIRECTORY='true'
+$env:NEXT_PUBLIC_LOCAL_ORDERS='true'
+Remove-Item Env:NEXT_PUBLIC_WS_BASE_URL -ErrorAction SilentlyContinue
+npm.cmd run build
+```
+
+Compare APK package ID, approved signing fingerprint and version to the release record. Record all artifact digests. Serve the web build with `/api/` and `/ws/` on its own HTTPS origin. Keep browser financial retention online-only and prevent caching private responses. Route WSS to ASGI with Redis and cursor recovery. Verify the signed native entitlement caps authorized access at eight hours and preserves offline continuity and scope checks.
+
+Local candidates are under `D:\dev-cache\stockflow-development-builds\xl-apparals-first-production-local`.
+
+| Artifact | Verification |
+| --- | --- |
+| `xl-apparals-web-local.tar.gz` | Next.js build `DJEcVC-kTIcH0dbZ8UX6u` passed compilation and TypeScript. Its loopback landing page and manifest returned HTTP 200. Webpack was used for the staged dependency junction. SHA-256 `9f1f48bbc862c8a23abb374f387dcb91799cf89bfaac620227abd4a09b671b5`. |
+| `xl-apparals-backend-local.tar` | Image `stockflow-backend:first-xl-release-candidate`. The network-isolated Django security check passed with zero warnings. The full deployment check returned no errors and reported 337 warnings, including existing OpenAPI schema diagnostics. SHA-256 `546a39021a5d698bd9c16d17d358f8d6b315c6729306decc3b5a9ccc6c4ef9c6`. |
+| `XL-Apparals-Tally-Connector-Test-Setup.msi` | Signed test version 1.0.66 in `D:\dev-cache\stockflow-development-builds\connector-45559045-backendtest-storage-1.0.66`. The live upgrade still requires the administrator installation step. SHA-256 `424d5da5ebfc863025d367aa25bd316f86ecf974e5cbf81badafba533ddb054c`. |
+
+The Compose definition now defaults test imports off for web, worker and scheduler. All three effective defaults were verified without resolving secrets. The local Docker and web candidates were not deployed.
+
+## Backend cutover and rollback
+
+On the approved release host, supply a protected env file, explicit Compose project and a reviewed override pinning the same immutable backend image for `web`, `celery`, `celery-beat` and `migrate`. Map the approved persistent database and media volumes and keep application, Redis and PostgreSQL listeners private. Set `DEBUG=False`, `BROWSER_SESSION_ENABLED=True`, `SYNC_REALTIME_ENABLED=True` and `TALLY_TEST_IMPORT_ENABLED=False`. Leave outbound Tally writes disabled until the approved accounting acceptance step. Verify environment, volume and origin identities before any write. Prepare a consistent, encrypted and independently restored database/media backup and the prior known-good image and configuration.
+
+```powershell
+$dc = @('compose','--project-name',$approvedProject,'--env-file',$protectedEnv,
+        '-f',$baseCompose,'-f',$approvedOverride)
+docker @dc config --quiet
+docker @dc run --rm --no-deps --no-build web python manage.py check --deploy --tag security --fail-level WARNING
+docker @dc run --rm --no-deps --no-build web python manage.py check --deploy --fail-level ERROR
+docker @dc run --rm --no-deps --no-build web python manage.py migrate --plan
+# After approval, drain traffic and accounting work before applying the approved plan.
+docker @dc stop celery-beat celery web
+docker @dc --profile manual run --rm --no-deps --no-build migrate
+docker @dc up -d --no-build --no-deps web celery celery-beat
+Invoke-RestMethod "$approvedApiOrigin/health/"
+```
+
+Stop on any command failure. Review the full check output independently of the strict security check, including changes from baseline schema warnings. Prove the right database and workspace, one scheduler, authenticated writes, exact balances and draft, realtime and reconnect behavior before opening normal traffic. Keep connector accounting paused until evidence is accepted. On failure hold ingress and claims. If the new schema is compatible with the prior application, restore its pinned images and environment. If compatibility is uncertain, restore the coordinated pre-cutover database and media into an isolated target and reconcile before rebinding traffic. Preserve and account for any post-cutover writes before reverting data. Never remove the active Compose volumes as part of rollback.
