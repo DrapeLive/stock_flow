@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -146,6 +147,72 @@ void main() {
         '/admin/order/status/1');
     expect(OrderDraftSession.orderId, isNull);
     await tester.pump(const Duration(seconds: 3));
+  });
+
+  testSessionWidgets('a pending cart write blocks placement and a second write',
+      (tester) async {
+    useTallSurface(tester);
+    seedAdminSession();
+    ApiClient.setToken('test-access');
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    final router = container.read(routerProvider);
+    addTearDown(router.dispose);
+    OrderDraftSession.start(orderId: 1, customerId: 3);
+    addTearDown(OrderDraftSession.clear);
+    mockGet('/api/customers/3/', body: customerJson());
+    mockGet('/api/orders/1/', body: {...orderJson(), 'status': 'DRAFT'});
+    mockGet('/api/transports/active/', body: [transportJson()]);
+    var placements = 0;
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (request, next) {
+        if (request.path.endsWith('/place-order/')) placements++;
+        next.next(request);
+      },
+    ));
+    router.go('/admin/order/new/3');
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(routerConfig: router),
+    ));
+    await tester.pumpAndSettle();
+
+    final original = OrderDraftSession.cartItems!;
+    final changed = [
+      original.first.copyWith(quantity: original.first.quantity + 1),
+      ...original.skip(1),
+    ];
+    final heldResponse = Completer<List<OrderItem>?>();
+    final pending = OrderDraftSession.mutate(
+      draftId: 1,
+      before: original,
+      optimistic: changed,
+      write: () => heldResponse.future,
+    );
+    await tester.pump();
+    var secondWrites = 0;
+    await OrderDraftSession.mutate(
+      draftId: 1,
+      before: changed,
+      optimistic: original,
+      write: () async {
+        secondWrites++;
+        return original;
+      },
+    );
+    await tester.tap(find.text('Place Order'));
+    await tester.pump();
+    expect(placements, 0);
+    expect(secondWrites, 0);
+    expect(OrderDraftSession.cartItems, changed);
+
+    heldResponse.completeError(
+        ApiException('Insufficient stock', statusCode: 400));
+    await pending;
+    await tester.pumpAndSettle();
+    expect(find.text('Insufficient stock'), findsOneWidget);
+    expect(OrderDraftSession.cartItems, original);
+    expect(placements, 0);
   });
 
   test('embeds the supplied logo in the multipage order form PDF', () async {

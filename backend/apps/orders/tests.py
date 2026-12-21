@@ -267,6 +267,58 @@ class ConcurrentLocalOrderSubmissionTests(TransactionTestCase):
         self.fail("The submitted request did not reach the held PostgreSQL lock.")
 
     @skipUnless(connection.vendor == "postgresql", "requires concurrent PostgreSQL reservations")
+    def test_two_sessions_editing_one_order_preserve_the_winning_change(self):
+        client = APIClient()
+        client.force_authenticate(self.agent_user)
+        headers = {"HTTP_X_STOCKFLOW_WORKSPACE": self.workspace}
+        placed = client.post("/api/orders/submit-local-draft/", self.body, format="json", **headers)
+        self.assertEqual(placed.status_code, 200, placed.data)
+        order = Order.objects.get(pk=placed.data["order_id"])
+        line = order.items.get()
+        start = f"/api/orders/{order.pk}/start-edit/"
+        self.assertEqual(client.post(start, **headers).status_code, 200)
+        patch = f"/api/orders/order-items/{line.pk}/"
+        expected = {"expected_quantity": 3, "expected_size_group": line.size_group,
+                    "expected_status": "EDITING"}
+        barrier = Barrier(2)
+
+        def edit(quantity):
+            session = APIClient()
+            session.force_authenticate(self.agent_user)
+            try:
+                barrier.wait(timeout=10)
+                response = session.patch(patch, {**expected, "quantity": quantity}, format="json", **headers)
+                return quantity, response.status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            requests = [workers.submit(edit, quantity) for quantity in (1, 4)]
+            outcomes = [request.result(timeout=20) for request in requests]
+        self.assertEqual(sorted(code for _, code in outcomes), [200, 409])
+        self.assertEqual(order.items.get().quantity, next(q for q, code in outcomes if code == 200))
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 2)
+
+        self.assertEqual(client.post(f"/api/orders/{order.pk}/cancel-edit/", **headers).status_code, 200)
+        self.assertEqual(order.items.get().quantity, 3)
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 2)
+
+        self.assertEqual(client.post(start, **headers).status_code, 200)
+        line = order.items.get()
+        patch = f"/api/orders/order-items/{line.pk}/"
+        self.assertEqual(client.patch(patch, {**expected, "quantity": 2}, format="json", **headers).status_code, 200)
+        save = f"/api/orders/{order.pk}/save-edit/"
+        self.assertEqual(client.post(save, **headers).status_code, 200)
+        self.assertEqual(client.post(save, **headers).status_code, 400)
+        self.assertEqual(order.items.get().quantity, 2)
+        self.assertTrue(order.items.get().stock_reserved)
+        self.assertEqual(LocalOrderSubmission.objects.filter(order_id=order.pk).count(), 1)
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 3)
+
+    @skipUnless(connection.vendor == "postgresql", "requires concurrent PostgreSQL reservations")
     def test_same_operation_commits_one_order_across_two_connections(self):
         barrier = Barrier(2)
 
