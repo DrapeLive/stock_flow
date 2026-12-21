@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
@@ -11,6 +12,7 @@ import '../../core/sync/sync_signals.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/perf.dart';
 import '../../data/repositories.dart';
+import '../../providers.dart';
 import '../../shared/loading_skeleton.dart';
 import '../items/catalogue_sync.dart';
 import 'accounting_pdf.dart';
@@ -102,16 +104,22 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: () {
-      if (_offline || _data['_retained_until'] is int) {
+      if (_data['_retained_until'] case final int expiry
+          when expiry <= DateTime.now().millisecondsSinceEpoch) {
         _expireDisplayedLedger(_data);
-        _reload();
       }
+      if (_offline || _data.isEmpty) unawaited(_load(page: _page));
     });
     _session = LedgerMirror.sessionScope();
     ApiClient.commercialReadRevision.addListener(_workspaceChanged);
     SyncSignals.instance.financial.addListener(_scheduleReload);
     SyncSignals.instance.customers.addListener(_scheduleReload);
-    SyncSignals.instance.customerAccessRemoved.addListener(_customerAccessRemoved);
+    SyncSignals.instance.customerAccessRemoved
+        .addListener(_customerAccessRemoved);
+    repos.tally.ledgerStatementPublished.addListener(_statementPublished);
+    if (widget.customerId case final int customer) {
+      repos.tally.prioritizeLedger(customer);
+    }
     _load();
   }
 
@@ -120,7 +128,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     ApiClient.commercialReadRevision.removeListener(_workspaceChanged);
     SyncSignals.instance.financial.removeListener(_scheduleReload);
     SyncSignals.instance.customers.removeListener(_scheduleReload);
-    SyncSignals.instance.customerAccessRemoved.removeListener(_customerAccessRemoved);
+    SyncSignals.instance.customerAccessRemoved
+        .removeListener(_customerAccessRemoved);
+    repos.tally.ledgerStatementPublished.removeListener(_statementPublished);
     _debounce?.cancel();
     _updates?.cancel();
     _savedLease?.cancel();
@@ -130,7 +140,15 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     super.dispose();
   }
 
-  void _reload() => unawaited(_load());
+  void _reload() => unawaited(_load(forceOnline: true));
+
+  void _statementPublished() {
+    if (widget.customerId != null &&
+        repos.tally.ledgerStatementPublished.value?.customer ==
+            widget.customerId) {
+      unawaited(_load(page: _page, retainedOnly: _range == null));
+    }
+  }
 
   void _customerAccessRemoved() {
     if (SyncSignals.instance.customerAccessRemoved.value?.entityId !=
@@ -150,8 +168,15 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
 
   void _scheduleReload() {
     _updates?.cancel();
-    _updates = Timer(
-        const Duration(milliseconds: 250), () => unawaited(_load(page: _page)));
+    _updates = Timer(const Duration(milliseconds: 250), () {
+      final history =
+          LedgerMirror.enabled && widget.customerId != null && _range == null;
+      unawaited(_load(
+          page: _page,
+          refresh: false,
+          forceOnline: !history,
+          retainedOnly: history && _data['_retained_until'] is int));
+    });
   }
 
   void _expireDisplayedLedger(AccountingData data) {
@@ -171,10 +196,18 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
       _data = {};
       _ordersOpened = _showOrders = false;
     });
-    _reload();
+    if (widget.customerId case final int customer) {
+      repos.tally.prioritizeLedger(customer);
+    }
+    unawaited(_load());
   }
 
-  Future<void> _load({int page = 1, bool refresh = true}) async {
+  Future<void> _load({
+    int page = 1,
+    bool refresh = true,
+    bool retainedOnly = false,
+    bool forceOnline = false,
+  }) async {
     final generation = ++_generation;
     final session = LedgerMirror.sessionScope();
     _session = session;
@@ -186,7 +219,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
         : '${LedgerMirror.ledgerScope(session, widget.ledgerId, widget.customerId)}$from:$to';
     final mirror = LedgerMirror.instance;
     AccountingData? saved;
-    var fromBackfill = false;
+    var accessMissing = false;
 
     bool getActive() =>
         mounted &&
@@ -211,6 +244,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
       }
       setState(() {
         _data = data;
+        _error = null;
         _page = page;
         _offline = offline;
       });
@@ -235,10 +269,12 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
           : result;
     }
 
-    setState(() {
-      _error = null;
-      _loading = true;
-    });
+    if (!retainedOnly) {
+      setState(() {
+        _error = null;
+        _loading = true;
+      });
+    }
     try {
       if (scope != null && session != null) {
         try {
@@ -246,11 +282,13 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
             saved = await mirror.readHistory(widget.ledgerId, customer, page,
                 category, search.toLowerCase());
           }
-          fromBackfill = saved != null;
-          if (!fromBackfill) {
+          if (saved == null) {
             final customer = widget.customerId;
             final target = customer == null
-                ? null : await CatalogueSync.finance.retainedLedger(customer);
+                ? null
+                : await CatalogueSync.finance.retainedLedger(customer);
+            accessMissing =
+                customer != null && target?.ledger != widget.ledgerId;
             if (customer == null || target?.ledger == widget.ledgerId) {
               saved = await mirror.read(scope, page, category, search.toLowerCase());
               if (saved != null && target != null) {
@@ -265,23 +303,27 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
         if (!getActive()) return;
         if (saved != null) {
           show(saved, offline: true);
-        } else {
-          show(await fetchOnline());
-          if (!getActive()) return;
-          // A customer statement without a verified retained target cannot
-          // serve a local read. Leave its backfill to the authorized projection.
-          if (widget.customerId != null && _data['_retained_until'] is! int) {
-            return;
-          }
+        } else if (retainedOnly && accessMissing) {
+          _savedLease?.cancel();
+          setState(() {
+            _data = {};
+            _error = 'Reconnect to verify access to this customer ledger.';
+          });
         }
-        if (!refresh) return;
-        setState(() => _loading = false);
-        if (fromBackfill) {
-          // The authorized history worker already owns the complete ledger.
-          // Verify only the visible page instead of duplicating its full index.
+        if (retainedOnly ||
+            (from == null &&
+                widget.customerId != null &&
+                !forceOnline &&
+                saved != null)) return;
+        if (from == null && widget.customerId != null) {
           show(await fetchOnline());
           return;
         }
+        if (!refresh) {
+          if (forceOnline || saved == null) show(await fetchOnline());
+          return;
+        }
+        setState(() => _loading = false);
         final updated = await mirror.refresh(
             scope,
             session,
@@ -300,6 +342,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
         }
         if (saved == null) return;
       }
+      if (retainedOnly) return;
       show(await fetchOnline());
     } catch (error) {
       if (!getActive()) return;
@@ -388,6 +431,12 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     }
     final linked = widget.customerId != null && !widget.embedded;
     final complete = _data['complete'] == true;
+    Widget pdfActions(bool connected) => AccountingPdfActions(
+          load: _statementPdfData,
+          customerId: widget.customerId,
+          statement: true,
+          enabled: complete && connected && !_loading && _error == null,
+        );
     final summary = _summary();
     final refresh = IconButton(
       tooltip: _showOrders ? 'Refresh orders' : 'Refresh ledger',
@@ -408,12 +457,12 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
         ],
         FilledButtonTheme(
           data: FilledButtonThemeData(style: _orangeButton()),
-          child: AccountingPdfActions(
-            load: _statementPdfData,
-            customerId: widget.customerId,
-            statement: true,
-            enabled: complete && !_offline && !_loading && _error == null,
-          ),
+          child: _offline
+              ? Consumer(
+                  builder: (_, ref, __) => pdfActions(
+                        ref.watch(connectivityProvider).valueOrNull == true,
+                      ))
+              : pdfActions(true),
         ),
       ],
     );
@@ -542,7 +591,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     final showFilters = _showFilters || widget.customerId == null;
     final savedAt = _data['_retained_at'];
     return RefreshIndicator(
-      onRefresh: () => _load(),
+      onRefresh: () => _load(forceOnline: true),
       child: CustomScrollView(
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
@@ -602,7 +651,8 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       ),
                       onChanged: (_) {
                         _debounce?.cancel();
-                        _debounce = Timer(const Duration(milliseconds: 300),
+                        _debounce = Timer(
+                            Duration(milliseconds: _offline ? 50 : 300),
                             () => _load(refresh: false));
                       },
                     ),

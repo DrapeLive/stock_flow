@@ -450,7 +450,8 @@ class LedgerMirror {
       int customer,
       RetainedLedgerTarget target,
       LedgerMirrorFetch statement,
-      LedgerDocumentFetch voucher) async {
+      LedgerDocumentFetch voucher,
+      {void Function()? onStatementReady}) async {
     final session = sessionScope();
     final generation = _generation;
     if (session == null || ApiClient.workspace == null) return null;
@@ -479,6 +480,8 @@ class LedgerMirror {
           historyRevision: target.revision)) {
         return null;
       }
+      if (!await authorized()) return null;
+      onStatementReady?.call();
     } else if ((!agent || saved?['_agent_invoice_documents'] == true) &&
         saved?['_voucher_history_checked_limit'] ==
         LedgerDocumentStore.maxBytes) {

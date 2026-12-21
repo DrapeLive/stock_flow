@@ -1796,12 +1796,20 @@ class DashboardRepo {
 class TallyRepo {
   Future<void>? _historySync;
   bool _historyPending = false;
+  ({String scope, int customer})? _visibleLedger;
+  final ledgerStatementPublished =
+      ValueNotifier<({int customer, String revision})?>(null);
   final ledgerHistoryStatus = ValueNotifier<({String scope, String text})?>(null);
   Timer? _historyStatusExpiry;
 
   void clearLedgerHistoryStatus() {
     _historyStatusExpiry?.cancel();
     ledgerHistoryStatus.value = null;
+  }
+
+  void prioritizeLedger(int customer) {
+    final scope = LedgerMirror.sessionScope();
+    if (scope != null) _visibleLedger = (scope: scope, customer: customer);
   }
 
   Future<Map<String, dynamic>> _referenceList(CatalogueSync projection,
@@ -1882,6 +1890,11 @@ class TallyRepo {
             }
             rethrow;
           }
+        }, onStatementReady: () {
+          if (current()) {
+            ledgerStatementPublished.value =
+                (customer: id, revision: target.revision);
+          }
         });
       } on DioException catch (error) {
         if (AppCache.isNetworkFailure(error) ||
@@ -1904,6 +1917,7 @@ class TallyRepo {
     var rows = 0;
     var documents = 0;
     int? expiresAt;
+    final prioritized = <int, LedgerBackfillCoverage?>{};
     void status(String prefix) {
       final session = LedgerMirror.sessionScope();
       if (!current() || expiresAt == null || session == null) return;
@@ -1937,7 +1951,17 @@ class TallyRepo {
             .map((row) => row['id'] as int);
         for (final group in _customerBatches(customers)) {
           if (!current()) return;
-          final results = await Future.wait(group.map(syncCustomer));
+          final visible = _visibleLedger;
+          if (visible != null &&
+              visible.scope == LedgerMirror.sessionScope() &&
+              visible.customer > group.last &&
+              !prioritized.containsKey(visible.customer)) {
+            prioritized[visible.customer] = await syncCustomer(visible.customer);
+          }
+          final results = await Future.wait(group.map((id) =>
+              prioritized.containsKey(id)
+                  ? Future.value(prioritized.remove(id))
+                  : syncCustomer(id)));
           attempted += group.length;
           for (final result in results.nonNulls) {
             statements++;
