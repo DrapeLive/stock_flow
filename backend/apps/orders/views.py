@@ -13,7 +13,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError, PermissionDenied
 from rest_framework.pagination import PageNumberPagination
@@ -1213,6 +1213,43 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             raise ValidationError("New orders must be drafts with only customer, agent and delivery details.")
         return super().create(request, *args, **kwargs)
 
+    @action(detail=False, methods=["get"], url_path="offline-submission-policy",
+            permission_classes=[IsAgentOrAdmin])
+    def offline_submission_policy(self, request):
+        context = actor_context(request.user).require()
+        check_workspace(request, context)
+        return Response({"stock_policy": "adjust-stock-v1"})
+
+    @action(detail=False, methods=["get"], url_path="unfulfilled-demand",
+            permission_classes=[IsAgentOrAdmin])
+    def unfulfilled_demand(self, request):
+        context = actor_context(request.user).require()
+        check_workspace(request, context)
+        visible = readable_orders(request.user, tenant_orders(request.user)).filter(
+            customer__in=authorized_customers(request.user),
+            logs__action="ORDER_ADJUSTED",
+        ).distinct()
+        for field in ("customer", "agent"):
+            if value := request.query_params.get(field):
+                parsed = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(value)
+                visible = visible.filter(**{f"{field}_id": parsed})
+        for param, comparison in (("from", "gte"), ("to", "lte")):
+            if value := request.query_params.get(param):
+                date = serializers.DateField().run_validation(value)
+                visible = visible.filter(**{f"submitted_at__date__{comparison}": date})
+        rows = LocalOrderSubmission.objects.filter(
+            order_id__in=visible.order_by().values("pk"),
+            reconciliation__has_key="adjustments",
+        ).exclude(reconciliation__adjustments=[]).order_by("-pk")
+        page = self.paginate_queryset(rows)
+        orders = visible.filter(pk__in=[receipt.order_id for receipt in page]).select_related("customer")
+        by_id = {order.pk: order for order in orders}
+        return self.get_paginated_response([
+            {"order_id": receipt.order_id, "customer_name": by_id[receipt.order_id].customer.name,
+             "submitted_at": by_id[receipt.order_id].submitted_at, **receipt.reconciliation}
+            for receipt in page if receipt.order_id in by_id
+        ])
+
     @action(detail=False, methods=["post"], url_path="submit-local-draft", permission_classes=[IsAgentOrAdmin])
     def submit_local_draft(self, request):
         user = request.user
@@ -1237,7 +1274,7 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             if (receipt.workspace, receipt.payload_digest) != (workspace, digest):
                 return Response({"error": "This submission reference has already been used."}, status=409)
             order = get_object_or_404(readable_orders(user, tenant_orders(user)), pk=receipt.order_id)
-            return Response({"order_id": order.pk})
+            return Response({"order_id": order.pk, **receipt.reconciliation})
 
         agent = customer.agent if user.role == "ADMIN" else getattr(user, "agent", None)
         if not agent or not agent.is_active or not agent.user.is_active or agent.user.brand_id != user.brand_id:
@@ -1265,6 +1302,10 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             draft_workspace_revision=context.provenance,
         )
         order_type = None
+        reconcile = draft.get("stock_policy") == "adjust-stock-v1"
+        adjustments = []
+        requested_value = confirmed_value = Decimal("0")
+        requested_pieces = confirmed_pieces = 0
         for index, line in enumerate(draft["items"], start=1):
             variant = available.get(line["qr_code"])
             if not variant:
@@ -1282,16 +1323,54 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 item_price=item.price, size_group=size_group, quantity=line["quantity"], stock_reserved=True,
             )
             if shortages := _stock_shortages(order_item):
-                return Response({"error": "There is insufficient stock.", "code": "order_stock_insufficient", "line": index,
-                                 "out_of_stock_items": shortages}, status=409)
-            _deduct_stock_for_item(order_item)
-            order_item.save()
+                if not reconcile:
+                    return Response({"error": "There is insufficient stock.", "code": "order_stock_insufficient", "line": index,
+                                     "out_of_stock_items": shortages}, status=409)
+                order_item.quantity = min(entry["available"] for entry in shortages)
+                adjustments.append({
+                    "line": index, "product_id": item.pk, "variant_id": variant.pk,
+                    "name": item.name, "size_group": size_group, "price": str(item.price),
+                    "requested": line["quantity"], "confirmed": order_item.quantity,
+                    "unfulfilled": line["quantity"] - order_item.quantity,
+                    "reason": "insufficient_stock",
+                })
+            pieces = get_piece_count(size_group, item.type)
+            requested_pieces += line["quantity"] * pieces
+            confirmed_pieces += order_item.quantity * pieces
+            requested_value += line["quantity"] * pieces * item.price
+            confirmed_value += order_item.quantity * pieces * item.price
+            if order_item.quantity:
+                _deduct_stock_for_item(order_item)
+                order_item.save()
+
+        if not order.items.exists():
+            return Response({"error": "None of the requested items are available.",
+                             "code": "order_all_stock_unavailable"}, status=409)
 
         result = place_draft_order(order, draft, placed_by=user, source="local_draft",
                                   operation=draft["operation"])
         if result.status_code < 400:
             receipt.order_id = order.pk
-            receipt.save(update_fields=["order_id"])
+            if reconcile:
+                receipt.reconciliation = {
+                    "stock_policy": draft["stock_policy"], "adjustments": adjustments,
+                    "customer_id": customer.pk, "agent_id": agent.pk, "workspace": workspace,
+                    "requested_pieces": requested_pieces, "confirmed_pieces": confirmed_pieces,
+                    "requested_value": str(requested_value), "confirmed_value": str(confirmed_value),
+                }
+                result.data.update(receipt.reconciliation)
+                if adjustments:
+                    OrderLog.objects.create(
+                        order=order, action="ORDER_ADJUSTED", performed_by=user,
+                        details=receipt.reconciliation,
+                    )
+                transaction.on_commit(partial(
+                    notify_user_safely, agent.user_id,
+                    "Order submitted with adjustments" if adjustments else "Order submitted",
+                    f"Order #{order.pk} was confirmed.",
+                    data={"order_id": str(order.pk)}, commercial_notice=_order_notice(order),
+                ), robust=True)
+            receipt.save(update_fields=["order_id", "reconciliation"])
         return result
 
     def retrieve(self, request, *args, **kwargs):

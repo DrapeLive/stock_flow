@@ -2406,6 +2406,11 @@ class _OrderItemRowView extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 const Map<String, ({String label, Color bg, Color fg})> _actionStyles = {
+  'ORDER_ADJUSTED': (
+    label: 'Submitted with adjustments',
+    bg: Color(0xFFFFEDD5),
+    fg: Color(0xFF9A3412),
+  ),
   'ITEM_DELETED': (
     label: 'Item Deleted',
     bg: Color(0xFFFEF2F2),
@@ -2542,6 +2547,9 @@ class _LogTile extends StatelessWidget {
           if ((log.performedBy ?? '').isNotEmpty)
             Text('By: ${log.performedBy}',
                 style: const TextStyle(fontSize: 11, color: Color(0xFF6B7280))),
+          for (final line in log.stockAdjustments)
+            Text('${line['name']} · ${line['size_group']} · '
+                '${line['confirmed']} of ${line['requested']} confirmed'),
         ],
       ),
     );

@@ -64,6 +64,74 @@ class LocalOrderSubmissionTests(TestCase):
         self.assertEqual(self.submit().status_code, 409)
         self.assertEqual(LocalOrderSubmission.objects.get().order_id, order_id)
 
+    def test_approved_reconciliation_uses_remaining_stock_and_replays_adjustments(self):
+        self.body["stock_policy"] = "adjust-stock-v1"
+        self.body["items"].extend([dict(self.body["items"][0]), dict(self.body["items"][0])])
+        response = self.submit()
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual([row["confirmed"] for row in response.data["adjustments"]], [2, 0])
+        order = Order.objects.get(pk=response.data["order_id"])
+        self.assertEqual(order.status, "PENDING")
+        self.assertEqual(list(order.items.order_by("pk").values_list("quantity", flat=True)), [3, 2])
+        self.assertEqual(response.data["confirmed_value"], "1875.00")
+        self.assertEqual(response.data["requested_value"], "3375.00")
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 0)
+        self.assertEqual(order.logs.filter(action="ORDER_ADJUSTED").count(), 1)
+        demand = self.client.get("/api/orders/unfulfilled-demand/", {"customer": self.customer.pk},
+                                 HTTP_X_STOCKFLOW_WORKSPACE=self.workspace)
+        self.assertEqual(demand.status_code, 200, demand.data)
+        self.assertEqual(demand.data["results"][0]["adjustments"], response.data["adjustments"])
+        ItemVariantSize.objects.filter(pk=self.size.pk).update(stock=7)
+        retry = self.submit()
+        self.assertEqual(retry.status_code, 200, retry.data)
+        self.assertEqual(retry.data["adjustments"], response.data["adjustments"])
+        self.assertEqual(retry.data["order_id"], order.pk)
+        self.assertEqual(Order.objects.count(), 1)
+        self.assertEqual(order.logs.filter(action="ORDER_ADJUSTED").count(), 1)
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 7)
+
+    def test_reconciliation_all_unavailable_keeps_no_order_or_receipt(self):
+        self.body["stock_policy"] = "adjust-stock-v1"
+        ItemVariantSize.objects.filter(pk=self.size.pk).update(stock=0)
+        response = self.submit()
+        self.assertEqual(response.status_code, 409, response.data)
+        self.assertEqual(response.data["code"], "order_all_stock_unavailable")
+        self.assertFalse(Order.objects.exists())
+        self.assertFalse(LocalOrderSubmission.objects.exists())
+
+    def test_reconciliation_does_not_accept_a_changed_price(self):
+        self.body["stock_policy"] = "adjust-stock-v1"
+        for price in ("124.00", "126.00"):
+            with self.subTest(price=price):
+                self.body["items"][0]["expected_price"] = price
+                response = self.submit()
+                self.assertEqual(response.status_code, 409, response.data)
+                self.assertEqual(response.data["code"], "order_price_changed")
+        self.assertFalse(Order.objects.exists())
+        self.assertFalse(LocalOrderSubmission.objects.exists())
+
+    def test_reconciliation_limits_a_bundle_to_the_rarest_required_size(self):
+        small = ItemVariantSize.objects.create(item_variant=self.variant, size="S", stock=2)
+        self.body["stock_policy"] = "adjust-stock-v1"
+        self.body["items"][0]["size_group"] = "S,M,L,XL"
+        with mock.patch("apps.orders.views.notify_user_safely") as notify:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.submit()
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data["adjustments"][0]["confirmed"], 2)
+            self.assertEqual(response.data["confirmed_pieces"], 8)
+            initial_notifications = notify.call_count
+            self.assertGreater(initial_notifications, 0)
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.submit().data["order_id"], response.data["order_id"])
+            self.assertEqual(notify.call_count, initial_notifications)
+        self.assertEqual(OrderItem.objects.get().quantity, 2)
+        small.refresh_from_db()
+        self.size.refresh_from_db()
+        self.assertEqual((small.stock, self.size.stock), (0, 3))
+
     def test_price_stock_and_permission_failures_leave_no_order(self):
         line = self.body["items"][0]
         line["expected_price"] = "124.00"
@@ -184,6 +252,33 @@ class ConcurrentLocalOrderSubmissionTests(TransactionTestCase):
         self.assertEqual(OrderItem.objects.get().quantity, 3)
         self.size.refresh_from_db()
         self.assertEqual(self.size.stock, 2)
+
+    @skipUnless(connection.vendor == "postgresql", "requires concurrent PostgreSQL reservations")
+    def test_concurrent_approved_requests_reconcile_against_committed_stock(self):
+        barrier = Barrier(2)
+
+        def submit(operation):
+            client = APIClient()
+            client.force_authenticate(self.agent_user)
+            try:
+                barrier.wait(timeout=10)
+                return client.post(
+                    "/api/orders/submit-local-draft/",
+                    {**self.body, "operation": str(operation), "stock_policy": "adjust-stock-v1"},
+                    format="json", HTTP_X_STOCKFLOW_WORKSPACE=self.workspace,
+                )
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            a, b = workers.submit(submit, uuid4()), workers.submit(submit, uuid4())
+            responses = [task.result(timeout=20) for task in (a, b)]
+        self.assertEqual([row.status_code for row in responses], [200, 200])
+        self.assertEqual(sorted(OrderItem.objects.values_list("quantity", flat=True)), [2, 3])
+        self.assertEqual(LocalOrderSubmission.objects.count(), 2)
+        self.assertEqual(OrderLog.objects.filter(action="ORDER_ADJUSTED").count(), 1)
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 0)
 
     @skipUnless(connection.vendor == "postgresql", "requires concurrent PostgreSQL reservations")
     def test_unrelated_order_commits_while_another_product_is_locked(self):

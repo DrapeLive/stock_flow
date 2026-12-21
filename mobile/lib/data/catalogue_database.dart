@@ -587,7 +587,9 @@ class CatalogueDatabase {
     for (final row in rows) {
       final key = row['owner'] as String;
       final id = row['customer'] as int;
-      final source = (jsonDecode(key) as List)[1] as String;
+      final binding = jsonDecode(key) as List;
+      if (binding.length != 2) continue;
+      final source = binding[1] as String;
       final sourceRevision = key == exact
           ? currentRevision ?? 0
           : int.tryParse(source.substring(revision![1]!.length));
@@ -609,12 +611,78 @@ class CatalogueDatabase {
         .toList();
   }
 
+  Future<void> updateQueuedOrder(String key, int customer, CatalogueRow data) async {
+    final db = await _db();
+    await db.update('local_order_drafts', {'payload': jsonEncode(data)},
+        where: 'owner = ? AND customer = ?', whereArgs: [key, customer]);
+  }
+
+  Future<bool> claimQueuedOrder(String key, int customer, CatalogueRow data) async {
+    final db = await _db();
+    return await db.update('local_order_drafts',
+        {'payload': jsonEncode({...data, 'queue_state': 'synchronizing', 'sent': true})},
+        where: 'owner = ? AND customer = ? AND payload = ?',
+        whereArgs: [key, customer, jsonEncode(data)]) == 1;
+  }
+
+  Future<bool> removeEditableQueuedOrder(String key, int customer,
+      {String? draftKey, CatalogueRow? draft}) async {
+    final db = await _db();
+    return db.transaction((tx) async {
+      final removed = await tx.delete('local_order_drafts',
+          where: "owner = ? AND customer = ? AND ("
+              "(json_extract(payload, '\$.queue_state') = 'queued' "
+              "AND json_extract(payload, '\$.sent') IS NULL) OR "
+              "(json_extract(payload, '\$.queue_state') = 'attention' "
+              "AND json_extract(payload, '\$.can_revise') = 1))",
+          whereArgs: [key, customer]);
+      if (removed != 1) return false;
+      if (draftKey != null && draft != null) {
+        // A concurrent cart for this customer must remain untouched.
+        await tx.insert('local_order_drafts',
+            {'owner': draftKey, 'customer': customer, 'payload': jsonEncode(draft)});
+      }
+      return true;
+    });
+  }
+
   Future<void> saveLocalOrderDraft(
       String owner, int customer, CatalogueRow draft) async {
     final db = await _db();
     await db.insert('local_order_drafts',
         {'owner': owner, 'customer': customer, 'payload': jsonEncode(draft)},
         conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> queueLocalOrderDraft(String draftKey, String queueKey,
+      int customer, CatalogueRow original, CatalogueRow data,
+      bool Function() current) async {
+    final db = await _db();
+    await db.transaction((tx) async {
+      if (!current()) throw StateError('Order workspace changed.');
+      final removed = await tx.delete('local_order_drafts',
+          where: 'owner = ? AND customer = ? AND payload = ?',
+          whereArgs: [draftKey, customer, jsonEncode(original)]);
+      if (removed != 1) throw StateError('The draft changed. Reopen it before queuing.');
+      await tx.insert('local_order_drafts',
+          {'owner': queueKey, 'customer': customer, 'payload': jsonEncode(data)});
+      if (!current()) throw StateError('Order workspace changed.');
+    });
+  }
+
+  Future<List<({String key, int customer, CatalogueRow data})>>
+      readQueuedOrders(String owner, String workspace) async {
+    final prefix = jsonEncode([owner, workspace]);
+    final start = '${prefix.substring(0, prefix.length - 1)},';
+    final db = await _db();
+    final rows = await db.query('local_order_drafts',
+        where: 'owner >= ? AND owner < ?',
+        whereArgs: [start, '$start\uffff'], orderBy: 'rowid');
+    return [
+      for (final row in rows)
+        (key: row['owner'] as String, customer: row['customer'] as int,
+          data: jsonDecode(row['payload'] as String) as CatalogueRow),
+    ];
   }
 
   Future<void> removeLocalOrderDraft(String owner, int customer) async {

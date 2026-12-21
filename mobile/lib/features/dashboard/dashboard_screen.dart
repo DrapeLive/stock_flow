@@ -21,6 +21,7 @@ import '../../shared/admin_shell.dart';
 import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../orders/local_order_draft.dart';
+import '../orders/order_submission_queue_screen.dart';
 import '../orders/order_flow_utils.dart';
 import '../items/catalogue_sync.dart';
 
@@ -1049,6 +1050,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           if (CatalogueSync.ordersEnabled && !isDrafts && _retainedOrders == null && _hasLiveOrderPage)
             const Padding(padding: EdgeInsets.symmetric(horizontal: 12),
               child: Text('Order history is still being saved for offline use.')),
+          if (isDrafts && CatalogueSync.ordersEnabled)
+            ListTile(
+              leading: const Icon(Icons.cloud_upload_outlined),
+              title: const Text('Submission queue'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => const OrderSubmissionQueueScreen())),
+            ),
           Expanded(
             child: isDrafts
                 ? _draftsBody(bottomPad)

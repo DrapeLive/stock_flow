@@ -371,12 +371,23 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
 
   Future<void> _placeOrder() async {
     if (_local case final LocalOrderDraft draft) {
-      if (_placing || ref.read(connectivityProvider).valueOrNull == false)
-        return;
+      if (_placing) return;
+      final offline = ref.read(connectivityProvider).valueOrNull == false;
       _saveDebounce?.cancel();
       setState(() => _placing = true);
       try {
         await _saveFields();
+        if (offline) {
+          await draft.queue();
+          if (identical(OrderDraftSession.localFor(widget.customerId), draft)) {
+            OrderDraftSession.clear();
+          }
+          if (mounted && draft.sameScope) {
+            AppToast.success(context, 'Order queued for automatic submission');
+            context.go('/admin');
+          }
+          return;
+        }
         final orderId = await draft.submit();
         if (identical(OrderDraftSession.localFor(widget.customerId), draft)) {
           OrderDraftSession.clear();
@@ -632,7 +643,8 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                 child: Text(_local.pending
                     ? 'Submission unconfirmed. Use Place Order to check the same submission.'
-                    : 'Draft saved on this device. Reconnect to place the order.'),
+                    : 'Queued orders submit automatically when connected. '
+                        'Unavailable quantities may be reduced or removed.'),
               ),
             Expanded(
               child: ListView(
@@ -1089,15 +1101,13 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
           ),
           const SizedBox(height: 16),
           StockFlowButton(
-            label: _isEdit ? 'Save Order' : 'Place Order',
+            label: _isEdit ? 'Save Order' :
+                _local != null && ref.watch(connectivityProvider).valueOrNull == false
+                    ? 'Queue for submission' : 'Place Order',
             loading: _placing,
             icon: const Icon(Icons.check_circle_outline,
                 size: 18, color: Colors.white),
-            onPressed: _placing ||
-                    (_local != null &&
-                        ref.watch(connectivityProvider).valueOrNull == false)
-                ? null
-                : _footerAction,
+            onPressed: _placing ? null : _footerAction,
           ),
         ],
       ),

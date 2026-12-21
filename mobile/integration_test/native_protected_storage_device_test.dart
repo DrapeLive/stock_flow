@@ -72,7 +72,25 @@ void main() {
           final sessionFile = File(documents.path + '/session.hive');
           expect(latin1.decode(await sessionFile.readAsBytes()),
               isNot(contains(_access)));
+          final queuedKey = jsonEncode([_owner, _workspace, 'fixture-operation-identity']);
+          const queuedCustomer = 42;
+          if (phase == 1) {
+            final original = {'operation': 'fixture-operation-identity', 'notes': _notes};
+            await sql.saveLocalOrderDraft(jsonEncode([_owner, _workspace]), queuedCustomer, original);
+            await sql.queueLocalOrderDraft(
+                jsonEncode([_owner, _workspace]), queuedKey, queuedCustomer, original,
+                {...original, 'queue_state': 'queued'}, () => true);
+            final queued = (await sql.readQueuedOrders(_owner, _workspace)).single;
+            expect(await sql.claimQueuedOrder(queued.key, queued.customer, queued.data), isTrue);
+            expect(await sql.claimQueuedOrder(queued.key, queued.customer, queued.data), isFalse);
+          }
           if (phase == 2) {
+            final queued = (await sql.readQueuedOrders(_owner, _workspace)).single;
+            expect(queued.data['operation'], 'fixture-operation-identity');
+            expect(queued.data['queue_state'], 'synchronizing');
+            expect(await sql.readQueuedOrders(_owner, '18:dataset:7@3'), isEmpty);
+            expect(await sql.readQueuedOrders('unrelated-account', _workspace), isEmpty);
+            expect(await sql.removeEditableQueuedOrder(queued.key, queued.customer), isFalse);
             await AppCache.clearSession();
             await sql.clearSession();
             await LedgerMirror.instance.clear();
@@ -82,6 +100,7 @@ void main() {
           expect(phase, 3);
           expect(AppCache.sessionGet('access'), isNull);
           expect(await sql.readLocalOrderDrafts(_owner, _workspace), isEmpty);
+          expect(await sql.readQueuedOrders(_owner, _workspace), isEmpty);
           expect(SyncStore.instance.cursor, 0);
         }
       }

@@ -91,6 +91,7 @@ class LocalOrderSubmission(models.Model):
     workspace = models.CharField(max_length=64)
     payload_digest = models.CharField(max_length=64)
     order_id = models.PositiveBigIntegerField(null=True)
+    reconciliation = models.JSONField(default=dict, blank=True)
 
     class Meta:
         constraints = [
@@ -101,6 +102,7 @@ class LocalOrderSubmission(models.Model):
 class OrderLog(models.Model):
     ACTION_CHOICES = (
         ("ORDER_SUBMITTED", "Order Submitted"),
+        ("ORDER_ADJUSTED", "Order Submitted with Adjustments"),
         ("ITEM_DELETED", "Item Deleted"),
         ("ORDER_DELETED", "Order Deleted"),
         ("ORDER_EDITED", "Order Edited"),

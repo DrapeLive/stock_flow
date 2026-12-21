@@ -11,6 +11,7 @@ import '../api/api_client.dart';
 import '../../features/items/catalogue_sync.dart';
 import '../../features/items/item_sync_service.dart';
 import '../../features/items/catalogue_image_cache.dart';
+import '../../features/orders/local_order_draft.dart';
 import '../../data/repositories.dart';
 import '../cache/app_cache.dart';
 import '../config/app_config.dart';
@@ -81,6 +82,7 @@ class SyncClient with WidgetsBindingObserver {
     if (_running) return;
     _running = true;
     WidgetsBinding.instance.addObserver(this);
+    CatalogueSync.directory.directoryRevision.addListener(LocalOrderDraft.wakeQueue);
     _connectivity = Connectivity().onConnectivityChanged.listen((networks) {
       if (networks.any((network) => network != ConnectivityResult.none)) {
         _wake();
@@ -104,6 +106,8 @@ class SyncClient with WidgetsBindingObserver {
   Future<void> stop() async {
     _running = false;
     WidgetsBinding.instance.removeObserver(this);
+    CatalogueSync.directory.directoryRevision.removeListener(LocalOrderDraft.wakeQueue);
+    LocalOrderDraft.stopQueue();
     _generation++;
     _ticketRequest?.cancel();
     _ticketRequest = null;
@@ -132,6 +136,7 @@ class SyncClient with WidgetsBindingObserver {
 
   void _wake() {
     if (!_running) return;
+    LocalOrderDraft.wakeQueue();
     if (_socket == null) {
       _reconnect?.cancel();
       unawaited(_connect());
@@ -218,6 +223,7 @@ class SyncClient with WidgetsBindingObserver {
   }
 
   void _refreshProtectedProjections({bool force = false, bool reconnected = false}) {
+    if (force || reconnected) LocalOrderDraft.wakeQueue();
     for (final projection in _projections) {
       unawaited(force
           ? projection.refreshDirectory()
@@ -319,7 +325,10 @@ class SyncClient with WidgetsBindingObserver {
     if (_store.workspace == key && !_store.refreshing) {
       ApiClient.setWorkspace(key);
       AppCache.commercialWorkspaceConfirmed = true;
-      if (!alreadyConfirmed) _refreshProtectedProjections();
+      if (!alreadyConfirmed) {
+        _refreshProtectedProjections();
+        LocalOrderDraft.wakeQueue();
+      }
       return;
     }
     ApiClient.commercialRefreshPending = true;

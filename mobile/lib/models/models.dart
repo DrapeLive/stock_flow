@@ -788,19 +788,26 @@ class OrderLog {
     this.performedBy,
     this.createdAt,
     this.details,
+    this.stockAdjustments = const [],
   });
   final int id;
   final String? action;
   final String? performedBy;
   final String? createdAt;
   final String? details;
+  final List<Map<String, dynamic>> stockAdjustments;
 
   factory OrderLog.fromJson(Map<String, dynamic> json) => OrderLog(
         id: asInt(json['id']) ?? 0,
         action: json['action'] as String?,
         performedBy: json['performed_by'] as String?,
         createdAt: json['created_at'] as String?,
-        details: json['details'] as String?,
+        details: json['details'] is String ? json['details'] as String : null,
+        stockAdjustments: [
+          if (json['action'] == 'ORDER_ADJUSTED' && json['details'] is Map)
+            for (final entry in ((json['details'] as Map)['adjustments'] as List? ?? const []))
+              if (entry is Map<String, dynamic>) entry,
+        ],
       );
 }
 
