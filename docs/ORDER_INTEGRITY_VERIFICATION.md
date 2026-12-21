@@ -1,6 +1,6 @@
 # Order integrity and missing-order prevention
 
-Production gate OR-15 is open. The source and database rehearsals used local branches and disposable PostgreSQL. The persistent test backend, its database and live Tally data were left untouched.
+Production gate OR-15 is open. Initial source and database rehearsals used local branches and disposable PostgreSQL. Later sections record authorized changes and installed acceptance in the persistent test environment. Live Tally data and production were untouched.
 
 ## Reproduced defects
 
@@ -93,3 +93,11 @@ Automatic restock notification delivery is outside OR-15. Stock edits and stock 
 Android accepted the signed build 177 as an in-place upgrade to the existing fixture. The agent's retained submission queue still showed orders 913 and 914. The live Unfulfilled Demand screen showed both original shortages from order 914. Its follow-up action checked the live availability of 1340-LF-16 in size group 20–36 and correctly blocked while the full quantity was unavailable. A successful new follow-up order remains pending replenishment through the authorized admin stock workflow.
 
 The prior migration, administrator and agent submission, device reboot, reconciliation, performance and regression evidence was reused. OR-15 remains open pending successful installed follow-up placement and the remaining lost-response, multi-account and device, company switch, authorization and standalone PWA cases.
+
+## Installed follow-up on build 178
+
+The signed Samsung fixture ran `0.2.113+178` from `a1a8ec1d`. APK SHA-256 `d5f72da9e3f0d9fa30a769b6e7e2b58ae5dcadcd9ddd2117b31cc892dfb120cf`. In the existing agent session, saving an edit on OR-15 seed order 913 removed its one assigned set of 1753-LF-14 Color 3 in size group 20–36, releasing the reservation through the app.
+
+From the expanded result for order 914, the installed app previewed the remaining set at ₹380.00 per piece. The agent confirmed it and the app displayed “Follow-up order #915 confirmed” and marked line two “Followed up.” The preview took 778 ms, confirmation took 782 ms, and a subsequent automatic change-feed request succeeded. The persistent test database linked demand line two of order 914 to Pending order 915 and showed one confirmed set, one submission receipt and one active line reservation. The original shortage was preserved. The other demand line remained open. This passes installed follow-up placement.
+
+Open gates are installed recovery from a lost submit response, simultaneous submissions by independent agents, automatic updates across distinct clients, switching workspaces with queued or uncertain submissions, reassignment, revocation and offline entitlement expiry, and standalone PWA submission. The current installed evidence uses one authenticated agent and one connected phone. A second authorized test session and test administrator session were requested. The installed browser packages have not been qualified against the isolated test backend. Earlier disposable tests and single-client change-feed activity do not satisfy these gates.
