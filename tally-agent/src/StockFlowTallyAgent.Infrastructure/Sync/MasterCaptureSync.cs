@@ -95,7 +95,8 @@ internal static class MasterCaptureSync
     }
 
     internal static async Task<Dictionary<string, string>> ReadFingerprintsAsync(TallyBackendClient backend,
-        ConnectionSettings settings, string component, JsonElement checkpoints, Guid? company, CancellationToken ct)
+        ConnectionSettings settings, string component, JsonElement checkpoints, Guid? company, CancellationToken ct,
+        bool installedDelta = false)
     {
         var checkpoint = checkpoints.GetProperty(component);
         var publication = checkpoint.GetProperty("publication").GetGuid();
@@ -109,6 +110,7 @@ internal static class MasterCaptureSync
             var page = await backend.SendCaptureAsync(settings, "/api/tally/sync/master-checkpoints/", new
             {
                 sync_request_id = settings.SyncRequestId, component, publication, baseline, digest, after,
+                installed_master_delta = installedDelta,
             }, ct);
             if (page.GetProperty("component").GetString() != component
                 || page.GetProperty("publication").GetGuid() != publication
@@ -134,6 +136,42 @@ internal static class MasterCaptureSync
                 throw new InvalidDataException("Master fingerprint traversal is incomplete.");
         } while (after != null);
         return fingerprints;
+    }
+
+    internal static async Task<Dictionary<string, HashSet<string>>> InstalledUnchangedAsync(TallyBackendClient backend,
+        ConnectionSettings settings, MasterSourceWindow window, JsonElement checkpoints, string profile, CancellationToken ct)
+    {
+        var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var (component, current) in window.Components)
+        {
+            if (!checkpoints.TryGetProperty(component, out var prior) || !prior.TryGetProperty("coverage_digest", out var digest)
+                || prior.GetProperty("cursor").GetInt64() != 0
+                || !prior.TryGetProperty("source", out var source) || source.GetProperty("epoch").GetGuid() != window.Epoch
+                || source.GetProperty("company_guid").GetGuid() != window.Company || source.GetProperty("version").GetString() != profile)
+                continue;
+            var observed = ReadSourcePages(current.SourcePages).ToDictionary(
+                row => row.GetProperty("identity").GetString()!, row => Hash(row.GetProperty("data")), StringComparer.Ordinal);
+            var unchanged = observed.Keys.ToHashSet(StringComparer.Ordinal);
+            if (Hash(JsonSerializer.SerializeToElement(observed)) != digest.GetString())
+            {
+                var previous = await ReadFingerprintsAsync(backend, settings, component, checkpoints, window.Company, ct, installedDelta: true);
+                if (previous.Keys.Any(key => !observed.ContainsKey(key)))
+                    throw new InvalidDataException("An installed master is missing from the current census. Retirement requires verified evidence.");
+                unchanged.RemoveWhere(key => !previous.TryGetValue(key, out var value) || value != observed[key]);
+            }
+            if (component == "voucher_types" && window.VoucherClasses is { } classes
+                && prior.TryGetProperty("voucher_classes", out var oldClasses))
+            {
+                unchanged.RemoveWhere(key =>
+                {
+                    var wasObserved = oldClasses.TryGetProperty(key, out var previous);
+                    var isObserved = classes.TryGetValue(key, out var fresh);
+                    return wasObserved != isObserved || isObserved && Hash(previous) != Hash(JsonSerializer.SerializeToElement(fresh));
+                });
+            }
+            result.Add(component, unchanged);
+        }
+        return result;
     }
 
     internal static async Task PublishWindowAsync(TallyBackendClient backend, ConnectionSettings settings,
@@ -187,7 +225,8 @@ internal static class MasterCaptureSync
 
     internal static (Dictionary<string, object> Manifest, List<JsonElement> Pages) Prepare(
         MasterSourceWindow window, JsonElement checkpoints, Dictionary<string, HashSet<Guid>>? unchanged = null,
-        bool actualFull = false, IReadOnlySet<string>? unchangedLedgers = null)
+        bool actualFull = false, IReadOnlySet<string>? unchangedLedgers = null,
+        IReadOnlyDictionary<string, HashSet<string>>? unchangedInstalled = null)
     {
         var pages = new List<JsonElement>();
         var manifest = new Dictionary<string, object>();
@@ -200,6 +239,8 @@ internal static class MasterCaptureSync
                 || records.Count != info.RecordCount || Hash(JsonSerializer.SerializeToElement(records)) != info.DetailDigest)
                 throw new InvalidDataException("Provider terminal metadata does not match the complete detail.");
             var committed = checkpoints.TryGetProperty(component, out var checkpoint);
+            var installedDelta = unchangedInstalled?.GetValueOrDefault(component);
+            var strategy = installedDelta is null ? info.Strategy : "FINGERPRINT";
             var pageRows = new List<JsonElement>();
             var coverage = new Dictionary<string, string>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -221,11 +262,11 @@ internal static class MasterCaptureSync
                     var data = row.GetProperty("data");
                     if (RecordIdentity(data.GetProperty("external_id").GetString(), nativeCompany) != key)
                         throw new InvalidDataException("Provider metadata and detail identify different masters.");
-                    if (info.Strategy == "FINGERPRINT")
+                    if (strategy == "FINGERPRINT")
                     {
                         var fingerprint = Hash(data);
                         coverage.Add(key, fingerprint);
-                        if ((component == "ledgers" && unchangedLedgers?.Contains(key) == true)
+                        if (installedDelta?.Contains(key) == true || (component == "ledgers" && unchangedLedgers?.Contains(key) == true)
                             || (unchanged?.TryGetValue(component, out var matches) == true && matches.Contains(Guid.Parse(key))))
                         {
                             previous = (marker, key);
@@ -238,7 +279,7 @@ internal static class MasterCaptureSync
             }
             var batches = pageRows.Chunk(component == "ledgers" && window.LedgerObservations is { Count: > 0 }
                 ? LedgerVerificationBatchSize : 500).ToList();
-            if (batches.Count == 0) batches.Add([]);
+            if (batches.Count == 0 && installedDelta is null) batches.Add([]);
             var packets = batches.Select((rows, page) =>
             {
                 var packet = JsonSerializer.SerializeToNode(new
@@ -265,14 +306,16 @@ internal static class MasterCaptureSync
                 throw new InvalidDataException("A master page exceeded the 8 MiB transport limit.");
             var declaration = new Dictionary<string, object?>
             {
-                ["strategy"] = info.Strategy, ["previous"] = committed ? checkpoint.GetProperty("publication").GetString() : null,
+                ["strategy"] = strategy, ["previous"] = committed ? checkpoint.GetProperty("publication").GetString() : null,
                 ["lower"] = info.Lower, ["upper"] = info.Upper, ["pages"] = packets.Count, ["records"] = pageRows.Count,
                 ["digest"] = Hash(JsonSerializer.SerializeToElement(packets)),
             };
-            if (info.Strategy == "FINGERPRINT")
+            if (strategy == "FINGERPRINT")
             {
                 declaration["coverage_count"] = coverage.Count;
                 declaration["coverage_digest"] = Hash(JsonSerializer.SerializeToElement(coverage));
+                if (installedDelta is not null && component == "voucher_types" && window.VoucherClasses is { } classes)
+                    declaration["classes_digest"] = Hash(JsonSerializer.SerializeToElement(classes));
             }
             if (component == "ledgers" && window.LedgerCensusDigest is not null)
                 declaration["census_digest"] = window.LedgerCensusDigest;

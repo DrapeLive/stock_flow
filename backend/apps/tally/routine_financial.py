@@ -572,6 +572,11 @@ def connector_action(state, owner, request):
                 state.save(update_fields=["installations"])
                 return {"accepted": True, "no_change": True}
             intent["envelope"] = envelope
+            if request.data.get("return_plan") is True and not plan.get("no_change"):
+                intent["finished"] = True
+                window[SLOT] = assignment(plan)
+                state.save(update_fields=["installations"])
+                return {"accepted": True, "plan": {key: plan[key] for key in ("start", "batches", "voucher_types")}}
             state.save(update_fields=["installations"])
             return {"accepted": True}
         if (not checkpoint or not isinstance(envelope, dict) or set(envelope) != {"payload", "signature"}

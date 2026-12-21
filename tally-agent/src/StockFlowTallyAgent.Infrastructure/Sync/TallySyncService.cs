@@ -658,8 +658,10 @@ public class TallySyncService
         var connectedFinance = approved.TryGetProperty("routine_finance_connected", out var connected) && connected.ValueKind == JsonValueKind.True;
         if (!customersOnly && !catalog && profile != "TALLY_XML_FULL_V1")
             throw new InvalidDataException("The isolated workspace approved an unsupported XML master profile.");
+        var masterTiming = System.Diagnostics.Stopwatch.StartNew();
         var checkpoints = await backend.SendCaptureAsync(settings, "/api/tally/sync/master-checkpoints/",
-            new { sync_request_id = settings.SyncRequestId }, ct);
+            new { sync_request_id = settings.SyncRequestId, installed_master_delta = installed && !ledgerAdditions }, ct);
+        _logger.Info($"Master checkpoint read: roundTripMs={masterTiming.ElapsedMilliseconds}.");
         using var http = ApprovedXmlClient(endpoint);
         var source = new XmlTallyDataSource(http) { QualificationLog = _logger };
         var runtime = approved.TryGetProperty("ledger_vouchers", out var voucherRuntime)
@@ -748,10 +750,18 @@ public class TallySyncService
         if (masterRuntime is not null)
             TallyRuntimeDirectory.Verify(provider, masterRuntime, listener);
         await VerifySuccessorAsync(settings, source, endpoint, name, company, ct, listener is not null ? masterRuntime : null);
-        var (manifest, pages) = MasterCaptureSync.Prepare(window, checkpoints, actualFull: true, unchangedLedgers: unchangedLedgers);
+        masterTiming.Restart();
+        var unchangedInstalled = providerCensus is not null && !ledgerAdditions
+            ? await MasterCaptureSync.InstalledUnchangedAsync(backend, settings, window, checkpoints, profile!, ct) : null;
+        var (manifest, pages) = MasterCaptureSync.Prepare(window, checkpoints, actualFull: true,
+            unchangedLedgers: unchangedLedgers, unchangedInstalled: unchangedInstalled);
+        _logger.Info($"Verified master transport: preparationMs={masterTiming.ElapsedMilliseconds} pages={pages.Count} "
+            + $"records={pages.Sum(page => page.GetProperty("records").GetArrayLength())}.");
+        masterTiming.Restart();
         await MasterCaptureSync.PublishWindowAsync(backend, settings, window, manifest, pages,
             ledgerAdditions ? "TALLY_XML_LEDGER_ADDITIONS_V1" : profile!, ct, progress, providerCensus,
             listener is not null ? () => TallyRuntimeDirectory.Verify(provider, masterRuntime!, listener) : null);
+        _logger.Info($"Master publication: roundTripMs={masterTiming.ElapsedMilliseconds}.");
         var catalogStatus = !refreshInvoiceCatalog ? ""
             : window.Components.ContainsKey("stock_masters") ? " Invoice stock catalog refreshed."
             : " Invoice stock refresh requires review because the Tally catalog differs from the approved reference.";

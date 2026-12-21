@@ -628,7 +628,12 @@ class MasterCheckpointView(SyncTransportWriteMixin, APIView):
         profile = master_sync.ADMISSION if row.scheduling.get(master_sync.ADMISSION) else "synthetic_master"
         approved = master_sync.require_profile(connection, auth, profile)
         _isolated_provider_window(request, row, profile)
+        from .automatic_onboarding import INSTALLED
+
+        installed_delta = bool(approved and approved.get("automatic_contract") == INSTALLED
+                               and request.data.get("installed_master_delta") is True)
         if (profile == master_sync.ADMISSION and "component" in request.data
+                and not installed_delta
                 and not (request.data["component"] == "ledgers" and approved.get("named_ledger_fields"))):
             raise ValidationError("The actual master profile supports full extraction only.")
         if request.data.get("include_fingerprints", False) is not False:
@@ -636,7 +641,7 @@ class MasterCheckpointView(SyncTransportWriteMixin, APIView):
         if "component" not in request.data and {"after", "baseline", "publication", "digest"} & request.data.keys():
             raise ValidationError("A pinned fingerprint page requires an exact master component.")
         result = (master_sync.fingerprint_page(connection, revision, request.data)
-                  if "component" in request.data else master_sync.read_checkpoints(connection, revision))
+                  if "component" in request.data else master_sync.read_checkpoints(connection, revision, installed_delta=installed_delta))
         return Response(result, headers={"Cache-Control": "private, no-store"})
 
 

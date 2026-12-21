@@ -52,6 +52,27 @@ public class MasterCaptureSyncTests
         Assert.Equal(1, declaration["coverage_count"]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InstalledCatalogSendsOnlyChangedRows(bool added)
+    {
+        var existing = Guid.NewGuid();
+        var rows = new List<JsonElement> { Entry(existing, 0, "Existing") };
+        if (added)
+            rows.Add(Entry(Guid.NewGuid(), 0, "New"));
+        var ordered = rows.OrderBy(row => row.GetProperty("identity").GetString(), StringComparer.Ordinal).ToArray();
+        var checkpoints = JsonSerializer.SerializeToElement(new { units = new { publication = Guid.NewGuid() } });
+        var (manifest, pages) = MasterCaptureSync.Prepare(Window(("units", Part("FULL", 0, 0, ordered))), checkpoints,
+            unchangedInstalled: new Dictionary<string, HashSet<string>> { ["units"] = [existing.ToString("D")] });
+        var declaration = Assert.IsType<Dictionary<string, object?>>(manifest["units"]);
+        Assert.Equal(rows.Count, declaration["coverage_count"]);
+        Assert.Equal(added ? 1 : 0, declaration["records"]);
+        Assert.Equal(added ? 1 : 0, pages.Count);
+        if (added)
+            Assert.Equal(rows[1].GetRawText(), Assert.Single(pages[0].GetProperty("records").EnumerateArray()).GetRawText());
+    }
+
     [Fact]
     public void KeepsSameMarkerOrderAcrossPagesAndRejectsMismatchedDetail()
     {

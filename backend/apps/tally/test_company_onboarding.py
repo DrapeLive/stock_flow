@@ -113,6 +113,10 @@ class DurableOnboardingTests(TransactionTestCase):
         self._first_master_capture()
 
     @override_settings(TALLY_SYNTHETIC_LIFECYCLE_ENABLED=False)
+    def test_installed_catalog_reuses_checkpoint_with_no_pages_or_one_changed_record(self):
+        self._first_master_capture(verify_delta=True)
+
+    @override_settings(TALLY_SYNTHETIC_LIFECYCLE_ENABLED=False)
     def test_first_company_activates_without_a_gstin(self):
         from .models import TallyGstRegistration
         from .services import resolve_supplier_registration
@@ -307,7 +311,7 @@ class DurableOnboardingTests(TransactionTestCase):
         self.assertNotEqual(self.post(self.admin, switch_url, archive_current=True,
                                      confirmation=preview.data["confirmation"]).status_code, 200)
 
-    def _first_master_capture(self, *, legacy=False, interrupt_before_master=False, incomplete_gst=False):
+    def _first_master_capture(self, *, legacy=False, interrupt_before_master=False, incomplete_gst=False, verify_delta=False):
         from .automatic_onboarding import STATISTICS
         from .master_sync import COMPONENTS
         from .scheduling import configured_intervals, master_diagnostics, synchronization_status
@@ -484,6 +488,9 @@ class DurableOnboardingTests(TransactionTestCase):
             self.assertEqual(stage.status_code, 200, stage.data)
         final = active_post(f"/api/tally/sync/{sync_id}/finalize/", {})
         self.assertEqual(final.status_code, 200, final.data)
+        if verify_delta:
+            self._verify_installed_master_deltas(company, connector, claim.data, opened.data["window"], active_post, pages, proof)
+            return company
         schedule = master_diagnostics(company, 1800, timezone.now())
         self.assertEqual(schedule["next_due_at"], schedule["last_verified_success"] + timedelta(minutes=5))
         self.assertIsNone(master_diagnostics(company, None, timezone.now())["next_due_at"])
@@ -517,6 +524,80 @@ class DurableOnboardingTests(TransactionTestCase):
                 self.assertEqual(concurrent.status_code, 200, concurrent.data)
                 self.assertIsNone(concurrent.data["request"])
         return company
+
+    def _verify_installed_master_deltas(self, company, connector, scope, window_token, post, pages, proof):
+        from .models import TallyLedger, TallySyncRun
+
+        ledger = TallyLedger.objects.get(connection=company)
+        prior_seen = ledger.last_seen_at
+        old_baselines = dict(TallyMasterCheckpoint.objects.filter(connection=company).values_list("component", "baseline_id"))
+        for rename in (False, True):
+            closed = post(self.fleet_url, {"action": "close", "window": window_token, "completion": self.idle})
+            self.assertEqual(closed.status_code, 200, closed.data)
+            queued = self.post(connector, self.fleet_url, action="queue_actual_master")
+            self.assertIn(queued.status_code, (200, 201), queued.data)
+            reopened = self.post(connector, self.fleet_url, action="open")
+            self.assertEqual(reopened.status_code, 200, reopened.data)
+            window_token = reopened.data["window"]
+            request_headers = {"HTTP_X_TALLY_PROVIDER_WINDOW": window_token, **headers(self.brand)}
+            claim = connector.get("/api/tally/connector/sync-requests/?supports_master_schedule=true", **request_headers)
+            self.assertEqual(claim.status_code, 200, claim.data)
+            request = claim.data["request"]
+            request_headers["HTTP_X_TALLY_WORK_LEASE"] = request["lease"]
+
+            def post(path, body):
+                return connector.post(path, body, format="json", **request_headers)
+
+            admission = post(self.fleet_url, {"action": "start_master", "request": request["id"], "actual_master": True})
+            self.assertEqual(admission.status_code, 200, admission.data)
+            previous = post("/api/tally/sync/master-checkpoints/", {
+                "sync_request_id": request["id"], "installed_master_delta": True,
+            })
+            self.assertEqual(previous.status_code, 200, previous.data)
+            window = str(uuid4())
+            parts = {}
+            for name, part in proof["components"].items():
+                current = [row for page in pages if page["component"] == name for row in page["records"]]
+                digest = _hash({row["identity"]: _hash(row["data"]) for row in current})
+                self.assertEqual(previous.data[name]["coverage_digest"], digest)
+                parts[name] = {"strategy": "FINGERPRINT", "previous": previous.data[name]["publication"],
+                               "lower": 0, "upper": 0, "pages": 0, "records": 0, "digest": _hash([]),
+                               "coverage_count": part["count"], "coverage_digest": digest}
+            changed = []
+            if rename:
+                ledger_page = next(page for page in pages if page["component"] == "ledgers")
+                old_row = ledger_page["records"][0]
+                row = {**old_row, "data": {**old_row["data"], "name": "Renamed verified buyer"}}
+                changed = [{**ledger_page, "records": [row], "window": window}]
+                parts["ledgers"].update(pages=1, records=1, digest=_hash(changed),
+                                        coverage_digest=_hash({row["identity"]: _hash(row["data"])}))
+                proof["components"]["ledgers"]["digest"] = _hash([row])
+            self._publish_installed_delta(post, company, request, scope["profile"], scope["epoch"], window, parts, changed, proof)
+            run = TallySyncRun.objects.get(requests__pk=request["id"])
+            self.assertEqual(run.received_batches, int(rename))
+            ledger.refresh_from_db()
+            checkpoint = TallyMasterCheckpoint.objects.select_related("baseline").get(connection=company, component="ledgers",
+                                                                                      workspace_revision=run.workspace_revision)
+            self.assertEqual(checkpoint.publication_id, run.pk)
+            if not rename:
+                self.assertEqual(ledger.last_seen_at, prior_seen)
+            self.assertEqual(dict(TallyMasterCheckpoint.objects.filter(connection=company).values_list("component", "baseline_id")),
+                             old_baselines)
+        self.assertEqual(ledger.name, "Renamed verified buyer")
+
+    def _publish_installed_delta(self, post, company, request, profile, epoch, window, parts, pages, proof):
+        sync_id = str(uuid4())
+        started = post("/api/tally/sync/start/", {"sync_id": sync_id, "sync_request_id": request["id"],
+            "tally_company_identifier": str(company.dataset_observed_guid), "source_snapshot_at": timezone.now().isoformat(),
+            "expected_batches": len(pages), "total_ledger_count": 0,
+            "master_capture": {"company_guid": str(company.dataset_observed_guid), "epoch": epoch,
+                               "profile": profile, "window": window, "components": parts, "provider_census": proof}})
+        self.assertEqual(started.status_code, 201, started.data)
+        for page in pages:
+            stage = post(f"/api/tally/sync/{sync_id}/master-pages/", page)
+            self.assertEqual(stage.status_code, 200, stage.data)
+        final = post(f"/api/tally/sync/{sync_id}/finalize/", {})
+        self.assertEqual(final.status_code, 200, final.data)
 
     def publish_installed_first_finance(self, company, work, financial, post):
         self.assertFalse(TallyFinancialCheckpoint.objects.filter(connection=company).exists())

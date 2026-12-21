@@ -368,10 +368,12 @@ internal static class RoutineFinancialSync
         XmlTallyDataSource source, string endpoint, string name, Guid company, Guid epoch, CustomerRefreshRuntime runtime,
         CancellationToken ct, IProgress<SyncProgress>? progress, MasterSourceWindow masters)
     {
+        var timing = Stopwatch.StartNew();
         var work = await backend.FleetAsync(settings, new
         {
             action = "routine_finance_prepare", supports_allocation_backfill = true, supports_paged_delta = journal is not null
         }, ct);
+        source.QualificationLog?.Info($"Financial preparation: roundTripMs={timing.ElapsedMilliseconds}.");
         var basis = work.GetProperty("basis").Deserialize<LiveFinancialBasis>()
             ?? throw new InvalidDataException("The committed financial checkpoint is unavailable.");
         if (basis.Company != company || basis.Epoch != epoch || work.GetProperty("company").GetString() != name
@@ -406,10 +408,14 @@ internal static class RoutineFinancialSync
             observation,
             voucher_types = basis.VoucherTypes
         };
+        timing.Restart();
         var submitted = await backend.FleetAsync(settings,
-            new { action = "routine_finance_submit", envelope = payload, finish_no_change = true }, ct);
+            new { action = "routine_finance_submit", envelope = payload, finish_no_change = true, return_plan = true }, ct);
+        source.QualificationLog?.Info($"Financial evidence admission: roundTripMs={timing.ElapsedMilliseconds}.");
         if (submitted.TryGetProperty("no_change", out var verified) && verified.GetBoolean())
             return (default, null, evidence.FutureVouchers.Count);
+        if (submitted.TryGetProperty("plan", out var admitted))
+            return (admitted, pages, evidence.FutureVouchers.Count);
         var result = await backend.FleetAsync(settings, new { action = "routine_finance_ready" }, ct);
         if (result.TryGetProperty("plan", out var plan)) return (plan, pages, evidence.FutureVouchers.Count);
         if (result.TryGetProperty("no_change", out var unchanged) && unchanged.GetBoolean())

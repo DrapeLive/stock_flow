@@ -284,14 +284,23 @@ def _rows(connection_id, revision):
     return TallyMasterCheckpoint.objects.filter(connection_id=connection_id, workspace_revision=revision)
 
 
-def read_checkpoints(connection, revision):
-    rows = _rows(connection.pk, revision).values(
-        "component", "publication__sync_id", "baseline__sync_id", "source", "cursor", "digest", "recovery_reason",
-    )
-    return {row["component"]: {
-        "publication": str(row["publication__sync_id"]), "baseline": str(row["baseline__sync_id"]),
-        **{key: row[key] for key in ("source", "cursor", "digest", "recovery_reason")},
-    } for row in rows}
+def read_checkpoints(connection, revision, *, installed_delta=False):
+    fields = ["component", "publication__sync_id", "baseline__sync_id", "source", "cursor", "digest", "recovery_reason"]
+    if installed_delta:
+        fields.append("evidence")
+    result = {}
+    for row in _rows(connection.pk, revision).values(*fields):
+        entry = {"publication": str(row["publication__sync_id"]), "baseline": str(row["baseline__sync_id"]),
+                 **{key: row[key] for key in ("source", "cursor", "digest", "recovery_reason")}}
+        if installed_delta and not row["recovery_reason"] and row["source"].get("version") == ACTUAL_SETUP:
+            evidence = row["evidence"]
+            records = evidence.get("records", {})
+            if all(isinstance(item.get("transport"), str) for item in records.values()):
+                entry["coverage_digest"] = _hash({key: item["transport"] for key, item in records.items()})
+                if row["component"] == "voucher_types":
+                    entry["voucher_classes"] = evidence.get("voucher_classes", {})
+        result[row["component"]] = entry
+    return result
 
 
 def fingerprint_page(connection, revision, data):
@@ -420,7 +429,8 @@ def capture_contract(connection, actor, data):
         fingerprint_ledgers = bool(named_fields and component == "ledgers" and strategy == "FINGERPRINT")
         if strategy not in ("FULL", "NATIVE", "FINGERPRINT"):
             raise ValidationError("Unknown master synchronization strategy.")
-        if actual and (strategy != "FULL" and not fingerprint_ledgers or spec.get("upper") != 0):
+        installed_delta = installed and strategy == "FINGERPRINT"
+        if actual and (strategy != "FULL" and not (fingerprint_ledgers or installed_delta) or spec.get("upper") != 0):
             raise ValidationError("The installed XML profile only accepts independently verified full extracts.")
         fields = {"strategy", "previous", "lower", "upper", "pages", "records", "digest"}
         if (routine and component == "ledgers") or (statistics and component == "ledger_groups"):
@@ -432,11 +442,15 @@ def capture_contract(connection, actor, data):
                 raise ValidationError("Tally Statistics and master terminal coverage disagree.")
         if strategy == "FINGERPRINT":
             fields |= {"coverage_digest", "coverage_count"}
+        if installed_delta and component == "voucher_types" and "classes_digest" in spec:
+            fields.add("classes_digest")
+            _digest(spec["classes_digest"])
         if set(spec) != fields:
             raise ValidationError("Invalid master component window.")
         lower, upper = _int(spec["lower"]), _int(spec["upper"])
         pages, records = _int(spec["pages"], 1000), _int(spec["records"], 500_000)
-        if lower > upper or not pages or records > pages * MAX_ROWS or strategy == "FULL" and lower != 0:
+        if (lower > upper or (not pages and not installed_delta) or records > pages * MAX_ROWS
+                or strategy == "FULL" and lower != 0):
             raise ValidationError("Invalid master bounds or page counts.")
         windows[component] = {**spec, "previous": _identity(spec["previous"]) if spec["previous"] else None,
                               "digest": _digest(spec["digest"])}
@@ -451,7 +465,7 @@ def capture_contract(connection, actor, data):
     selective_ledgers = bool(named_fields and windows.get("ledgers", {}).get("strategy") == "FINGERPRINT")
     if selective_ledgers and windows.keys() != ACTUAL_COMPONENTS[ACTUAL_LEDGER_ADDITIONS]:
         raise ValidationError("The verified ledger refresh requires its complete group dependency census.")
-    if any(spec["strategy"] == "FULL" for spec in windows.values()) and not selective_ledgers and (
+    if any(spec["strategy"] == "FULL" for spec in windows.values()) and not (selective_ledgers or installed) and (
         not complete
         or any(spec["strategy"] != "FULL" for spec in windows.values())
     ):
@@ -459,7 +473,7 @@ def capture_contract(connection, actor, data):
     if sum(spec["pages"] for spec in windows.values()) != data["expected_batches"]:
         raise ValidationError("Master page count differs from the run manifest.")
     if actual and (raw["epoch"] != approved["epoch"] or (not routine and windows.keys() != approved["components"].keys())
-                   or any(spec["records"] != (catalog_proof or approved["components"])[key]["count"]
+                   or any(spec.get("coverage_count", spec["records"]) != (catalog_proof or approved["components"])[key]["count"]
                           for key, spec in windows.items() if not (routine and key == "ledgers"))):
         raise ValidationError("Master capture does not match the independently approved scope and counts.")
     contract = {"window": _identity(raw["window"]), "source": {
@@ -908,6 +922,7 @@ def finalize_master(run, snapshot, actor):
     counts = {"records_added": 0, "records_updated": 0}
     for component, spec in contract["components"].items():
         old_records = records[component]
+        installed_delta = bool(contract.get("provider_census") and spec["strategy"] == "FINGERPRINT")
         if approved:
             verified = contract.get("provider_census")
             reference = (verified or approved["components"]).get(component, {})
@@ -918,16 +933,21 @@ def finalize_master(run, snapshot, actor):
                 identities = sorted(_master_identity(entry.get("identity"), company_guid) for entry in entries)
                 if _hash(identities) != spec["census_digest"]:
                     raise ValidationError("Master details do not match the separately observed identity census.")
-            if (not routine or component != "ledgers") and (
+            if not installed_delta and (not routine or component != "ledgers") and (
                     len(entries) != reference.get("count") or _hash(entries) != reference.get("digest")):
                 raise ValidationError("Master detail differs from the independently approved census.")
-            if verified and component in STATISTICS and (
+            if verified and not installed_delta and component in STATISTICS and (
                     _hash([entry["identity"] for entry in entries]) != reference["census_sha256"]):
                 raise ValidationError("Master identities differ from the observed provider census.")
         records[component], changes[component] = _component_result(
             component, spec, packets[component], old_records, company_guid,
             CATALOG_FIELDS.get(component) if (catalog or routine) and not rich_catalog else None,
             retain_incomplete_gst=bool(rich_catalog))
+        if installed_delta:
+            if old_records.keys() - records[component].keys():
+                raise ValidationError("Ambiguous omission from installed master extraction; explicit retirement is required.")
+            if component in STATISTICS and _hash(sorted(records[component])) != reference["census_sha256"]:
+                raise ValidationError("Merged master identities differ from the observed provider census.")
         if contract.get("provider_census"):
             changes[component] = {key: row for key, row in changes[component].items()
                                   if old_records.get(key, {}).get("transport") != records[component][key]["transport"]}
@@ -969,7 +989,7 @@ def finalize_master(run, snapshot, actor):
     supplier_candidates = TallyLedger.objects.filter(
         company_id=run.company_id, connection_id=run.connection_id, party_type="SUPPLIER",
     )
-    previous_suppliers = set(supplier_candidates.values_list("pk", flat=True)) if "ledgers" in contract["components"] or changed_groups else set()
+    previous_suppliers = set(supplier_candidates.values_list("pk", flat=True)) if changes.get("ledgers") or changed_groups else set()
     for component in COMPONENTS:
         if ((catalog or routine) and not rich_catalog
                 and component in CATALOG_FIELDS and not (profile == ACTUAL_SETUP and component == "units")):
@@ -1037,7 +1057,17 @@ def finalize_master(run, snapshot, actor):
             continue
         evidence = {"records": items, "usable": dict.fromkeys((key.replace("-", "") for key in usable[component]), True)}
         if component == "voucher_types":
-            if any("voucher_classes" in packet for packet in packets[component]):
+            if contract.get("provider_census") and spec and spec["strategy"] == "FINGERPRINT" and "classes_digest" in spec:
+                classes = (old.evidence.get("voucher_classes", {}) if old else {}).copy()
+                for packet in packets[component]:
+                    observed = packet.get("voucher_classes", {})
+                    for entry in packet["records"]:
+                        classes.pop(entry["identity"], None)
+                    classes.update(observed)
+                if _hash(classes) != spec["classes_digest"]:
+                    raise ValidationError("Merged voucher classes differ from the observed catalog.")
+                evidence["voucher_classes"] = classes
+            elif any("voucher_classes" in packet for packet in packets[component]):
                 evidence.update(voucher_class_evidence(packets[component]))
             elif old and "voucher_classes" in old.evidence:
                 evidence["voucher_classes"] = {
@@ -1051,9 +1081,15 @@ def finalize_master(run, snapshot, actor):
             continue
         # Routine catalog refresh re-observes the same independently verified records.
         source = old.source if routine and component in CATALOG_FIELDS else contract["source"]
+        if (old and contract.get("provider_census") and spec["strategy"] == "FINGERPRINT"
+                and old.evidence == evidence):
+            old.publication = run
+            old.save(update_fields=["publication"])
+            continue
         TallyMasterCheckpoint.objects.update_or_create(
             connection=run.connection, workspace_revision=run.workspace_revision, component=component,
-            defaults={"baseline": run if full and not routine else old.baseline, "publication": run, "source": source,
+            defaults={"baseline": run if spec["strategy"] == "FULL" and not routine else old.baseline,
+                      "publication": run, "source": source,
                       "cursor": spec["upper"], "evidence": evidence, "digest": _hash(evidence), "recovery_reason": ""},
         )
     if affected_ledgers:

@@ -111,6 +111,35 @@ class NativeSettlementEvidenceTests(SimpleTestCase):
             with self.assertRaises(PermissionDenied):
                 routine_financial.connector_action(state, "installation", submit)
 
+    def test_connected_submission_returns_its_sealed_plan_in_one_request(self):
+        from . import fleet
+
+        authority = SimpleNamespace(pk=7)
+        terminal = SimpleNamespace(pk=5)
+        intent = {"authority": authority.pk, "started_at": timezone.now().isoformat(), "sync_id": str(uuid4())}
+        window = {routine_financial.CONNECTED: True, "verification_intent": intent}
+        state = SimpleNamespace(connection=object(), connection_id=3, installations={"installation": {"window": window}},
+                                pause={}, save=mock.Mock())
+        scope = {"manual_customer_refresh": {"installation": "installation"}}
+        plan = {"start": {"sync_id": intent["sync_id"]}, "batches": [], "voucher_types": ["Sales"],
+                "authority": authority.pk, "approval": {}, "attestation_sha256": "b" * 64}
+        envelope = {"observation": {"ChangedVoucherCount": 1}}
+        submit = SimpleNamespace(data={"action": "routine_finance_submit", "envelope": envelope,
+                                       "finish_no_change": True, "return_plan": True}, auth=object())
+        with mock.patch.object(actual, "require_actual", return_value=scope), mock.patch.object(
+            fleet, "published_window", return_value=terminal,
+        ), mock.patch.object(fleet, "require_window"), mock.patch.object(
+            routine_financial, "company_authority", return_value=authority,
+        ), mock.patch.object(routine_financial, "_checkpoint", return_value=object()), mock.patch.object(
+            routine_financial, "connected_plan", return_value=plan,
+        ) as verify:
+            first = routine_financial.connector_action(state, "installation", submit)
+            self.assertEqual(first, {"accepted": True, "plan": {key: plan[key] for key in ("start", "batches", "voucher_types")}})
+            self.assertEqual(window[routine_financial.SLOT], routine_financial.assignment(plan))
+            self.assertTrue(intent["finished"])
+            self.assertEqual(routine_financial.connector_action(state, "installation", submit), {"accepted": True})
+            verify.assert_called_once()
+
     def test_verified_settlements_distinguish_zero_net_from_zero_pending(self):
         from .ledger_outstandings import inactive_ledgers
 
