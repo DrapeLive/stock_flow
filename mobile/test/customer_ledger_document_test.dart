@@ -602,11 +602,13 @@ void main() {
     const path = '/api/tally/ledgers/7/vouchers/8/';
     const scope = {'version': 80, 'kind': 'capture', 'customer': 3};
     mockGet(path, query: scope, body: _invoice);
-    mockGet(path, query: {...scope, 'latest': '1'}, body: {
-      ..._invoice,
-      'state': 'CANCELLED',
-      'voucher_number': 'EX/12-CANCELLED',
-    });
+    const refreshDelay = Duration(seconds: 2);
+    dioAdapter.onGet(path, (server) => server.reply(200, {
+          ..._invoice,
+          'state': 'CANCELLED',
+          'voucher_number': 'EX/12-CANCELLED',
+        }, delay: refreshDelay),
+        queryParameters: {...scope, 'latest': '1'});
     await tester.pumpWidget(const MaterialApp(
       home: VoucherDocumentScreen(
           ledgerId: 7, voucherId: 8, version: 80, kind: 'capture', customerId: 3),
@@ -616,9 +618,18 @@ void main() {
 
     SyncSignals.instance.financial.value++;
     await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('EX/12'), findsWidgets);
+    expect(find.text('EX/12-CANCELLED'), findsNothing);
+    await tester.pump(refreshDelay);
     await tester.pumpAndSettle();
     expect(find.text('EX/12-CANCELLED'), findsWidgets);
     expect(find.text('EX/12'), findsNothing);
+
+    ApiClient.commercialReadRevision.value++;
+    await tester.pump();
+    expect(find.text('EX/12-CANCELLED'), findsNothing);
+    await tester.pump(refreshDelay);
+    await tester.pumpAndSettle();
   });
 
   testWidgets('preview and native share recheck the document and share one PDF',

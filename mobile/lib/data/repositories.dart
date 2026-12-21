@@ -3116,6 +3116,33 @@ class TallyRepo {
     return response.data ?? {};
   }
 
+  Future<Map<String, dynamic>?> retainedLedgerVoucherDocument(
+      int ledgerId, int voucherId,
+      {required int version,
+      required String kind,
+      int? customerId,
+      bool followLatest = false}) async {
+    if (!LedgerMirror.enabled) return null;
+    final session = LedgerMirror.sessionScope();
+    if (session == null) return null;
+    final revision = ApiClient.commercialReadRevision.value;
+    final mirror = LedgerMirror.instance;
+    Map<String, dynamic>? saved;
+    if (customerId != null) {
+      saved = await mirror.readHistoryDocument(
+          ledgerId, customerId, voucherId, version, kind, latest: followLatest);
+    } else if (!followLatest) {
+      final scope =
+          '${LedgerMirror.ledgerScope(session, ledgerId, null)}$kind:$voucherId:$version';
+      saved = await mirror.readDocument(scope, session);
+    }
+    return saved != null &&
+            LedgerMirror.sessionScope() == session &&
+            ApiClient.commercialReadRevision.value == revision
+        ? {...saved, 'available_offline': true}
+        : null;
+  }
+
   Future<Map<String, dynamic>> ledgerVoucherDocument(
       int ledgerId, int voucherId,
       {required int version,
@@ -3167,23 +3194,15 @@ class TallyRepo {
       }
       return document;
     } on DioException catch (error) {
-      if (allowOffline &&
-          scope != null &&
-          session != null &&
+      if (allowOffline && session != null &&
+          revision == ApiClient.commercialReadRevision.value &&
+          LedgerMirror.sessionScope() == session &&
           AppCache.isNetworkFailure(error)) {
-        Map<String, dynamic>? saved;
-        if (customerId != null) {
-          saved = await LedgerMirror.instance.readHistoryDocument(
-              ledgerId, customerId, voucherId, version, kind,
-              latest: followLatest);
-        }
-        if (customerId == null && !followLatest) {
-          saved ??= await LedgerMirror.instance.readDocument(scope, session);
-        }
+        final saved = await retainedLedgerVoucherDocument(
+            ledgerId, voucherId, version: version, kind: kind,
+            customerId: customerId, followLatest: followLatest);
         if (saved != null &&
-            revision == ApiClient.commercialReadRevision.value) {
-          return {...saved, 'available_offline': true};
-        }
+            revision == ApiClient.commercialReadRevision.value) return saved;
       }
       if (retain && session != null &&
           {401, 403, 404}.contains(error.response?.statusCode)) {

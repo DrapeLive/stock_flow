@@ -46,6 +46,9 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
   late Future<AccountingData> _document;
   Timer? _expiry;
   int _loadId = 0;
+  int? _loadedId;
+  int _displayGeneration = 0;
+  bool _keepVisible = false;
   bool _expired = false;
   bool _followLatest = false;
   Timer? _publicationRefresh;
@@ -58,7 +61,7 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
     _lifecycle = AppLifecycleListener(onResume: () {
       if (_retained) _refresh();
     });
-    _document = _loadVisible();
+    _document = _loadVisible(preferRetained: true);
     ApiClient.commercialReadRevision.addListener(_scopeChanged);
     if (widget.customerId != null) {
       SyncSignals.instance.customers.addListener(_refresh);
@@ -79,14 +82,19 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
     super.dispose();
   }
 
-  void _refresh() => setState(() {
-        _document = _loadVisible();
+  void _refresh({bool keepVisible = false}) => setState(() {
+        _publicationRefresh?.cancel();
+        _keepVisible =
+            keepVisible && !_expired && (_keepVisible || _loadedId == _loadId);
+        if (!_keepVisible) _displayGeneration++;
+        _document = _loadVisible(keepVisible: _keepVisible);
       });
 
   void _financialChanged() {
     _followLatest = true;
     _publicationRefresh?.cancel();
-    _publicationRefresh = Timer(const Duration(milliseconds: 250), _refresh);
+    _publicationRefresh = Timer(
+        const Duration(milliseconds: 250), () => _refresh(keepVisible: true));
   }
 
   void _scopeChanged() {
@@ -100,26 +108,45 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
     }
   }
 
-  Future<AccountingData> _loadVisible() async {
+  Future<AccountingData> _loadVisible({
+    bool keepVisible = false,
+    bool preferRetained = false,
+  }) async {
     final loadId = ++_loadId;
-    _expiry?.cancel();
-    _expired = false;
-    final data = await _load();
+    if (!keepVisible) {
+      _expiry?.cancel();
+      _expired = false;
+    }
+    final saved = preferRetained && widget.archivedLoader == null
+        ? await repos.tally.retainedLedgerVoucherDocument(
+            widget.ledgerId!, widget.voucherId!,
+            version: widget.version!, kind: widget.kind!,
+            customerId: widget.customerId).catchError((Object _) => null)
+        : null;
+    final data = saved ?? await _load();
     final target = widget.customerId == null || data['_retained_until'] is int
         ? null
         : await CatalogueSync.finance.retainedLedger(widget.customerId!);
     final expiry = data['_retained_until'] ??
         (target?.ledger == widget.ledgerId ? target?.expiresAt : null);
     if (mounted && loadId == _loadId) {
+      _loadedId = loadId;
+      _expiry?.cancel();
+      _expired = false;
       _retained = expiry is int;
       if (expiry is int) {
         final remaining = expiry - DateTime.now().millisecondsSinceEpoch;
         _expired = remaining <= 0;
         if (!_expired) {
           _expiry = Timer(Duration(milliseconds: remaining), () {
-            if (mounted && loadId == _loadId) setState(() => _expired = true);
+            if (mounted) setState(() => _expired = true);
           });
         }
+      }
+      if (saved != null && !_expired) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && loadId == _loadId) _refresh(keepVisible: true);
+        });
       }
     }
     return expiry is int ? {...data, '_retained_until': expiry} : data;
@@ -136,20 +163,22 @@ class _VoucherDocumentScreenState extends State<VoucherDocumentScreen> {
 
   @override
   Widget build(BuildContext context) => FutureBuilder<AccountingData>(
+        key: ValueKey(_displayGeneration),
         future: _document,
         builder: (context, snapshot) {
           final data = snapshot.data;
           final expiry = data?['_retained_until'];
           final expired = _expired ||
               (expiry is int && expiry <= DateTime.now().millisecondsSinceEpoch);
+          final waiting = snapshot.connectionState != ConnectionState.done;
           final ready = data != null &&
               !expired &&
-              snapshot.connectionState == ConnectionState.done &&
+              (!waiting || _keepVisible) &&
               !snapshot.hasError;
           return TallyPage(
             title: ready ? voucherTitle(data) : 'Voucher Details',
             backgroundColor: _voucherBackground,
-            footer: ready && data['available_offline'] != true
+            footer: ready && !waiting && data['available_offline'] != true
                 ? Theme(
                     data: Theme.of(context).copyWith(
                       outlinedButtonTheme: OutlinedButtonThemeData(
