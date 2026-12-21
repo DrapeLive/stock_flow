@@ -58,6 +58,10 @@ msiexec.exe /i $customerMsi /L*v $installLog
 
 On isolated Windows systems verify a new installation and an upgrade from the previous signed baseline, including protected verifier setup, enrollment, exact checkpoint and receipt preservation, automatic sync after restart and Local-only protection from a second device. Production signing and independent installation acceptance are deferred.
 
+The local **1.0.66 test MSI** from `45559045` passed Authenticode, product identity and upgrade-family verification. Windows Installer administrative extraction returned 0 and contained SQLCipher for both desktop and verifier plus the signed firewall helper. The MSI SHA-256 is `424d5da5ebfc863025d367aa25bd316f86ecf974e5cbf81badafba533ddb054c`. Install it only on authorized test systems with approved trust for the existing test publisher. The workstation still reported installed version 1.0.65 and Local-only mode after extraction. Its active workspace differs from the disposable volume-test workspace. No live profile was migrated. The disposable financial checkpoint still retains publication 453 with 1,003 vouchers.
+
+The focused connector run passed 152 tests and skipped one installed fleet case. A 35-test follow-up passed the final committed-WAL migration, encrypted sidecar and accounting restart checks. These are disposable fixture results. They do not establish installed enrollment, automatic synchronization after migration or fault recovery with a production-signed binary.
+
 ## Remaining work
 
 | Gate | Status |
