@@ -362,40 +362,35 @@ public partial class XmlTallyDataSource : ITallyDataSource
     internal async Task<Dictionary<long, VoucherCensusRow>> ReadTypedVoucherCensusAsync(string url, string company,
         Guid companyGuid, DateTime from, DateTime to, IReadOnlyList<string> types, CancellationToken ct,
         IEnumerable<VoucherCensusRow>? retainedAnchors = null, int anchorPageSize = 80,
-        bool qualifyUnion = false, bool groupUnion = false)
+        bool qualifyGroupedUnion = false)
     {
-        var limit = qualifyUnion ? 256 : 96;
+        var limit = qualifyGroupedUnion ? 256 : 96;
         if (anchorPageSize < 1 || anchorPageSize >= limit)
             throw new ArgumentOutOfRangeException(nameof(anchorPageSize));
         if (types.Count == 0 || types.Distinct(StringComparer.OrdinalIgnoreCase).Count() != types.Count)
             throw new InvalidDataException("A complete voucher type catalog is required for this read.");
         var result = new Dictionary<long, VoucherCensusRow>();
         var anchors = (retainedAnchors ?? []).ToLookup(row => row.VoucherType);
-        if (qualifyUnion)
+        if (qualifyGroupedUnion)
         {
             if (types.Count > 64)
                 throw new InvalidDataException("The voucher type catalog exceeds the union qualification limit.");
-            if (!groupUnion)
-                await ReadPartitionAsync(types, anchors.SelectMany(group => group));
-            else
+            var partition = new List<string>();
+            var expectedRows = 0;
+            foreach (var type in types.OrderByDescending(type => anchors[type].Count()))
             {
-                var partition = new List<string>();
-                var expectedRows = 0;
-                foreach (var type in types.OrderByDescending(type => anchors[type].Count()))
+                var count = anchors[type].Count();
+                if (partition.Count > 0 && expectedRows + count > anchorPageSize)
                 {
-                    var count = anchors[type].Count();
-                    if (partition.Count > 0 && expectedRows + count > anchorPageSize)
-                    {
-                        await ReadPartitionAsync(partition, partition.SelectMany(type => anchors[type]));
-                        partition.Clear();
-                        expectedRows = 0;
-                    }
-                    partition.Add(type);
-                    expectedRows += count;
-                }
-                if (partition.Count > 0)
                     await ReadPartitionAsync(partition, partition.SelectMany(type => anchors[type]));
+                    partition.Clear();
+                    expectedRows = 0;
+                }
+                partition.Add(type);
+                expectedRows += count;
             }
+            if (partition.Count > 0)
+                await ReadPartitionAsync(partition, partition.SelectMany(type => anchors[type]));
             return result;
         }
         foreach (var type in types)
@@ -407,7 +402,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
             var boundaries = prior.Select(row => row.Key.Marker).Where(marker => marker < int.MaxValue)
                 .Distinct().Order().Chunk(anchorPageSize).Where(page => page.Length == anchorPageSize).Select(page => page[^1]);
             var allowedTypes = partition.ToHashSet(StringComparer.Ordinal);
-            var metadata = VoucherMetadata(company, from, to, qualifyUnion ? null : partition[0]);
+            var metadata = VoucherMetadata(company, from, to, qualifyGroupedUnion ? null : partition[0]);
             var lower = 0L;
             foreach (var upper in boundaries)
             {
@@ -419,7 +414,7 @@ public partial class XmlTallyDataSource : ITallyDataSource
             async Task ReadRangeAsync(long lower, long? upper)
             {
                 var query = BoundAlterCollection(metadata, lower, upper, null, limit, dates: (from, to));
-                if (qualifyUnion)
+                if (qualifyGroupedUnion)
                     query = BuildVoucherUnionRequest(query, partition);
                 var rows = await ReadVoucherAlterHeadersAsync(url, query, ct);
                 if (rows.Length > limit)

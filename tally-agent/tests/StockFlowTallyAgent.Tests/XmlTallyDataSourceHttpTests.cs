@@ -1588,7 +1588,7 @@ public class XmlTallyDataSourceHttpTests
             "<VOUCHERTYPENAME>Sales &amp; Returns</VOUCHERTYPENAME></VOUCHER></COLLECTION></DATA></BODY></ENVELOPE>", requests);
         var rows = await _dataSource.ReadTypedVoucherCensusAsync("http://127.0.0.1:9099", "Books",
             company, new(2025, 4, 1), new(2026, 12, 21), ["Sales & Returns", "Empty Type"],
-            default, anchorPageSize: 224, qualifyUnion: true);
+            default, anchorPageSize: 224, qualifyGroupedUnion: true);
         Assert.True(Assert.Single(rows).Value.Optional);
         var request = System.Xml.Linq.XDocument.Parse(Assert.Single(requests));
         Assert.Equal("Export", request.Descendants("TALLYREQUEST").Single().Value);
@@ -1601,7 +1601,7 @@ public class XmlTallyDataSourceHttpTests
 
         await Assert.ThrowsAsync<InvalidDataException>(() => _dataSource.ReadTypedVoucherCensusAsync(
             "http://127.0.0.1:9099", "Books", company, new(2025, 4, 1), new(2026, 12, 21),
-            ["Sales\"Invalid"], default, qualifyUnion: true));
+            ["Sales\"Invalid"], default, qualifyGroupedUnion: true));
         Assert.Single(requests);
     }
 
@@ -1687,7 +1687,7 @@ public class XmlTallyDataSourceHttpTests
         var typed = await _dataSource.ReadTypedVoucherCensusAsync(endpoint, "Books", company, from, to,
             types, default, retained);
         var grouped = await _dataSource.ReadTypedVoucherCensusAsync(endpoint, "Books", company, from, to,
-            types, default, retained, anchorPageSize: 224, qualifyUnion: true, groupUnion: true);
+            types, default, retained, anchorPageSize: 224, qualifyGroupedUnion: true);
         var expected = current.Values.OrderBy(row => row.MasterId);
         Assert.Equal(expected, typed.Values.OrderBy(row => row.MasterId));
         Assert.Equal(expected, grouped.Values.OrderBy(row => row.MasterId));

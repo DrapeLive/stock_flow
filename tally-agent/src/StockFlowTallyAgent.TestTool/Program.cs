@@ -325,22 +325,20 @@ class Program
         try
         {
             var types = await VerifyScopeAsync();
-            var anchors = await ReadAsync("reference-seed", [], union: false);
-            var baseline = await ReadAsync("typed", anchors.Values, union: false);
-            var candidate = await ReadAsync("union", baseline.Values, union: true);
+            var anchors = await ReadAsync("reference-seed", [], grouped: false);
+            var baseline = await ReadAsync("typed", anchors.Values, grouped: false);
             var groupsMatch = true;
             foreach (var sample in Enumerable.Range(1, 3))
             {
                 var label = $"grouped-union-{sample}";
-                var grouped = await ReadAsync(label, baseline.Values, union: true, grouped: true);
+                var grouped = await ReadAsync(label, baseline.Values, grouped: true);
                 groupsMatch &= ReportCoverage(label, grouped);
             }
-            var closing = await ReadAsync("typed-closing", baseline.Values, union: false);
+            var closing = await ReadAsync("typed-closing", baseline.Values, grouped: false);
             if (!types.SequenceEqual(await VerifyScopeAsync(), StringComparer.Ordinal)
                 || !Matches(baseline, closing))
                 throw new InvalidDataException("Source coverage changed during comparison.");
-            var unionMatches = ReportCoverage("union", candidate);
-            return unionMatches && groupsMatch ? 0 : 1;
+            return groupsMatch ? 0 : 1;
 
             bool ReportCoverage(string label, Dictionary<long, VoucherCensusRow> rows)
             {
@@ -362,12 +360,12 @@ class Program
             }
 
             async Task<Dictionary<long, VoucherCensusRow>> ReadAsync(
-                string label, IEnumerable<VoucherCensusRow> prior, bool union, bool grouped = false)
+                string label, IEnumerable<VoucherCensusRow> prior, bool grouped)
             {
                 log.Reset();
                 var timer = System.Diagnostics.Stopwatch.StartNew();
                 var rows = await source.ReadTypedVoucherCensusAsync(endpoint, name, expectedCompany, first, last,
-                    types, ct, prior, anchorPageSize: union ? 224 : 80, qualifyUnion: union, groupUnion: grouped);
+                    types, ct, prior, anchorPageSize: grouped ? 224 : 80, qualifyGroupedUnion: grouped);
                 await source.CompleteTerminalVoucherCensusAsync(endpoint, name, expectedCompany, last, types, rows, ct);
                 Console.WriteLine($"{label}: rows={rows.Count} requests={log.Requests} bytes={log.Bytes}"
                     + $" elapsedMs={timer.ElapsedMilliseconds} pacingMs={log.PacingMs} headersMs={log.HeadersMs}");
