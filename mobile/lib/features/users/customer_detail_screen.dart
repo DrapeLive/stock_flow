@@ -20,6 +20,7 @@ import '../../shared/loading_skeleton.dart';
 import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
 import '../tally/customer_ledger_screen.dart';
+import '../tally/tally_ui.dart';
 import '../tally/tally_financial_panel.dart';
 
 Color _colorFromId(int id) {
@@ -170,6 +171,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   }
 
   int? _retainedLedgerId;
+  bool _pendingRetainedLedgerLink = false;
 
   Future<void> _load({bool customerOnly = false}) async {
     final read = ++_read;
@@ -206,7 +208,13 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           _retainedSavedAt = saved.savedAt;
           _retainedGroup = saved.row['group_path'] as String?;
           _retainedLedgerId = ledger?.ledger;
-          _loading = false;
+          // Resolve the live link before showing a different screen when the
+          // retained profile names a ledger but its statement is unavailable.
+          _pendingRetainedLedgerLink = !widget.profileOnly &&
+              ledger == null &&
+              saved.row['tally_ledger_id'] != null &&
+              ref.read(connectivityProvider).valueOrNull != false;
+          _loading = _pendingRetainedLedgerLink;
         });
         _refreshRetainedOrders();
       } else if (_retained) {
@@ -419,6 +427,14 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
           ledgerId: ledgerId,
           customerId: widget.customerId,
         ),
+      );
+    }
+    if (!widget.profileOnly &&
+        _loading &&
+        (_customer == null || (_retained && _pendingRetainedLedgerLink))) {
+      return const TallyPage(
+        title: 'Customer Ledger',
+        body: LoadingSkeleton(layout: LoadingSkeletonLayout.ledger),
       );
     }
     final missing = _customerError?.statusCode == 404;

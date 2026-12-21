@@ -380,6 +380,16 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
   }
 
   Widget _customerTile(Customer c) {
+    void openLedger(int id) {
+      if (CatalogueSync.isAgent) {
+        context.push('/admin/tally/ledger?ledger=$id&customer=${c.id}');
+      } else {
+        context.push('/admin/tally/ledger', extra: {
+          'ledger': {'id': id, 'name': c.name, 'expected_customer_id': c.id},
+        });
+      }
+    }
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
@@ -387,7 +397,13 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
         borderRadius: BorderRadius.circular(14),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
-          onTap: () => context.push('/admin/users/customers/${c.id}'),
+          onTap: () {
+            if (c.tallyLedgerId case final int ledgerId) {
+              openLedger(ledgerId);
+            } else {
+              context.push('/admin/users/customers/${c.id}');
+            }
+          },
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -450,9 +466,7 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
                   IconButton(
                     tooltip: 'Open Tally ledger',
                     icon: const Icon(Icons.receipt_long_outlined),
-                    onPressed: () => context.push('/admin/tally/ledger', extra: {
-                      'ledger': {'id': id, 'name': c.name, 'expected_customer_id': c.id},
-                    }),
+                    onPressed: () => openLedger(id),
                   )
                 else
                   const Icon(Icons.info_outline,

@@ -6,6 +6,7 @@ import 'package:stock_flow_admin/core/cache/app_cache.dart';
 import 'package:stock_flow_admin/core/router/app_router.dart';
 import 'package:stock_flow_admin/data/repositories.dart';
 import 'package:stock_flow_admin/features/tally/customer_ledger_screen.dart';
+import 'package:stock_flow_admin/features/users/customer_detail_screen.dart';
 import 'package:stock_flow_admin/models/models.dart';
 
 import 'helpers.dart';
@@ -42,6 +43,19 @@ void main() {
     addTearDown(container.dispose);
     final router = container.read(routerProvider);
     addTearDown(router.dispose);
+    mockGet('/api/customers/',
+        query: const {'page': 1, 'page_size': 50},
+        body: {
+          'count': 1,
+          'results': [
+            {
+              ...customerJson(),
+              'id': 2,
+              'tally_ledger': 3,
+              'tally_group': {'id': 1, 'path': 'Customers'},
+            },
+          ],
+        });
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -58,6 +72,14 @@ void main() {
     expect(router.routeInformationProvider.value.uri.path, '/admin/users');
     expect(find.text('Agents'), findsNothing);
     expect(find.text('Add Customer'), findsNothing);
+    await tester.tap(find.text('XL Fashions'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.byType(CustomerLedgerScreen), findsOneWidget);
+    expect(find.byType(CustomerDetailScreen), findsNothing);
+    await tester.pumpAndSettle();
+    router.pop();
+    await tester.pumpAndSettle();
     await tester.tap(find.text('ITEMS'));
     await tester.pumpAndSettle();
     expect(router.routeInformationProvider.value.uri.path, '/admin/items');
