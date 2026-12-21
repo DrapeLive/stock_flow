@@ -529,3 +529,17 @@ Signed profile `0.2.113+187` from `401bc8b2` was installed in place on both phon
 | A31, build 187 first open after upgrade and offline reopen | 343, 94 |
 
 The S22 warm median fell from 222.5 ms to 143 ms. Both disconnected opens displayed retained opening and closing balances and the verified sync time. On the A31, Balaji also opened retained invoice FY2627INT285 offline and saw the item-invoice representation with IGST, rounding and total. Both phones returned to their original network settings. The cold opens and one A31 warm sample exceeded 200 ms. These samples do not establish a release percentile. Installed admin measurements, qualification of full ledger backfill, and actual financial publication to visible-frame timing remain open.
+
+### Installed Windows voucher census baseline
+
+The active installed process identified source revision `c1b8dfbd58b414452003789f849a79c2b0bd093f`, matching the recorded 1.0.57 installer. Three existing scheduled cycles on 21 December 2026 each verified 2,121 voucher identities with zero new or revised vouchers. The census used 56 voucher-header requests and one terminal Day Book request per cycle. Each cycle transferred 3,024,306 response bytes in this request group. The measurements are from installed diagnostics and no extra provider job was started.
+
+| Time IST | Census wall time | Provider pacing | HTTP headers | Body read | XML parse |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 17:46 | 11,536 ms | 5,452 ms | 5,373 ms | 3 ms | 51 ms |
+| 18:16 | 9,399 ms | 4,954 ms | 3,892 ms | 5 ms | 40 ms |
+| 18:47 | 10,669 ms | 5,139 ms | 4,816 ms | 2 ms | 42 ms |
+
+Median census time was 10,669 ms. The worst and three-sample nearest-rank p95 were 11,536 ms. The latest run performed zero voucher detail and zero ledger balance reads. Remaining work after the census included distinct outstanding requests. These timings exclude that work and give no separate CPU, memory, database contention or backend ingestion measurements.
+
+Most measured time goes to waiting for Tally and pacing serialized requests. The census already uses retained AlterIDs to seed bounded type pages. It still checks every type and an open-ended tail, splits saturated pages and confirms the terminal day independently. A qualified reduction in the number of pages is the first candidate. Any candidate needs matched provider results for backdated changes, same-marker differences, Optional regularization, cancellation, deletion and saturated-page behavior. This baseline did not establish safe wider pages or faster pacing. No connector behavior changed. The prior 7,775-voucher and initial-publication observations above are historical comparators. Controlled 1, 10, 100 and 1,000-change samples, matched initial and recovery runs, and an optimized installed baseline remain open.
