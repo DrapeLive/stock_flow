@@ -1289,9 +1289,11 @@ Future<bool> confirmDialog(
   String? message,
   String confirmLabel = 'Confirm',
   bool destructive = false,
+  AnimationStyle? animationStyle,
 }) async {
   return await showDialog<bool>(
         context: context,
+        animationStyle: animationStyle,
         builder: (ctx) => AlertDialog(
           title: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
           content: message == null ? null : Text(message),

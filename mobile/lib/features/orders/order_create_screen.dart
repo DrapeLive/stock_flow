@@ -526,6 +526,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       message: 'This action cannot be undone.',
       confirmLabel: 'Remove',
       destructive: true,
+      animationStyle: const AnimationStyle(reverseDuration: Duration.zero),
     );
     if (!ok || !mounted || _cartBusy || orderId != _orderId && orderId != null)
       return;
