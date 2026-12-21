@@ -281,9 +281,10 @@ class CompanyLifecycleTests(TransactionTestCase):
         )
         with self.assertRaises(ValidationError) as blocked:
             self.authorize()
-        self.assertTrue({"UNRESOLVED_INVOICE_JOB", "UNKNOWN_VOUCHER_OUTCOME", "OPTIONAL_VOUCHER_REVIEW",
+        self.assertTrue({"UNRESOLVED_INVOICE_JOB", "UNKNOWN_VOUCHER_OUTCOME",
                          "UNRESOLVED_LEDGER_JOB", "ACTIVE_MASTER_SYNC", "OPEN_MASTER_SYNC_REQUEST",
                          "UNAPPROVED_INVOICE"} <= set(blocked.exception.messages))
+        self.assertNotIn("OPTIONAL_VOUCHER_REVIEW", blocked.exception.messages)
         self.assertEqual(TallyInvoiceSyncJob.objects.get(pk=job.pk).status, "NEEDS_REVIEW")
         self.brand.refresh_from_db()
         self.assertIsNone(self.brand.commercial_pause_id)

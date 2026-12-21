@@ -22,7 +22,7 @@ from apps.orders.models import DispatchInvoice, Order, OrderItem
 from .company_observations import consume_challenge, issue_challenge
 from .models import (
     TallyAgent, TallyCompanyConnection, TallyConnectorApiKey, TallyCustomerOutstanding, TallyInvoiceSyncJob, TallyLedger,
-    TallyLedgerSyncJob, TallyOutstandingSnapshot, TallyStockGroup, TallySyncRun,
+    TallyLedgerSyncJob, TallyOutstandingSnapshot, TallyStockGroup, TallySyncRun, TallyVoucher,
 )
 from .operating_scope import operational_connections
 from .switching_readiness import resolve_switch_destination, switching_readiness
@@ -175,9 +175,13 @@ class SwitchingReadinessTests(TransactionTestCase):
                                                           snapshot_at=timezone.now(), status="COMPLETE")
         TallyCustomerOutstanding.objects.create(company=self.brand, snapshot=snapshot, ledger=ledger,
                                                signed_balance=71, last_synced_at=timezone.now())
+        optional = TallyVoucher.objects.create(company=self.brand, connection=technical, sync_run=current,
+                                                external_id="unlinked-native-optional", is_optional=True)
         clear = self.readiness()
         self.assertTrue(clear["eligible"])
         self.assertIn("OUTSTANDING_BALANCE_RECORD", {row["code"] for row in clear["informational"]})
+        self.assertIn({"code": "OPTIONAL_VOUCHER_RETAINED", "record": ["tally.TallyVoucher", optional.pk]},
+                      clear["informational"])
         order = Order.objects.create(customer=customer, status="DISPATCHED")
         invoice = DispatchInvoice.objects.create(
             customer=customer, original_order=order, dispatch_order=order,
@@ -199,7 +203,10 @@ class SwitchingReadinessTests(TransactionTestCase):
         self.assertNotEqual(initial["fingerprint"], final["fingerprint"])
         codes = {row["code"] for row in final["operational"]}
         self.assertTrue({"ACTIVE_MASTER_SYNC", "UNAPPROVED_INVOICE", "UNRESOLVED_INVOICE_JOB",
-                         "UNRESOLVED_LEDGER_JOB", "UNKNOWN_VOUCHER_OUTCOME", "OPTIONAL_VOUCHER_REVIEW"} <= codes)
+                         "UNRESOLVED_LEDGER_JOB", "UNKNOWN_VOUCHER_OUTCOME"} <= codes)
+        self.assertNotIn("OPTIONAL_VOUCHER_REVIEW", codes)
+        self.assertIn({"code": "OPTIONAL_VOUCHER_RETAINED", "record": ["tally.TallyInvoiceSyncJob", job.pk]},
+                      final["informational"])
 
 
 @skipUnless(connection.vendor == "postgresql", "requires PostgreSQL writer contention and lifecycle guards")

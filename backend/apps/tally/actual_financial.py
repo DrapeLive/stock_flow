@@ -520,14 +520,16 @@ def retained_financial_versions(connection_id, workspace_revision, epoch):
     ).order_by("external_id", "-run__source_snapshot_at", "-pk").distinct("external_id")
 
 
-def current_invoice_voucher_versions(jobs):
+def current_invoice_voucher_versions(jobs, *, workspace_revision=None, source_epoch=None):
     groups = defaultdict(list)
     for job in jobs:
         receipt = job.reconciliation_details.get("creation_receipt") or {}
         epoch = job.invoice_snapshot.get("source_epoch")
         identity = job.tally_voucher_identifier.lower()
-        if job.verified_at and epoch and receipt.get("master_id") and identity:
-            groups[job.company_id, job.connection_id, job.workspace_revision, epoch].append((job, identity, receipt))
+        if (job.verified_at and epoch and (source_epoch is None or source_epoch == epoch)
+                and receipt.get("master_id") and identity):
+            revision = job.workspace_revision if workspace_revision is None else workspace_revision
+            groups[job.company_id, job.connection_id, revision, epoch].append((job, identity, receipt))
     for (company, connection, revision, epoch), batch in groups.items():
         # Choose the latest publication before checking disposition. A held version
         # cannot be replaced by an older verified observation.

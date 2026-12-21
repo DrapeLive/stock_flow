@@ -13,7 +13,8 @@ from apps.orders.models import Order, OrderItem
 
 from .connection_lifecycle import eligible_technical_rows
 from .models import (
-    CompanyIdentityEvidence, TallyCompanyConnection, TallyInvoiceSyncJob, TallyLedgerSyncJob, TallySyncRequest,
+    CompanyIdentityEvidence, TallyCompanyConnection, TallyFinancialCheckpoint, TallyInvoiceSyncJob, TallyLedgerSyncJob,
+    TallySyncRequest,
 )
 from .operating_scope import operational_connections
 
@@ -37,6 +38,8 @@ def _switch_work(findings, mode):
             informational.append(_finding("EMPTY_DRAFT_RETAINED", finding["record"]))
         elif finding["code"] == "UNAPPROVED_INVOICE" and mode == "STANDALONE":
             informational.append(_finding("STANDALONE_INVOICE_WITHOUT_TALLY_APPROVAL", finding["record"]))
+        elif finding["code"] == "OPTIONAL_VOUCHER_REVIEW":
+            informational.append(_finding("OPTIONAL_VOUCHER_RETAINED", finding["record"]))
         else:
             blockers.append(finding)
     return blockers, informational
@@ -52,16 +55,29 @@ def _current_invoice_findings(findings, context, connection):
     job_ids = {pk for code, label, pk in keys if label == job_model and code in (invoice_code, optional_code)}
     if not connection or not job_ids:
         return findings, []
-    jobs = TallyInvoiceSyncJob.objects.filter(company_id=context.brand_id, connection=connection,
-        workspace_revision=context.provenance, invoice__dataset_id=context.dataset_id, pk__in=job_ids,
+    revision = context.provenance
+    job_revisions = Q(workspace_revision__lte=revision) if revision is not None else Q(workspace_revision__isnull=True)
+    jobs = TallyInvoiceSyncJob.objects.filter(job_revisions, company_id=context.brand_id, connection=connection,
+        invoice__dataset_id=context.dataset_id, pk__in=job_ids,
     ).select_related("connection")
-    covered, optional_jobs, version_ids = set(), [], []
+    covered, current, historical, version_ids = set(), [], [], []
     for job in jobs:
         if job.status == job.voucher_state == "OPTIONAL_PENDING":
-            optional_jobs.append(job)
+            (current if job.workspace_revision == revision else historical).append(job)
         elif job.error_code == "SUPERSEDED_BEFORE_SEND" and stopped_before_optional_send(job, superseded=True):
             covered.add((invoice_code, job_model, job.pk))
-    for job, version in current_invoice_voucher_versions(optional_jobs):
+
+    versions = list(current_invoice_voucher_versions(current))
+    if historical:
+        # Reactivation preserves the original receipt. Its latest evidence must
+        # come from the active workspace and the same verified source epoch.
+        source = TallyFinancialCheckpoint.objects.filter(connection=connection, workspace_revision=revision
+            ).values_list("source", flat=True).first()
+        if source and source.get("epoch"):
+            versions.extend(current_invoice_voucher_versions(
+                historical, workspace_revision=revision, source_epoch=source["epoch"],
+            ))
+    for job, version in versions:
         voucher_key = (optional_code, "tally.TallyVoucher", version.voucher_id)
         state = version.evidence["state"]
         if (state in ("REGULAR", "CANCELLED", "DELETED")

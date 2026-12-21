@@ -289,10 +289,11 @@ class InvoiceVoucherProjectionTests(ActivationFixture):
         def current_findings():
             return _current_invoice_findings(findings, context, company)[0]
 
-        def publish(state, offset, *, source=epoch, native_id=identity, disposition="VERIFIED", effect=None):
+        def publish(state, offset, *, source=epoch, native_id=identity, disposition="VERIFIED", effect=None,
+                    workspace_revision=revision):
             stamp = now + timedelta(seconds=offset)
             run = TallySyncRun.objects.create(company=brand, connection=company,
-                source_snapshot_at=stamp, status="COMPLETED", workspace_revision=revision)
+                source_snapshot_at=stamp, status="COMPLETED", workspace_revision=workspace_revision)
             TallyOutstandingSnapshot.objects.create(company=brand, connection=company, sync_run=run,
                 snapshot_at=stamp, status="COMPLETE", reconciliation={"verified": True,
                     FINANCIAL: {"source_epoch": source, "protocol": actual.PROTOCOL}})
@@ -301,6 +302,7 @@ class InvoiceVoucherProjectionTests(ActivationFixture):
                 evidence={"company_guid": guid, "master_id": 31, "state": state,
                           "accounting_effect": effect,
                           "voucher_number": "S-31", "voucher_date": "2026-12-13"})
+            return run
 
         self.assertEqual(current_findings(), findings)
         publish("REGULAR", 1)
@@ -322,10 +324,25 @@ class InvoiceVoucherProjectionTests(ActivationFixture):
         publish("DELETED", 7)
         self.assertEqual(actual.current_invoice_voucher(job)["state"], "DELETED")
         self.assertEqual(current_findings(), [])
+
+        advance_workspace_revision(tenant=brand, expected_revision=revision)
+        context = operating_context(brand.pk)
+        self.assertEqual(current_findings(), findings)
+        run = publish("OPTIONAL", 8, effect="NON_ACCOUNTING", workspace_revision=context.revision)
+        checkpoint = TallyFinancialCheckpoint.objects.create(connection=company, workspace_revision=context.revision,
+            baseline=run, publication=run, source={"epoch": str(uuid4())}, cursor=0, record_count=1)
+        self.assertEqual(current_findings(), findings)
+        checkpoint.source = {"epoch": epoch}
+        checkpoint.save(update_fields=["source"])
+        unknown = {"code": "UNKNOWN_VOUCHER_OUTCOME", "record": pending_job["record"]}
+        self.assertEqual(_current_invoice_findings([*findings, unknown], context, company)[0], [unknown])
+        publish("OPTIONAL", 9, disposition="HELD", workspace_revision=context.revision)
+        self.assertEqual(current_findings(), findings)
         mirror.refresh_from_db()
         job.refresh_from_db()
         self.assertTrue(mirror.is_optional)
         self.assertEqual(job.status, "OPTIONAL_PENDING")
+        self.assertEqual(job.workspace_revision, revision)
 
     def test_only_a_proven_superseded_attempt_is_removed_from_switch_readiness(self):
         from .switching_readiness import _current_invoice_findings
@@ -338,6 +355,8 @@ class InvoiceVoucherProjectionTests(ActivationFixture):
         with mock.patch("apps.tally.services.stopped_before_optional_send", return_value=True) as proof:
             self.assertEqual(_current_invoice_findings(findings, context, self.first)[0], [])
             proof.assert_called_once_with(self.job, superseded=True)
+            advance_workspace_revision(tenant=self.brand, expected_revision=context.revision)
+            self.assertEqual(_current_invoice_findings(findings, operating_context(self.brand.pk), self.first)[0], [])
 
 
 @skipUnless(os.environ.get("STOCKFLOW_PHASE3D_ISOLATED_DIRECTORY"), "requires disposable PostgreSQL")

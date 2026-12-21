@@ -2794,7 +2794,8 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
                     self.assertEqual(optional.status, "OPTIONAL_PENDING")
                     self.assertEqual(optional.tally_voucher_number, "MOCK-52")
                     blockers_before = self._switch_findings(optional)
-                    self.assertIn("OPTIONAL_VOUCHER_REVIEW", blockers_before)
+                    self.assertIn("UNRESOLVED_INVOICE_JOB", blockers_before)
+                    self.assertNotIn("OPTIONAL_VOUCHER_REVIEW", blockers_before)
                     old = self._phase7c_report(optional, installation, candidate_changes={"optional": True})
                     TallyInvoiceSyncJob.objects.filter(pk=job.pk).update(reconciliation_details={
                         **TallyInvoiceSyncJob.objects.get(pk=job.pk).reconciliation_details,
@@ -3795,7 +3796,8 @@ class DispatchAccountingReadinessTests(CompoundLifecycleRehearsal, CommercialWor
             self.assertEqual(self._phase8a_decide(job, {**body, "reason": "Conflicting decision"}).status_code, 409)
             job.refresh_from_db()
             self.assertEqual(job.status, "OPTIONAL_PENDING")
-            self.assertIn("OPTIONAL_VOUCHER_REVIEW", self._switch_findings(job))
+            self.assertIn("UNRESOLVED_INVOICE_JOB", self._switch_findings(job))
+            self.assertNotIn("OPTIONAL_VOUCHER_REVIEW", self._switch_findings(job))
             self.assertNotIn("VOUCHER_OBSERVATION_REVIEW", self._switch_findings(job))
 
     @skipUnless(os.environ.get("STOCKFLOW_PHASE3D_ISOLATED_DIRECTORY"), "requires the isolated invoice rehearsals")

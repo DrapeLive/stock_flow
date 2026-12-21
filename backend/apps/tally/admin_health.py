@@ -46,7 +46,7 @@ from .operating_scope import accounting, operational_connections
 from .permissions import IsTallyAdmin, admin_company
 from .services import SyncConflict, first_gst_rate_conflict, voucher_numbering_issue
 from .stock_mapping import current_master_run, explicit_mapping_issue, master_observed_at, master_sync_observed_at, seen_in_master_run
-from .switching_readiness import current_order_switch_findings, fleet_drain_required
+from .switching_readiness import _current_invoice_findings, current_order_switch_findings, fleet_drain_required
 from .voucher_history import HISTORY, published_bill_rows
 
 
@@ -536,10 +536,18 @@ class HealthProjection:
                     if type(job.reconciliation_details.get("review_decision_id")) is int],
             action="INVOICE_REVIEW_DECISION",
         )}
+        pending = set()
+        if self.includes("switching", "invoice"):
+            findings, _ = _current_invoice_findings([
+                {"code": "UNRESOLVED_INVOICE_JOB", "record": [TallyInvoiceSyncJob._meta.label, job.pk]}
+                for job in jobs[:SAMPLE] if unfinished_invoice_job(job.status, job.invoice_snapshot)
+            ], self.context, self.connection)
+            pending = {finding["record"][1] for finding in findings}
         for job in jobs[:SAMPLE]:
-            self.invoice_job_findings(job, decisions.get(job.reconciliation_details.get("review_decision_id")))
+            self.invoice_job_findings(job, decisions.get(job.reconciliation_details.get("review_decision_id")),
+                                      switch_pending=job.pk in pending)
 
-    def invoice_job_findings(self, job, decision):
+    def invoice_job_findings(self, job, decision, *, switch_pending):
         detail = job.reconciliation_details
         active = detail.get("review_observation") or {}
         latest = detail.get("last_observation") or {}
@@ -620,14 +628,13 @@ class HealthProjection:
             invoice("reconciliation_reopened", "New evidence reopened the accounting review after a settlement.",
                     "Review the newer finding against the prior authorized settlement.", severity="warning",
                     effect="invoice_reconciliation", verification="OBSERVED")
-        if job.status == "NEEDS_REVIEW" or job.status == "OPTIONAL_PENDING":
+        if active or job.status == "NEEDS_REVIEW":
             self.emit("switching", "invoice", job.invoice_id,
-                      "VOUCHER_OBSERVATION_REVIEW" if active else "OPTIONAL_VOUCHER_REVIEW"
-                      if job.status == "OPTIONAL_PENDING" else "UNKNOWN_VOUCHER_OUTCOME",
+                      "VOUCHER_OBSERVATION_REVIEW" if active else "UNKNOWN_VOUCHER_OUTCOME",
                       "The original invoice has an unresolved accounting state relevant to switching.",
                       "Review the original voucher and accounting evidence before retirement.", destination="invoice",
                       effect="company_switching", cycle=cycle, evidence=reference, as_of=as_of)
-        elif self.includes("switching", "invoice") and unfinished_invoice_job(job.status, job.invoice_snapshot):
+        elif switch_pending:
             self.emit("switching", "invoice", job.invoice_id, "UNRESOLVED_INVOICE_JOB",
                       "The original invoice job has unresolved work relevant to switching.",
                       "Review the original invoice and its scoped job state.", destination="invoice",
