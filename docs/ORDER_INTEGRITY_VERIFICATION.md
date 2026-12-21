@@ -161,3 +161,13 @@ The existing public test origin returned HTTP 401 for the unauthenticated profil
 ## Removal timing follow-up
 
 Revision `bae1bced` removes the cart confirmation dialog's reverse animation so confirmation can reveal the optimistic cart immediately. The existing confirmation and reservation API still apply. Signed fixture build `0.2.113+183`, SHA-256 `763518cf4335906b0ebbdbda721a05d53a2b2925cf5f0a690e7d0120c0da811e`, was installed in place on both phones. The removal latency on this build, offline Order Summary latency and the two-second realtime target remain unverified. The test origin still returns HTTP 403 for the PWA manifest because its current upstream serves the restricted API.
+
+### Independent agent reservation on build 184
+
+Signed build `0.2.113+184`, SHA-256 `543958c114397bf7702479b0812d76dc2d6cbfbdda43cffadbc807280d012d26`, was installed in place on both phones. The active test sessions were Arul on the Galaxy S22 and Balaji on the Galaxy A31. Both agents selected their own authorized customer and the same assigned variant with one 20–36 set available. The host issued the two taps within 2 ms. Arul's draft 922 returned HTTP 201 in 903 ms and Balaji's draft 923 returned HTTP 400 in 1,311 ms. PostgreSQL showed exactly one reserved line, with the three affected stock buckets changing from 1, 4 and 4 to 0, 3 and 3. Neither draft was submitted.
+
+Removal on the S22 reached the optimistic cart frame in 20 ms and received HTTP 200 in 1,364 ms. Both test drafts ended empty. The affected buckets returned to 1, 4 and 4. On the A31, the open picker changed from three to four available sets for size 26–36 without a manual refresh. Accessibility captures bracketed the change between 1.03 and 3.93 seconds after the server stock-write timestamp. This is a sampling interval using the stock-write time as a commit proxy. The two-second target remains open.
+
+The A31 opened retained order 918 with airplane mode enabled and Wi-Fi disabled. The tap-to-populated-frame sample was 130 ms, within the 200 ms target. The original network settings were restored. This is a single offline sample.
+
+The public test hostname still returns HTTP 403 for the manifest. The installed Cloudflare service uses remotely managed routing, and the hostname currently reaches the restricted API. Standalone acceptance needs the test frontend on that origin with its authenticated API and WebSocket routes preserved. Company switching, installed lost-response recovery, offline stock-conflict recovery, reassignment, revocation and entitlement expiry remain open.
