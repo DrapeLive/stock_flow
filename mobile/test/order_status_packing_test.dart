@@ -5,9 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:stock_flow_admin/core/api/api_client.dart';
+import 'package:stock_flow_admin/core/cache/app_cache.dart';
 import 'package:stock_flow_admin/core/sync/sync_event.dart';
 import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/features/orders/order_status_screen.dart';
+import 'package:stock_flow_admin/models/models.dart';
 
 import 'helpers.dart';
 
@@ -122,9 +124,33 @@ void main() {
     addTearDown(container.dispose);
   });
 
+  testSessionWidgets('agent summary shows all items without warehouse controls',
+      (tester) async {
+    useTallSurface(tester);
+    AppCache.seedSessionForTest({
+      'access': 'test-access',
+      'refresh': 'test-refresh',
+      'user': const AuthUser(id: 8, role: 'AGENT', brandId: 7).toJson(),
+    });
+    mockGet('/api/sync/state/', status: 503);
+    final order = _twoItemOrderJson()
+      ..['status'] = 'PACKED'
+      ..['items'] = [_itemEntryA(packed: 8), _itemEntryB()];
+    await _pumpOrderStatus(tester, container, order);
+
+    expect(find.text('Packing'), findsNothing);
+    expect(find.text('Dispatching'), findsNothing);
+    expect(find.text('Order items'), findsOneWidget);
+    expect(find.textContaining('ITEM-A'), findsWidgets);
+    expect(find.textContaining('ITEM-B'), findsWidgets);
+    expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
+    expect(find.text('Update Packing'), findsNothing);
+  });
+
   testWidgets('Dispatch opens invoice preparation without checking accounting first',
       (tester) async {
     useTallSurface(tester);
+    mockGet('/api/sync/state/', status: 503);
     await _pumpOrderStatus(tester, container, _packedOrderJson());
     const hold = 'Tally invoice preparation is on hold.';
     mockGet('/api/orders/1/dispatch-sales-ledgers/', body: {
@@ -148,6 +174,8 @@ void main() {
       }),
     );
     expect(ApiClient.workspace, isNull);
+    mockGet('/api/sync/state/',
+        body: {'company_id': 7, 'workspace': 'dataset:4@2'});
     final writes = <RequestOptions>[];
     ApiClient.dio.interceptors.add(InterceptorsWrapper(onResponse: (res, next) {
       final request = res.requestOptions;

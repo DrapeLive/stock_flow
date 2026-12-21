@@ -1303,9 +1303,10 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         ),
       );
     }
-    final shownItems = _shownItems(order.items);
+    final isAgent = ref.watch(sessionProvider.select((s) => s?.user.role == 'AGENT'));
+    final shownItems = isAgent ? order.items : _shownItems(order.items);
     _firstContent.submit('order-detail', context);
-    if (_tab == _OrderTab.packing && shownItems.isNotEmpty) {
+    if (!isAgent && _tab == _OrderTab.packing && shownItems.isNotEmpty) {
       _firstPacking.submit('packing', context);
     }
     final transports = saved == null
@@ -1337,16 +1338,17 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
           OfflineBanner(),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 110),
+              padding: EdgeInsets.fromLTRB(16, 16, 16, isAgent ? 24 : 110),
               children: [
-                _OrderTabs(
-                  active: _tab,
-                  onChanged: (t) => setState(() {
-                    _tab = t;
-                    _packingMode = false;
-                    _packingItems = null;
-                  }),
-                ),
+                if (!isAgent)
+                  _OrderTabs(
+                    active: _tab,
+                    onChanged: (t) => setState(() {
+                      _tab = t;
+                      _packingMode = false;
+                      _packingItems = null;
+                    }),
+                  ),
                 if (saved != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
@@ -1395,7 +1397,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                         Text('Ordered: $ordered pcs'),
                         Text('Packed: $packed pcs'),
                         Text('Remaining: ${ordered - packed} pcs'),
-                        if (_tab == _OrderTab.dispatching)
+                        if (!isAgent && _tab == _OrderTab.dispatching)
                           Text(
                               'Ready: ${order.status == 'DISPATCHED' ? 0 : packed} pcs'),
                         if (order.status == 'DISPATCHED')
@@ -1407,22 +1409,25 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                       padding: EdgeInsets.all(20),
                       child: Text('No items in this order.')),
                 _ItemsHeader(
-                  title: _tab == _OrderTab.packing
-                      ? 'Items to Packing'
-                      : 'Items to Dispatching',
+                  title: isAgent
+                      ? 'Order items'
+                      : _tab == _OrderTab.packing
+                          ? 'Items to Packing'
+                          : 'Items to Dispatching',
+                  showPackingInstructions: !isAgent,
                   activeTab: _tab,
                   status: order.status,
                   isPackingMode: _packingMode,
                   busy: _packingBusy,
                   onTogglePackingMode:
-                      saved == null && !CatalogueSync.isAgent
+                      saved == null && !isAgent
                           ? _togglePackingMode
                           : null,
                 ),
                 ...shownItems.map(
                   (item) => _OrderItemRowView(
                     item: item,
-                    isPacking: saved == null && !CatalogueSync.isAgent &&
+                    isPacking: saved == null && !isAgent &&
                         _packingMode &&
                         _tab == _OrderTab.packing,
                     onTogglePacked: () {
@@ -1446,7 +1451,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: saved == null && !CatalogueSync.isAgent
+      bottomNavigationBar: saved == null && !isAgent
           ? ValueListenableBuilder(
               valueListenable: _invoiceSyncJob,
               builder: (context, invoice, child) => _footer(order, invoice))
@@ -2139,6 +2144,7 @@ class _ItemsHeader extends StatelessWidget {
     required this.isPackingMode,
     required this.busy,
     required this.onTogglePackingMode,
+    required this.showPackingInstructions,
   });
   final String title;
   final _OrderTab activeTab;
@@ -2146,6 +2152,7 @@ class _ItemsHeader extends StatelessWidget {
   final bool isPackingMode;
   final bool busy;
   final VoidCallback? onTogglePackingMode;
+  final bool showPackingInstructions;
 
   @override
   Widget build(BuildContext context) {
@@ -2166,10 +2173,11 @@ class _ItemsHeader extends StatelessWidget {
                     color: Color(0xFF111827),
                   ),
                 ),
-                const Text(
-                  'Manage order items below',
-                  style: TextStyle(fontSize: 11, color: Color(0xFF9CA3AF)),
-                ),
+                if (showPackingInstructions)
+                  const Text(
+                    'Manage order items below',
+                    style: TextStyle(fontSize: 11, color: Color(0xFF9CA3AF)),
+                  ),
               ],
             ),
           ),
