@@ -14,6 +14,21 @@ namespace StockFlowTallyAgent.Tests;
 public class RoutineFinancialSyncTests
 {
     [Fact]
+    public void StreamingDayBookDigestMatchesPersistedCanonicalHash()
+    {
+        var rows = new[]
+        {
+            "<VOUCHER />",
+            "<VOUCHER NAME=\"Café &amp; छ\">₹🙂\\\n\t</VOUCHER>",
+            new string('a', 3000) + "\u0000\u007f\r\b\f",
+        };
+        foreach (var values in new[] { Array.Empty<string>(), [""], rows, rows.Reverse().ToArray() })
+            Assert.Equal(MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(values)),
+                MasterCaptureSync.HashStringArray(values));
+        Assert.NotEqual(MasterCaptureSync.HashStringArray(rows), MasterCaptureSync.HashStringArray(rows.Reverse()));
+    }
+
+    [Fact]
     public void DeferralRequiresANewerExactVoucherAndAnEmptyNonPostingAnchor()
     {
         var day = new DateTime(2026, 11, 6);

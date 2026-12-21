@@ -126,8 +126,8 @@ internal static class LiveFinancialVerification
                     : hasChanges ? await source.ReadDayBookForFinanceAsync(endpoint, name, day.Key, daily, ct)
                     : daily.Length is >= 2 and <= 12 && day.Count() == daily.Length
                         ? await source.TryReadDayBookForBrowsingAsync(endpoint, name, day.Key, daily, ct) : null;
-                var digest = book is not null ? MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(
-                    book.OrderBy(row => row.Key).Select(row => row.Value.ToString(SaveOptions.DisableFormatting)))) : null;
+                var digest = book is not null ? MasterCaptureSync.HashStringArray(
+                    book.OrderBy(row => row.Key).Select(row => row.Value.ToString(SaveOptions.DisableFormatting))) : null;
                 var saved = pages?.RestoreDay(day.Key, digest);
                 reports.Add((day, book, digest, saved, hasChanges));
                 if (hasChanges && saved is null && book is not null)

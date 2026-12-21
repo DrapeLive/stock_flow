@@ -373,6 +373,35 @@ internal static class MasterCaptureSync
         return Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(json.ToString()))).ToLowerInvariant();
     }
 
+    internal static string HashStringArray(IEnumerable<string> values)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var quoted = new StringBuilder();
+        Span<byte> buffer = stackalloc byte[1024];
+        hash.AppendData("["u8);
+        var first = true;
+        foreach (var value in values)
+        {
+            if (!first) hash.AppendData(","u8);
+            first = false;
+            quoted.Clear();
+            Quote(quoted, value);
+            foreach (var chunk in quoted.GetChunks())
+            {
+                var remaining = chunk.Span;
+                while (!remaining.IsEmpty)
+                {
+                    var count = Math.Min(remaining.Length, buffer.Length);
+                    var written = Encoding.ASCII.GetBytes(remaining[..count], buffer);
+                    hash.AppendData(buffer[..written]);
+                    remaining = remaining[count..];
+                }
+            }
+        }
+        hash.AppendData("]"u8);
+        return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+    }
+
     private static void Append(StringBuilder json, JsonElement value)
     {
         switch (value.ValueKind)
@@ -420,13 +449,15 @@ internal static class MasterCaptureSync
         json.Append('"');
         foreach (var ch in value)
         {
-            json.Append(ch switch
+            var escaped = ch switch
             {
                 '"' => "\\\"", '\\' => "\\\\", '\b' => "\\b", '\f' => "\\f",
                 '\n' => "\\n", '\r' => "\\r", '\t' => "\\t",
                 < ' ' or >= '\u007f' => "\\u" + ((int)ch).ToString("x4", CultureInfo.InvariantCulture),
-                _ => ch.ToString(),
-            });
+                _ => null,
+            };
+            if (escaped is null) json.Append(ch);
+            else json.Append(escaped);
         }
         json.Append('"');
     }
