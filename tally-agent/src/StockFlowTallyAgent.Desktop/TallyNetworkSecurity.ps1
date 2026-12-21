@@ -221,6 +221,27 @@ function Get-PortRules {
     }
 }
 
+function Test-TrustedOverlap([string[]] $RemoteAddresses, [string[]] $TrustedAddresses) {
+    $trustedRanges = @($TrustedAddresses | ForEach-Object { Get-Range $_ })
+    foreach ($scope in $RemoteAddresses) {
+        try {
+            if ($scope -match '^([0-9a-fA-F:.]+)-([0-9a-fA-F:.]+)$') {
+                $first = Get-Range $Matches[1]
+                $last = Get-Range $Matches[2]
+                if ($first.Size -ne $last.Size -or $last.First -lt $first.First) { return $true }
+                $range = [pscustomobject]@{ Size=$first.Size; First=$first.First; Last=$last.First }
+            } else { $range = Get-Range $scope }
+        } catch {
+            # Any and symbolic scopes such as LocalSubnet can intersect the requested sources.
+            return $true
+        }
+        if ($trustedRanges | Where-Object {
+            $_.Size -eq $range.Size -and $_.First -le $range.Last -and $_.Last -ge $range.First
+        }) { return $true }
+    }
+    return $false
+}
+
 function Get-Verification($State, [switch] $IgnoreGuard) {
     $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
     $connections = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object LocalPort -eq $Port)
@@ -259,7 +280,8 @@ function Get-Verification($State, [switch] $IgnoreGuard) {
         } else {
             $conflicts = @(Get-PortRules | Where-Object {
                 $_.Name -notin "$prefix-block","$prefix-allow","$prefix-transition" -and
-                (($_.Action -eq 'Block' -and $State.Mode -eq 'Trusted') -or
+                (($_.Action -eq 'Block' -and $State.Mode -eq 'Trusted' -and
+                         (Test-TrustedOverlap ($_ | Get-NetFirewallAddressFilter).RemoteAddress $plan.Allow)) -or
                  (($_ | Get-NetFirewallSecurityFilter).OverrideBlockRules -eq 'True'))
             })
             if ($conflicts.Count) { $detail = "Review $($conflicts.Count) existing block or authenticated bypass rules that may match this port." }

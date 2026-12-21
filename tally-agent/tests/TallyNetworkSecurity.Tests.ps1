@@ -5,7 +5,7 @@ $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$errors)
 if ($errors) { throw ($errors | Out-String) }
 Add-Type -AssemblyName System.Numerics
-foreach ($name in 'ConvertTo-Number','ConvertTo-Address','Get-Range','Get-Plan','Read-Expiry','Normalize-Devices','Get-LiveDevices') {
+foreach ($name in 'ConvertTo-Number','ConvertTo-Address','Get-Range','Get-Plan','Read-Expiry','Normalize-Devices','Get-LiveDevices','Test-TrustedOverlap') {
     $declaration = $ast.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -52,3 +52,12 @@ $rejected = $false
 try { $null = Normalize-Devices @($devices[0],$devices[0]) } catch { $rejected = $true }
 if (!$rejected) { throw 'Duplicate named device addresses must be rejected.' }
 'Trusted device validation and expiry checks passed.'
+
+$legacy = @('1.0.0.0-126.255.255.255','128.0.0.0-223.255.255.255')
+if (!(Test-TrustedOverlap $legacy @('192.168.1.8/32')) -or
+    (Test-TrustedOverlap $legacy @('fe80::ab/128')) -or
+    !(Test-TrustedOverlap @('fe80::/64') @('fe80::ab/128')) -or
+    !(Test-TrustedOverlap @('LocalSubnet') @('fe80::ab/128'))) {
+    throw 'Explicit block conflicts must account for address family, range overlap and symbolic scopes.'
+}
+'Existing firewall rule overlap checks passed.'
