@@ -615,4 +615,40 @@ Windows Installer completed the in-place test upgrade to `1.0.58` with exit code
 
 The isolated API and worker received the existing 250-row and batched-attribution prerequisite from `05b2671d` alongside the new delta patch. Each service's source was patched independently to preserve the pre-existing deployment differences. Both Django checks passed on `stockflow_restored_test_20261207`, the test-only grouped census setting is enabled, and the public test `/health/` route returned HTTP 200. The original service files and test settings were retained for rollback.
 
-The active test workspace has a verified 2,122-voucher checkpoint. The 7,775-voucher company's verified checkpoint belongs to a different workspace revision. At the initial acceptance check, the enrolled provider could not be verified and the installed connector logged that it was waiting for provider recovery. There is no measured routine grouped cycle for this revision yet. Windows denied access to the volume encryption status through the current session. External router and managed tunnel isolation on port 9000 remain unverified.
+The active test workspace has a verified 2,122-voucher checkpoint. The 7,775-voucher company's verified checkpoint belongs to a different workspace revision. During the backend update the installed connector recorded an interrupted typed read at 20:18:43.876 IST. It reported enrolled provider recovery at 20:20:21.226 IST, 97.35 seconds later. This observes read recovery across a maintenance interruption. The test financial checkpoint remained at publication 386. A subsequent read-only identity check matched the active company GUID.
+
+An elevated Windows check reported 100% encrypted with protection Off on both C: and D:. The connector profiles are on C: and the test media bind mount is on D:. The test database uses a Docker volume, and the inspected Docker disk images are on C:. This check found no qualifying active Windows volume protection for those paths. The firewall rule blocking non-loopback IPv4 traffic to TCP 9000 remains enabled across all three profiles. The local Cloudflare service uses token-managed configuration, so the workstation check did not verify its managed ingress or router forwarding. No protectors or routing settings were changed. [Microsoft BitLocker volume status](https://learn.microsoft.com/powershell/module/bitlocker/get-bitlockervolume)
+
+#### Installed no-change observations
+
+On 21 December the app's ordinary sync workflow ran requests 259 and 260 on the installed `1.0.58` connector. The backend recorded both requests as manually initiated, then accepted no-change receipts against publication 386. Each run checked 2,122 vouchers, read no revised or historical voucher details, reconciled no affected movement ledgers, and kept the verified voucher count and publication unchanged.
+
+| Request | Grouped census | Requests | Census response bytes | Provider pacing | Tally HTTP headers | Claim to last observed outstanding log |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 259 | 3,716 ms | 13 | 3,071,416 | 1,271 ms | 2,219 ms | 40,315 ms |
+| 260 | 3,433 ms | 13 | 3,071,416 | 1,263 ms | 1,979 ms | 62,110 ms |
+
+The installed grouped census median was 3,574.5 ms. The two-sample nearest-rank p95 and worst case were both 3,716 ms. The earlier scheduled 2,121-voucher baseline was 10,669 ms median, 11,536 ms nearest-rank p95 and worst case, and 57 requests. This is a nearby installed baseline with one fewer voucher. The matched 2,122-voucher typed read-only reference used 57 requests and took 10,252 ms. Both installed grouped runs saved 44 requests against either typed reference.
+
+Native master verification took 2,940 ms and 3,011 ms. From that log to the backend master completion timestamp took another 16.56 s and 31.46 s. Database receipts show that the master run start-to-last-page interval took 13.50 s and 28.41 s. Master finalization after the last page took 2.11 s and 1.89 s. The installed XML profile required full extracts and each run uploaded the same 2,455 records in 11 pages, including 2,123 ledgers, before recording zero master changes. The next gap between master completion and census start was 3.58 s and 16.21 s. This separates the observed upload window from finalization. It does not separate per-request network time from database work or authorize substituting the selective ledger contract for the full verified one.
+
+Request 259's targeted outstanding read spent 302 ms on native and 378 ms on direct extraction and 1,662 ms on the publication round trip. Request 260's inactive outstanding extraction and publication round trip took 247 ms and 866 ms. The table ends at the last observed outstanding log and does not time the final UI update. Matched process CPU and peak memory were not captured for these app-initiated samples. There is no installed changed-volume or scheduled percentile claim from these two runs.
+
+#### Installed one-voucher publication
+
+App-initiated request 261 observed one new voucher during normal operation. The connector used grouped opening and closing reads, obtained one voucher detail from the bounded collection, reconciled three affected ledgers, and uploaded one voucher page and one ledger page through the negotiated delta route. The backend verified the movement delta against publication 386 and atomically advanced the same workspace to publication 391 with 2,123 vouchers. It recorded one verified version for this run. The outstanding follow-up committed one ledger observation.
+
+| Phase | Installed observation |
+| --- | ---: |
+| Opening grouped census | 3,383 ms |
+| Closing grouped census | 3,327 ms |
+| Voucher detail | 210 ms |
+| Affected-ledger verification | 307 ms |
+| Financial staging | 4,377 ms |
+| Finalization round trip | 2,761 ms |
+| Claim to connector confirmation of publication | 58,870 ms |
+| Claim to final recorded outstanding group | 69,178 ms |
+
+The two census reads used 26 requests and 6,276,500 response bytes combined. All observed Tally XML for the request through the final outstanding group comprised 71 requests and 14,215,102 response bytes. The installed machine supplied 31 process samples bracketing the claim and publication confirmation. Tally used 5.48 CPU seconds and its sampled working set peaked at 366.7 MiB. The connector used 4.59 CPU seconds and peaked at 429.8 MiB. Both reported responsive in every sample. These are point samples of the changed run. There is no matched before-change process profile or installed test at the full 250-row page size.
+
+This run verifies the small installed delta, both grouped reads, staged publication and automatic outstanding follow-up through the real connector. Controlled 10, 100, 1,000 and larger installed change populations, native deletion, timed interruption and replay after lost acknowledgments remain open. Controlled Tally writes require separate authorization.
