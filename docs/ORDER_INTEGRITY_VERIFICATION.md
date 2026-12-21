@@ -85,3 +85,11 @@ On Samsung build 176, an agent queued two labeled requests offline. Each request
 The two confirmations were first observed 18.2 seconds after initiating network recovery. Samsung measured 662 ms and 669 ms for the two actual submission requests. The queue took 1.927 seconds from the successful policy response to the second successful submission response, excluding the preceding network and workspace recovery. These are single installed observations rather than release percentiles. The original Wi-Fi and cellular settings were restored.
 
 Installed follow-up and push receipt remain open. The installed build upgrade command was blocked by tool policy, so the signed build was staged. Additional open installed scenarios include a lost response, multiple independent agents and clients, workspace and permission changes, entitlement expiry, and standalone PWA automatic submission. Existing disposable regression evidence does not replace those installed checks.
+
+## Final scope adjustment and installed build
+
+Automatic restock notification delivery is outside OR-15. Stock edits and stock returns no longer enqueue that task, and its periodic schedule was removed. The registered task discards jobs already queued by earlier builds. Existing order notifications remain in place. Historical demand, stock preview and strict follow-up placement retain the same schema. The update was applied to the existing test API and worker without a migration. All 11 focused PostgreSQL order tests passed and Graphify was refreshed.
+
+Android accepted the signed build 177 as an in-place upgrade to the existing fixture. The agent's retained submission queue still showed orders 913 and 914. The live Unfulfilled Demand screen showed both original shortages from order 914. Its follow-up action checked the live availability of 1340-LF-16 in size group 20–36 and correctly blocked while the full quantity was unavailable. A successful new follow-up order remains pending replenishment through the authorized admin stock workflow.
+
+The prior migration, administrator and agent submission, device reboot, reconciliation, performance and regression evidence was reused. OR-15 remains open pending successful installed follow-up placement and the remaining lost-response, multi-account and device, company switch, authorization and standalone PWA cases.
