@@ -71,6 +71,7 @@ public partial class MainWindow : Window
         _logger = logger;
         _nav.Initialize(MainContent);
         _dash.CanStartWork = () => !_transitioning && !_signedOut && App.BackendOrigin is not null;
+        _settingsView.CanChangeNetworkSecurity = () => !_transitioning && !_requestRunning && !_dash.IsBusy;
         Navigate(_dash, BtnDashboard);
         _dash.HistoryRequested += showLast =>
         {
@@ -196,6 +197,16 @@ public partial class MainWindow : Window
                 || !settings.ManagedFleet || (!settings.PreparationOnly && !settings.ApprovedXmlMaster && !settings.InstalledOptionalSales)))
                 return;
             schedule.SelectWorkspace(settings.CommercialWorkspace, preserveMasterCheck: true);
+            if (TallyNetworkSecurity.IsHeld(settings))
+            {
+                if (_invoiceSync.HasPendingInstalledInvoiceReport(settings))
+                    await _invoiceSync.SendApprovedOptionalAsync(pinnedSettings: settings);
+                if (settings.OperationalCompany)
+                    await _ledgerSync.ProcessNextAsync(allowNewClaim: false, pinnedSettings: settings);
+                if (requiredBrand is null)
+                    _dash.DisplayFleetStatus("New Tally work is held. Verify the firewall in Advanced settings.");
+                return;
+            }
             if (TallySyncService.IsReadOnlyProviderHeld(settings))
             {
                 // Terminal reports can still reach the backend while Tally is paused.

@@ -5,6 +5,7 @@
     <ProjectReference Include="..\StockFlowTallyAgent.Infrastructure\StockFlowTallyAgent.Infrastructure.csproj" />
     <Using Remove="System.Drawing;System.Windows.Forms" />
     <Resource Include="Assets\XLApparals.ico" />
+    <None Update="TallyNetworkSecurity.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

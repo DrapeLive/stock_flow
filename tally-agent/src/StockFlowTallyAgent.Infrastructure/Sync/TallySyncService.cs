@@ -1607,7 +1607,7 @@ public class TallySyncService
         await source.RecoverEnrolledCompanyAsync(endpoint, name, company, ct, verifyRuntime, automatic);
     }
 
-    internal static string? ResolveXmlUrl(ConnectionSettings settings)
+    public static string? ResolveXmlUrl(ConnectionSettings settings)
     {
         var configured = FirstNonEmpty(settings.TallyXmlUrl);
         if (configured is not null)

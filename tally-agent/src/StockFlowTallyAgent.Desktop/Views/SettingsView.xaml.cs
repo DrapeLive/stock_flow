@@ -61,8 +61,154 @@ public partial class SettingsView : UserControl
             ReadStartupPreference();
             RunInBackgroundBox.IsChecked = ((App)Application.Current).RunInBackground;
             await LoadAsync();
-            await WithSetupAsync(() => DiscoverAsync(scanUnpaired: false));
+            await Task.WhenAll(WithSetupAsync(() => DiscoverAsync(scanUnpaired: false)),
+                VerifyNetworkSecurityAsync(loadSelection: true));
         };
+    }
+
+    internal Func<bool>? CanChangeNetworkSecurity { get; set; }
+    private bool _networkAction;
+
+    private void NetworkSecurityMode_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (TrustedNetworkPanel is not null)
+            TrustedNetworkPanel.Visibility = NetworkSecurityMode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void NetworkDevice_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (NetworkDeviceName is null || NetworkDevices.SelectedItem is not TallyNetworkSecurity.TrustedDevice device) return;
+        NetworkDeviceName.Text = device.Name;
+        NetworkDeviceAddress.Text = device.Address;
+        NetworkPermissionDuration.SelectedIndex = 0;
+    }
+
+    private void AddTrustedDevice_Click(object sender, RoutedEventArgs e) => EditTrustedDevice(update: false);
+    private void UpdateTrustedDevice_Click(object sender, RoutedEventArgs e) => EditTrustedDevice(update: true);
+
+    private void RemoveTrustedDevice_Click(object sender, RoutedEventArgs e)
+    {
+        if (NetworkDevices.SelectedItem is not TallyNetworkSecurity.TrustedDevice device) return;
+        NetworkDevices.Items.Remove(device);
+        NetworkDeviceName.Clear();
+        NetworkDeviceAddress.Clear();
+        NetworkSecurityStatus.Text = "Device removal is staged. Select Apply Changes to update the firewall.";
+    }
+
+    private void EditTrustedDevice(bool update)
+    {
+        var selected = update ? NetworkDevices.SelectedItem as TallyNetworkSecurity.TrustedDevice : null;
+        if (update && selected is null) return;
+        var name = NetworkDeviceName.Text.Trim();
+        var literal = NetworkDeviceAddress.Text.Trim();
+        if (name.Length == 0 || name.Any(char.IsControl) || literal.Contains('%') ||
+            !System.Net.IPAddress.TryParse(literal, out var address) || address.IsIPv4MappedToIPv6 ||
+            (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && address.ToString() != literal))
+        {
+            NetworkSecurityStatus.Text = "Enter a device name and one numeric IPv4 or IPv6 host address.";
+            return;
+        }
+        var normalized = address.ToString();
+        if (NetworkDevices.Items.OfType<TallyNetworkSecurity.TrustedDevice>().Any(device =>
+                device.Address == normalized && !ReferenceEquals(device, selected)) ||
+            selected is null && NetworkDevices.Items.Count >= 16)
+        {
+            NetworkSecurityStatus.Text = "Use a unique address. Up to 16 trusted devices are supported.";
+            return;
+        }
+        var now = DateTimeOffset.UtcNow;
+        var expiry = NetworkPermissionDuration.SelectedIndex switch
+        {
+            0 => selected?.ExpiresAt,
+            2 => now.AddMinutes(15),
+            3 => now.AddHours(1),
+            4 => now.AddDays(1),
+            5 => now.AddDays(7),
+            _ => null,
+        };
+        var device = new TallyNetworkSecurity.TrustedDevice(name, normalized, expiry);
+        if (selected is not null) NetworkDevices.Items[NetworkDevices.SelectedIndex] = device;
+        else NetworkDevices.Items.Add(device);
+        NetworkDevices.SelectedItem = device;
+        NetworkSecurityStatus.Text = "Device change is staged. Select Apply Changes to update the firewall.";
+    }
+
+    private async void VerifyNetworkSecurity_Click(object sender, RoutedEventArgs e) =>
+        await VerifyNetworkSecurityAsync();
+
+    private async void ApplyNetworkSecurity_Click(object sender, RoutedEventArgs e) =>
+        await ChangeNetworkSecurityAsync("Apply");
+
+    private async void RestoreNetworkSecurity_Click(object sender, RoutedEventArgs e) =>
+        await ChangeNetworkSecurityAsync("Restore");
+
+    private async Task VerifyNetworkSecurityAsync(bool loadSelection = false)
+    {
+        if (TallyNetworkSecurity.Endpoint(await _settings.GetAsync()) is not { } endpoint)
+        {
+            NetworkSecurityStatus.Text = "Select a local Tally connection to verify its Windows firewall.";
+            return;
+        }
+        var result = await TallyNetworkSecurity.VerifyAsync(endpoint.Port, force: !loadSelection);
+        var localConnection = await TallyNetworkSecurity.ProbeLocalAsync(endpoint);
+        NetworkSecurityStatus.Text = $"{result.Status} · TCP {result.Port} · Local TCP {(localConnection ? "available" : "unavailable")}";
+        NetworkSecurityDetails.Text = $"Current mode: {(result.Configured ? result.Mode : "Existing Windows policy")}\n"
+            + $"IPv4: {result.IPv4Status}\nIPv6: {result.IPv6Status}\n"
+            + $"Observed remote TCP sessions: {result.RemoteSessions}\n"
+            + $"Checked: {result.VerifiedAt.ToLocalTime():g}\n{result.Detail}\n"
+            + "Ask your network administrator to verify router forwarding, proxies, tunnels and devices outside this PC.";
+        if (result.Audit is { Length: > 0 })
+            NetworkSecurityDetails.Text += "\nRecent changes\n" + string.Join("\n", result.Audit.Reverse()
+                .Select(entry => $"{entry.At.ToLocalTime():g} · {entry.Action}"));
+        if (loadSelection && result.Configured)
+        {
+            NetworkSecurityMode.SelectedIndex = result.Mode switch { "Trusted" => 1, "Administrator" => 2, _ => 0 };
+            NetworkDevices.Items.Clear();
+            foreach (var device in result.Devices ?? []) NetworkDevices.Items.Add(device);
+            NetworkTrustedAddresses.Text = NetworkDevices.Items.Count == 0 ? result.Trusted : "";
+        }
+    }
+
+    private async Task ChangeNetworkSecurityAsync(string operation)
+    {
+        if (_networkAction || TallyNetworkSecurity.Endpoint(await _settings.GetAsync()) is not { } endpoint) return;
+        var mode = (NetworkSecurityMode.SelectedItem as ComboBoxItem)?.Tag as string ?? "Local";
+        var trusted = mode == "Trusted" ? NetworkTrustedAddresses.Text.Trim() : "";
+        var devices = NetworkDevices.Items.OfType<TallyNetworkSecurity.TrustedDevice>().ToArray();
+        if (operation == "Apply" && mode == "Trusted" && trusted.Length != 0 && devices.Length != 0)
+        {
+            NetworkSecurityStatus.Text = "Choose named devices or trusted address ranges for this port.";
+            return;
+        }
+        if (operation == "Apply" && mode == "Trusted" && trusted.Length == 0 && devices.Length == 0) mode = "Local";
+        var action = operation == "Restore" ? "Restore the previous StockFlow firewall settings"
+            : mode == "Local" ? "Apply local-only protection" : $"Apply {NetworkSecurityMode.Text}";
+        var impact = operation == "Apply" && mode == "Local"
+            ? "Other computers using Tally on this port will lose access. Local access will remain available."
+            : "Remote access may change. Check whether other computers or integrations depend on this port.";
+        var observed = await TallyNetworkSecurity.VerifyAsync(endpoint.Port);
+        if (observed.RemoteSessions > 0)
+            impact += $" Windows observed {observed.RemoteSessions} remote TCP sessions on this port.";
+        if (MessageBox.Show($"{action} for TCP {endpoint.Port}?\n\n{impact}", "Tally Network Security",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return;
+        if (CanChangeNetworkSecurity?.Invoke() == false)
+        {
+            NetworkSecurityStatus.Text = "Wait for the current connector operation to finish before changing firewall rules.";
+            return;
+        }
+        _networkAction = true;
+        try
+        {
+            var applied = await TallyNetworkSecurity.ChangeAsync(endpoint.Port, operation, mode, trusted, devices);
+            await VerifyNetworkSecurityAsync(loadSelection: true);
+            if (!applied) NetworkSecurityStatus.Text += " · Change did not complete. See Firewall details.";
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            NetworkSecurityStatus.Text = error.Message;
+        }
+        finally { _networkAction = false; }
     }
 
     private async Task LoadAsync()

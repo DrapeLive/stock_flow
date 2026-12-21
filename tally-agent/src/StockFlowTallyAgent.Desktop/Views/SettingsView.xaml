@@ -210,6 +210,56 @@
                   <TextBlock x:Name="BackendStatus" Style="{StaticResource OptionalHelp}" AutomationProperties.LiveSetting="Polite"/>
 
                   <Separator Margin="0,16,0,14" Background="{StaticResource Stroke}"/>
+                  <TextBlock Style="{StaticResource SectionTitle}" Text="Tally Network Security"/>
+                  <TextBlock x:Name="NetworkSecurityStatus" Margin="0,6,0,8" Style="{StaticResource OptionalHelp}"
+                             Text="Verify the firewall for the configured local Tally port." AutomationProperties.LiveSetting="Polite"/>
+                  <Label Content="Security _mode" Target="{Binding ElementName=NetworkSecurityMode}" Padding="0"/>
+                  <ComboBox x:Name="NetworkSecurityMode" SelectedIndex="0" Margin="0,6,0,8"
+                            SelectionChanged="NetworkSecurityMode_Changed">
+                      <ComboBoxItem Content="Local only (recommended)" Tag="Local"/>
+                      <ComboBoxItem Content="Trusted network" Tag="Trusted"/>
+                      <ComboBoxItem Content="Administrator managed" Tag="Administrator"/>
+                  </ComboBox>
+                  <StackPanel x:Name="TrustedNetworkPanel" Visibility="Collapsed">
+                      <TextBlock Text="Trusted devices" FontWeight="SemiBold"/>
+                      <TextBlock Style="{StaticResource OptionalHelp}" Text="Use private IPv4 or IPv6 addresses. An IP address does not authenticate a device. Prefer an authenticated private network."/>
+                      <ListBox x:Name="NetworkDevices" Height="100" Margin="0,6,0,8" AutomationProperties.Name="Trusted devices"
+                               SelectionChanged="NetworkDevice_Changed"/>
+                      <Label Content="Device _name" Target="{Binding ElementName=NetworkDeviceName}" Padding="0"/>
+                      <TextBox x:Name="NetworkDeviceName" MaxLength="80" Margin="0,4,0,6"/>
+                      <Label Content="Device _IP address" Target="{Binding ElementName=NetworkDeviceAddress}" Padding="0"/>
+                      <TextBox x:Name="NetworkDeviceAddress" MaxLength="64" Margin="0,4,0,6"/>
+                      <Label Content="Access _duration" Target="{Binding ElementName=NetworkPermissionDuration}" Padding="0"/>
+                      <ComboBox x:Name="NetworkPermissionDuration" SelectedIndex="0" Margin="0,4,0,6">
+                          <ComboBoxItem Content="Keep current expiry or use permanent access"/>
+                          <ComboBoxItem Content="Permanent"/>
+                          <ComboBoxItem Content="15 minutes"/>
+                          <ComboBoxItem Content="1 hour"/>
+                          <ComboBoxItem Content="24 hours"/>
+                          <ComboBoxItem Content="7 days"/>
+                      </ComboBox>
+                      <WrapPanel>
+                          <Button Content="Add device" Margin="0,0,8,6" Click="AddTrustedDevice_Click"/>
+                          <Button Content="Update selected" Margin="0,0,8,6" Click="UpdateTrustedDevice_Click"/>
+                          <Button Content="Remove selected" Margin="0,0,8,6" Click="RemoveTrustedDevice_Click"/>
+                      </WrapPanel>
+                      <Expander Header="Trusted address ranges">
+                          <StackPanel>
+                              <TextBlock Style="{StaticResource OptionalHelp}" Text="Use comma-separated addresses or CIDR ranges for a network-wide setup instead of named devices."/>
+                              <TextBox x:Name="NetworkTrustedAddresses" Margin="0,4,0,6" AutomationProperties.Name="Trusted CIDR ranges"/>
+                          </StackPanel>
+                      </Expander>
+                  </StackPanel>
+                  <WrapPanel Margin="0,8,0,0">
+                      <Button Content="Verify Security" Margin="0,0,8,6" Click="VerifyNetworkSecurity_Click"/>
+                      <Button Content="Apply Changes" Margin="0,0,8,6" Click="ApplyNetworkSecurity_Click"/>
+                      <Button Content="Restore Previous Configuration" Margin="0,0,8,6" Click="RestoreNetworkSecurity_Click"/>
+                  </WrapPanel>
+                  <Expander Header="Firewall details">
+                      <TextBlock x:Name="NetworkSecurityDetails" Style="{StaticResource OptionalHelp}" TextWrapping="Wrap"/>
+                  </Expander>
+
+                  <Separator Margin="0,16,0,14" Background="{StaticResource Stroke}"/>
                   <TextBlock Style="{StaticResource SectionTitle}" Text="Diagnostics"/>
                   <TextBlock x:Name="DiagnosticsVersion" Margin="0,5,0,8" Style="{StaticResource OptionalHelp}"/>
                   <WrapPanel Margin="0,0,0,4">

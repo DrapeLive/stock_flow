@@ -130,6 +130,14 @@ $ownedBinaries = @(Get-ChildItem -LiteralPath $payload -File | Where-Object {
 })
 if (!$IsolatedProfile) {
     foreach ($binary in $ownedBinaries) { Protect-ReleaseFile $binary.FullName }
+    $networkHelper = Join-Path $payload 'TallyNetworkSecurity.ps1'
+    $signing = @{ FilePath = $networkHelper; Certificate = $certificate; HashAlgorithm = 'SHA256' }
+    if ($TimestampUrl) { $signing.TimestampServer = $TimestampUrl.AbsoluteUri }
+    $helperSignature = Set-AuthenticodeSignature @signing
+    if ($helperSignature.Status -ne 'Valid' -or $helperSignature.SignerCertificate.Thumbprint -ne $PublisherThumbprint -or
+        ($TimestampUrl -and !$helperSignature.TimeStamperCertificate)) {
+        throw 'The firewall helper signature does not match the approved publisher.'
+    }
 }
 
 $installerName = if ($TestSigning) { 'XL-Apparals-Tally-Connector-Test-Setup.msi' } else { 'XL-Apparals-Tally-Connector-Setup.msi' }

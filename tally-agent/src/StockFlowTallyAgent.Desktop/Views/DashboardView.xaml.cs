@@ -5,6 +5,7 @@ using System.Windows.Threading;
 using System.Net.Http;
 using StockFlowTallyAgent.Core.Interfaces;
 using StockFlowTallyAgent.Core.Models;
+using StockFlowTallyAgent.Desktop.Services;
 using StockFlowTallyAgent.Infrastructure.Http;
 using StockFlowTallyAgent.Infrastructure.Sync;
 
@@ -104,7 +105,15 @@ public partial class DashboardView : UserControl
         OptionalSalesButton.IsEnabled = false;
         SyncNowButton.IsEnabled = false;
         StatusText.Text = "Checking the approved Optional Sales invoice…";
-        try { StatusText.Text = await _invoices.SendApprovedOptionalAsync(recoverHeld: _verifyExistingInvoice); }
+        try
+        {
+            if (!_verifyExistingInvoice && TallyNetworkSecurity.IsHeld(await _settings.GetAsync()))
+            {
+                StatusText.Text = "New Tally work is held. Verify the firewall in Advanced settings.";
+                return;
+            }
+            StatusText.Text = await _invoices.SendApprovedOptionalAsync(recoverHeld: _verifyExistingInvoice);
+        }
         catch (Exception error)
         {
             _logger.Info($"Optional Sales unavailable ({error.GetType().Name}).");
@@ -124,7 +133,9 @@ public partial class DashboardView : UserControl
     }
 #else
     private async void SyncNow_Click(object sender, RoutedEventArgs e) =>
-        await RunSyncAsync(async (ct, progress) => await _sync.SyncNowAsync(ct, progress), manual: true);
+        await RunSyncAsync(async (ct, progress) => TallyNetworkSecurity.IsHeld(await _settings.GetAsync(ct))
+            ? "New Tally work is held. Verify the firewall in Advanced settings."
+            : await _sync.SyncNowAsync(ct, progress), manual: true);
 #endif
 
     internal async Task<bool> RunSyncAsync(Func<CancellationToken, IProgress<SyncProgress>, Task<string?>> check, bool manual = false)
