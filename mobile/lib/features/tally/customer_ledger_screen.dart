@@ -268,6 +268,11 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
         } else {
           show(await fetchOnline());
           if (!getActive()) return;
+          // A customer statement without a verified retained target cannot
+          // serve a local read. Leave its backfill to the authorized projection.
+          if (widget.customerId != null && _data['_retained_until'] is! int) {
+            return;
+          }
         }
         if (!refresh) return;
         setState(() => _loading = false);
@@ -379,7 +384,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
   Widget build(BuildContext context) {
     if (!_showOrders && _data.isNotEmpty && _error == null) {
       _firstContent.submit('customer-ledger', context,
-          navigationTag: 'tap:customer-ledger');
+          navigationTag: 'tap:customer-detail');
     }
     final linked = widget.customerId != null && !widget.embedded;
     final complete = _data['complete'] == true;

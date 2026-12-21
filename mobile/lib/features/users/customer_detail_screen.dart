@@ -52,6 +52,7 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   final _stateCodeCtrl = TextEditingController();
   final _pincodeCtrl = TextEditingController();
   final _panCtrl = TextEditingController();
+  final _firstProfile = FirstContentTiming();
 
   Customer? _customer;
   List<Agent> _agents = const [];
@@ -469,6 +470,8 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
   }
 
   Widget _body({required bool isAgent}) {
+    _firstProfile.submit('customer-profile', context,
+        navigationTag: 'tap:customer-detail');
     if (_customer case final Customer saved when _retained) {
       return ListView(
         children: [
