@@ -17,8 +17,9 @@ public partial class MainWindow : Window
     private static readonly IReadOnlyDictionary<string, int?> OptionalObservationInterval =
         new Dictionary<string, int?> { [OptionalObservation] = 60 };
     private const string ProviderRecovery = "provider_read_recovery";
+    // The provider still enforces its separate 30-second read cooldown under the Windows leases.
     private static readonly IReadOnlyDictionary<string, int?> ProviderRecoveryInterval =
-        new Dictionary<string, int?> { [ProviderRecovery] = 60 };
+        new Dictionary<string, int?> { [ProviderRecovery] = 30 };
     private readonly NavigationService _nav;
     private readonly DashboardView _dash;
     private readonly SettingsView _settingsView;
