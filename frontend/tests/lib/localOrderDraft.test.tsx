@@ -3,13 +3,13 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { AxiosError } from "axios";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readLocalDraft, type DirectoryCustomer } from "@/lib/sync/catalogueStore";
-import { useLocalOrderDraft } from "@/lib/sync/localOrderDraft";
+import { useLocalOrderDraft, useQueuedLocalOrders } from "@/lib/sync/localOrderDraft";
 
 const fixture = vi.hoisted(() => ({
   owner: "fixture-draft-owner", workspace: "7:dataset:21@1", live: true, session: "session", validUntil: 0,
-  post: vi.fn(), retained: vi.fn(),
+  get: vi.fn(), post: vi.fn(), retained: vi.fn(),
 }));
-vi.mock("@/lib/api/axios", () => ({ api: { post: fixture.post } }));
+vi.mock("@/lib/api/axios", () => ({ api: { get: fixture.get, post: fixture.post } }));
 vi.mock("@/lib/api/browserSession", () => ({
   sessionIdentity: () => fixture.session, sessionExpiry: () => fixture.validUntil,
 }));
@@ -55,12 +55,47 @@ beforeEach(() => {
   fixture.session = "session";
   fixture.validUntil = Date.now() + 30_000;
   fixture.post.mockReset();
+  fixture.get.mockReset().mockResolvedValue({
+    data: { stock_policy: "adjust-stock-v1", revision: 5, automatic_submission: true },
+  });
   fixture.retained.mockImplementation(async (id) => ({
     workspace: fixture.workspace, customer: customer(id), expiresAt: fixture.validUntil,
   }));
   vi.stubGlobal("BroadcastChannel", TestBroadcastChannel);
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it("reopens a queued order and submits the same operation only in the original workspace", async () => {
+  const customerId = 821;
+  let online = true;
+  vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+  const original = fixture.workspace;
+  const editor = setup(customerId);
+  await waitFor(() => expect(editor.result.current.local).toBeDefined());
+  await act(async () => { await editor.result.current.local!.saveLine(line); });
+  online = false;
+  act(() => window.dispatchEvent(new Event("offline")));
+  await act(async () => { await editor.result.current.local!.queueOffline(); });
+  const savedOwner = draftOwner();
+  const queued = await readLocalDraft(savedOwner, customerId);
+  expect(queued?.automatic?.policyRevision).toBe(5);
+  editor.unmount();
+  online = true;
+  fixture.workspace = "7:dataset:22@2";
+  const worker = renderHook(() => useQueuedLocalOrders(null));
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  expect(fixture.post).not.toHaveBeenCalled();
+  expect(await readLocalDraft(savedOwner, customerId)).toEqual(queued);
+  fixture.workspace = original;
+  fixture.post.mockResolvedValue({ data: { order_id: 505 } });
+  worker.rerender();
+  await waitFor(async () => expect(await readLocalDraft(savedOwner, customerId)).toBeUndefined());
+  expect(fixture.post).toHaveBeenCalledTimes(1);
+  expect(fixture.post.mock.calls[0][1]).toMatchObject({
+    customer: customerId, operation: queued?.operation, stock_policy: "adjust-stock-v1",
+    stock_policy_revision: 5, items: [{ qr_code: line.qr_code, quantity: line.quantity }],
+  });
+});
 
 it("refreshes a peer draft and clears it even if that peer retries before the first confirmation", async () => {
   const customerId = 801;

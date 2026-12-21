@@ -11,7 +11,7 @@ import { sessionExpiry, sessionIdentity } from "@/lib/api/browserSession";
 import { captureCommercialWorkspace, commercialRequest } from "@/lib/api/commercialWorkspace";
 import { extractErrorMessage } from "@/lib/orderFlow";
 import {
-  localDraftWorkspace, readCatalogue, readCompanyLocalDraft, saveLocalDraft, subscribeLocalDraftChanges,
+  localDraftWorkspace, readCatalogue, readCompanyLocalDraft, readQueuedLocalDrafts, saveLocalDraft, subscribeLocalDraftChanges,
   type DirectoryCustomer, type DraftDelivery, type LocalDraft, type LocalDraftLine,
 } from "./catalogueStore";
 import { catalogueOwner, localOrdersEnabled, useCustomerDirectory } from "./useCatalogue";
@@ -30,6 +30,7 @@ export type LocalOrder = {
   saveLine: (line: LocalDraftLine) => Promise<void>;
   removeLine: (id: number) => Promise<void>;
   saveFields: (fields: Partial<DraftDelivery>) => Promise<void>;
+  queueOffline: () => Promise<void>;
   submit: () => Promise<number>;
 };
 
@@ -54,6 +55,99 @@ function retainedSessionIsCurrent(session: ReturnType<typeof sessionIdentity>, e
   return session === sessionIdentity() && Math.min(expiresAt, sessionExpiry(session)) > Date.now();
 }
 
+const policyPath = "/api/orders/offline-submission-policy/";
+type SubmissionPolicy = { stock_policy: string; revision: number; automatic_submission: boolean };
+
+function submissionBody(draft: LocalDraft) {
+  return {
+    operation: draft.operation, customer: draft.customer, ...draft.fields,
+    items: draft.items.map(({ qr_code, size_group, quantity, expected_price }) =>
+      ({ qr_code, size_group, quantity, expected_price })),
+  };
+}
+
+export function useQueuedLocalOrders(user: AuthUser | null) {
+  const { owner, workspace, retained, revision } = useCustomerDirectory(localOrdersEnabled ? user : null);
+  useEffect(() => {
+    if (!owner || !workspace) return;
+    const scope = workspace;
+    const account = owner;
+    const session = sessionIdentity();
+    const abort = new AbortController();
+    let running = false;
+    function current() {
+      return !abort.signal.aborted && navigator.onLine && document.visibilityState !== "hidden" &&
+        captureCommercialWorkspace() === scope && retainedSessionIsCurrent(session, Infinity);
+    }
+    async function drain() {
+      if (!current() || running) return;
+      running = true;
+      let ready = false;
+      try {
+        const due = (await readQueuedLocalDrafts(account, scope))
+          .filter(draft => draft.automatic!.retryAt <= Date.now()).slice(0, 8);
+        for (const draft of due) {
+          if (!current()) return;
+          const authorization = await retained(draft.customer);
+          if (!current()) return;
+          if (authorization?.workspace !== scope) continue;
+          if (!ready) {
+            const { data } = await api.get<SubmissionPolicy>(policyPath,
+              { ...commercialRequest(scope), signal: abort.signal });
+            if (!current() || data.stock_policy !== "adjust-stock-v1") return;
+            ready = true;
+          }
+          const policy = draft.automatic!;
+          try {
+            const { data } = await api.post<{ order_id: number }>("/api/orders/submit-local-draft/", {
+              ...submissionBody(draft), stock_policy: "adjust-stock-v1",
+              ...(policy.policyRevision > 0 ? { stock_policy_revision: policy.policyRevision } : {}),
+            }, { ...commercialRequest(scope), signal: abort.signal });
+            if (current() && Number.isInteger(data.order_id)) {
+              await saveLocalDraft(draft, draft.revision, true);
+              continue;
+            }
+            if (!current()) return;
+          } catch (error) {
+            if (!current()) return;
+            const response = axios.isAxiosError(error) ? error.response : undefined;
+            const code = response?.data?.code;
+            if (response?.status === 409 && ["order_stock_insufficient", "order_price_changed",
+              "order_all_stock_unavailable", "order_policy_changed"].includes(code)) {
+              await saveLocalDraft({ ...draft, revision: draft.revision + 1, pending: false, automatic: undefined,
+                submissionWorkspace: undefined,
+                submissionIssue: extractErrorMessage(response.data, "Review the saved draft.") }, draft.revision);
+              continue;
+            }
+            if (response && [401, 403, 404].includes(response.status)) return;
+          }
+          const failures = Math.min(policy.failures + 1, 6);
+          await saveLocalDraft({ ...draft, revision: draft.revision + 1, automatic: {
+            ...policy, failures, retryAt: Date.now() + Math.min(300000, 5000 * 2 ** failures),
+          } }, draft.revision);
+        }
+      } catch {
+        // Preserve exact pending operations across reconnect and browser restart.
+      } finally {
+        running = false;
+      }
+    }
+    const wake = () => void drain();
+    const unsubscribe = subscribeLocalDraftChanges(wake);
+    const retry = setInterval(wake, 30000);
+    window.addEventListener("online", wake);
+    document.addEventListener("visibilitychange", wake);
+    wake();
+    return () => {
+      abort.abort();
+      unsubscribe();
+      clearInterval(retry);
+      window.removeEventListener("online", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, [owner, workspace, revision, retained]);
+}
+
 export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr: string | undefined,
   show: LocalOrder["show"]) {
   const { owner, workspace, revision, retained } = useCustomerDirectory(localOrdersEnabled && customerId ? user : null);
@@ -69,6 +163,7 @@ export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr
     record.catalogueOwner === owner &&
     (!workspace || workspace === record.workspace) && record.draft.customer === customerId ? record : undefined;
   const latest = useRef(selected?.draft);
+  const policy = useRef<{ workspace: string; owner: string; data: SubmissionPolicy } | undefined>(undefined);
   const queue = useRef(Promise.resolve());
 
   useEffect(() => {
@@ -92,6 +187,18 @@ export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr
       window.removeEventListener("focus", changed);
     };
   }, [owner, customerId]);
+
+  useEffect(() => {
+    if (!owner || !workspace || !online) return;
+    const abort = new AbortController();
+    void api.get<SubmissionPolicy>(policyPath, { ...commercialRequest(workspace), signal: abort.signal })
+      .then(({ data }) => {
+        if (!abort.signal.aborted && data.stock_policy === "adjust-stock-v1" && Number.isInteger(data.revision)) {
+          policy.current = { owner, workspace, data };
+        }
+      }).catch(() => {});
+    return () => abort.abort();
+  }, [owner, online, workspace]);
 
   useEffect(() => {
     let active = true;
@@ -193,11 +300,26 @@ export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr
     async saveFields(fields) {
       await update((draft) => ({ fields: { ...(draft.fields ?? defaultDelivery), ...fields } }));
     },
+    async queueOffline() {
+      const verified = policy.current;
+      const policyData = verified?.owner === selected.catalogueOwner && verified.workspace === selected.workspace
+        ? verified.data : undefined;
+      if (policyData?.automatic_submission === false) throw new Error("Automatic submission is disabled. Your draft is saved.");
+      await update(draft => {
+        if (!draft.items.length) throw new Error("Add items before queuing the order.");
+        if (draft.owner !== JSON.stringify([selected.catalogueOwner, selected.workspace])) {
+          throw new Error("Review this draft in its current workspace before queuing.");
+        }
+        return { pending: true, submissionWorkspace: selected.workspace, fields: draft.fields ?? defaultDelivery,
+          submissionIssue: undefined, automatic: { policyRevision: policyData?.revision ?? 0, retryAt: 0, failures: 0 } };
+      });
+    },
     async submit() {
       if (!navigator.onLine || captureCommercialWorkspace() !== selected.workspace) {
         throw new Error("Reconnect to place the order.");
       }
       const pending = await update((draft) => {
+        if (draft.automatic) throw new Error("This order is queued for automatic submission.");
         if (draft.pending &&
             (draft.submissionWorkspace ?? localDraftWorkspace(draft.owner)) !== selected.workspace) {
           throw new Error("This draft has an unconfirmed submission from an earlier workspace revision.");
@@ -213,9 +335,7 @@ export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr
       let orderId: number;
       try {
         const { data } = await api.post<{ order_id: number }>("/api/orders/submit-local-draft/", {
-          operation: pending.operation, customer: pending.customer, ...pending.fields,
-          items: pending.items.map(({ qr_code, size_group, quantity, expected_price }) =>
-            ({ qr_code, size_group, quantity, expected_price })),
+          ...submissionBody(pending),
         }, commercialRequest(selected.workspace));
         if (!Number.isInteger(data.order_id)) throw new Error("Unconfirmed order.");
         orderId = data.order_id;

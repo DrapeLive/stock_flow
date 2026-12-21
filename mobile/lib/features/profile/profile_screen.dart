@@ -16,6 +16,7 @@ import '../../shared/widgets.dart';
 import '../items/catalogue_sync.dart';
 import 'archived_item_card.dart';
 import 'company_logo_card.dart';
+import 'offline_order_settings.dart';
 
 /// Mirrors `components/pages/profile/ProfilePage.tsx` (admin context).
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -555,6 +556,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         const Text('Manage admin configuration.',
             style: TextStyle(fontSize: 12, color: Color(0xFF9CA3AF))),
         const SizedBox(height: 16),
+        const OfflineOrderSettings(),
+        const SizedBox(height: 10),
         Container(
           decoration: BoxDecoration(
             color: Colors.white,

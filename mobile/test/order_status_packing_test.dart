@@ -165,7 +165,7 @@ void main() {
     expect(find.text('Update Packing'), findsNothing);
   });
 
-  testWidgets('Dispatch opens invoice preparation without checking accounting first',
+  testSessionWidgets('Dispatch opens invoice preparation without checking accounting first',
       (tester) async {
     useTallSurface(tester);
     mockGet('/api/sync/state/', status: 503);
@@ -232,7 +232,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('Interstate dispatch uses the default class and its Sales ledger',
+  testSessionWidgets('Interstate dispatch uses the default class and its Sales ledger',
       (tester) async {
     useTallSurface(tester);
     await _pumpOrderStatus(tester, container, _packedOrderJson());
@@ -313,7 +313,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('A shipped order keeps an invoice action and opens its review',
+  testSessionWidgets('A shipped order keeps an invoice action and opens its review',
       (tester) async {
     useTallSurface(tester);
     final shipped = _packedOrderJson()
@@ -457,7 +457,7 @@ void main() {
     expect(find.text('Invoice review #81'), findsOneWidget);
   });
 
-  testWidgets('Open dispatch updates only its invoice after connector changes',
+  testSessionWidgets('Open dispatch updates only its invoice after connector changes',
       (tester) async {
     useTallSurface(tester);
     const invoicePath = '/api/orders/invoices/81/';
@@ -540,7 +540,7 @@ void main() {
     expect(invoiceReads, 4);
   });
 
-  testWidgets('Dispatch verifies the saved item and GST class automatically',
+  testSessionWidgets('Dispatch verifies the saved item and GST class automatically',
       (tester) async {
     useTallSurface(tester);
     await _pumpOrderStatus(tester, container, _packedOrderJson());
@@ -598,7 +598,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('Shipment preparation refreshes the selected class and shows checked GST totals',
+  testSessionWidgets('Shipment preparation refreshes the selected class and shows checked GST totals',
       (tester) async {
     useTallSurface(tester);
     final shipped = _packedOrderJson()
@@ -669,7 +669,7 @@ void main() {
     expect(tester.widget<FilledButton>(prepareButton).onPressed, isNull);
   });
 
-  testWidgets('Shipment preparation keeps the selected Sales rule when it is blocked',
+  testSessionWidgets('Shipment preparation keeps the selected Sales rule when it is blocked',
       (tester) async {
     useTallSurface(tester);
     final shipped = _packedOrderJson()
@@ -726,7 +726,7 @@ void main() {
     expect(tester.widget<FilledButton>(prepareButton).onPressed, isNull);
   });
 
-  testWidgets(
+  testSessionWidgets(
       'Bug 1: packed item stays in place during the session; only the saved '
       'server state re-sorts the list', (tester) async {
     useTallSurface(tester);
@@ -759,7 +759,7 @@ void main() {
             'ITEM-B rises after the packing session is saved/reloaded');
   });
 
-  testWidgets(
+  testSessionWidgets(
       'Bug 2: a fully-packed order can still re-enter packing and unpack',
       (tester) async {
     useTallSurface(tester);
@@ -801,7 +801,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('Bug 3: per-row Edit buttons stay removed; Edit lives only on '
+  testSessionWidgets('Bug 3: per-row Edit buttons stay removed; Edit lives only on '
         'the Order Summary header', (tester) async {
     useTallSurface(tester);
     await _pumpOrderStatus(tester, container, _twoItemOrderJson());
@@ -813,7 +813,7 @@ void main() {
         reason: 'delete stays available for pending/packed rows');
   });
 
-  testWidgets(
+  testSessionWidgets(
       'Bug 4: Update Packing gives instant feedback (spinner + disabled) '
       'instead of a dead button', (tester) async {
     useTallSurface(tester);

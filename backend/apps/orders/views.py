@@ -45,7 +45,7 @@ from apps.tally.dispatch_readiness import (
     dispatch_accounting_readiness, dispatch_freshness_policy, dispatch_sales_ledger_options,
     master_publication_id, remembered_dispatch_masters, stockflow_only_dispatch_available,
 )
-from apps.orders.models import DispatchInvoice, DispatchInvoiceAudit, LocalOrderSubmission, Order, OrderItem, OrderLog, UserViewedOrder
+from apps.orders.models import DispatchInvoice, DispatchInvoiceAudit, LocalOrderSubmission, OfflineOrderPolicy, Order, OrderItem, OrderLog, UserViewedOrder
 from apps.orders.serializers import (
     AddOrderItemSerializer,
     AdminDraftOrderSerializer,
@@ -1143,6 +1143,13 @@ class SaveEditView(OrderCommercialWriteMixin, APIView):
         )
 
 
+class OfflineOrderPolicySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = OfflineOrderPolicy
+        fields = ("revision", "automatic_submission", "reduce_partial", "remove_unavailable", "adjustment_notifications")
+        read_only_fields = ("revision",)
+
+
 class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
     serializer_class = OrderSerializer
     permission_classes = [IsAuthenticated]
@@ -1213,12 +1220,24 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             raise ValidationError("New orders must be drafts with only customer, agent and delivery details.")
         return super().create(request, *args, **kwargs)
 
-    @action(detail=False, methods=["get"], url_path="offline-submission-policy",
+    @action(detail=False, methods=["get", "patch"], url_path="offline-submission-policy",
             permission_classes=[IsAgentOrAdmin])
     def offline_submission_policy(self, request):
         context = actor_context(request.user).require()
         check_workspace(request, context)
-        return Response({"stock_policy": "adjust-stock-v1"})
+        company = context.brand_id
+        if request.method == "PATCH":
+            if request.user.role != "ADMIN":
+                raise PermissionDenied("Only administrators can edit offline order settings.")
+            policy, _ = OfflineOrderPolicy.objects.select_for_update().get_or_create(company_id=company)
+            update = OfflineOrderPolicySerializer(policy, data=request.data, partial=True)
+            update.is_valid(raise_exception=True)
+            if any(getattr(policy, key) != value for key, value in update.validated_data.items()):
+                policy = update.save(revision=policy.revision + 1)
+        else:
+            policy = OfflineOrderPolicy.objects.filter(company_id=company).first() or OfflineOrderPolicy()
+        return Response({"stock_policy": "adjust-stock-v1", **OfflineOrderPolicySerializer(policy).data},
+                        headers={"Cache-Control": "private, no-store"})
 
     @action(detail=False, methods=["get"], url_path="unfulfilled-demand",
             permission_classes=[IsAgentOrAdmin])
@@ -1233,6 +1252,10 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             if value := request.query_params.get(field):
                 parsed = serializers.IntegerField(min_value=1, max_value=2**63 - 1).run_validation(value)
                 visible = visible.filter(**{f"{field}_id": parsed})
+        if customer_name := request.query_params.get("customer_name", "").strip():
+            visible = visible.filter(customer__name__icontains=customer_name[:120])
+        if agent_name := request.query_params.get("agent_name", "").strip():
+            visible = visible.filter(agent__user__username__icontains=agent_name[:120])
         for param, comparison in (("from", "gte"), ("to", "lte")):
             if value := request.query_params.get(param):
                 date = serializers.DateField().run_validation(value)
@@ -1276,6 +1299,13 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             order = get_object_or_404(readable_orders(user, tenant_orders(user)), pk=receipt.order_id)
             return Response({"order_id": order.pk, **receipt.reconciliation})
 
+        reconcile = draft.get("stock_policy") == "adjust-stock-v1"
+        policy = None
+        if reconcile:
+            policy = OfflineOrderPolicy.objects.filter(company_id=user.brand_id).first() or OfflineOrderPolicy()
+            if not policy.automatic_submission or draft.get("stock_policy_revision", 0) != policy.revision:
+                return Response({"error": "The offline submission policy changed. Review the order before retrying.",
+                                 "code": "order_policy_changed"}, status=409)
         agent = customer.agent if user.role == "ADMIN" else getattr(user, "agent", None)
         if not agent or not agent.is_active or not agent.user.is_active or agent.user.brand_id != user.brand_id:
             raise ValidationError({"customer": "Assign an active agent before submitting this order."})
@@ -1302,7 +1332,6 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             draft_workspace_revision=context.provenance,
         )
         order_type = None
-        reconcile = draft.get("stock_policy") == "adjust-stock-v1"
         adjustments = []
         requested_value = confirmed_value = Decimal("0")
         requested_pieces = confirmed_pieces = 0
@@ -1323,10 +1352,12 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                 item_price=item.price, size_group=size_group, quantity=line["quantity"], stock_reserved=True,
             )
             if shortages := _stock_shortages(order_item):
-                if not reconcile:
+                available_qty = min(entry["available"] for entry in shortages)
+                if (policy is None or (available_qty > 0 and not policy.reduce_partial)
+                        or (available_qty == 0 and not policy.remove_unavailable)):
                     return Response({"error": "There is insufficient stock.", "code": "order_stock_insufficient", "line": index,
                                      "out_of_stock_items": shortages}, status=409)
-                order_item.quantity = min(entry["available"] for entry in shortages)
+                order_item.quantity = available_qty
                 adjustments.append({
                     "line": index, "product_id": item.pk, "variant_id": variant.pk,
                     "name": item.name, "size_group": size_group, "price": str(item.price),
@@ -1364,12 +1395,13 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
                         order=order, action="ORDER_ADJUSTED", performed_by=user,
                         details=receipt.reconciliation,
                     )
-                transaction.on_commit(partial(
-                    notify_user_safely, agent.user_id,
-                    "Order submitted with adjustments" if adjustments else "Order submitted",
-                    f"Order #{order.pk} was confirmed.",
-                    data={"order_id": str(order.pk)}, commercial_notice=_order_notice(order),
-                ), robust=True)
+                if not adjustments or policy.adjustment_notifications:
+                    transaction.on_commit(partial(
+                        notify_user_safely, agent.user_id,
+                        "Order submitted with adjustments" if adjustments else "Order submitted",
+                        f"Order #{order.pk} was confirmed.",
+                        data={"order_id": str(order.pk)}, commercial_notice=_order_notice(order),
+                    ), robust=True)
             receipt.save(update_fields=["order_id", "reconciliation"])
         return result
 

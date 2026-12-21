@@ -62,6 +62,8 @@ export type LocalDraft = {
   owner: string; customer: number; operation: string; revision: number; pending: boolean;
   submissionWorkspace?: string;
   items: LocalDraftLine[]; fields?: DraftDelivery;
+  automatic?: { policyRevision: number; retryAt: number; failures: number };
+  submissionIssue?: string;
 };
 
 function database(): Promise<IDBDatabase> {
@@ -144,6 +146,15 @@ export function catalogueState(owner: string) {
 export function readLocalDraft(owner: string, customer: number) {
   return withTransaction(["localOrderDrafts"], "readonly",
     tx => result<LocalDraft | undefined>(tx.objectStore("localOrderDrafts").get([owner, customer])));
+}
+
+export function readQueuedLocalDrafts(owner: string, workspace: string) {
+  const key = JSON.stringify([owner, workspace]);
+  const range = IDBKeyRange.bound([key], [key, []]);
+  return withTransaction(["localOrderDrafts"], "readonly", async tx => {
+    const rows = await result<LocalDraft[]>(tx.objectStore("localOrderDrafts").getAll(range));
+    return rows.filter(row => row.pending && row.automatic && row.submissionWorkspace === workspace);
+  });
 }
 
 export function localDraftWorkspace(key: string): string {

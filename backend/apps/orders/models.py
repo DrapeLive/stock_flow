@@ -85,6 +85,15 @@ class Order(models.Model):
         return f"Order #{self.id}"
 
 
+class OfflineOrderPolicy(models.Model):
+    company = models.OneToOneField("business.Brand", on_delete=models.CASCADE)
+    revision = models.PositiveBigIntegerField(default=0)
+    automatic_submission = models.BooleanField(default=True)
+    reduce_partial = models.BooleanField(default=True)
+    remove_unavailable = models.BooleanField(default=True)
+    adjustment_notifications = models.BooleanField(default=True)
+
+
 class LocalOrderSubmission(models.Model):
     actor = models.ForeignKey(get_user_model(), on_delete=models.CASCADE)
     operation = models.UUIDField()

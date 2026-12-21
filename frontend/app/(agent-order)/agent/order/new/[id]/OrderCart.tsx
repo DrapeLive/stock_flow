@@ -200,6 +200,11 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
       placing.current = true;
       setPlacingOrder(true);
       try {
+        if (!local.online && !local.draft.pending) {
+          await local.queueOffline();
+          toastSuccess("Order queued for automatic submission.");
+          return;
+        }
         const orderId = await local.submit();
         toastSuccess("Order placed successfully!");
         router.push(afterPlacePath(orderId));
@@ -432,9 +437,10 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
       )}
 
       <div className="max-w-lg mx-auto px-4 pt-6 space-y-6">
-        {local && (!local.online || local.draft.pending) && <p role="status" className="text-sm text-gray-600">
-          {local.draft.pending ? "Submission unconfirmed. Use Place Order to check the same submission." :
-            "Draft saved on this device. Reconnect to place the order."}
+        {local && (!local.online || local.draft.pending || local.draft.submissionIssue) && <p role="status" className="text-sm text-gray-600">
+          {local.draft.automatic ? "Queued on this device. StockFlow will submit when the connection and customer access are verified." :
+            local.draft.pending ? "Submission unconfirmed. Use Place Order to check the same submission." :
+            local.draft.submissionIssue ?? "Draft saved on this device. You can queue it for submission when connected."}
         </p>}
         {/* Customer Card */}
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
@@ -607,8 +613,8 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
             totalPrice={totalMoney}
             onPlaceOrder={handlePlaceOrder}
             isLoading={placingOrder}
-            disabled={local?.online === false}
-            buttonText="Place Order"
+            disabled={Boolean(local?.draft.automatic || (local?.draft.pending && !local.online))}
+            buttonText={local?.draft.automatic ? "Queued" : local?.online === false ? "Queue Order" : "Place Order"}
           />
         )}
       </div>

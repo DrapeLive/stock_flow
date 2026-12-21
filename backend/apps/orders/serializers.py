@@ -337,6 +337,7 @@ class LocalOrderLineSerializer(serializers.Serializer):
 class LocalOrderSubmissionSerializer(serializers.Serializer):
     operation = serializers.UUIDField()
     stock_policy = serializers.ChoiceField(choices=("adjust-stock-v1",), required=False)
+    stock_policy_revision = serializers.IntegerField(min_value=0, max_value=2**63 - 1, required=False)
     customer = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
     items = LocalOrderLineSerializer(many=True, allow_empty=False, max_length=50)
     expected_delivery_date = serializers.DateField(required=False, allow_null=True)

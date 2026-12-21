@@ -16,6 +16,7 @@ import { browserSessions, browserSessionChangeKey, disconnectBrowserSession,
 import { syncClient } from "@/lib/sync/syncClient";
 import { wipeCatalogue } from "@/lib/sync/catalogueStore";
 import { localCatalogueEnabled, warmCatalogue } from "@/lib/sync/useCatalogue";
+import { useQueuedLocalOrders } from "@/lib/sync/localOrderDraft";
 
 type AuthContextType = {
   user: AuthUser | null;
@@ -81,6 +82,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isReady, setIsReady] = useState(false);
 
   const pathname = usePathname();
+  useQueuedLocalOrders(isReady && accessToken ? user : null);
 
   useEffect(() => {
     Cookies.remove(COOKIE_KEYS.refresh);

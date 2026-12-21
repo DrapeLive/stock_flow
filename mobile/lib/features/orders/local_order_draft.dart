@@ -27,6 +27,7 @@ class LocalOrderDraft {
   final Customer customer;
   final String _key;
   CatalogueRow _data;
+  CatalogueRow? _currentPolicy;
   Future<void> _write = Future.value();
   static final _store = CatalogueDatabase.directory;
   static final revision = ValueNotifier<int>(0);
@@ -57,18 +58,35 @@ class LocalOrderDraft {
       owner,
       workspace,
       customer: customer.id,
-    )).singleOrNull;
+    ))
+        .singleOrNull;
     if (!draft.sameScope) return null;
-    if (saved != null) {
-      return LocalOrderDraft._(owner, workspace, customer, saved.data,
-          storedKey: saved.key);
-    }
-    return draft
-      .._data = {
+    final result = saved == null
+        ? draft
+        : LocalOrderDraft._(owner, workspace, customer, saved.data,
+            storedKey: saved.key);
+    if (saved == null) {
+      result._data = {
         'operation': _newOperation(),
         'pending': false,
         'items': <CatalogueRow>[]
       };
+    }
+    unawaited(result._refreshPolicy());
+    return result;
+  }
+
+  Future<void> _refreshPolicy() async {
+    if (ApiClient.workspace != workspace || pending) return;
+    try {
+      final response = await ApiClient.getCommercial<Map<String, dynamic>>(
+          '/api/orders/offline-submission-policy/',
+          workspace: workspace);
+      final policy = response.data;
+      if (sameScope && policy?['revision'] is int) _currentPolicy = policy;
+    } on DioException {
+      // The existing local draft remains editable offline.
+    }
   }
 
   static Future<({List<Order> orders, int? expiresAt})> summaries() async {
@@ -188,6 +206,7 @@ class LocalOrderDraft {
       final data = {
         ..._data,
         ...update(),
+        if (_currentPolicy != null) 'offline_policy': _currentPolicy,
         'saved_at': DateTime.now().toIso8601String()
       };
       await _store.saveLocalOrderDraft(_key, customer.id, data);
@@ -243,8 +262,7 @@ class LocalOrderDraft {
     }
     await _persist(() {
       final original = (jsonDecode(_key) as List)[1];
-      if (pending &&
-          (_data['submission_workspace'] ?? original) != workspace) {
+      if (pending && (_data['submission_workspace'] ?? original) != workspace) {
         throw Exception(
             'This draft has an unconfirmed submission from an earlier workspace revision.');
       }
@@ -284,7 +302,8 @@ class LocalOrderDraft {
       final canRevise = problem is Map &&
           (status == 400 &&
                   !problem.containsKey('workspace') &&
-                  (problem.containsKey('items') || problem.containsKey('customer')) ||
+                  (problem.containsKey('items') ||
+                      problem.containsKey('customer')) ||
               status == 409 &&
                   (const {'order_price_changed', 'order_stock_insufficient'}
                           .contains(problem['code']) ||
@@ -310,12 +329,19 @@ class LocalOrderDraft {
     if (pending || _lines.isEmpty) {
       throw StateError('Only an editable order with items can be queued.');
     }
+    final policy = _currentPolicy ?? _data['offline_policy'] as CatalogueRow?;
+    if (policy?['automatic_submission'] == false) {
+      throw StateError(
+          'Automatic offline submission is disabled. Your draft is saved.');
+    }
     final operation = _data['operation'];
     final queueKey = jsonEncode([_owner, workspace, operation]);
     final saved = {
       ..._data,
       'pending': true,
       'stock_policy': stockPolicy,
+      if (policy?['revision'] case final int revision when revision > 0)
+        'stock_policy_revision': revision,
       'queued_at': DateTime.now().toIso8601String(),
       'queue_state': 'queued',
     };
@@ -349,20 +375,27 @@ class LocalOrderDraft {
     _verifiedPolicyScope = null;
   }
 
-  static Future<({List<CatalogueRow> rows, int? expiresAt})> queueEntries() async {
+  static Future<({List<CatalogueRow> rows, int? expiresAt})>
+      queueEntries() async {
     final owner = CatalogueSync.retainedOwner();
     final workspace = SyncStore.instance.workspace;
     const empty = (rows: <CatalogueRow>[], expiresAt: null);
-    if (!CatalogueSync.ordersEnabled || owner == null || workspace == null) return empty;
+    if (!CatalogueSync.ordersEnabled || owner == null || workspace == null)
+      return empty;
     final scope = ApiClient.commercialReadRevision.value;
     final rows = <CatalogueRow>[];
     int? expiry;
     for (final row in await _store.readQueuedOrders(owner, workspace)) {
-      final customer = await CatalogueSync.directory.retainedCustomer(row.customer);
+      final customer =
+          await CatalogueSync.directory.retainedCustomer(row.customer);
       if (customer == null) continue;
       expiry = min(expiry ?? customer.expiresAt, customer.expiresAt);
-      rows.add({...row.data, 'customer_name': customer.row['name'],
-        '_queue_key': row.key, '_customer': row.customer});
+      rows.add({
+        ...row.data,
+        'customer_name': customer.row['name'],
+        '_queue_key': row.key,
+        '_customer': row.customer
+      });
     }
     if (owner != CatalogueSync.retainedOwner() ||
         workspace != SyncStore.instance.workspace ||
@@ -371,13 +404,15 @@ class LocalOrderDraft {
     return (rows: rows, expiresAt: expiry);
   }
 
-  static Future<void> removeQueueEntry(CatalogueRow entry, {bool restore = false}) async {
+  static Future<void> removeQueueEntry(CatalogueRow entry,
+      {bool restore = false}) async {
     final owner = CatalogueSync.retainedOwner();
     final workspace = SyncStore.instance.workspace;
     final customer = entry['_customer'] as int;
     final key = entry['_queue_key'] as String;
     final scope = ApiClient.commercialReadRevision.value;
-    if (owner == null || workspace == null ||
+    if (owner == null ||
+        workspace == null ||
         key != jsonEncode([owner, workspace, entry['operation']]) ||
         await CatalogueSync.directory.customerLease(customer) == null ||
         scope != ApiClient.commercialReadRevision.value ||
@@ -386,13 +421,15 @@ class LocalOrderDraft {
     }
     final removed = await _store.removeEditableQueuedOrder(key, customer,
         draftKey: restore ? jsonEncode([owner, workspace]) : null,
-        draft: restore ? {
-          'items': entry['items'],
-          'fields': entry['fields'],
-          'saved_at': DateTime.now().toIso8601String(),
-          'operation': _newOperation(),
-          'pending': false,
-        } : null);
+        draft: restore
+            ? {
+                'items': entry['items'],
+                'fields': entry['fields'],
+                'saved_at': DateTime.now().toIso8601String(),
+                'operation': _newOperation(),
+                'pending': false,
+              }
+            : null);
     if (!removed) throw StateError('This submission can no longer be changed.');
     revision.value++;
   }
@@ -401,7 +438,9 @@ class LocalOrderDraft {
     final owner = CatalogueSync.retainedOwner();
     final workspace = ApiClient.workspace;
     final scope = ApiClient.commercialReadRevision.value;
-    bool current() => owner != null && workspace != null &&
+    bool current() =>
+        owner != null &&
+        workspace != null &&
         owner == CatalogueSync.retainedOwner() &&
         workspace == SyncStore.instance.workspace &&
         workspace == ApiClient.workspace &&
@@ -410,7 +449,8 @@ class LocalOrderDraft {
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     if (!current()) return;
     final networks = await Connectivity().checkConnectivity();
-    if (!networks.any((network) => network != ConnectivityResult.none) || !current()) return;
+    if (!networks.any((network) => network != ConnectivityResult.none) ||
+        !current()) return;
     int? nextAttempt;
     var submittedThisPass = 0;
     void retryAt(int time) => nextAttempt = min(nextAttempt ?? time, time);
@@ -443,7 +483,8 @@ class LocalOrderDraft {
       try {
         if (_verifiedPolicyScope != scope) {
           final policy = await ApiClient.getCommercial<Map<String, dynamic>>(
-              '/api/orders/offline-submission-policy/', workspace: workspace);
+              '/api/orders/offline-submission-policy/',
+              workspace: workspace);
           if (!current() || policy.data?['stock_policy'] != stockPolicy) return;
           _verifiedPolicyScope = scope;
         }
@@ -460,48 +501,77 @@ class LocalOrderDraft {
             'operation': fields['operation'],
             ...?fields['fields'] as CatalogueRow?,
             'stock_policy': fields['stock_policy'],
+            if (fields['stock_policy_revision'] case final int revision)
+              'stock_policy_revision': revision,
             'items': [
               for (final line in (fields['items'] as List).cast<CatalogueRow>())
                 {
-                  for (final key in const ['qr_code', 'size_group', 'expected_price', 'quantity'])
+                  for (final key in const [
+                    'qr_code',
+                    'size_group',
+                    'expected_price',
+                    'quantity'
+                  ])
                     key: line[key],
                 },
             ],
           },
         );
-        if (response.data?['order_id'] is! int) throw StateError('Unconfirmed order');
+        if (response.data?['order_id'] is! int)
+          throw StateError('Unconfirmed order');
         await save({'queue_state': 'submitted', 'result': response.data});
       } catch (error) {
         final response = error is DioException ? error.response : null;
         final status = response?.statusCode;
         final problem = response?.data;
         if (!claimed && (status == 401 || status == 404)) return;
-        if (claimed && status != null && status < 500 && !{401, 408, 425, 429}.contains(status)) {
+        if (claimed &&
+            status != null &&
+            status < 500 &&
+            !{401, 408, 425, 429}.contains(status)) {
           await save({
             'queue_state': 'attention',
-            'can_revise': status == 409 && problem is Map &&
-                {'order_all_stock_unavailable', 'order_price_changed'}.contains(problem['code']),
-            'reason': problem is Map && problem['code'] == 'order_all_stock_unavailable'
+            'can_revise': status == 409 &&
+                problem is Map &&
+                {
+                  'order_all_stock_unavailable',
+                  'order_price_changed',
+                  'order_policy_changed',
+                  'order_stock_insufficient'
+                }.contains(problem['code']),
+            'reason': problem is Map &&
+                    problem['code'] == 'order_all_stock_unavailable'
                 ? 'All requested items are unavailable.'
                 : problem is Map && problem['code'] == 'order_price_changed'
                     ? 'A price changed. Review the requested items.'
-                    : 'The order or its permissions need review.',
+                    : problem is Map &&
+                            problem['code'] == 'order_policy_changed'
+                        ? 'Offline submission settings changed. Review this draft before retrying.'
+                        : 'The order or its permissions need review.',
           });
           continue;
         }
         if (status == 401) return;
         final attempts = min((fields['attempts'] as int? ?? 0) + 1, 8);
-        final retry = now + Duration(seconds: min(5 * (1 << attempts), 300)).inMilliseconds;
+        final retry = now +
+            Duration(seconds: min(5 * (1 << attempts), 300)).inMilliseconds;
         if (claimed) {
-          await save({'queue_state': 'queued', 'attempts': attempts, 'retry_at': retry});
+          await save({
+            'queue_state': 'queued',
+            'attempts': attempts,
+            'retry_at': retry
+          });
         }
         retryAt(retry);
         if (response == null || !claimed || status == 429) break;
       }
     }
     if (current() && nextAttempt != null) {
-      _queueTimer = Timer(Duration(milliseconds:
-          max(0, nextAttempt! - DateTime.now().millisecondsSinceEpoch)), wakeQueue);
+      _queueTimer = Timer(
+          Duration(
+              milliseconds:
+                  max(0, nextAttempt! - DateTime.now().millisecondsSinceEpoch)),
+          wakeQueue);
     }
   }
 }

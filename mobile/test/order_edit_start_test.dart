@@ -73,7 +73,7 @@ void main() {
     addTearDown(container.dispose);
   });
 
-  testWidgets(
+  testSessionWidgets(
       'Edit does not navigate until start-edit resolves and confirms EDITING',
       (tester) async {
     useTallSurface(tester);
@@ -107,7 +107,7 @@ void main() {
         reason: 'add-item from the cart must target the order that was claimed');
   });
 
-  testWidgets('Edit is blocked when the order is not EDITING after start-edit',
+  testSessionWidgets('Edit is blocked when the order is not EDITING after start-edit',
       (tester) async {
     useTallSurface(tester);
     await pumpStatus(tester);
@@ -132,7 +132,7 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
   });
 
-  testWidgets('Edit surfaces the error and stays put when start-edit is rejected',
+  testSessionWidgets('Edit surfaces the error and stays put when start-edit is rejected',
       (tester) async {
     useTallSurface(tester);
     await pumpStatus(tester);

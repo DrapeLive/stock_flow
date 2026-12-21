@@ -13,10 +13,12 @@ class OrderSubmissionQueueScreen extends StatefulWidget {
   const OrderSubmissionQueueScreen({super.key});
 
   @override
-  State<OrderSubmissionQueueScreen> createState() => _OrderSubmissionQueueScreenState();
+  State<OrderSubmissionQueueScreen> createState() =>
+      _OrderSubmissionQueueScreenState();
 }
 
-class _OrderSubmissionQueueScreenState extends State<OrderSubmissionQueueScreen> {
+class _OrderSubmissionQueueScreenState
+    extends State<OrderSubmissionQueueScreen> {
   List<Map<String, dynamic>> _rows = const [];
   int _read = 0;
   bool _loading = true;
@@ -61,7 +63,8 @@ class _OrderSubmissionQueueScreenState extends State<OrderSubmissionQueueScreen>
       _expiry?.cancel();
       if (entries.expiresAt case final expiry?) {
         _expiry = Timer(
-            Duration(milliseconds: expiry - DateTime.now().millisecondsSinceEpoch),
+            Duration(
+                milliseconds: expiry - DateTime.now().millisecondsSinceEpoch),
             _invalidate);
       }
       setState(() {
@@ -79,13 +82,15 @@ class _OrderSubmissionQueueScreenState extends State<OrderSubmissionQueueScreen>
     }
   }
 
-  Future<void> _remove(Map<String, dynamic> entry, {required bool restore}) async {
+  Future<void> _remove(Map<String, dynamic> entry,
+      {required bool restore}) async {
     try {
       await LocalOrderDraft.removeQueueEntry(entry, restore: restore);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('This submission is locked or another draft already exists.'),
+          content: Text(
+              'This submission is locked or another draft already exists.'),
         ));
       }
     }
@@ -102,9 +107,12 @@ class _OrderSubmissionQueueScreenState extends State<OrderSubmissionQueueScreen>
           ),
         ]),
         body: _rows.isEmpty
-            ? Center(child: Text(_loading ? 'Reading saved submissions…' :
-                _error ? 'Saved submissions are unavailable.' :
-                    'No submissions available for this workspace.'))
+            ? Center(
+                child: Text(_loading
+                    ? 'Reading saved submissions…'
+                    : _error
+                        ? 'Saved submissions are unavailable.'
+                        : 'No submissions available for this workspace.'))
             : ListView.builder(
                 padding: const EdgeInsets.all(16),
                 itemCount: _rows.length,
@@ -112,10 +120,12 @@ class _OrderSubmissionQueueScreenState extends State<OrderSubmissionQueueScreen>
                   final row = _rows[index];
                   final lines = (row['items'] as List).cast<Map>();
                   final result = row['result'] as Map?;
-                  final adjustments = (result?['adjustments'] as List? ?? const []).cast<Map>();
+                  final adjustments =
+                      (result?['adjustments'] as List? ?? const []).cast<Map>();
                   final status = switch (row['queue_state']) {
                     'submitted' => adjustments.isEmpty
-                        ? 'Successfully submitted' : 'Submitted with adjustments',
+                        ? 'Successfully submitted'
+                        : 'Submitted with adjustments',
                     'attention' => 'Needs attention',
                     'synchronizing' => 'Synchronizing',
                     _ => 'Queued',
@@ -133,28 +143,35 @@ class _OrderSubmissionQueueScreenState extends State<OrderSubmissionQueueScreen>
                         for (final line in lines)
                           ListTile(
                             title: Text('${line['name']}'),
-                            subtitle: Text('${line['size_group']} · ₹${line['expected_price']}'),
+                            subtitle: Text(
+                                '${line['size_group']} · ₹${line['expected_price']}'),
                             trailing: Text('${line['quantity']} requested'),
                           ),
                         for (final adjustment in adjustments)
                           ListTile(
                             title: Text('${adjustment['name']}'),
                             subtitle: const Text('Insufficient stock'),
-                            trailing: Text('${adjustment['unfulfilled']} unfulfilled'),
+                            trailing: Text(
+                                '${adjustment['unfulfilled']} unfulfilled'),
                           ),
                         if (result?['order_id'] case final int id)
                           ListTile(
                             title: Text('Order #$id'),
-                            subtitle: Text('₹${result?['confirmed_value'] ?? '—'} confirmed'),
+                            subtitle: Text(
+                                '₹${result?['confirmed_value'] ?? '—'} confirmed'),
                             trailing: const Icon(Icons.chevron_right),
-                            onTap: () => context.push('/admin/order/status/$id'),
+                            onTap: () =>
+                                context.push('/admin/order/status/$id'),
                           ),
-                        if (row['queue_state'] == 'queued' && row['sent'] == null ||
+                        if (row['queue_state'] == 'queued' &&
+                                row['sent'] == null ||
                             row['can_revise'] == true)
                           Wrap(children: [
-                            TextButton(onPressed: () => _remove(row, restore: true),
+                            TextButton(
+                                onPressed: () => _remove(row, restore: true),
                                 child: const Text('Move back to drafts')),
-                            TextButton(onPressed: () => _remove(row, restore: false),
+                            TextButton(
+                                onPressed: () => _remove(row, restore: false),
                                 child: const Text('Cancel submission')),
                           ]),
                       ],
@@ -169,11 +186,16 @@ class _UnfulfilledDemandScreen extends StatefulWidget {
   const _UnfulfilledDemandScreen();
 
   @override
-  State<_UnfulfilledDemandScreen> createState() => _UnfulfilledDemandScreenState();
+  State<_UnfulfilledDemandScreen> createState() =>
+      _UnfulfilledDemandScreenState();
 }
 
 class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
   List<Map<String, dynamic>> _orders = const [];
+  final _customer = TextEditingController();
+  final _agent = TextEditingController();
+  DateTimeRange? _dates;
+  Map<String, String> _filters = const {};
   int _generation = 0;
   int _page = 1;
   bool _more = false;
@@ -188,7 +210,8 @@ class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
     ApiClient.commercialReadRevision.addListener(_invalidate);
     SyncSignals.instance.customerAccessRemoved.addListener(_invalidate);
     SyncSignals.instance.orders.addListener(_refresh);
-    _network = Connectivity().onConnectivityChanged.listen((_) => _invalidate());
+    _network =
+        Connectivity().onConnectivityChanged.listen((_) => _invalidate());
     _lifecycle = AppLifecycleListener(onResume: _invalidate);
     _load();
   }
@@ -200,6 +223,8 @@ class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
     SyncSignals.instance.orders.removeListener(_refresh);
     _lifecycle.dispose();
     unawaited(_network.cancel());
+    _customer.dispose();
+    _agent.dispose();
     super.dispose();
   }
 
@@ -210,6 +235,41 @@ class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
 
   void _refresh() => _load();
 
+  String _dateParam(DateTime date) => date.toIso8601String().split('T').first;
+
+  Future<void> _selectDates() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2000),
+      lastDate: today,
+      initialDateRange: _dates,
+    );
+    if (!mounted || range == null) return;
+    setState(() => _dates = range);
+    _applyFilters();
+  }
+
+  void _clearFilters() {
+    _customer.clear();
+    _agent.clear();
+    setState(() => _dates = null);
+    _applyFilters();
+  }
+
+  void _applyFilters() {
+    _filters = {
+      if (_customer.text.trim().isNotEmpty)
+        'customer_name': _customer.text.trim(),
+      if (_agent.text.trim().isNotEmpty) 'agent_name': _agent.text.trim(),
+      if (_dates case final dates?) ...{
+        'from': _dateParam(dates.start),
+        'to': _dateParam(dates.end),
+      },
+    };
+    _invalidate();
+  }
+
   Future<void> _load({bool append = false}) async {
     final read = ++_generation;
     final page = append ? _page + 1 : 1;
@@ -219,7 +279,8 @@ class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
     });
     try {
       final response = await ApiClient.getCommercial<Map<String, dynamic>>(
-          '/api/orders/unfulfilled-demand/', queryParameters: {'page': page});
+          '/api/orders/unfulfilled-demand/',
+          queryParameters: {'page': page, ..._filters});
       if (!mounted || read != _generation) return;
       final data = response.data!;
       setState(() {
@@ -245,33 +306,71 @@ class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Unfulfilled demand')),
-        body: _orders.isEmpty
-            ? Center(child: Text(_loading ? 'Loading demand…' :
-                _error ? 'Connect to verify unfulfilled demand.' : 'No unfulfilled demand.'))
-            : ListView.builder(
-                padding: const EdgeInsets.all(16),
-                itemCount: _orders.length + (_more ? 1 : 0),
-                itemBuilder: (context, index) {
-                  if (index == _orders.length) {
-                    return TextButton(
-                        onPressed: _loading ? null : () => _load(append: true),
-                        child: const Text('Show more'));
-                  }
-                  final order = _orders[index];
-                  return Card(child: ExpansionTile(
-                    key: ValueKey(order['order_id']),
-                    title: Text('${order['customer_name']}'),
-                    subtitle: Text('Order #${order['order_id']}'),
-                    children: [
-                      for (final line in (order['adjustments'] as List).cast<Map>())
-                        ListTile(
-                          title: Text('${line['name']}'),
-                          subtitle: Text('${line['size_group']} · ₹${line['price']}'),
-                          trailing: Text('${line['unfulfilled']} unfulfilled'),
-                        ),
-                    ],
-                  ));
-                },
-              ),
+        body: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Column(children: [
+              TextField(
+                  controller: _customer,
+                  decoration: const InputDecoration(labelText: 'Customer'),
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => _applyFilters()),
+              TextField(
+                  controller: _agent,
+                  decoration: const InputDecoration(labelText: 'Agent'),
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => _applyFilters()),
+              Wrap(spacing: 8, children: [
+                TextButton(
+                    onPressed: _selectDates,
+                    child: Text(_dates == null
+                        ? 'Date range'
+                        : '${_dateParam(_dates!.start)} – ${_dateParam(_dates!.end)}')),
+                TextButton(
+                    onPressed: _applyFilters, child: const Text('Apply filters')),
+                TextButton(
+                    onPressed: _clearFilters, child: const Text('Clear')),
+              ]),
+            ]),
+          ),
+          Expanded(
+              child: _orders.isEmpty
+                  ? Center(
+                      child: Text(_loading
+                          ? 'Loading demand…'
+                          : _error
+                              ? 'Connect to verify unfulfilled demand.'
+                              : 'No unfulfilled demand.'))
+                  : ListView.builder(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: _orders.length + (_more ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        if (index == _orders.length) {
+                          return TextButton(
+                              onPressed:
+                                  _loading ? null : () => _load(append: true),
+                              child: const Text('Show more'));
+                        }
+                        final order = _orders[index];
+                        return Card(
+                            child: ExpansionTile(
+                          key: ValueKey(order['order_id']),
+                          title: Text('${order['customer_name']}'),
+                          subtitle: Text('Order #${order['order_id']}'),
+                          children: [
+                            for (final line
+                                in (order['adjustments'] as List).cast<Map>())
+                              ListTile(
+                                title: Text('${line['name']}'),
+                                subtitle: Text(
+                                    '${line['size_group']} · ₹${line['price']}'),
+                                trailing:
+                                    Text('${line['unfulfilled']} unfulfilled'),
+                              ),
+                          ],
+                        ));
+                      },
+                    )),
+        ]),
       );
 }

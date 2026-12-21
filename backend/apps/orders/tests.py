@@ -82,6 +82,12 @@ class LocalOrderSubmissionTests(TestCase):
                                  HTTP_X_STOCKFLOW_WORKSPACE=self.workspace)
         self.assertEqual(demand.status_code, 200, demand.data)
         self.assertEqual(demand.data["results"][0]["adjustments"], response.data["adjustments"])
+        demand_url = "/api/orders/unfulfilled-demand/"
+        headers = {"HTTP_X_STOCKFLOW_WORKSPACE": self.workspace}
+        matching = self.client.get(demand_url, {"customer_name": "draft", "agent_name": "draft-agent"}, **headers)
+        self.assertEqual(matching.data["count"], 1)
+        excluded = self.client.get(demand_url, {"customer_name": "another customer"}, **headers)
+        self.assertEqual(excluded.data["count"], 0)
         ItemVariantSize.objects.filter(pk=self.size.pk).update(stock=7)
         retry = self.submit()
         self.assertEqual(retry.status_code, 200, retry.data)
@@ -100,6 +106,35 @@ class LocalOrderSubmissionTests(TestCase):
         self.assertEqual(response.data["code"], "order_all_stock_unavailable")
         self.assertFalse(Order.objects.exists())
         self.assertFalse(LocalOrderSubmission.objects.exists())
+
+    def test_policy_updates_require_admin_and_do_not_recalculate_confirmed_receipts(self):
+        self.body["stock_policy"] = "adjust-stock-v1"
+        confirmed = self.submit()
+        self.assertEqual(confirmed.status_code, 200, confirmed.data)
+        policy_url = "/api/orders/offline-submission-policy/"
+        headers = {"HTTP_X_STOCKFLOW_WORKSPACE": self.workspace}
+        self.assertEqual(self.client.patch(policy_url, {"reduce_partial": False}, **headers).status_code, 403)
+        admin = User.objects.create_user(
+            username="policy-admin", email="policy-admin@example.com", role="ADMIN", brand=self.agent_user.brand,
+        )
+        self.client.force_authenticate(admin)
+        for _ in range(2):
+            policy = self.client.patch(policy_url, {"reduce_partial": False}, **headers)
+            self.assertEqual(policy.status_code, 200, policy.data)
+            self.assertEqual(policy.data["revision"], 1)
+        self.client.force_authenticate(self.agent_user)
+        self.assertEqual(self.submit().data, {key: value for key, value in confirmed.data.items() if key != "message"})
+
+        self.body["operation"] = str(uuid4())
+        rejected = self.submit()
+        self.assertEqual(rejected.data["code"], "order_policy_changed")
+        self.body["stock_policy_revision"] = 1
+        rejected = self.submit()
+        self.assertEqual(rejected.data["code"], "order_stock_insufficient")
+        self.assertEqual(Order.objects.count(), 1)
+        self.assertEqual(LocalOrderSubmission.objects.count(), 1)
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 2)
 
     def test_reconciliation_does_not_accept_a_changed_price(self):
         self.body["stock_policy"] = "adjust-stock-v1"
