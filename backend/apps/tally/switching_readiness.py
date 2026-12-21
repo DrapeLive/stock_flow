@@ -46,7 +46,8 @@ def _switch_work(findings, mode):
 
 
 def _current_invoice_findings(findings, context, connection):
-    from .actual_financial import current_invoice_voucher_versions
+    from .actual_financial import PROTOCOL, current_invoice_voucher_versions
+    from .company_onboarding import active_scope
     from .services import stopped_before_optional_send
 
     job_model = TallyInvoiceSyncJob._meta.label
@@ -69,13 +70,31 @@ def _current_invoice_findings(findings, context, connection):
 
     versions = list(current_invoice_voucher_versions(current))
     if historical:
-        # Reactivation preserves the original receipt. Its latest evidence must
-        # come from the active workspace and the same verified source epoch.
-        source = TallyFinancialCheckpoint.objects.filter(connection=connection, workspace_revision=revision
-            ).values_list("source", flat=True).first()
-        if source and source.get("epoch"):
+        checkpoints = TallyFinancialCheckpoint.objects.filter(connection=connection)
+        checkpoint = checkpoints.filter(workspace_revision=revision).first()
+        if checkpoint is None and (scope := active_scope(connection)):
+            # A reactivated company can still prove earlier invoice outcomes
+            # before its first new financial publication. Use only the latest
+            # prior checkpoint and require independently verified source continuity.
+            prior = checkpoints.filter(workspace_revision__lt=revision).select_related(
+                "publication__snapshot",
+            ).order_by("-workspace_revision").first()
+            snapshot = getattr(prior.publication, "snapshot", None) if prior else None
+            if (snapshot and prior.publication.status in ("COMPLETED", "SUPERSEDED")
+                    and snapshot.status in ("COMPLETE", "SUPERSEDED")
+                    and prior.publication.company_id == context.brand_id
+                    and prior.publication.connection_id == connection.pk
+                    and prior.publication.workspace_revision == prior.workspace_revision
+                    and snapshot.reconciliation.get("verified") is True
+                    and snapshot.reconciliation.get("movements_verified") is True
+                    and prior.source.get("version") == PROTOCOL
+                    and prior.source.get("epoch") == scope["epoch"]
+                    and prior.source.get("company_guid") == scope["company_guid"]):
+                checkpoint = prior
+        if checkpoint and checkpoint.source.get("epoch"):
             versions.extend(current_invoice_voucher_versions(
-                historical, workspace_revision=revision, source_epoch=source["epoch"],
+                historical, workspace_revision=checkpoint.workspace_revision,
+                source_epoch=checkpoint.source["epoch"],
             ))
     for job, version in versions:
         voucher_key = (optional_code, "tally.TallyVoucher", version.voucher_id)

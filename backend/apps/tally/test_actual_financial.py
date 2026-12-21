@@ -295,7 +295,7 @@ class InvoiceVoucherProjectionTests(ActivationFixture):
             run = TallySyncRun.objects.create(company=brand, connection=company,
                 source_snapshot_at=stamp, status="COMPLETED", workspace_revision=workspace_revision)
             TallyOutstandingSnapshot.objects.create(company=brand, connection=company, sync_run=run,
-                snapshot_at=stamp, status="COMPLETE", reconciliation={"verified": True,
+                snapshot_at=stamp, status="COMPLETE", reconciliation={"verified": True, "movements_verified": True,
                     FINANCIAL: {"source_epoch": source, "protocol": actual.PROTOCOL}})
             TallyVoucherVersion.objects.create(run=run, external_id=native_id, disposition=disposition,
                 voucher=mirror if native_id == identity else None,
@@ -321,17 +321,25 @@ class InvoiceVoucherProjectionTests(ActivationFixture):
         publish("DELETED", 6, disposition="HELD")
         self.assertIsNone(actual.current_invoice_voucher(job))
         self.assertEqual(current_findings(), findings)
-        publish("DELETED", 7)
+        prior = publish("DELETED", 7)
         self.assertEqual(actual.current_invoice_voucher(job)["state"], "DELETED")
         self.assertEqual(current_findings(), [])
 
         advance_workspace_revision(tenant=brand, expected_revision=revision)
         context = operating_context(brand.pk)
         self.assertEqual(current_findings(), findings)
+        TallyFinancialCheckpoint.objects.create(connection=company, workspace_revision=revision,
+            baseline=prior, publication=prior, source={"epoch": epoch, "company_guid": guid, "version": actual.PROTOCOL},
+            cursor=0, record_count=0)
+        with mock.patch("apps.tally.company_onboarding.active_scope", return_value={"epoch": epoch, "company_guid": guid}):
+            self.assertEqual(current_findings(), [])
+        with mock.patch("apps.tally.company_onboarding.active_scope", return_value={"epoch": str(uuid4()), "company_guid": guid}):
+            self.assertEqual(current_findings(), findings)
         run = publish("OPTIONAL", 8, effect="NON_ACCOUNTING", workspace_revision=context.revision)
         checkpoint = TallyFinancialCheckpoint.objects.create(connection=company, workspace_revision=context.revision,
             baseline=run, publication=run, source={"epoch": str(uuid4())}, cursor=0, record_count=1)
-        self.assertEqual(current_findings(), findings)
+        with mock.patch("apps.tally.company_onboarding.active_scope", return_value={"epoch": epoch, "company_guid": guid}):
+            self.assertEqual(current_findings(), findings)
         checkpoint.source = {"epoch": epoch}
         checkpoint.save(update_fields=["source"])
         unknown = {"code": "UNKNOWN_VOUCHER_OUTCOME", "record": pending_job["record"]}
