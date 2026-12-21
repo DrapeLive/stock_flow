@@ -9,6 +9,8 @@ param(
     [switch] $TestSigning,
     [ValidatePattern('^[A-Fa-f0-9]{40}$')][string] $PublisherThumbprint,
     [uri] $TimestampUrl,
+    [string] $SqlCipherLibrary,
+    [ValidatePattern('^[A-Fa-f0-9]{64}$')][string] $SqlCipherSha256,
     [string] $SignTool = 'signtool.exe'
 )
 
@@ -18,6 +20,17 @@ if (!$BackendOrigin.IsAbsoluteUri -or $BackendOrigin.Scheme -ne 'https' -or $Bac
     throw 'Choose the exact HTTPS connector backend.'
 }
 $origin = $BackendOrigin.GetLeftPart([UriPartial]::Authority)
+if (($SqlCipherLibrary -and !$SqlCipherSha256) -or ($SqlCipherSha256 -and !$SqlCipherLibrary) -or
+    (!$TestSigning -and !$IsolatedProfile -and !$SqlCipherLibrary)) {
+    throw 'Customer packaging requires an approved SQLCipher runtime and its SHA-256.'
+}
+if ($SqlCipherLibrary) {
+    $SqlCipherLibrary = (Get-Item -LiteralPath $SqlCipherLibrary).FullName
+    if ((Split-Path $SqlCipherLibrary -Leaf) -ine 'sqlcipher.dll' -or
+        (Get-FileHash -LiteralPath $SqlCipherLibrary -Algorithm SHA256).Hash -ne $SqlCipherSha256) {
+        throw 'The supplied SQLCipher runtime does not match its approved identity.'
+    }
+}
 if (($IsolatedProfile -and (!$BackendOrigin.IsLoopback -or !$IsolatedTlsPin)) -or ($IsolatedTlsPin -and !$IsolatedProfile)) {
     throw 'An isolated installer requires an HTTPS localhost backend and a SHA-256 certificate pin.'
 }
@@ -103,6 +116,7 @@ if ($TestSigning) {
 }
 $publish = @('-c','Release','-r','win-x64','--self-contained','true','-p:DebugType=None',
     '--artifacts-path', (Join-Path $outputDirectory 'dotnet-artifacts'))
+if ($SqlCipherLibrary) { $publish += "-p:StockFlowSqlCipherLibrary=$SqlCipherLibrary" }
 & dotnet publish (Join-Path $source 'StockFlowTallyAgent.Desktop/StockFlowTallyAgent.Desktop.csproj') @publish @scopeFlags -o $payload
 if ($LASTEXITCODE -ne 0) { throw 'Windows connector publish failed.' }
 $desktop = Join-Path $payload 'StockFlowTallyAgent.Desktop.exe'
@@ -113,6 +127,14 @@ $verifierProject = Join-Path $source 'StockFlowTallyAgent.TestTool/tally-agent.T
 if ($LASTEXITCODE -ne 0) { throw 'Protected financial verifier publish failed.' }
 $verifier = Join-Path $verifierDirectory 'tally-agent.TestTool.exe'
 if (!(Test-Path -LiteralPath $verifier -PathType Leaf)) { throw 'Protected financial verifier executable is missing.' }
+$cipherName = if ($SqlCipherLibrary) { 'sqlcipher.dll' } else { 'e_sqlcipher.dll' }
+foreach ($directory in $payload,$verifierDirectory) {
+    $nativeCipher = Join-Path $directory $cipherName
+    if (!(Test-Path -LiteralPath $nativeCipher -PathType Leaf) -or
+        ($SqlCipherLibrary -and (Get-FileHash -LiteralPath $nativeCipher -Algorithm SHA256).Hash -ne $SqlCipherSha256)) {
+        throw 'A connector executable is missing the expected native SQLCipher runtime.'
+    }
+}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-FinancialVerifier.ps1') -Destination $payload
 $profile = 'StockFlowTallyAgent\agent.db'
 if ($IsolatedProfile -or $TestSigning) {

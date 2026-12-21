@@ -12,6 +12,7 @@ media/
 staticfiles/
 # Database files, restored backups, keys and local logs must never reach the builder.
 **/*.7z
+**/*.age
 **/*.bak
 **/*.backup
 **/*.cms
@@ -19,6 +20,8 @@ staticfiles/
 **/*.db-journal
 **/*.db-shm
 **/*.db-wal
+**/*.dpapi
+**/*.encrypted-migration*
 **/*.dump
 **/*.err
 **/*.gz

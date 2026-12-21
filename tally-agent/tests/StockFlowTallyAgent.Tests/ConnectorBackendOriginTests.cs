@@ -79,11 +79,7 @@ public class ConnectorBackendOriginTests
         try
         {
             var path = Path.Combine(root.FullName, "agent.db");
-            await using var writer = new SqliteConnection(new SqliteConnectionStringBuilder
-            {
-                DataSource = path, Pooling = false
-            }.ToString());
-            await writer.OpenAsync();
+            await using var writer = ConnectorDatabase.Open(ConnectorDatabase.Prepare(path));
             await using var command = writer.CreateCommand();
             command.CommandText = """
                 CREATE TABLE settings(key TEXT, value TEXT);
@@ -101,7 +97,7 @@ public class ConnectorBackendOriginTests
             command.CommandText = "SELECT stage FROM ledger_execution";
             Assert.Equal((long)stage, await command.ExecuteScalarAsync());
         }
-        finally { root.Delete(recursive: true); }
+        finally { SqliteConnection.ClearAllPools(); root.Delete(recursive: true); }
     }
 
     [Fact]
@@ -132,8 +128,7 @@ public class ConnectorBackendOriginTests
         }
         finally
         {
-            using var pool = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path }.ToString());
-            SqliteConnection.ClearPool(pool);
+            SqliteConnection.ClearAllPools();
             root.Delete(recursive: true);
         }
     }

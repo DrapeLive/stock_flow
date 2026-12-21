@@ -24,8 +24,7 @@ public class SqliteSettingsRepositoryTests
             Assert.Equal("Test Co", settings.CompanyName);
             Assert.Equal("sfk_test_secret", settings.ApiKey);
 
-            using var conn = new SqliteConnection($"Data Source={Path.Combine(directory, "agent.db")}");
-            conn.Open();
+            using var conn = ConnectorDatabase.OpenProfile(Path.Combine(directory, "agent.db"));
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "SELECT value FROM settings WHERE key = 'connection';";
             var json = cmd.ExecuteScalar() as string;

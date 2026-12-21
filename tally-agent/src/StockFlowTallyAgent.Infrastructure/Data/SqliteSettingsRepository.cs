@@ -29,8 +29,7 @@ public partial class SqliteSettingsRepository : ISettingsRepository
     {
         _logger = logger;
         _databasePath = Path.GetFullPath(databasePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
-        _connectionString = new SqliteConnectionStringBuilder { DataSource = _databasePath }.ToString();
+        _connectionString = ConnectorDatabase.Prepare(_databasePath);
         Initialize();
     }
 
@@ -58,15 +57,7 @@ public partial class SqliteSettingsRepository : ISettingsRepository
         transaction.Commit();
     }
 
-    private SqliteConnection Open()
-    {
-        var conn = new SqliteConnection(_connectionString);
-        conn.Open();
-        using var command = conn.CreateCommand();
-        command.CommandText = "PRAGMA secure_delete=ON; PRAGMA synchronous=FULL;";
-        command.ExecuteNonQuery();
-        return conn;
-    }
+    private SqliteConnection Open() => ConnectorDatabase.Open(_connectionString);
 
     private static readonly (string Key, string Property)[] ProtectedSettings =
     [
@@ -100,11 +91,8 @@ public partial class SqliteSettingsRepository : ISettingsRepository
     internal static async Task<ConnectionSettings> ReadVerifierProfileAsync(string path, CancellationToken ct,
         bool requireIdleJournal = false, bool readParkedEnrollmentForDrain = false)
     {
-        await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = Path.GetFullPath(path), Mode = SqliteOpenMode.ReadOnly, Pooling = false
-        }.ToString());
-        await connection.OpenAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        await using var connection = ConnectorDatabase.OpenProfile(path, SqliteOpenMode.ReadOnly);
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;";
         await command.ExecuteNonQueryAsync(ct);

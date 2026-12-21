@@ -42,8 +42,7 @@ public partial class LedgerSafetyTests
         public object? Sql(string statement)
         {
             Directory.CreateDirectory(_directory);
-            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Db }.ToString());
-            connection.Open();
+            using var connection = ConnectorDatabase.OpenProfile(Db);
             using var command = connection.CreateCommand();
             command.CommandText = statement;
             return command.ExecuteScalar();

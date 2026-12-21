@@ -1240,8 +1240,7 @@ public sealed class OptionalInvoiceRecoveryTests(ITestOutputHelper output)
 
         public object? Sql(string sql)
         {
-            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Database }.ToString());
-            connection.Open();
+            using var connection = ConnectorDatabase.OpenProfile(Database);
             using var command = connection.CreateCommand();
             command.CommandText = sql;
             return command.ExecuteScalar();

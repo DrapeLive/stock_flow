@@ -5,7 +5,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.13" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.13" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.11" Condition="'$(StockFlowSqlCipherLibrary)' == ''" />
+    <PackageReference Include="SQLitePCLRaw.bundle_zetetic" Version="2.1.11" Condition="'$(StockFlowSqlCipherLibrary)' != ''" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.13" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.13" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.13" />
@@ -21,6 +23,10 @@
     <Nullable>enable</Nullable>
     <AssemblyTitle>StockFlowTallyAgent.Infrastructure</AssemblyTitle>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(StockFlowSqlCipherLibrary)' != ''">
+    <None Include="$(StockFlowSqlCipherLibrary)" Link="sqlcipher.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
 
   <ItemGroup>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">

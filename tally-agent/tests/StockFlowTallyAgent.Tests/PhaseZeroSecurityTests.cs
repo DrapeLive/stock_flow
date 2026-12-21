@@ -62,8 +62,7 @@ public class PhaseZeroSecurityTests
         try
         {
             var repository = new SqliteSettingsRepository(db, logger);
-            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = db }.ToString());
-            connection.Open();
+            using var connection = ConnectorDatabase.OpenProfile(db);
             using var command = connection.CreateCommand();
             const string fixture = """{"AuthToken":"synthetic-token","ApiKey":"synthetic-key"}""";
             command.CommandText = """
@@ -197,9 +196,7 @@ public class PhaseZeroSecurityTests
         try
         {
             var repository = new SqliteSettingsRepository(db, logger);
-            string connectionString = new SqliteConnectionStringBuilder { DataSource = db }.ToString();
-            using var connection = new SqliteConnection(connectionString);
-            connection.Open();
+            using var connection = ConnectorDatabase.OpenProfile(db);
             using var command = connection.CreateCommand();
             command.CommandText = "INSERT INTO settings VALUES ('connection', $legacy);";
             command.Parameters.AddWithValue("$legacy", """

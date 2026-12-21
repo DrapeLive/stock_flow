@@ -283,9 +283,8 @@ public class FleetWorkerTests
         var setup = new ConnectorSetup(fixture.Journal, fixture.Backend);
         var original = await setup.SignInAsync(origin, email, password, default);
         await fixture.Journal.SignOutAsync();
-        using (var legacy = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(fixture.Root, "settings.db")}"))
+        using (var legacy = ConnectorDatabase.OpenProfile(Path.Combine(fixture.Root, "settings.db")))
         {
-            legacy.Open();
             using var command = legacy.CreateCommand();
             // Older installations parked their only company without a separate profile.
             command.CommandText = "DELETE FROM settings WHERE key GLOB 'company:*';";
