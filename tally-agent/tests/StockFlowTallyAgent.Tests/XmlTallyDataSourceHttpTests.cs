@@ -1627,6 +1627,74 @@ public class XmlTallyDataSourceHttpTests
         Assert.Equal("20261211", xml.Descendants("SVTODATE").Single().Value);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(10)]
+    [InlineData(100)]
+    [InlineData(1000)]
+    public async Task GroupedCensusMatchesTypedCoverageForMultiYearChangeVolumes(int count)
+    {
+        const string endpoint = "http://127.0.0.1:9099";
+        var company = Guid.NewGuid();
+        var from = new DateTime(2025, 4, 1);
+        var to = new DateTime(2026, 12, 20);
+        string[] types = ["Sales", "Receipt", "Journal", "Empty"];
+        VoucherCensusRow Row(int id) => new(new(id, $"{company:D}-{id:x8}"), id,
+            from.AddDays(id % 600), false, id % 6 == 3, types[id % 3]);
+        var retained = Enumerable.Range(1, 7775).Select(Row).ToArray();
+        var current = retained.ToDictionary(row => row.MasterId);
+        for (var i = 0; i < count; i++)
+        {
+            var prior = retained[i];
+            switch (i % 6)
+            {
+                case 0: current[prior.MasterId] = prior with { Date = from, Optional = !prior.Optional }; break;
+                case 1: current[prior.MasterId] = prior with { Cancelled = true }; break;
+                case 2: current[prior.MasterId] = prior with { Optional = false }; break;
+                case 3: current.Remove(prior.MasterId); break;
+                case 4:
+                    var added = Row(8000 + i) with { Date = from, VoucherType = "Empty" };
+                    current.Add(added.MasterId, added);
+                    break;
+                case 5: current[prior.MasterId] = prior with { Key = prior.Key with { Marker = 10000 + i } }; break;
+            }
+        }
+
+        _mockHandler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync",
+            ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+            .Returns(async (HttpRequestMessage request, CancellationToken ct) =>
+            {
+                var xml = XDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+                var schema = xml.Descendants("SYSTEM").Single().Value;
+                var bounds = System.Text.RegularExpressions.Regex.Matches(schema, @"\$AlterID (?:>|<=) (\d+)")
+                    .Select(match => long.Parse(match.Groups[1].Value)).ToArray();
+                var accepted = xml.Descendants("CHILDOF").Select(row => row.Value.Trim('"')).ToHashSet();
+                var maximum = int.Parse(xml.Descendants("MAX").Single().Value);
+                var rows = current.Values.Where(row => accepted.Contains(row.VoucherType!)
+                        && row.Key.Marker > bounds[0] && (bounds.Length == 1 || row.Key.Marker <= bounds[1]))
+                    .OrderBy(row => row.Key.Marker).Take(maximum).Select(row => new XElement("VOUCHER",
+                        new XElement("GUID", row.Key.Identity), new XElement("MASTERID", row.MasterId),
+                        new XElement("ALTERID", row.Key.Marker), new XElement("DATE", $"{row.Date:yyyyMMdd}"),
+                        new XElement("VOUCHERTYPENAME", row.VoucherType),
+                        new XElement("ISCANCELLED", row.Cancelled ? "Yes" : "No"),
+                        new XElement("ISOPTIONAL", row.Optional ? "Yes" : "No")));
+                var response = new XElement("ENVELOPE", new XElement("HEADER", new XElement("STATUS", "1")),
+                    new XElement("BODY", new XElement("DATA", new XElement("COLLECTION", rows))));
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(response.ToString()) };
+            });
+
+        var typed = await _dataSource.ReadTypedVoucherCensusAsync(endpoint, "Books", company, from, to,
+            types, default, retained);
+        var grouped = await _dataSource.ReadTypedVoucherCensusAsync(endpoint, "Books", company, from, to,
+            types, default, retained, anchorPageSize: 224, qualifyUnion: true, groupUnion: true);
+        var expected = current.Values.OrderBy(row => row.MasterId);
+        Assert.Equal(expected, typed.Values.OrderBy(row => row.MasterId));
+        Assert.Equal(expected, grouped.Values.OrderBy(row => row.MasterId));
+        Assert.Equal(count, retained.Count(row => !current.TryGetValue(row.MasterId, out var next) || next != row)
+            + current.Keys.Count(id => id >= 8000));
+    }
+
     [Fact]
     public async Task TypedCensusRejectsAnOutOfPeriodReplyEvenWithItsNativeDateFilter()
     {

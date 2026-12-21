@@ -102,6 +102,7 @@ internal static class LiveFinancialVerification
         var unsupportedBulkTypes = new HashSet<string>(StringComparer.Ordinal);
         var bulkVoucherCount = 0;
         var namedVoucherCount = 0;
+        var voucherTiming = Stopwatch.StartNew();
         source.QualificationLog?.Info($"Voucher financial scan found {changed.Length} revised or new vouchers and selected {reading.Length - changed.Length} historical detail reads.");
         // Keep the native Day Book read day-scoped while sharing compact detail batches across days.
         foreach (var window in reading.GroupBy(row => row.Date).OrderBy(group => group.Key).Chunk(pages is null ? 1 : 4))
@@ -233,6 +234,8 @@ internal static class LiveFinancialVerification
         if (unmatchedBackfills != 0)
             source.QualificationLog?.Info($"Kept {unmatchedBackfills} historical vouchers pending because their posted detail no longer matches the retained revision.");
 
+        var voucherMs = voucherTiming.ElapsedMilliseconds;
+        var ledgerTiming = Stopwatch.StartNew();
         var affected = new HashSet<string>(StringComparer.Ordinal);
         if (basis.Initial)
             affected.UnionWith(basis.Ledgers.Keys);
@@ -381,11 +384,15 @@ internal static class LiveFinancialVerification
             source.QualificationLog?.Info($"Provider-calculated balance held for {providerCalculated.Count} unposted reserved ledger(s).");
         pages?.Finish(opening.Count, affected.Count - providerCalculated.Count);
         // Only a publication needs the second census to bracket its independent detail and balance reports.
+        var ledgerMs = ledgerTiming.ElapsedMilliseconds;
+        long? closingCensusMs = null;
         if (changes.Count != 0 || basis.Initial)
         {
+            var closingTiming = Stopwatch.StartNew();
             var (closing, _, closingFuture) = await ReadCensusAsync(opening.Values);
             if (census != RoutineFinancialSync.CensusDigest(closing.Values) || !future.SequenceEqual(closingFuture))
                 throw new InvalidDataException("Voucher coverage changed while the independent reports were being read.");
+            closingCensusMs = closingTiming.ElapsedMilliseconds;
         }
         else
         {
@@ -399,6 +406,9 @@ internal static class LiveFinancialVerification
         var companyAfter = await CheckCompanyAsync();
         if (companyBefore.PayloadSha256 != companyAfter.PayloadSha256 || typesBefore != (await CheckVoucherTypesAsync()).Digest)
             throw new InvalidDataException("The observed company or voucher type catalog changed during financial verification.");
+        source.QualificationLog?.Info($"Financial verification stages: voucherMs={voucherMs} ledgerMs={ledgerMs} "
+            + $"closingCensusMs={closingCensusMs?.ToString(CultureInfo.InvariantCulture) ?? "not-run"} "
+            + $"changed={changed.Length} affectedLedgers={affected.Count}");
         evidence.AddRange([companyBefore.PayloadSha256, typesBefore, census]);
         if (future.Length != 0)
             evidence.Add(MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(future)));
