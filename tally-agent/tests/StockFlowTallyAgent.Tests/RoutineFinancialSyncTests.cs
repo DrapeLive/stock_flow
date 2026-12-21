@@ -32,16 +32,18 @@ public class RoutineFinancialSyncTests
         Assert.Throws<InvalidDataException>(() => LiveFinancialVerification.ReadFutureVoucher(anchor, detail, retained, day));
     }
 
-    [Fact]
-    public void InitialPagesResumeOnlyForTheSameScopeAndFreshDayBook()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FinancialPagesResumeOnlyForTheSameScopeAndFreshDayBook(bool delta)
     {
         var path = Path.Combine(Path.GetTempPath(), $"first-finance-{Guid.NewGuid():N}.db");
         try
         {
             var settings = new ConnectionSettings { BackendUrl = "https://fixture.invalid", FleetInstallation = "fixture" };
             var day = new DateOnly(2026, 12, 12);
-            var basis = new LiveFinancialBasis(Guid.NewGuid(), Guid.NewGuid(), Guid.Empty, day, day, "INR", [], new Dictionary<string, string>(),
-                [], Initial: true, InitialPaged: true);
+            var basis = new LiveFinancialBasis(Guid.NewGuid(), Guid.NewGuid(), delta ? Guid.NewGuid() : Guid.Empty,
+                day, day, "INR", [], new Dictionary<string, string>(), [], Initial: !delta, InitialPaged: !delta, DeltaPaged: delta);
             var saved = new InitialFinancialPages(new SqliteSettingsRepository(path, Mock.Of<IFileLogger>()), settings);
             saved.Bind(basis, "same-census", "same-company", "same-types");
             saved.SaveDay(day.ToDateTime(TimeOnly.MinValue), "same-book", Enumerable.Range(1, 101)
@@ -50,6 +52,12 @@ public class RoutineFinancialSyncTests
             saved.Finish(101, 1);
 
             var restarted = new InitialFinancialPages(new SqliteSettingsRepository(path, Mock.Of<IFileLogger>()), settings);
+            if (delta)
+            {
+                restarted.Bind(basis with { Publication = Guid.NewGuid() }, "same-census", "same-company", "same-types");
+                Assert.Null(restarted.RestoreDay(day.ToDateTime(TimeOnly.MinValue), "same-book"));
+                Assert.Null(restarted.PreviousBalance("ledger-a"));
+            }
             restarted.Bind(basis, "different-census", "same-company", "same-types");
             Assert.Null(restarted.RestoreDay(day.ToDateTime(TimeOnly.MinValue), "same-book"));
             Assert.Null(restarted.PreviousBalance("ledger-a"));

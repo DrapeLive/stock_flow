@@ -239,6 +239,38 @@ public partial class XmlTallyDataSource
         return rows;
     }
 
+    internal async Task<(Dictionary<long, VoucherCensusRow> Rows, Dictionary<long, XElement> TerminalBook, bool Grouped)>
+        ReadRoutineVoucherCensusAsync(string endpoint, string company, Guid companyGuid, DateTime from, DateTime to,
+            IReadOnlyList<string> types, IReadOnlyList<VoucherCensusRow> retained, bool useGrouped, CancellationToken ct)
+    {
+        if (useGrouped && retained.Count != 0 && types.Count <= 64)
+        {
+            try
+            {
+                var grouped = await ReadAsync(grouped: true);
+                if (retained.Any(row => !grouped.Rows.TryGetValue(row.MasterId, out var observed)
+                    || observed.Key.Identity != row.Key.Identity || observed.Key.Marker < row.Key.Marker))
+                    throw new InvalidDataException("Grouped voucher coverage requires typed verification.");
+                return grouped;
+            }
+            catch (InvalidDataException) when (!ct.IsCancellationRequested && !IsProviderHeld(endpoint))
+            {
+                QualificationLog?.Info("Grouped voucher coverage could not be verified. Continuing with typed reads.");
+            }
+        }
+        return await ReadAsync(grouped: false);
+
+        async Task<(Dictionary<long, VoucherCensusRow> Rows, Dictionary<long, XElement> TerminalBook, bool Grouped)>
+            ReadAsync(bool grouped)
+        {
+            var rows = await ReadTypedVoucherCensusAsync(endpoint, company, companyGuid, from, to, types,
+                ct, retained, anchorPageSize: grouped ? 224 : 80, qualifyGroupedUnion: grouped);
+            // The type collection can omit an altered voucher on the closing date even when Day Book contains it.
+            var book = await CompleteTerminalVoucherCensusAsync(endpoint, company, companyGuid, to, types, rows, ct);
+            return (rows, book, grouped);
+        }
+    }
+
     internal async Task<Dictionary<long, XElement>> CompleteTerminalVoucherCensusAsync(string endpoint, string company, Guid companyGuid,
         DateTime day, IReadOnlyList<string> types, Dictionary<long, VoucherCensusRow> census, CancellationToken ct)
     {

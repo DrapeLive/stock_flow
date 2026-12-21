@@ -68,6 +68,10 @@ def valid_approval(approval, *, allow_empty=False):
                     for value in [approval.get("reference_sha256"), *approval["batch_sha256"]]))
 
 
+def is_paged(capture):
+    return bool(capture.get("initial_paged") or capture.get("delta_paged"))
+
+
 def start_contract(connection, actor, data, capture):
     kind = capture.get("voucher_scope") or capture["capture_type"]
     routine = data.get("_routine_finance")
@@ -83,10 +87,11 @@ def start_contract(connection, actor, data, capture):
             **({"ledger_report": True, "ledger_digests": routine.get("ledger_digests", {})}
                if routine and routine.get("ledger_report") else {}),
             **({"initial": True} if routine and routine.get("initial") else {}),
-            **({"initial_paged": True, "voucher_types": routine["voucher_types"],
+            **({("initial_paged" if routine.get("initial_paged") else "delta_paged"): True,
+                "voucher_types": routine["voucher_types"],
                 "initial_voucher_digests": approval["initial_voucher_digests"],
                 "initial_ledger_digests": approval["initial_ledger_digests"]}
-               if routine and routine.get("initial_paged") else {}),
+               if routine and is_paged(routine) else {}),
             **({"routine_authority": routine["authority"], "routine_expires": routine["expires"],
                 "routine_request_id": routine["request"], "attestation_sha256": routine["attestation_sha256"],
                 "routine_policy_sha256": routine["routine_policy_sha256"],
@@ -106,15 +111,16 @@ def check_manifest(data, capture, approval):
     requires_base = bool(movement_scope) or kind == LEDGER_BALANCE
     delta = "movement_base" in capture
     initial = bool(data.get("_routine_finance", {}).get("initial"))
-    paged = bool(data.get("_routine_finance", {}).get("initial_paged"))
+    paged = is_paged(data.get("_routine_finance", {}))
     if (kind not in (HISTORY, OUTSTANDING, LEDGER_BALANCE) or capture["transport"] != "XML"
         or capture["completeness"] != "COMPLETE" or "incremental" in capture
         or (movement_scope and kind != HISTORY) or requires_base != ("base_currency" in capture)
-        or (delta and (movement_scope != POSTED_MOVEMENTS or end != as_of or voucher_count > 1000))
+        or (delta and (movement_scope != POSTED_MOVEMENTS or end != as_of or (not paged and voucher_count > 1000)))
         or ("future_vouchers" in capture and not delta)
-        or ("provider_calculated_ledgers" in capture and not paged)
-        or (delta or (initial and not paged)) != ("movement_balances" in capture)
-        or (paged and (not initial or not ledger_batches or not 0 < ledger_count <= 100000))
+        or ("provider_calculated_ledgers" in capture and not (initial and paged))
+        or ((delta or initial) and not paged) != ("movement_balances" in capture)
+        or (paged and (not (initial or delta) or bool(ledger_batches) != bool(ledger_count)
+            or not (1 if initial else 0) <= ledger_count <= 100000))
         or (initial and (delta or movement_scope != POSTED_MOVEMENTS or end != as_of or (not paged and voucher_count > 1000)))
         or "voucher_categories" in capture or "bill_count" in capture or data.get("sync_request_id")
         or not as_of or data["source_snapshot_at"] > timezone.now() or as_of > timezone.localdate(data["source_snapshot_at"])
@@ -141,7 +147,7 @@ def check_approval(run, actor, capture):
 
         scope = require_actual(run.connection, actor)
         expires = parse_datetime(capture["routine_expires"])
-        if capture.get("initial_paged") and (run.received_voucher_batches or run.received_batches):
+        if is_paged(capture) and (run.received_voucher_batches or run.received_batches):
             from .routine_financial import MAX_EVIDENCE_AGE
 
             # Only a newly accepted manifest page advances updated_at. Exact replay cannot keep a stalled upload alive.
@@ -234,7 +240,7 @@ def stage(run, actor, data, kind, *, wire_rows=None):
         run = TallySyncRun.objects.select_for_update().get(pk=run.pk)
         snapshot = TallyOutstandingSnapshot.objects.select_for_update().get(sync_run=run)
         capture = check_capture_scope(run, snapshot, actor)
-        paged = capture.get("initial_paged")
+        paged = is_paged(capture)
         if capture["protocol"] != PROTOCOL or (capture["capture_type"] != kind and not (paged and kind == LEDGER_BALANCE)):
             raise PermissionDenied("This run has a different financial scope.")
         payload = voucher_batch(data) if kind == HISTORY else ledger_batch(data)
@@ -247,8 +253,9 @@ def stage(run, actor, data, kind, *, wire_rows=None):
                     or payload["company_guid"] != capture["company_guid"]
                     or payload["envelope_sha256"] != capture["envelope_sha256"]
                     or (kind == HISTORY and any(row["voucher_type"] not in capture["voucher_types"]
+                        or (capture.get("delta_paged") and row["accounting_effect"] == "UNKNOWN")
                         or (row["accounting_effect"] != "POSTED" and row["postings"]) for row in rows))):
-                raise SyncConflict("This initial batch is outside the verified company and manifest.")
+                raise SyncConflict("This financial batch is outside the verified company and manifest.")
         else:
             _verify_batch(capture, payload)
         receipts = run.voucher_batches if kind == HISTORY else run.batches
@@ -471,12 +478,12 @@ def verify_receipts(run, capture):
     from .services import SyncConflict
 
     receipts = run.voucher_batches if capture["capture_type"] == HISTORY else run.batches
-    if capture.get("initial_paged"):
+    if is_paged(capture):
         if (list(receipts.order_by("batch_index").values_list("batch_index", flat=True))
                 != list(range(run.expected_voucher_batches))
                 or run.voucher_versions.count() != run.total_voucher_count):
-            raise SyncConflict("The initial voucher batch manifest is incomplete.")
-        return  # Initial ledger receipts and counts are checked by the common finalizer.
+            raise SyncConflict("The paged voucher batch manifest is incomplete.")
+        return  # The common finalizer checks ledger receipts and counts.
     hashes = list(receipts.order_by("batch_index").values_list("batch_index", "payload_hash"))
     if hashes != list(enumerate(capture["batch_sha256"])):
         raise SyncConflict("The approved financial batch manifest is incomplete.")
@@ -611,7 +618,7 @@ def publish_vouchers(run, capture, ledger_rows=()):
     from .services import SyncConflict
     from .voucher_history import VERIFIED_SOURCE, _find_vouchers, _projection, _protected_references, _staged
 
-    paged = capture.get("initial_paged", False)
+    paged = is_paged(capture)
     rows = _staged(run, stream=paged)
     delta = capture.get("movement_base")
     cp = TallyFinancialCheckpoint.objects.select_for_update(of=("self",)).select_related("publication__snapshot").filter(
@@ -623,10 +630,10 @@ def publish_vouchers(run, capture, ledger_rows=()):
                   or cp.source.get("movement_currency") != capture["base_currency"]):
         raise SyncConflict("The reviewed movement delta requires the original verified checkpoint.")
     retained = retained_financial_versions(run.connection_id, run.workspace_revision, capture["source_epoch"])
-    if paged and retained.exists():
-        raise SyncConflict("A first import cannot replace existing verified financial history.")
-    previous = {} if paged else {row.external_id: row for row in retained}
     initial = capture.get("initial", False)
+    if paged and initial and retained.exists():
+        raise SyncConflict("A first import cannot replace existing verified financial history.")
+    previous = {} if paged and initial else {row.external_id: row for row in retained}
     if paged:
         capture = {**capture, "movement_balances": [row.source_evidence for row in ledger_rows]}
     if initial:
@@ -647,7 +654,7 @@ def publish_vouchers(run, capture, ledger_rows=()):
                 or held_balances & covered or covered | held_balances != expected
                 or unknown):
             raise SyncConflict("Initial finance must match a new complete voucher and ledger scope.")
-    if paged:
+    if paged and initial:
         if rows.order_by().values("evidence__master_id").distinct().count() != run.total_voucher_count:
             raise SyncConflict("The initial voucher census duplicated a MasterID.")
     else:
@@ -675,7 +682,7 @@ def publish_vouchers(run, capture, ledger_rows=()):
     if cp and cp.source != previous_scope and not extending:
         raise SyncConflict("A full financial publication cannot replace a different epoch, period or profile.")
     balances = reconcile_movement_balances(
-        capture, previous, rows.iterator(chunk_size=200) if paged else rows,
+        capture, previous, rows.iterator(chunk_size=200) if paged and initial else rows,
     ) if delta or initial else {}
     movements_verified = bool(movement_currency or enriching or (cp and cp.publication.snapshot.reconciliation.get("movements_verified")))
     protected = list(_protected_references(run).values_list("external_id", "reference_number"))

@@ -369,7 +369,9 @@ internal static class RoutineFinancialSync
         CancellationToken ct, IProgress<SyncProgress>? progress, MasterSourceWindow masters)
     {
         var work = await backend.FleetAsync(settings, new
-            { action = "routine_finance_prepare", supports_allocation_backfill = true }, ct);
+        {
+            action = "routine_finance_prepare", supports_allocation_backfill = true, supports_paged_delta = journal is not null
+        }, ct);
         var basis = work.GetProperty("basis").Deserialize<LiveFinancialBasis>()
             ?? throw new InvalidDataException("The committed financial checkpoint is unavailable.");
         if (basis.Company != company || basis.Epoch != epoch || work.GetProperty("company").GetString() != name
@@ -377,21 +379,24 @@ internal static class RoutineFinancialSync
             || work.GetProperty("runtime").GetProperty("data_directory").GetString() != runtime.DataDirectory
             || work.GetProperty("runtime").GetProperty("provider_version").GetString() != runtime.ProviderVersion)
             throw new InvalidDataException("The financial checkpoint belongs to a different Tally company or runtime.");
-        var pages = basis.InitialPaged ? new InitialFinancialPages(journal ??
-            throw new InvalidDataException("This connector cannot resume the first financial import."), settings) : null;
+        var pages = basis.InitialPaged || basis.DeltaPaged ? new InitialFinancialPages(journal ??
+            throw new InvalidDataException("This connector cannot resume the financial capture."), settings) : null;
         var evidence = await LiveFinancialVerification.CaptureAsync(source, endpoint, name, runtime, basis, ct, progress, pages, masters);
+        if (basis.DeltaPaged && pages?.VoucherCount == 0)
+            pages = null;
         var voucherDigests = pages?.Vouchers().Select(page => MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(page))).ToArray();
         var ledgerDigests = pages?.Ledgers().Select(page => MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(page))).ToArray();
-        var balanceCount = basis.Ledgers.Count - (evidence.ProviderCalculatedLedgers?.Count ?? 0);
-        object observation = pages is null ? evidence : new
+        object observation = pages is null ? evidence : JsonSerializer.SerializeToElement(new
         {
             evidence.Company, evidence.Epoch, evidence.Publication, evidence.ObservedAt, evidence.From, evidence.To,
             evidence.Currency, evidence.CensusSha256, evidence.VoucherCount, evidence.ReferenceSha256,
-            VoucherBatches = voucherDigests!.Length, LedgerCount = balanceCount, LedgerBatches = ledgerDigests!.Length,
+            VoucherBatches = voucherDigests!.Length, LedgerCount = pages.LedgerCount, LedgerBatches = ledgerDigests!.Length,
             VoucherDigests = voucherDigests,
             LedgerDigests = ledgerDigests,
-            ProviderCalculatedLedgers = evidence.ProviderCalculatedLedgers
-        };
+            ProviderCalculatedLedgers = evidence.ProviderCalculatedLedgers,
+            ChangedVoucherCount = basis.DeltaPaged ? pages.VoucherCount : (int?)null,
+            FutureVouchers = basis.DeltaPaged && evidence.FutureVouchers.Count > 0 ? evidence.FutureVouchers : null
+        }, new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
         var payload = new
         {
             authority = work.GetProperty("authority").GetInt64(),

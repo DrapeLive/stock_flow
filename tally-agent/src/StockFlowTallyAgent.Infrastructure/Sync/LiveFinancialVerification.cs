@@ -12,7 +12,8 @@ namespace StockFlowTallyAgent.Infrastructure.Sync;
 internal sealed record LiveFinancialBasis(Guid Company, Guid Epoch, Guid Publication, DateOnly From, DateOnly To,
     string Currency, IReadOnlyList<string> VoucherTypes, IReadOnlyDictionary<string, string> Ledgers,
     IReadOnlyList<JsonElement> Retained, IReadOnlyList<string>? InvoiceBackfill = null, bool Initial = false,
-    bool InitialPaged = false, IReadOnlyList<string>? AllocationBackfill = null, int InitialPageRows = 100);
+    bool InitialPaged = false, IReadOnlyList<string>? AllocationBackfill = null, int InitialPageRows = 100,
+    bool GroupedCensus = false, bool DeltaPaged = false);
 
 internal sealed record LiveFinancialEvidence(Guid Company, Guid Epoch, Guid Publication, DateTimeOffset ObservedAt,
     DateOnly From, DateOnly To, string Currency, string CensusSha256, int VoucherCount,
@@ -36,8 +37,8 @@ internal static class LiveFinancialVerification
         CustomerRefreshRuntime runtime, LiveFinancialBasis basis, CancellationToken ct, IProgress<SyncProgress>? progress = null,
         InitialFinancialPages? pages = null, MasterSourceWindow? masters = null)
     {
-        if (basis.InitialPaged != (pages is not null) || (pages is not null && !basis.Initial))
-            throw new InvalidDataException("Paged financial evidence requires the admitted initial import journal.");
+        if ((basis.InitialPaged || basis.DeltaPaged) != (pages is not null) || (basis.Initial && basis.DeltaPaged))
+            throw new InvalidDataException("Paged financial evidence requires an admitted financial journal.");
         CompanyXmlObservation? firstCompany = null;
         if (basis.Initial)
         {
@@ -64,9 +65,11 @@ internal static class LiveFinancialVerification
         progress?.Report(new("Reading voucher identity census"));
         var censusTiming = Stopwatch.StartNew();
         var retained = basis.Retained.ToDictionary(row => row.GetProperty("voucher_guid").GetString()!, StringComparer.Ordinal);
+        var groupedCensus = basis.GroupedCensus && !basis.Initial && retained.Count != 0 && basis.VoucherTypes.Count <= 64;
         var (opening, openingTerminalBook, future) = await ReadCensusAsync(basis.Retained.Select(Anchor));
         var census = RoutineFinancialSync.CensusDigest(opening.Values);
-        source.QualificationLog?.Info($"Voucher census verified: elapsedMs={censusTiming.ElapsedMilliseconds} rows={opening.Count}");
+        source.QualificationLog?.Info($"Voucher census verified: elapsedMs={censusTiming.ElapsedMilliseconds} rows={opening.Count} "
+            + $"strategy={(groupedCensus ? "grouped" : "typed")}");
         pages?.Bind(basis, census, companyBefore.PayloadSha256, typesBefore);
         var initialMovements = new Dictionary<string, Dictionary<(DateOnly Month, bool Debit), decimal>>(StringComparer.Ordinal);
         var voucherCount = 0;
@@ -81,6 +84,8 @@ internal static class LiveFinancialVerification
         }
         var changed = opening.Values.Where(row => !retained.TryGetValue(row.Key.Identity, out var old)
             || HeaderChanged(row, old)).ToArray();
+        if (basis.DeltaPaged && changed.Length == 0)
+            pages = null;
         const int deltaLimit = 1000;
         if (pages is null && changed.Length > deltaLimit)
             throw new InvalidDataException("The financial delta exceeds its verified publication limit.");
@@ -89,7 +94,7 @@ internal static class LiveFinancialVerification
         var futureIds = future.Select(row => row.VoucherGuid).ToHashSet(StringComparer.Ordinal);
         var sourceDays = opening.Values.Where(row => !futureIds.Contains(row.Key.Identity)).ToLookup(row => row.Date);
         var changedIds = changed.Select(row => row.Key.Identity).ToHashSet(StringComparer.Ordinal);
-        var backfillLimit = changed.Length == 0 ? 512 : Math.Min(1, deltaLimit - changed.Length);
+        var backfillLimit = changed.Length == 0 ? 512 : basis.DeltaPaged ? 0 : Math.Max(0, Math.Min(1, deltaLimit - changed.Length));
         var allocationBackfill = (basis.AllocationBackfill ?? []).ToHashSet(StringComparer.Ordinal);
         var backfill = (basis.AllocationBackfill ?? []).Concat(basis.InvoiceBackfill ?? []).Distinct(StringComparer.Ordinal)
             .Where(key => byIdentity.ContainsKey(key) && !changedIds.Contains(key) && !futureIds.Contains(key)).Take(backfillLimit)
@@ -141,7 +146,7 @@ internal static class LiveFinancialVerification
                 {
                     // Day Book can omit Optional vouchers. Recheck just those named objects before
                     // reusing the protected page tied to this report and the complete typed census.
-                    foreach (var header in daily.Where(row => !book!.ContainsKey(row.MasterId)))
+                    foreach (var header in day.Where(row => !book!.ContainsKey(row.MasterId)))
                     {
                         var detail = await source.ReadVoucherObjectAsync(endpoint, header.MasterId, name,
                             basis.Company.ToString("D"), ct, strictWhole: true);
@@ -153,7 +158,7 @@ internal static class LiveFinancialVerification
                         evidence.Add(MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(detail.RawXml)));
                     }
                     foreach (var row in saved)
-                        AccumulateInitial(row);
+                        AccumulatePaged(row);
                     progress?.Report(new("Reusing verified voucher pages", voucherCount, reading.Length));
                     continue;
                 }
@@ -216,7 +221,7 @@ internal static class LiveFinancialVerification
                     if (pages is not null)
                     {
                         dayRows.Add(row);
-                        AccumulateInitial(row);
+                        AccumulatePaged(row);
                     }
                     else if (!retained.TryGetValue(header.Key.Identity, out var retainedRow) || HeaderChanged(header, retainedRow)
                         || row.TryGetProperty("invoice", out _))
@@ -239,7 +244,7 @@ internal static class LiveFinancialVerification
         var affected = new HashSet<string>(StringComparer.Ordinal);
         if (basis.Initial)
             affected.UnionWith(basis.Ledgers.Keys);
-        foreach (var row in changes)
+        foreach (var row in pages is not null && !basis.Initial ? pages.Vouchers().SelectMany(page => page) : changes)
         {
             var key = row.GetProperty("voucher_guid").GetString()!;
             var existed = retained.TryGetValue(key, out var old);
@@ -280,7 +285,7 @@ internal static class LiveFinancialVerification
         var providerCalculated = new Dictionary<string, string>(StringComparer.Ordinal);
         try
         {
-            var verifiedMasters = pages is not null && masters is not null
+            var verifiedMasters = basis.Initial && pages is not null && masters is not null
                 && masters.Company == basis.Company && masters.Epoch == basis.Epoch ? masters : null;
             var groupReports = verifiedMasters is not null ? await GroupBalanceReportsAsync(verifiedMasters) : [];
             var grouped = new Dictionary<string, ReviewedLedgerBalance>(StringComparer.Ordinal);
@@ -335,7 +340,7 @@ internal static class LiveFinancialVerification
                 {
                     if (!basis.Ledgers.TryGetValue(key, out var ledger))
                         throw new InvalidDataException("A previously posted ledger is absent from the committed master census.");
-                    var posted = pages is null ? movements[key] : InitialPosted(key);
+                    var posted = pages is not null && basis.Initial ? InitialPosted(key) : movements[key];
                     var previous = pages?.PreviousBalance(key);
                     var candidate = trial?.GetValueOrDefault(key);
                     var witness = grouped.GetValueOrDefault(key);
@@ -382,11 +387,11 @@ internal static class LiveFinancialVerification
         source.QualificationLog?.Info($"Ledger balances reconciled: {groupedCount - inactiveCount} from bulk reports, {inactiveCount} from explicit books openings and verified posting coverage, {reconciled - groupedCount} from exact ledger reads.");
         if (providerCalculated.Count != 0)
             source.QualificationLog?.Info($"Provider-calculated balance held for {providerCalculated.Count} unposted reserved ledger(s).");
-        pages?.Finish(opening.Count, affected.Count - providerCalculated.Count);
+        pages?.Finish(basis.Initial ? opening.Count : changed.Length, affected.Count - providerCalculated.Count);
         // Only a publication needs the second census to bracket its independent detail and balance reports.
         var ledgerMs = ledgerTiming.ElapsedMilliseconds;
         long? closingCensusMs = null;
-        if (changes.Count != 0 || basis.Initial)
+        if (changes.Count != 0 || changed.Length != 0 || basis.Initial)
         {
             var closingTiming = Stopwatch.StartNew();
             var (closing, _, closingFuture) = await ReadCensusAsync(opening.Values);
@@ -473,9 +478,11 @@ internal static class LiveFinancialVerification
             return result;
         }
 
-        void AccumulateInitial(JsonElement row)
+        void AccumulatePaged(JsonElement row)
         {
             voucherCount++;
+            if (!basis.Initial)
+                return;
             var date = DateOnly.ParseExact(row.GetProperty("voucher_date").GetString()!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
             var month = new DateOnly(date.Year, date.Month, 1);
             foreach (var post in Posted(row))
@@ -495,10 +502,9 @@ internal static class LiveFinancialVerification
             IEnumerable<VoucherCensusRow> anchors)
         {
             var known = anchors.ToArray();
-            var censusRows = await source.ReadTypedVoucherCensusAsync(endpoint, name, basis.Company, from, to, basis.VoucherTypes, ct, known);
-            // The type collection can omit an altered voucher on the closing date even when Day Book contains it.
-            var terminalBook = await source.CompleteTerminalVoucherCensusAsync(endpoint, name, basis.Company, to,
-                basis.VoucherTypes, censusRows, ct);
+            var (censusRows, terminalBook, grouped) = await source.ReadRoutineVoucherCensusAsync(endpoint, name,
+                basis.Company, from, to, basis.VoucherTypes, known, groupedCensus, ct);
+            groupedCensus = grouped;
             var missing = known.Where(row => !censusRows.ContainsKey(row.MasterId)).Take(13).ToArray();
             var deferred = new List<FutureFinancialVoucher>();
             if (missing.Length is > 0 and <= 12)

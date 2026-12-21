@@ -150,7 +150,7 @@ class SyncStartSerializer(serializers.Serializer):
         history = capture.get("capture_type") == "VOUCHER_HISTORY"
         if ((data["expected_batches"] > 1000 or data["expected_voucher_batches"] > 1000)
                 and not (data.get("routine_finance") and history and capture.get("protocol") == "TALLY_XML_FINANCE_V1")):
-            raise serializers.ValidationError("Larger manifests require an admitted first financial import.")
+            raise serializers.ValidationError("Larger manifests require an admitted paged financial capture.")
         if not history and "master_capture" not in data and not data["expected_batches"]:
             raise serializers.ValidationError({"expected_batches": "Declare at least one ledger batch."})
         return data

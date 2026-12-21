@@ -1605,6 +1605,41 @@ public class XmlTallyDataSourceHttpTests
         Assert.Single(requests);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RoutineVoucherCensusOnlyFallsBackWhenGroupedRetainedCoverageIsMissing(bool omitRetained)
+    {
+        var company = Guid.NewGuid();
+        var from = new DateTime(2026, 12, 11);
+        var prior = new VoucherCensusRow(new(2, $"{company}-00000001"), 1, from, false, false, "Sales");
+        var calls = new List<string>();
+        _mockHandler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync",
+            ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+            .Returns(async (HttpRequestMessage request, CancellationToken ct) =>
+            {
+                var xml = XDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+                var maximum = xml.Descendants("MAX").SingleOrDefault()?.Value;
+                var method = maximum switch { "256" => "grouped", "96" => "typed", _ => "day book" };
+                calls.Add(method);
+                var body = method == "day book"
+                    ? "<DESC><STATICVARIABLES><SVCURRENTCOMPANY>Books</SVCURRENTCOMPANY></STATICVARIABLES></DESC><DATA/>"
+                    : "<DATA><COLLECTION>" + (method == "grouped" && omitRetained ? "" :
+                        $"<VOUCHER><GUID>{company}-00000001</GUID><MASTERID>1</MASTERID><ALTERID>2</ALTERID>" +
+                        "<DATE>20261211</DATE><ISCANCELLED>No</ISCANCELLED><ISOPTIONAL>No</ISOPTIONAL>" +
+                        "<VOUCHERTYPENAME>Sales</VOUCHERTYPENAME></VOUCHER>") + "</COLLECTION></DATA>";
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($"<ENVELOPE><HEADER><STATUS>1</STATUS></HEADER><BODY>{body}</BODY></ENVELOPE>")
+                };
+            });
+        var result = await _dataSource.ReadRoutineVoucherCensusAsync("http://127.0.0.1:9099", "Books", company, from,
+            from.AddDays(1), ["Sales"], [prior], useGrouped: true, default);
+        Assert.Equal(prior, Assert.Single(result.Rows).Value);
+        Assert.Equal(!omitRetained, result.Grouped);
+        Assert.Equal(omitRetained ? ["grouped", "day book", "typed", "day book"] : new[] { "grouped", "day book" }, calls);
+    }
+
     [Fact]
     public async Task ShortRetainedVoucherRangeIncludesNewerRowsInOneRequest()
     {

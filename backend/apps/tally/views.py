@@ -754,7 +754,7 @@ class SyncLedgersView(FinancialCaptureRejectionMixin, SyncTransportWriteMixin, A
             if actual:
                 from .serializers import ActualLedgerBalanceBatchInput, InitialMovementBalanceBatchInput, OfficialOutstandingBatchInput
 
-                if capture.get("initial_paged"):
+                if actual_financial.is_paged(capture):
                     kind = actual_financial.LEDGER_BALANCE
                     batch = InitialMovementBalanceBatchInput
                 elif kind in (actual_financial.OUTSTANDING, actual_financial.LEDGER_BALANCE):
@@ -776,7 +776,7 @@ class SyncLedgersView(FinancialCaptureRejectionMixin, SyncTransportWriteMixin, A
                 return self._reject_financial_batch(run, request.auth, problem, serializer.errors)
             try:
                 result = (actual_financial.stage(run, request.auth, serializer.validated_data, kind,
-                                                  wire_rows=request.data.get("rows") if capture.get("initial_paged") else None)
+                                                  wire_rows=request.data.get("rows") if actual_financial.is_paged(capture) else None)
                           if actual else stage_financial_batch(run, request.auth, serializer.validated_data))
             except ValidationError as exc:
                 problem = exc.detail.get("code", "invalid_financial_batch") if isinstance(exc.detail, dict) else "invalid_financial_batch"
@@ -857,7 +857,7 @@ class SyncVouchersView(FinancialCaptureRejectionMixin, SyncTransportWriteMixin, 
             try:
                 if actual:
                     return Response(actual_financial.stage(run, request.auth, serializer.validated_data, HISTORY,
-                        wire_rows=request.data.get("vouchers") if capture.get("initial_paged") else None))
+                        wire_rows=request.data.get("vouchers") if actual_financial.is_paged(capture) else None))
                 return Response(stage_financial_vouchers(run, request.auth, serializer.validated_data, wire=request.data))
             except ValidationError as exc:
                 problem = exc.detail.get("code", "invalid_voucher_evidence") if isinstance(exc.detail, dict) else "invalid_voucher_evidence"

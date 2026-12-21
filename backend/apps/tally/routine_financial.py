@@ -195,6 +195,8 @@ def connected_plan(payload, intent, connection, scope, decision, checkpoint):
     if len(normalized) != len(observation):
         raise ValidationError("The voucher observation has ambiguous fields.")
     payload = {**payload, "observation": normalized}
+    if intent.get("delta_paged") and "ChangedVoucherCount" in normalized:
+        return paged_movement_plan(payload, intent, connection, scope, decision, checkpoint)
     if intent.get("initial"):
         if checkpoint:
             raise ValidationError("An initial import cannot replace the published financial history.")
@@ -233,30 +235,56 @@ def connected_plan(payload, intent, connection, scope, decision, checkpoint):
 
 
 def paged_initial_plan(payload, intent, connection, scope, decision):
-    basis = initial_basis(connection, scope, paged=True)
+    return paged_movement_plan(payload, intent, connection, scope, decision, None)
+
+
+def paged_movement_plan(payload, intent, connection, scope, decision, checkpoint):
+    initial = bool(intent.get("initial_paged"))
+    if initial == bool(checkpoint):
+        raise PermissionDenied("The paged financial manifest requires its original checkpoint scope.")
+    if initial:
+        basis = initial_basis(connection, scope, paged=True)
+    else:
+        checkpoint_types = list(TallyVoucherType.objects.filter(connection=connection, company_id=connection.company_id)
+                                .order_by("name").values_list("name", flat=True))
+        basis = {"Company": scope["company_guid"], "Epoch": scope["epoch"], "Publication": str(checkpoint.publication.sync_id),
+                 "VoucherTypes": checkpoint_types, "InitialPageRows": INITIAL_FINANCIAL_PAGE_ROWS}
     observed = payload["observation"]
     fields = {"Company", "Epoch", "Publication", "From", "To", "ObservedAt", "Currency", "CensusSha256",
               "ReferenceSha256", "VoucherCount", "VoucherBatches", "LedgerCount", "LedgerBatches",
               "VoucherDigests", "LedgerDigests"}
+    optional = {"ProviderCalculatedLedgers"} if initial else {"FutureVouchers"}
+    if not initial:
+        fields.add("ChangedVoucherCount")
     if (set(payload) != {"authority", "connection", "request", "nonce", "observation", "voucher_types"}
-            or set(observed) - {"ProviderCalculatedLedgers"} != fields
+            or set(observed) - optional != fields
             or payload["authority"] != decision.pk or payload["connection"] != connection.pk
             or payload["request"] != intent["request"] or payload["nonce"] != intent["nonce"]
             or payload["voucher_types"] != basis["VoucherTypes"]
             or observed["Company"] != basis["Company"] or observed["Epoch"] != basis["Epoch"]
             or observed["Publication"] != basis["Publication"]):
-        raise PermissionDenied("This first accounting manifest is outside the admitted company and catalog.")
+        raise PermissionDenied("The accounting manifest is outside the admitted company and catalog.")
     from_date, to_date = date.fromisoformat(observed["From"]), date.fromisoformat(observed["To"])
     stamp = parse_datetime(observed["ObservedAt"])
     started = parse_datetime(intent["started_at"])
     if (stamp is None or timezone.is_naive(stamp) or not started <= stamp <= timezone.now()
             or timezone.now() - stamp > MAX_EVIDENCE_AGE or from_date > to_date
-            or to_date != timezone.localdate(started)):
-        raise ValidationError("Supply the exact fresh financial period of the first capture.")
+            or (initial and to_date != timezone.localdate(started))
+            or (not initial and (checkpoint.publication.source_snapshot_at >= stamp
+                or observed["From"] != checkpoint.source["period_start"]
+                or observed["Currency"] != checkpoint.source["movement_currency"]
+                or to_date != max(date.fromisoformat(checkpoint.source["period_end"]), timezone.localdate(started))))):
+        raise ValidationError("Supply the exact fresh financial period for the admitted checkpoint.")
     counts = [observed[key] for key in ("VoucherCount", "VoucherBatches", "LedgerCount", "LedgerBatches")]
     if any(type(count) is not int for count in counts):
         raise ValidationError("Supply explicit voucher and ledger batch counts.")
     vouchers, voucher_batches, ledgers, ledger_batches = counts
+    if not initial:
+        vouchers = observed["ChangedVoucherCount"]
+        if (type(vouchers) is not int or not 1 <= vouchers <= counts[0]
+                or not checkpoint.record_count <= counts[0] <= 100000
+                or not 0 <= ledgers <= 100000):
+            raise ValidationError("The delta manifest has invalid changed or retained counts.")
     calculated = observed.get("ProviderCalculatedLedgers")
     if calculated is not None and (
             not isinstance(calculated, dict) or not calculated
@@ -265,21 +293,26 @@ def paged_initial_plan(payload, intent, connection, scope, decision):
             or any(not isinstance(value, str) or not fullmatch(r"[0-9a-f]{64}", value) for value in calculated.values())):
         raise ValidationError("Provider-calculated balances require an exact verified reserved ledger scope.")
     page_rows = basis["InitialPageRows"]
-    if (ledgers != len(basis["Ledgers"]) - len(calculated or {}) or not 0 <= vouchers <= 100000
+    if ((initial and ledgers != len(basis["Ledgers"]) - len(calculated or {})) or not 0 <= vouchers <= 100000
             or not (vouchers + page_rows - 1) // page_rows <= voucher_batches <= vouchers
             or not (ledgers + page_rows - 1) // page_rows <= ledger_batches <= ledgers
             or not fullmatch(r"[0-9a-f]{64}", observed["ReferenceSha256"])):
-        raise ValidationError("Initial accounting pages must cover the complete observed company.")
+        raise ValidationError("Accounting pages must cover the declared voucher and balance observations.")
     for digests, count in ((observed["VoucherDigests"], voucher_batches), (observed["LedgerDigests"], ledger_batches)):
         if (not isinstance(digests, list) or len(digests) != count
                 or any(not isinstance(digest, str) or not fullmatch(r"[0-9a-f]{64}", digest) for digest in digests)):
-            raise ValidationError("Supply the exact content digest for each first-import page.")
+            raise ValidationError("Supply the exact content digest for each financial page.")
     capture = {"protocol": finance.PROTOCOL, "capture_type": finance.HISTORY, "company_guid": observed["Company"],
                "transport": "XML", "completeness": "COMPLETE", "period_start": observed["From"],
                "period_end": observed["To"], "accounting_date": observed["To"], "base_currency": observed["Currency"],
                "voucher_scope": finance.POSTED_MOVEMENTS, "envelope_sha256": observed["CensusSha256"]}
     if calculated:
         capture["provider_calculated_ledgers"] = calculated
+    if not initial:
+        capture["movement_base"] = observed["Publication"]
+        deferred = validate_future_vouchers(observed, connection, scope, payload["voucher_types"], False)
+        if deferred:
+            capture["future_vouchers"] = deferred
     serializer = SyncStartSerializer(data={
         "sync_id": intent["sync_id"], "tally_company_identifier": observed["Company"], "source_snapshot_at": stamp,
         "expected_batches": ledger_batches, "total_ledger_count": ledgers, "expected_voucher_batches": voucher_batches,
@@ -293,11 +326,12 @@ def paged_initial_plan(payload, intent, connection, scope, decision):
                 "manifest": _json({"capture": start["financial_capture"], "sync_id": start["sync_id"],
                                    "source_snapshot_at": start["source_snapshot_at"], "ledger_batches": ledger_batches,
                                    "ledger_count": ledgers, "voucher_batches": voucher_batches, "voucher_count": vouchers})}
-    finance.check_manifest({**start, "_routine_finance": {"initial": True, "initial_paged": True}},
+    paging = {"initial": True, "initial_paged": True} if initial else {"delta_paged": True}
+    finance.check_manifest({**start, "_routine_finance": paging},
                            start["financial_capture"], approval)
     return {"start": _json(start), "batches": [], "voucher_types": basis["VoucherTypes"], "approval": approval,
-            "authority": decision.pk, "expires": (stamp + MAX_EVIDENCE_AGE).isoformat(), "initial": True,
-            "initial_paged": True, "attestation_sha256": canonical_hash(payload),
+            "authority": decision.pk, "expires": (stamp + MAX_EVIDENCE_AGE).isoformat(),
+            **paging, "attestation_sha256": canonical_hash(payload),
             "routine_policy_sha256": canonical_hash(decision.details), "authorization": decision.details["authorization"]}
 
 
@@ -485,6 +519,8 @@ def connector_action(state, owner, request):
                     intent["initial"] = True
                 if window.get(INITIAL_PAGED):
                     intent["initial_paged"] = True
+                if not intent.get("initial") and request.data.get("supports_paged_delta") is True:
+                    intent["delta_paged"] = True
             window["verification_intent"] = intent
             state.save(update_fields=["installations"])
         if not connected:
@@ -499,6 +535,10 @@ def connector_action(state, owner, request):
             state.connection, scope, invoice_backfill=True,
             allocation_backfill=connected and request.data.get("supports_allocation_backfill") is True,
         )
+        if connected and not intent.get("initial"):
+            basis["GroupedCensus"] = settings.TALLY_ROUTINE_GROUPED_CENSUS
+            if intent.get("delta_paged"):
+                basis.update(DeltaPaged=True, InitialPageRows=INITIAL_FINANCIAL_PAGE_ROWS)
         return {"basis": basis, "authority": decision.pk, "intent": intent,
                 "connection": state.connection_id, "company": scope["company"], "endpoint": scope["endpoint"],
                 "runtime": scope["manual_customer_refresh"]}
@@ -506,9 +546,13 @@ def connector_action(state, owner, request):
         envelope = request.data.get("envelope")
         checkpoint = _checkpoint(state.connection, scope)
         if connected:
+            observation = envelope.get("observation") if isinstance(envelope, dict) else None
+            paged_delta = (intent.get("delta_paged") and isinstance(observation, dict)
+                           and ("changedVoucherCount" in observation or "ChangedVoucherCount" in observation))
             if ((not checkpoint and not intent.get("initial")) or not isinstance(envelope, dict)
                     or len(json.dumps(envelope, separators=(",", ":"), ensure_ascii=False).encode()) > MAX_PACKET_BYTES
-                    or (not intent.get("initial_paged") and timezone.now() >= parse_datetime(intent["started_at"]) + MAX_EVIDENCE_AGE)):
+                    or (not (intent.get("initial_paged") or paged_delta)
+                        and timezone.now() >= parse_datetime(intent["started_at"]) + MAX_EVIDENCE_AGE)):
                 raise ValidationError("The voucher observation is outside the current bounded request.")
             if intent.get("envelope") == envelope:
                 return {"accepted": True}

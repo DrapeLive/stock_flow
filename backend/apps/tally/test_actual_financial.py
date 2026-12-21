@@ -583,6 +583,82 @@ class ActualFinancialTests(ActivationFixture):
         self.assertNotIn("postings", rows[0])
         self.assertEqual(self.admin_api(self.agent.user).get("/api/sync/snapshot/", params, **headers(self.brand)).status_code, 403)
 
+    def test_paged_delta_reconciles_over_1000_changes_and_100_ledgers_at_one_checkpoint(self):
+        from rest_framework.exceptions import PermissionDenied
+
+        self.check_initial_connected_finance(True)
+        checkpoint = TallyFinancialCheckpoint.objects.get(connection=self.first, workspace_revision=self.scope["workspace_revision"])
+        today = timezone.localdate()
+        posted = self.voucher_row()
+        retained = actual.retained_financial_versions(self.first.pk, checkpoint.workspace_revision, self.scope["epoch"]).get().evidence
+        ledgers = TallyLedger.objects.bulk_create([
+            TallyLedger(company=self.brand, connection=self.first, name=f"Delta ledger {key}",
+                        external_id=f"{self.company}-{key:08x}") for key in range(200, 301)
+        ])
+        rows = [{**posted, "voucher_guid": f"{self.company}-{key:08x}", "master_id": key,
+                 "voucher_date": today.isoformat(), "state": "OPTIONAL", "accounting_effect": "NON_ACCOUNTING",
+                 "postings": []} for key in range(1000, 2001)]
+        balances = []
+        for row, ledger in zip(rows, ledgers):
+            row.update(state="REGULAR", accounting_effect="POSTED", postings=[
+                {**posted["postings"][0], "ledger_guid": ledger.external_id, "amount": "-1.00", "allocations": []},
+                {**posted["postings"][-1], "amount": "1.00", "allocations": []},
+            ])
+            balances.append({"ledger_guid": ledger.external_id, "opening": "0.00", "report_sha256": "a" * 64,
+                             "months": [{"debit": "-1.00", "credit": "0.00", "closing": "-1.00"}]})
+        balances.append({"ledger_guid": self.counter.external_id, "opening": "5.00", "report_sha256": "a" * 64,
+                         "months": [{"debit": "0.00", "credit": "121.00", "closing": "126.00"}]})
+        voucher_pages = [rows[index:index + 250] for index in range(0, len(rows), 250)]
+        ledger_pages = [balances[:100], balances[100:]]
+        fields = ("voucher_guid", "master_id", "alter_id", "voucher_date", "voucher_type", "state")
+        census = canonical_hash(sorted([[row[key] for key in fields] for row in [retained, *rows]]))
+        decision = SimpleNamespace(pk=99, details={"scope": {"company_guid": self.company},
+                                                  "authorization": "enrolled_company"})
+        intent = {"delta_paged": True, "connected": True, "request": 124, "nonce": str(uuid4()),
+                  "sync_id": str(uuid4()), "started_at": timezone.now().isoformat()}
+        observation = {"Company": self.company, "Epoch": self.scope["epoch"],
+                       "Publication": str(checkpoint.publication.sync_id), "ObservedAt": timezone.now().isoformat(),
+                       "From": checkpoint.source["period_start"], "To": today.isoformat(), "Currency": "INR",
+                       "VoucherCount": 1002, "ChangedVoucherCount": 1001, "VoucherBatches": len(voucher_pages),
+                       "LedgerCount": 102, "LedgerBatches": len(ledger_pages), "CensusSha256": census,
+                       "ReferenceSha256": "b" * 64, "VoucherDigests": [canonical_hash(page) for page in voucher_pages],
+                       "LedgerDigests": [canonical_hash(page) for page in ledger_pages]}
+        payload = {"authority": decision.pk, "connection": self.first.pk, "request": intent["request"],
+                   "nonce": intent["nonce"], "voucher_types": ["Journal"], "observation": observation}
+        with self.assertRaises(PermissionDenied):
+            routine_financial.connected_plan({**payload, "observation": {**observation, "Publication": str(uuid4())}},
+                                             intent, self.first, self.scope, decision, checkpoint)
+        plan = routine_financial.connected_plan(payload, intent, self.first, self.scope, decision, checkpoint)
+        serializer = SyncStartSerializer(data=plan["start"])
+        serializer.is_valid(raise_exception=True)
+
+        def upload(resource, field, index, records):
+            return self.connector_post(f"/api/tally/sync/{run.sync_id}/{resource}/", {
+                "batch_index": index, "company_guid": self.company, "envelope_sha256": census, field: records,
+            })
+
+        with mock.patch("apps.tally.actual_financial.require_actual", return_value=self.scope), mock.patch(
+            "apps.tally.routine_financial.company_authority", return_value=decision,
+        ):
+            run, created = start_sync(self.first, self.first.agent, {**serializer.validated_data,
+                "_routine_finance": {**plan, "epoch": self.scope["epoch"], "request": intent["request"]}})
+            self.assertTrue(created)
+            for index, page in enumerate(voucher_pages):
+                response = upload("vouchers", "vouchers", index, page)
+                self.assertEqual(response.status_code, 200, response.data)
+            self.assertTrue(upload("vouchers", "vouchers", 0, voucher_pages[0]).data["duplicate"])
+            self.assertEqual(upload("ledgers", "rows", 0, ledger_pages[0]).status_code, 200)
+            with self.assertRaises(SyncConflict):
+                finalize_sync(run, actor=self.first.agent)
+            self.assertEqual(TallyFinancialCheckpoint.objects.get(pk=checkpoint.pk).publication_id, checkpoint.publication_id)
+            self.assertEqual(upload("ledgers", "rows", 1, ledger_pages[1]).status_code, 200)
+            self.assertEqual(finalize_sync(run, actor=self.first.agent).status, "COMPLETED")
+            self.assertEqual(finalize_sync(run, actor=self.first.agent).status, "COMPLETED")
+        checkpoint.refresh_from_db()
+        self.assertEqual((checkpoint.publication_id, checkpoint.record_count), (run.pk, 1002))
+        self.assertEqual(run.snapshot.customer_outstandings.get(ledger=self.counter).signed_balance, 126)
+        self.assertEqual(run.voucher_versions.count(), 1001)
+
     def check_initial_connected_finance(self, with_voucher, *, reactivation=False):
         from rest_framework.exceptions import PermissionDenied, ValidationError
 

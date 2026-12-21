@@ -400,7 +400,7 @@ def finalize_financial_capture(run, snapshot, actor):
         if capture["capture_type"] == SUPPLIER_PAYABLES:
             continue
         if (actual and (capture["capture_type"] == actual_financial.LEDGER_BALANCE or capture.get("ledger_report")
-                        or capture.get("initial_paged")) and not row.ledger.is_customer):
+                        or actual_financial.is_paged(capture)) and not row.ledger.is_customer):
             if capture.get("ledger_report"):
                 from .supplier_finance import require_supplier
 
@@ -428,7 +428,7 @@ def finalize_financial_capture(run, snapshot, actor):
         raise SyncConflict("A newer financial capture is already published.")
     published = {}
     if capture["capture_type"] == HISTORY:
-        if actual and capture.get("initial_paged"):
+        if actual and actual_financial.is_paged(capture):
             published = actual_financial.publish_vouchers(run, capture, rows)
         elif actual:
             published = actual_financial.publish_vouchers(run, capture)

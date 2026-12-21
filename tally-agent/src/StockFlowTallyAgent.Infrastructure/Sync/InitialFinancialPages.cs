@@ -36,6 +36,16 @@ internal sealed class InitialFinancialPages(SqliteSettingsRepository store, Conn
         {
             basis.From, basis.Currency, basis.Ledgers, census, companyProof, typesProof, version = 2
         }))}";
+        if (basis.DeltaPaged)
+        {
+            // A continuation can only reuse pages against the exact committed movement baseline.
+            _voucherScope = $"{_companyScope}:{MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(new
+            {
+                basis.Publication, basis.From, basis.Currency, basis.Ledgers, census, companyProof, typesProof, version = 3
+            }))}";
+            _scope = $"{_voucherScope}:{basis.To:yyyyMMdd}";
+            _previousLegacyScope = null;
+        }
 
         string LegacyScope(DateOnly cutoff) => $"{_companyScope}:{MasterCaptureSync.Hash(JsonSerializer.SerializeToElement(new
         {
@@ -121,11 +131,13 @@ internal sealed class InitialFinancialPages(SqliteSettingsRepository store, Conn
     {
         FlushBalances();
         if (_bookCount != expectedVouchers || _balanceCount != expectedLedgers)
-            throw new InvalidDataException("The first import is missing verified voucher or balance observations.");
+            throw new InvalidDataException("The financial journal is missing verified voucher or balance observations.");
     }
 
     internal IEnumerable<JsonElement[]> Vouchers() => PackUploadPages(Read(_vouchers).SelectMany(page => page), _uploadPageRows);
     internal IEnumerable<JsonElement[]> Ledgers() => PackUploadPages(Read(_ledgers).SelectMany(page => page), _uploadPageRows);
+    internal int VoucherCount => _bookCount;
+    internal int LedgerCount => _balanceCount;
     internal void Complete() => store.ClearInitialFinancePages(_companyScope);
 
     internal static IEnumerable<JsonElement[]> PackUploadPages(IEnumerable<JsonElement> rows, int maxRows)
