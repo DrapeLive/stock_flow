@@ -29,7 +29,7 @@ void main() {
     expect(session.user.isSuperuser, isFalse);
   });
 
-  testWidgets(
+  testSessionWidgets(
       'agent navigation shares order and customer screens and guards admin routes',
       (tester) async {
     AppCache.seedSessionForTest({

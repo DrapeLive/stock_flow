@@ -12,6 +12,7 @@ typedef OfflineSession = ({String family, int generation});
 /// A reboot ends the offline grant until the server can authorize it again.
 class OfflineEntitlement {
   static const _clock = MethodChannel('stockflow/offline-time');
+  static const _androidMaterial = MethodChannel('stockflow/offline-material');
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
@@ -21,6 +22,25 @@ class OfflineEntitlement {
   static const expiredMessage =
       'Offline access has expired. Connect to the internet to securely renew access.';
   static Future<String?>? _installation;
+  static Future<({String? device, String? anchor})>? _materialRead;
+
+  // Read both entitlement values together and share only an in-flight read.
+  // A subsequent check goes back to secure storage, even after a read failure.
+  static Future<({String? device, String? anchor})> _material() =>
+      _materialRead ??=
+          _readMaterial().whenComplete(() => _materialRead = null);
+
+  static Future<({String? device, String? anchor})> _readMaterial() async {
+    try {
+      final values =
+          await _androidMaterial.invokeMapMethod<String, String?>('read');
+      return (device: values?['device'], anchor: values?['anchor']);
+    } on MissingPluginException {
+      // Use the existing secure store on hosts without the Android bridge.
+    }
+    final values = await _storage.readAll();
+    return (device: values[_key], anchor: values[_catalogueKey]);
+  }
 
   static Future<OfflineTime?> sample() async {
     try {
@@ -139,11 +159,33 @@ class OfflineEntitlement {
   static Future<String?> openCatalogue(Object? stored) async {
     if (stored is! String) return null;
     try {
-      final key = await _storage.read(key: _catalogueKey);
+      return _openCatalogue(stored, (await _material()).anchor);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<({String grant, String device})?> readStoredGrant(
+      Object? stored, {required bool sealed}) async {
+    if (stored is! String) return null;
+    try {
+      final material = await _material();
+      final device = material.device;
+      if (device == null) return null;
+      final grant = sealed ? _openCatalogue(stored, material.anchor) : stored;
+      return grant == null ? null : (grant: grant, device: device);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String? _openCatalogue(String stored, String? key) {
+    if (key == null) return null;
+    try {
       final data = jsonDecode(stored) as Map;
       final grant = data['grant'] as String;
       final mac = data['mac'];
-      return key != null && mac is String && _catalogueMac(key, grant) == mac
+      return mac is String && _catalogueMac(key, grant) == mac
           ? grant
           : null;
     } catch (_) {

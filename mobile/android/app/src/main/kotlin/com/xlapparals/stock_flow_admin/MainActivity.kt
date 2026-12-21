@@ -1,14 +1,18 @@
 package com.xlapparals.stock_flow_admin
 
+import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.provider.Settings
 import android.util.Base64
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.security.KeyFactory
+import java.security.KeyStore
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 
@@ -34,6 +38,19 @@ class MainActivity : FlutterActivity() {
                 }.getOrDefault(actual)
                 result.success(available)
             }
+        MethodChannel(messenger, "stockflow/offline-material",
+            io.flutter.plugin.common.StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue())
+            .setMethodCallHandler { call, result ->
+                if (call.method != "read") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                try {
+                    result.success(readOfflineMaterial())
+                } catch (_: Exception) {
+                    result.error("OFFLINE_MATERIAL_UNAVAILABLE", null, null)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "stockflow/offline-time")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -57,5 +74,32 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    // Read the two grant values from the existing flutter_secure_storage 9.x
+    // file. Keep these identifiers in sync with the pinned Android provider.
+    // Reopen the encrypted store on each batch so Android still enforces key
+    // availability. Session writes, issuer pinning and migrations stay with
+    // the existing plugin.
+    private fun readOfflineMaterial(): Map<String, String?> {
+        val context = applicationContext
+        val name = "FlutterSecureStorage"
+        val raw = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+        if (raw.all.isEmpty()) return emptyMap()
+        // This reader must not initialize or repair stored keysets.
+        check(raw.contains("__androidx_security_crypto_encrypted_prefs_key_keyset__") &&
+            raw.contains("__androidx_security_crypto_encrypted_prefs_value_keyset__"))
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        check(keyStore.containsAlias(MasterKey.DEFAULT_MASTER_KEY_ALIAS))
+        val preferences = EncryptedSharedPreferences.create(
+            name, MasterKey.DEFAULT_MASTER_KEY_ALIAS, context,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+        val prefix = "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIHNlY3VyZSBzdG9yYWdlCg_"
+        return mapOf(
+            "device" to preferences.getString(prefix + "stockflow.offline-installation", null),
+            "anchor" to preferences.getString(prefix + "stockflow.offline-catalogue-anchor", null)
+        )
     }
 }

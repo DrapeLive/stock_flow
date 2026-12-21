@@ -196,6 +196,73 @@ void main() {
     expect(await OfflineEntitlement.openCatalogue(sealed), isNull);
   });
 
+  test('shared retained reads preserve device and anchor invalidation', () async {
+    const storage = FlutterSecureStorage();
+    const deviceKey = 'stockflow.offline-installation';
+    const anchorKey = 'stockflow.offline-catalogue-anchor';
+    FlutterSecureStorage.setMockInitialValues({deviceKey: 'fixture-install'});
+    final sealed = (await OfflineEntitlement.sealCatalogue('fixture-grant'))!;
+
+    final reads = await Future.wait([
+      OfflineEntitlement.readStoredGrant(sealed, sealed: true),
+      OfflineEntitlement.readStoredGrant('protected-grant', sealed: false),
+      OfflineEntitlement.readStoredGrant(
+        sealed.replaceFirst('fixture-grant', 'forged-grant'),
+        sealed: true,
+      ),
+    ]);
+    expect(reads, [
+      (grant: 'fixture-grant', device: 'fixture-install'),
+      (grant: 'protected-grant', device: 'fixture-install'),
+      null,
+    ]);
+
+    await storage.delete(key: anchorKey);
+    expect(await OfflineEntitlement.readStoredGrant(sealed, sealed: true),
+        isNull);
+    expect(
+      await OfflineEntitlement.readStoredGrant('protected-grant', sealed: false),
+      (grant: 'protected-grant', device: 'fixture-install'),
+    );
+    await storage.delete(key: deviceKey);
+    expect(
+      await OfflineEntitlement.readStoredGrant('protected-grant', sealed: false),
+      isNull,
+    );
+    expect(await storage.read(key: deviceKey), isNull);
+  });
+
+  test('Android grant read rejects an unavailable key without fallback',
+      () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'stockflow.offline-installation': 'fallback-install',
+    });
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('stockflow/offline-material');
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var reads = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'read');
+      reads++;
+      return {'device': 'native-install'};
+    });
+    final pair = await Future.wait([
+      OfflineEntitlement.readStoredGrant('first', sealed: false),
+      OfflineEntitlement.readStoredGrant('second', sealed: false),
+    ]);
+    expect(pair, [
+      (grant: 'first', device: 'native-install'),
+      (grant: 'second', device: 'native-install'),
+    ]);
+    expect(reads, 1);
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      throw PlatformException(code: 'OFFLINE_MATERIAL_UNAVAILABLE');
+    });
+    expect(await OfflineEntitlement.readStoredGrant('first', sealed: false),
+        isNull);
+  });
+
   testSessionWidgets('definitive sign-out hides access before cleanup finishes',
       (tester) async {
     final messenger =

@@ -9,6 +9,7 @@ import 'package:sqflite_sqlcipher/sqflite.dart' as cipher;
 import '../core/cache/app_cache.dart';
 import '../core/config/app_config.dart';
 import '../core/sync/offline_entitlement.dart';
+import '../core/utils/perf.dart';
 
 typedef CatalogueRow = Map<String, dynamic>;
 
@@ -733,17 +734,15 @@ class CatalogueDatabase {
     final now = DateTime.now().millisecondsSinceEpoch;
     final access = AppCache.sessionGet('access');
     final authority = OfflineEntitlement.authority(access);
-    final legacyRemaining = OfflineEntitlement.accessDeadline(access) - now;
     final grant = state['offline_grant'];
     if (!encrypted && grant == null) {
-      return !AppConfig.rotatingSessions && legacyRemaining > 0 && isReadable(state, now)
+      return !AppConfig.rotatingSessions &&
+              OfflineEntitlement.accessDeadline(access) > now &&
+              isReadable(state, now)
           ? state['expires_at'] as int
           : null;
     }
     if (grant == null || authority == null) return null;
-    final time = await OfflineEntitlement.sample();
-    if (time == null) return null;
-    final stored = encrypted ? grant : await OfflineEntitlement.openCatalogue(grant);
     final List stateOwner;
     final String origin;
     try {
@@ -755,20 +754,32 @@ class CatalogueDatabase {
     } catch (_) {
       return null;
     }
-    final device = await OfflineEntitlement.device();
-    if (authority != OfflineEntitlement.authority(AppCache.sessionGet('access'))) return null;
-    final remaining = OfflineEntitlement.remaining(stored, time,
-        device: device,
+    final trace = Perf.enabled ? (Stopwatch()..start()) : null;
+    final stored = await OfflineEntitlement.readStoredGrant(grant, sealed: !encrypted);
+    if (stored == null) return null;
+    final materialRead = trace?.elapsedMicroseconds ?? 0;
+    final sampledAt = DateTime.now().millisecondsSinceEpoch;
+    final time = await OfflineEntitlement.sample();
+    if (materialRead >= 8000) {
+      Perf.log('retained:db',
+          'entitlement encrypted=$encrypted secure=${materialRead}us '
+          'clock=${trace!.elapsedMicroseconds - materialRead}us');
+    }
+    final currentAccess = AppCache.sessionGet('access');
+    if (time == null ||
+        authority != OfflineEntitlement.authority(currentAccess)) return null;
+    final remaining = OfflineEntitlement.remaining(stored.grant, time,
+        device: stored.device,
         session: authority.family, generation: authority.generation,
         origin: origin,
         scope: state['scope'] as String,
         cursor: state['cursor'] as String,
         projection: !encrypted ? 'catalogue' : stateOwner.length == 6 ? 'customers' : stateOwner[5] as String,
         workspace: encrypted ? stateOwner.last as String : 'catalogue:${stateOwner[1]}',
-        legacyAccessRemaining: legacyRemaining);
+        legacyAccessRemaining: OfflineEntitlement.accessDeadline(currentAccess) - sampledAt);
     return remaining == null
         ? null
-        : now + remaining;
+        : sampledAt + remaining;
   }
 
   Future<({List<CatalogueRow> rows, bool more, int? total, Map<String, Object?> state})?>
@@ -780,11 +791,22 @@ class CatalogueDatabase {
           String search = '',
           String qr = '',
           String category = ''}) async {
+    final trace = Perf.enabled ? (Stopwatch()..start()) : null;
     final db = await _db();
-    return db.transaction((tx) async {
+    final opened = trace?.elapsedMicroseconds ?? 0;
+    var entered = opened;
+    var stateRead = opened;
+    var authorized = opened;
+    var counted = opened;
+    var rowsRead = opened;
+    var decoded = opened;
+    final page = await db.transaction((tx) async {
+      entered = trace?.elapsedMicroseconds ?? 0;
       final meta = await state(owner, tx);
+      stateRead = trace?.elapsedMicroseconds ?? 0;
       final time = DateTime.now().millisecondsSinceEpoch;
       final expiresAt = await _readDeadline(meta);
+      authorized = trace?.elapsedMicroseconds ?? 0;
       if (expiresAt == null) return null;
       final saved = {...meta!, 'expires_at': expiresAt};
       final cutoff = time +
@@ -796,6 +818,7 @@ class CatalogueDatabase {
           ? Sqflite.firstIntValue(await tx.rawQuery(
               'SELECT COUNT(*) FROM catalogue_items WHERE $active', scope))
           : null;
+      counted = trace?.elapsedMicroseconds ?? 0;
       final rows = await tx.query('catalogue_items',
           columns: ['payload'],
           where:
@@ -814,16 +837,28 @@ class CatalogueDatabase {
           ],
           orderBy: 'id DESC',
           limit: limit + 1);
+      rowsRead = trace?.elapsedMicroseconds ?? 0;
+      final payloads = rows
+          .take(limit)
+          .map((row) => jsonDecode(row['payload'] as String) as CatalogueRow)
+          .toList();
+      decoded = trace?.elapsedMicroseconds ?? 0;
       return (
-        rows: rows
-            .take(limit)
-            .map((row) => jsonDecode(row['payload'] as String) as CatalogueRow)
-            .toList(),
+        rows: payloads,
         more: rows.length > limit,
         total: total,
         state: saved
       );
     });
+    final elapsed = trace?.elapsedMicroseconds ?? 0;
+    if (page != null && elapsed >= 8000) {
+      Perf.log('retained:db',
+          'catalogue open=${opened}us queue=${entered - opened}us '
+          'state=${stateRead - entered}us entitlement=${authorized - stateRead}us '
+          'count=${counted - authorized}us query=${rowsRead - counted}us '
+          'decode=${decoded - rowsRead}us close=${elapsed - decoded}us');
+    }
+    return page;
   }
 
   static String _stagingOwner(String owner) => '$owner#snapshot';

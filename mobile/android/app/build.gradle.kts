@@ -138,4 +138,6 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // Match flutter_secure_storage 9.2.4's encrypted preferences provider.
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 }
