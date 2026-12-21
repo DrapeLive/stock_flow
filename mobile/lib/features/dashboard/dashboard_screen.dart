@@ -959,6 +959,33 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         children: [
           if (_draftCount > 0 && !_bannerDismissed) _draftBanner(),
           _tabBar(),
+          if (isDrafts && CatalogueSync.ordersEnabled)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
+              child: Card(
+                margin: EdgeInsets.zero,
+                elevation: 0,
+                color: Theme.of(context).colorScheme.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  leading: const Icon(Icons.cloud_upload_outlined,
+                      color: AppColors.primary),
+                  title: const Text('Submission queue',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Review order submission results'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                        builder: (_) => const OrderSubmissionQueueScreen()),
+                  ),
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
             child: Row(
@@ -1050,14 +1077,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           if (CatalogueSync.ordersEnabled && !isDrafts && _retainedOrders == null && _hasLiveOrderPage)
             const Padding(padding: EdgeInsets.symmetric(horizontal: 12),
               child: Text('Order history is still being saved for offline use.')),
-          if (isDrafts && CatalogueSync.ordersEnabled)
-            ListTile(
-              leading: const Icon(Icons.cloud_upload_outlined),
-              title: const Text('Submission queue'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                  builder: (_) => const OrderSubmissionQueueScreen())),
-            ),
           Expanded(
             child: isDrafts
                 ? _draftsBody(bottomPad)
@@ -1208,9 +1227,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     }
     if (drafts.isEmpty) {
       return const EmptyState(
-        icon: Icons.info_outline,
-        title: 'No Draft Orders',
-        subtitle: 'Your drafts and recent agent drafts will show up here.',
+        icon: Icons.description_outlined,
+        title: 'No draft orders',
+        subtitle: 'Saved drafts and recent agent drafts appear here.',
       );
     }
     return RefreshIndicator(

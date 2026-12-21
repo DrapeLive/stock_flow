@@ -335,7 +335,7 @@ void main() {
       expect(rejectCalls, 1);
       expect(find.text('ID #7'), findsNothing);
       expect(find.textContaining('Draft #7 discarded'), findsOneWidget);
-      expect(find.text('No Draft Orders'), findsOneWidget);
+      expect(find.text('No draft orders'), findsOneWidget);
       // Let the success toast's 3s auto-dismiss timer fire.
       await tester.pump(const Duration(seconds: 4));
     });
@@ -440,7 +440,7 @@ void main() {
       await tester.tap(find.text('Drafts'));
       await tester.pumpAndSettle();
 
-      expect(find.text('No Draft Orders'), findsOneWidget);
+      expect(find.text('No draft orders'), findsOneWidget);
       expect(find.text('Accept'), findsNothing);
     });
   });

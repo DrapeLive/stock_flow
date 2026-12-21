@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -20,7 +19,11 @@ class OrderSubmissionQueueScreen extends StatefulWidget {
 class _OrderSubmissionQueueScreenState
     extends State<OrderSubmissionQueueScreen> {
   List<Map<String, dynamic>> _rows = const [];
+  final _search = TextEditingController();
+  final _followedUp = <(int, int)>{};
   int _read = 0;
+  int _authorization = 0;
+  bool _followingUp = false;
   bool _loading = true;
   bool _error = false;
   Timer? _expiry;
@@ -38,6 +41,7 @@ class _OrderSubmissionQueueScreenState
 
   @override
   void dispose() {
+    _search.dispose();
     _lifecycle.dispose();
     _expiry?.cancel();
     LocalOrderDraft.revision.removeListener(_load);
@@ -48,6 +52,8 @@ class _OrderSubmissionQueueScreenState
 
   void _invalidate() {
     _expiry?.cancel();
+    _authorization++;
+    _followedUp.clear();
     setState(() {
       _rows = const [];
       _loading = true;
@@ -96,152 +102,14 @@ class _OrderSubmissionQueueScreenState
     }
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Submission queue'), actions: [
-          IconButton(
-            tooltip: 'Unfulfilled demand',
-            icon: const Icon(Icons.inventory_2_outlined),
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => const _UnfulfilledDemandScreen())),
-          ),
-        ]),
-        body: _rows.isEmpty
-            ? Center(
-                child: Text(_loading
-                    ? 'Reading saved submissions…'
-                    : _error
-                        ? 'Saved submissions are unavailable.'
-                        : 'No submissions available for this workspace.'))
-            : ListView.builder(
-                padding: const EdgeInsets.all(16),
-                itemCount: _rows.length,
-                itemBuilder: (context, index) {
-                  final row = _rows[index];
-                  final lines = (row['items'] as List).cast<Map>();
-                  final result = row['result'] as Map?;
-                  final adjustments =
-                      (result?['adjustments'] as List? ?? const []).cast<Map>();
-                  final status = switch (row['queue_state']) {
-                    'submitted' => adjustments.isEmpty
-                        ? 'Successfully submitted'
-                        : 'Submitted with adjustments',
-                    'attention' => 'Needs attention',
-                    'synchronizing' => 'Synchronizing',
-                    _ => 'Queued',
-                  };
-                  return Card(
-                    child: ExpansionTile(
-                      key: ValueKey(row['operation']),
-                      title: Text('${row['customer_name']}'),
-                      subtitle: Text([
-                        status,
-                        '${lines.length} requested lines',
-                        if (row['reason'] != null) '${row['reason']}',
-                      ].join(' · ')),
-                      children: [
-                        for (final line in lines)
-                          ListTile(
-                            title: Text('${line['name']}'),
-                            subtitle: Text(
-                                '${line['size_group']} · ₹${line['expected_price']}'),
-                            trailing: Text('${line['quantity']} requested'),
-                          ),
-                        for (final adjustment in adjustments)
-                          ListTile(
-                            title: Text('${adjustment['name']}'),
-                            subtitle: const Text('Insufficient stock'),
-                            trailing: Text(
-                                '${adjustment['unfulfilled']} unfulfilled'),
-                          ),
-                        if (result?['order_id'] case final int id)
-                          ListTile(
-                            title: Text('Order #$id'),
-                            subtitle: Text(
-                                '₹${result?['confirmed_value'] ?? '—'} confirmed'),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () =>
-                                context.push('/admin/order/status/$id'),
-                          ),
-                        if (row['queue_state'] == 'queued' &&
-                                row['sent'] == null ||
-                            row['can_revise'] == true)
-                          Wrap(children: [
-                            TextButton(
-                                onPressed: () => _remove(row, restore: true),
-                                child: const Text('Move back to drafts')),
-                            TextButton(
-                                onPressed: () => _remove(row, restore: false),
-                                child: const Text('Cancel submission')),
-                          ]),
-                      ],
-                    ),
-                  );
-                },
-              ),
-      );
-}
-
-class _UnfulfilledDemandScreen extends StatefulWidget {
-  const _UnfulfilledDemandScreen();
-
-  @override
-  State<_UnfulfilledDemandScreen> createState() =>
-      _UnfulfilledDemandScreenState();
-}
-
-class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
-  List<Map<String, dynamic>> _orders = const [];
-  bool _followingUp = false;
-  final _customer = TextEditingController();
-  final _agent = TextEditingController();
-  DateTimeRange? _dates;
-  Map<String, String> _filters = const {};
-  int _generation = 0;
-  int _page = 1;
-  bool _more = false;
-  bool _loading = true;
-  bool _error = false;
-  late final StreamSubscription<List<ConnectivityResult>> _network;
-  late final AppLifecycleListener _lifecycle;
-
-  @override
-  void initState() {
-    super.initState();
-    ApiClient.commercialReadRevision.addListener(_invalidate);
-    SyncSignals.instance.customerAccessRemoved.addListener(_invalidate);
-    SyncSignals.instance.orders.addListener(_refresh);
-    _network =
-        Connectivity().onConnectivityChanged.listen((_) => _invalidate());
-    _lifecycle = AppLifecycleListener(onResume: _invalidate);
-    _load();
-  }
-
-  @override
-  void dispose() {
-    ApiClient.commercialReadRevision.removeListener(_invalidate);
-    SyncSignals.instance.customerAccessRemoved.removeListener(_invalidate);
-    SyncSignals.instance.orders.removeListener(_refresh);
-    _lifecycle.dispose();
-    unawaited(_network.cancel());
-    _customer.dispose();
-    _agent.dispose();
-    super.dispose();
-  }
-
-  void _invalidate() {
-    setState(() => _orders = const []);
-    _load();
-  }
-
-  void _refresh() => _load();
-
   Future<void> _followUp(int order, int line) async {
     final workspace = ApiClient.workspace;
     final scope = ApiClient.commercialReadRevision.value;
+    final authorization = _authorization;
     if (_followingUp || workspace == null) return;
     bool current() =>
         mounted &&
+        authorization == _authorization &&
         workspace == ApiClient.workspace &&
         scope == ApiClient.commercialReadRevision.value;
     final path = '/api/orders/$order/demand-follow-up/';
@@ -252,7 +120,7 @@ class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
           .data!;
       if (!mounted || !current()) return;
       if (preview['order_id'] != null) {
-        _refresh();
+        setState(() => _followedUp.add((order, line)));
         return;
       }
       if ((preview['available'] as int) < (preview['quantity'] as int)) {
@@ -263,11 +131,14 @@ class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
       }
       final accepted = await showDialog<bool>(
         context: context,
-        builder: (dialog) => ValueListenableBuilder<int>(
-          valueListenable: ApiClient.commercialReadRevision,
-          builder: (_, revision, __) => revision != scope
+        builder: (dialog) => ListenableBuilder(
+          listenable: Listenable.merge([
+            ApiClient.commercialReadRevision,
+            SyncSignals.instance.customerAccessRemoved,
+          ]),
+          builder: (_, __) => !current()
               ? AlertDialog(
-                  title: const Text('Workspace changed'),
+                  title: const Text('Order access changed'),
                   actions: [
                     TextButton(
                         onPressed: () => Navigator.pop(dialog, false),
@@ -300,7 +171,7 @@ class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
             content: Text(
                 'Follow-up order #${response.data!['order_id']} confirmed')),
       );
-      _refresh();
+      setState(() => _followedUp.add((order, line)));
     } catch (error) {
       if (!mounted || !current()) return;
       final response = error is DioException ? error.response?.data : null;
@@ -317,153 +188,210 @@ class _UnfulfilledDemandScreenState extends State<_UnfulfilledDemandScreen> {
     }
   }
 
-  String _dateParam(DateTime date) => date.toIso8601String().split('T').first;
-
-  Future<void> _selectDates() async {
-    final today = DateUtils.dateOnly(DateTime.now());
-    final range = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(2000),
-      lastDate: today,
-      initialDateRange: _dates,
-    );
-    if (!mounted || range == null) return;
-    setState(() => _dates = range);
-    _applyFilters();
-  }
-
-  void _clearFilters() {
-    _customer.clear();
-    _agent.clear();
-    setState(() => _dates = null);
-    _applyFilters();
-  }
-
-  void _applyFilters() {
-    _filters = {
-      if (_customer.text.trim().isNotEmpty)
-        'customer_name': _customer.text.trim(),
-      if (_agent.text.trim().isNotEmpty) 'agent_name': _agent.text.trim(),
-      if (_dates case final dates?) ...{
-        'from': _dateParam(dates.start),
-        'to': _dateParam(dates.end),
-      },
-    };
-    _invalidate();
-  }
-
-  Future<void> _load({bool append = false}) async {
-    final read = ++_generation;
-    final page = append ? _page + 1 : 1;
-    setState(() {
-      _loading = true;
-      _error = false;
-    });
-    try {
-      final response = await ApiClient.getCommercial<Map<String, dynamic>>(
-          '/api/orders/unfulfilled-demand/',
-          queryParameters: {'page': page, ..._filters});
-      if (!mounted || read != _generation) return;
-      final data = response.data!;
-      setState(() {
-        _orders = [
-          if (append) ..._orders,
-          ...(data['results'] as List).cast<Map<String, dynamic>>(),
-        ];
-        _more = data['next'] != null;
-        _page = page;
-        _loading = false;
-      });
-    } catch (error) {
-      if (!mounted || read != _generation) return;
-      final status = error is DioException ? error.response?.statusCode : null;
-      setState(() {
-        if ({401, 403, 409}.contains(status)) _orders = const [];
-        _loading = false;
-        _error = true;
-      });
-    }
+  bool _matches(Map<String, dynamic> row, String term) {
+    if (term.isEmpty) return true;
+    final order = (row['result'] as Map?)?['order_id'];
+    final items = (row['items'] as List).cast<Map>();
+    return [
+      row['customer_name'],
+      if (order != null) 'Order #$order',
+      for (final item in items) ...[item['name'], item['size_group']],
+    ].any((value) => value?.toString().toLowerCase().contains(term) ?? false);
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Unfulfilled demand')),
-        body: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Column(children: [
-              TextField(
-                  controller: _customer,
-                  decoration: const InputDecoration(labelText: 'Customer'),
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _applyFilters()),
-              TextField(
-                  controller: _agent,
-                  decoration: const InputDecoration(labelText: 'Agent'),
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _applyFilters()),
-              Wrap(spacing: 8, children: [
-                TextButton(
-                    onPressed: _selectDates,
-                    child: Text(_dates == null
-                        ? 'Date range'
-                        : '${_dateParam(_dates!.start)} – ${_dateParam(_dates!.end)}')),
-                TextButton(
-                    onPressed: _applyFilters,
-                    child: const Text('Apply filters')),
-                TextButton(
-                    onPressed: _clearFilters, child: const Text('Clear')),
-              ]),
-            ]),
-          ),
-          Expanded(
-              child: _orders.isEmpty
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final term = _search.text.trim().toLowerCase();
+    final rows = _rows.where((row) => _matches(row, term)).toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Submission queue')),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: TextField(
+                controller: _search,
+                textInputAction: TextInputAction.search,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  hintText: 'Search customer, order or item',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          icon: const Icon(Icons.close),
+                          onPressed: () => setState(_search.clear),
+                        ),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+            ),
+            if (rows.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text('Submission results',
+                    style: theme.textTheme.titleSmall),
+              ),
+            Expanded(
+              child: rows.isEmpty
                   ? Center(
-                      child: Text(_loading
-                          ? 'Loading demand…'
-                          : _error
-                              ? 'Connect to verify unfulfilled demand.'
-                              : 'No unfulfilled demand.'))
-                  : ListView.builder(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: _orders.length + (_more ? 1 : 0),
-                      itemBuilder: (context, index) {
-                        if (index == _orders.length) {
-                          return TextButton(
-                              onPressed:
-                                  _loading ? null : () => _load(append: true),
-                              child: const Text('Show more'));
-                        }
-                        final order = _orders[index];
-                        return Card(
-                            child: ExpansionTile(
-                          key: ValueKey(order['order_id']),
-                          title: Text('${order['customer_name']}'),
-                          subtitle: Text('Order #${order['order_id']}'),
-                          children: [
-                            for (final line
-                                in (order['adjustments'] as List).cast<Map>())
-                              ListTile(
-                                title: Text('${line['name']}'),
-                                subtitle: Text(
-                                    '${line['size_group']} · ₹${line['price']} · ${line['unfulfilled']} unfulfilled'),
-                                trailing: (order['fulfilled_lines'] as List? ??
-                                            const [])
-                                        .contains(line['line'])
-                                    ? const Text('Followed up')
-                                    : TextButton(
-                                        onPressed: _followingUp
-                                            ? null
-                                            : () => _followUp(
-                                                order['order_id'] as int,
-                                                line['line'] as int),
-                                        child: const Text('Follow up'),
-                                      ),
-                              ),
-                          ],
-                        ));
-                      },
-                    )),
-        ]),
-      );
+                      child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        _loading
+                            ? 'Reading saved submissions…'
+                            : _error
+                                ? 'Saved submissions are unavailable.'
+                                : _rows.isEmpty
+                                    ? 'No submissions available for this workspace.'
+                                    : 'No matching submissions.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ))
+                  : ListView.separated(
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      itemCount: rows.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 12),
+                      itemBuilder: (_, index) => _submissionCard(rows[index]),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _submissionCard(Map<String, dynamic> row) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final lines = (row['items'] as List).cast<Map>();
+    final result = row['result'] as Map?;
+    final orderId = result?['order_id'] as int?;
+    final adjustments =
+        (result?['adjustments'] as List? ?? const []).cast<Map>();
+    final submitted = row['queue_state'] == 'submitted';
+    final (status, icon, color) = switch (row['queue_state']) {
+      'submitted' when adjustments.isEmpty => (
+          'Submitted',
+          Icons.check_circle_outline,
+          theme.brightness == Brightness.dark
+              ? Colors.green.shade300
+              : Colors.green.shade800,
+        ),
+      'submitted' => (
+          'Submitted with adjustments',
+          Icons.error_outline,
+          colors.primary
+        ),
+      'attention' => ('Needs attention', Icons.error_outline, colors.error),
+      'synchronizing' => ('Synchronizing', Icons.sync, colors.primary),
+      _ => ('Queued', Icons.schedule, colors.onSurfaceVariant),
+    };
+    return Card(
+      margin: EdgeInsets.zero,
+      color: colors.surface,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        key: PageStorageKey(row['operation']),
+        shape: const Border(),
+        collapsedShape: const Border(),
+        tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        title: Text('${row['customer_name']}',
+            style: theme.textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w700)),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(icon, size: 20, color: color),
+                  const SizedBox(width: 8),
+                  Flexible(
+                      child: DecoratedBox(
+                    decoration: BoxDecoration(
+                        color: color.withValues(alpha: .10),
+                        borderRadius: BorderRadius.circular(8)),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      child: Text(status,
+                          style: theme.textTheme.labelLarge
+                              ?.copyWith(color: color)),
+                    ),
+                  )),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                  '${lines.length} requested ${lines.length == 1 ? 'line' : 'lines'}'),
+              if (row['reason'] case final String reason) Text(reason),
+            ],
+          ),
+        ),
+        children: [
+          const Divider(height: 1),
+          for (final line in lines)
+            ListTile(
+              title: Text('${line['name']}'),
+              subtitle:
+                  Text('${line['size_group']} · ₹${line['expected_price']}'),
+              trailing: Text('${line['quantity']} requested'),
+            ),
+          for (final adjustment in adjustments)
+            ListTile(
+              title: Text('${adjustment['name']}'),
+              subtitle: Text(
+                  '${adjustment['unfulfilled']} unfulfilled · Insufficient stock'),
+              trailing: orderId != null && adjustment['line'] is int
+                  ? _followedUp.contains((orderId, adjustment['line'] as int))
+                      ? const Text('Followed up')
+                      : TextButton(
+                          onPressed: _followingUp
+                              ? null
+                              : () =>
+                                  _followUp(orderId, adjustment['line'] as int),
+                          child: const Text('Follow up'),
+                        )
+                  : null,
+            ),
+          if (orderId != null)
+            ListTile(
+              title: Text('Order #$orderId'),
+              subtitle: Text(result?['confirmed_value'] == null
+                  ? 'View confirmed order'
+                  : '₹${result!['confirmed_value']} confirmed'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.push('/admin/order/status/$orderId'),
+            ),
+          if (!submitted &&
+              ((row['queue_state'] == 'queued' && row['sent'] == null) ||
+                  row['can_revise'] == true))
+            Wrap(children: [
+              TextButton(
+                  onPressed: () => _remove(row, restore: true),
+                  child: const Text('Move back to drafts')),
+              TextButton(
+                  onPressed: () => _remove(row, restore: false),
+                  child: const Text('Cancel submission')),
+            ]),
+        ],
+      ),
+    );
+  }
 }
