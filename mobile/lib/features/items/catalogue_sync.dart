@@ -369,7 +369,8 @@ class CatalogueSync {
   }
 
   Future<RetainedLedgerTarget?> retainedLedger(int customer) =>
-      withRetainedLedger(customer, (target, _) async => target);
+      withRetainedLedger(customer, (target, _) async => target)
+          .catchError((Object _) => null);
 
   Future<T?> withRetainedLedger<T>(
       int customer, Future<T?> Function(RetainedLedgerTarget, DatabaseExecutor) read) async {
