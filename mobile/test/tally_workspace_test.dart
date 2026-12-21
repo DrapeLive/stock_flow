@@ -693,6 +693,51 @@ void main() {
     expect(find.text('Review and confirm'), findsNothing);
   });
 
+  testWidgets('stops the queued requests from the current switch review',
+      (tester) async {
+    useTallSurface(tester);
+    final requests = <RequestOptions>[];
+    await _prepareRoutine(tester, requests: requests,
+        onPreview: (request, handler) {
+      final stopped = requests.isNotEmpty;
+      handler.resolve(Response(requestOptions: request, data: {
+        ..._routinePreview,
+        'confirmation': null,
+        'pending_sync': stopped ? 0 : 1,
+        'blockers': [
+          if (!stopped) {'code': 'SYNC_IN_PROGRESS', 'count': 1},
+          {'code': 'FLEET_DRAIN_REQUIRED', 'count': 1},
+        ],
+        'fleet': {'state': 'ACTIVE'},
+        if (stopped) 'can_pause_for_switch': true,
+        if (!stopped) 'stoppable_sync_requests': [271],
+      }));
+    });
+    const stopBody = JsonBody({
+      'action': 'stop_queued_sync',
+      'request_ids': [271],
+    });
+    dioAdapter.onPost(
+        _routinePath,
+        (server) => server.reply(200, {
+              'stopped': [271]
+            }),
+        data: stopBody);
+    await _openChecks(tester);
+    final stop = find.text('Stop queued sync');
+    await tester.ensureVisible(stop);
+    await tester.tap(stop);
+    await tester.pumpAndSettle();
+    expect(requests.single.headers['X-StockFlow-Workspace'], '8:dataset:2@3');
+    expect(requests.single.data, {
+      'action': 'stop_queued_sync',
+      'request_ids': [271],
+    });
+    expect(stop, findsNothing);
+    expect(find.text('Pause connector fleet'), findsOneWidget);
+    expect(find.text('Continue to confirmation'), findsNothing);
+  });
+
   testWidgets('can resume the current company while invoice work blocks switching',
       (tester) async {
     useTallSurface(tester);

@@ -197,7 +197,7 @@ class _TallySyncControlState extends State<TallySyncControl> {
       final current = row;
       final status = current['status'];
       if (status is! String ||
-          !const ['QUEUED', 'CLAIMED', 'COMPLETED', 'FAILED']
+          !const ['QUEUED', 'CLAIMED', 'COMPLETED', 'FAILED', 'CANCELLED']
               .contains(status)) {
         _fail('The server returned an unknown sync status.');
         return;
@@ -269,6 +269,7 @@ class _TallySyncControlState extends State<TallySyncControl> {
                         : 'Waiting for Windows connector',
                     'CLAIMED' => 'Sync in progress',
                     'FAILED' => 'Sync failed',
+                    'CANCELLED' => 'Sync cancelled',
                     'COMPLETED' when _financialRefreshHeld =>
                       'Master sync completed',
                     _ => null,
@@ -352,15 +353,15 @@ class _TallySyncControlState extends State<TallySyncControl> {
       if (_request != null)
         Text(verificationPending
             ? 'Ledger verification continues on the next refresh'
-            : status == 'COMPLETED'
-                ? (_financialRefreshHeld
-                    ? 'Master sync completed'
-                    : 'Sync completed')
-                : status == 'FAILED'
-                    ? 'Sync failed'
-                    : status == 'CLAIMED'
-                        ? 'Sync processing'
-                        : 'Sync requested'),
+            : switch (status) {
+                'COMPLETED' when _financialRefreshHeld =>
+                  'Master sync completed',
+                'COMPLETED' => 'Sync completed',
+                'FAILED' => 'Sync failed',
+                'CLAIMED' => 'Sync processing',
+                'CANCELLED' => 'Sync cancelled',
+                _ => 'Sync requested',
+              }),
       if (_active && !online)
         const Text(
             'Connector offline or not recently seen. The request is queued; start the Windows connector, then tap Refresh status.'),

@@ -618,20 +618,16 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
     }
   }
 
-  Future<void> _setSwitchPause(int destination, String workspace,
-      {String? resumePause}) async {
-    if (_busy || ApiClient.workspace != workspace) return;
+  Future<void> _manageSwitch(
+      int destination, String workspace, Map<String, dynamic> action) async {
+    if (_busy || _confirming || ApiClient.workspace != workspace) return;
     _checksRefresh?.cancel();
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await repos.tally.setWorkspaceSwitchPause(destination, workspace,
-          resumePause: resumePause);
-      if (!mounted) return;
-      _busy = false;
-      await _load(destination: destination);
+      await repos.tally.manageWorkspaceSwitch(destination, workspace, action);
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -639,7 +635,10 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
         });
       }
     } finally {
-      _finishWork();
+      if (mounted) {
+        _busy = false;
+        await _load(destination: destination, background: true);
+      }
     }
   }
 

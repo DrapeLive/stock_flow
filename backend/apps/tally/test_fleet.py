@@ -19,7 +19,7 @@ from apps.business.test_phase_one_cutover import headers
 from apps.business.datasets import operating_context
 from apps.customers.models import Customer
 
-from . import fleet
+from . import fleet, scheduling
 from .activation import authorize_activation
 from .company_lifecycle import authorize_disconnection, pause_disconnection, retire_connection
 from .master_sync import ACTUAL_CUSTOMERS, MASTER, _hash, active_actual_baseline
@@ -167,6 +167,40 @@ class FleetTests(ActivationFixture):
                 self.assertEqual(rejected.status_code, 409, rejected.data)
                 self.job.status = "VALIDATION_ONLY"
                 self.job.save(update_fields=["status"])
+
+                queued = TallySyncRequest.objects.create(
+                    company=self.brand, connection=self.first, workspace_revision=1, requested_by=self.admin,
+                )
+                competing = TallySyncRequest.objects.create(
+                    company=self.brand, connection=self.first, workspace_revision=1, requested_by=self.admin,
+                )
+                stop = {"action": "stop_queued_sync", "request_ids": [queued.pk, competing.pk]}
+                pending = admin.get(destination_url).data
+                self.assertEqual(pending["stoppable_sync_requests"], stop["request_ids"])
+                self.assertFalse(pending["can_pause_for_switch"])
+                stale_headers = {**original, "HTTP_X_STOCKFLOW_WORKSPACE": f"{self.brand.pk}:dataset:{self.a.pk}@0"}
+                self.assertEqual(admin.post(destination_url, stop, format="json", **stale_headers).status_code, 409)
+                foreign_request = TallySyncRequest.objects.filter(connection=other).latest("pk")
+                different = {**stop, "request_ids": [queued.pk, foreign_request.pk]}
+                self.assertEqual(admin.post(destination_url, different, format="json", **original).status_code, 409)
+                competing.status = "CLAIMED"
+                competing.claimed_at = timezone.now()
+                competing.save(update_fields=["status", "claimed_at"])
+                self.assertEqual(admin.post(destination_url, stop, format="json", **original).status_code, 409)
+                queued.refresh_from_db()
+                self.assertEqual(queued.status, "QUEUED")
+                scheduling.finish_request(competing, "FAILED")
+                stopped = admin.post(destination_url, {**stop, "request_ids": [queued.pk]}, format="json", **original)
+                self.assertEqual(stopped.status_code, 200, stopped.data)
+                queued.refresh_from_db()
+                self.assertEqual(queued.status, "CANCELLED")
+                self.assertIsNone(queued.sync_run_id)
+                self.assertEqual(admin.get(destination_url).data["blockers"], [
+                    {"code": "FLEET_DRAIN_REQUIRED", "count": 1},
+                ])
+                diagnostics = scheduling.master_diagnostics(self.first, 300, queued.completed_at, include_checkpoints=False)
+                self.assertGreaterEqual(diagnostics["next_due_at"],
+                    queued.completed_at + timedelta(seconds=scheduling.SWITCH_SYNC_GRACE_SECONDS))
 
                 # An invoice that needs attention after pausing must not trap the active workspace.
                 pause = admin.post(destination_url, {"action": "pause_for_switch"}, format="json", **original)

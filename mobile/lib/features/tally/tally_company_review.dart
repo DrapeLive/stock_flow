@@ -283,6 +283,9 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
     final loading = _busy && preview == null;
     final outgoingScope = _scope(preview?['workspace'] as Map?);
     final switchPause = preview?['switch_pause'] as String?;
+    final stoppable = (preview?['stoppable_sync_requests'] as List? ?? const [])
+        .whereType<int>()
+        .toList();
     final standaloneSource =
         (preview?['current'] as Map?)?['mode'] == 'STANDALONE';
     final awaitingFirstLedgerSync =
@@ -313,6 +316,22 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
           value: preview?['pending_sync'],
           checked: preview?['pending_sync'] != null,
           waiting: true),
+      if (stoppable.isNotEmpty && outgoingScope != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: OutlinedButton.icon(
+            onPressed: _busy || _confirming
+                ? null
+                : () => _manageSwitch(_selectedId!, outgoingScope, {
+                      'action': 'stop_queued_sync',
+                      'request_ids': stoppable,
+                    }),
+            icon: const Icon(Icons.stop_circle_outlined),
+            label: Text(stoppable.length == 1
+                ? 'Stop queued sync'
+                : 'Stop ${stoppable.length} queued syncs'),
+          ),
+        ),
       _checkRow('Unresolved Optional vouchers', _optionalChecks, blockers,
           value:
               preview == null ? null : blockers['OPTIONAL_VOUCHER_REVIEW'] ?? 0,
@@ -376,7 +395,8 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
               child: OutlinedButton.icon(
                 onPressed: _busy
                     ? null
-                    : () => _setSwitchPause(_selectedId!, outgoingScope),
+                    : () => _manageSwitch(_selectedId!, outgoingScope,
+                        {'action': 'pause_for_switch'}),
                 icon: const Icon(Icons.pause_circle_outline),
                 label: const Text('Pause connector fleet'),
               ),
@@ -390,8 +410,10 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
             TextButton.icon(
               onPressed: _busy || _confirming
                   ? null
-                  : () => _setSwitchPause(_selectedId!, outgoingScope,
-                      resumePause: switchPause),
+                  : () => _manageSwitch(_selectedId!, outgoingScope, {
+                        'action': 'resume_after_switch_pause',
+                        'pause': switchPause,
+                      }),
               icon: const Icon(Icons.play_circle_outline),
               label: const Text('Resume current company'),
             ),

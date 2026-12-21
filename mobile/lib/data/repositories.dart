@@ -2044,16 +2044,10 @@ class TallyRepo {
     );
   }
 
-  Future<void> setWorkspaceSwitchPause(int datasetId, String workspace,
-      {String? resumePause}) async {
+  Future<void> manageWorkspaceSwitch(
+      int datasetId, String workspace, Map<String, dynamic> data) async {
     await ApiClient.dio.post('/api/tally/workspaces/$datasetId/',
-        data: {
-          'action': resumePause == null
-              ? 'pause_for_switch'
-              : 'resume_after_switch_pause',
-          if (resumePause != null) 'pause': resumePause,
-        },
-        options: ApiClient.pinWorkspace(workspace));
+        data: data, options: ApiClient.pinWorkspace(workspace));
   }
 
   Future<Map<String, dynamic>> requestSync({required int connectionId, String? workspace}) async {

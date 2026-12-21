@@ -20,7 +20,7 @@ from apps.business.historical_ownership import ORDER_SWITCH_REASONS
 from apps.business.models import CommercialDataset
 from apps.customers.models import Customer
 from apps.orders.models import Order, OrderItem
-from apps.sync.events import batch_customer_publication_changes, record_change
+from apps.sync.events import batch_customer_publication_changes, defer_publication_changes, record_change
 
 from . import fleet
 from .customer_workflow import _publish_customers, company_customers
@@ -34,7 +34,7 @@ from .operating_scope import operational_connections
 from .permissions import IsTallyAdmin, check_tally_admin_pin
 from .prepared_sync import KIND, approved_baselines, active_test_scope, prepared_scope
 from .setup_pairing import YEAR_ENROLLED
-from .scheduling import WorkBlocked, configured_intervals
+from .scheduling import WorkBlocked, active_request_administrator, configured_intervals, finish_request
 from .switching_readiness import _readiness_in_snapshot
 
 
@@ -42,6 +42,7 @@ SALT = "stockflow.mobile-workspace-switch"
 PIN_PREVIEW_AGE = 120
 SWITCHED = "MOBILE_WORKSPACE_SWITCHED"
 PRIVATE = {"Cache-Control": "private, no-store"}
+MAX_STOP_REQUESTS = 50
 
 
 def workspace_switch_enabled(brand_id):
@@ -287,6 +288,36 @@ def _accounting_suggestions(context, source, destination):
     return {"matches": suggestions, "sync_intervals": configured_intervals(context)}
 
 
+def _stoppable_sync_requests(context):
+    connections = operational_connections(context.brand_id, context=context)
+    return TallySyncRequest.objects.filter(
+        company_id=context.brand_id, connection_id__in=connections.values("pk"),
+        workspace_revision=context.provenance, status="QUEUED", claimed_at__isnull=True,
+        claim_expires_at__isnull=True, claimed_by="", sync_run__isnull=True,
+    )
+
+
+def _stop_sync_requests(context, destination, actor, request_ids):
+    if (not isinstance(request_ids, list) or not 1 <= len(request_ids) <= MAX_STOP_REQUESTS
+            or any(type(pk) is not int or not 0 < pk < 2**63 for pk in request_ids)
+            or len(set(request_ids)) != len(request_ids)):
+        raise ValidationError("Select the queued sync requests shown in the switch review.")
+    rows = list(_stoppable_sync_requests(context).filter(pk__in=request_ids)
+                .select_for_update(of=("self",)).select_related("connection").order_by("pk"))
+    if len(rows) != len(request_ids):
+        raise WorkBlocked("A selected request is no longer queued. Review the latest sync status.")
+    now = timezone.now()
+    with defer_publication_changes(context.brand_id):
+        for row in rows:
+            finish_request(row, "CANCELLED", now=now)
+        TallyManagementAudit.objects.create(
+            company_id=context.brand_id, connection=rows[0].connection, actor=actor,
+            action="SWITCH_QUEUED_SYNC_CANCELLED",
+            details={"request_ids": request_ids, "destination_dataset_id": destination.pk,
+                     "workspace_revision": context.provenance},
+        )
+
+
 def _preview(context, destination, scopes, actor_id):
     from .company_onboarding import active_scope, enabled, initial_sync_status
 
@@ -401,6 +432,10 @@ def _preview(context, destination, scopes, actor_id):
         "pending_sync": pending_sync_count,
         "blockers": [{"code": code, "count": count} for code, count in sorted(blockers.items())],
     }
+    if pending_sync_count and context.available and destination.pk != context.dataset_id:
+        preview["stoppable_sync_requests"] = list(_stoppable_sync_requests(context).filter(
+            pk__in=pending_sync.values("pk"),
+        ).order_by("requested_at", "pk").values_list("pk", flat=True)[:MAX_STOP_REQUESTS])
     if pin_required:
         preview["pin_required"] = True
     proof = {"source": source_fingerprint, "run": masters[0].pk if masters else None}
@@ -640,6 +675,16 @@ class WorkspaceSwitchView(APIView):
         if (dataset_id is None or not isinstance(request.data, dict)
                 or request.headers.get("X-StockFlow-Commercial-Protocol") != str(COMMERCIAL_PROTOCOL)):
             raise ValidationError("Confirm the archive preview using the current app.")
+        if request.data.get("action") == "stop_queued_sync":
+            with commercial_operation(brand) as context:
+                check_workspace(request, context)
+                if not active_request_administrator(request.user.pk, brand):
+                    raise PermissionDenied("An active administrator must stop the queued sync.")
+                destination = self.destination(
+                    CommercialDataset.objects.filter(brand_id=brand).exclude(pk=context.dataset_id), dataset_id,
+                )
+                _stop_sync_requests(context, destination, request.user, request.data.get("request_ids"))
+                return Response({"stopped": request.data["request_ids"]}, headers=PRIVATE)
         if request.data.get("action") == "pause_for_switch":
             with commercial_operation(brand) as context:
                 check_workspace(request, context)

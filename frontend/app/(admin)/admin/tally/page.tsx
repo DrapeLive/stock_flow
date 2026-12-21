@@ -50,6 +50,7 @@ type SwitchPreview = Workspace & {
   destination_customers: number;
   destination_suppliers?: number | null;
   pending_sync?: number;
+  stoppable_sync_requests?: number[];
   invoice_configuration?: string;
   fleet?: { state: string; guidance: string[] } | null;
   blockers: { code: string; count: number }[];
@@ -135,6 +136,7 @@ export default function TallyHealthPage() {
   const schedule = data?.scheduling;
   const discovery = health?.discovery;
   const switchPause = preview.data?.switch_pause;
+  const stoppableSyncRequests = preview.data?.stoppable_sync_requests ?? [];
 
   async function switchCompany(pause = false, pin?: string) {
     const approval = pin === undefined ? undefined : pinSwitch;
@@ -168,17 +170,18 @@ export default function TallyHealthPage() {
     }
   }
 
-  async function resumeCurrentCompany(pause: string) {
+  async function manageSwitch(action: { action: "resume_after_switch_pause"; pause: string }
+    | { action: "stop_queued_sync"; request_ids: number[] }) {
     const scope = workspaces.scope;
     if (!selectedId || !scope || switching || captureCommercialWorkspace() !== scope) return;
     setSwitching(true);
     setSwitchError("");
     try {
-      await api.post(`/api/tally/workspaces/${selectedId}/`, {
-        action: "resume_after_switch_pause", pause,
-      }, commercialRequest(scope));
+      await api.post(`/api/tally/workspaces/${selectedId}/`, action, commercialRequest(scope));
     } catch {
-      setSwitchError("The current company could not be resumed. Check the latest workspace status.");
+      setSwitchError(action.action === "stop_queued_sync"
+        ? "The queued sync could not be stopped. A running sync must finish before switching."
+        : "The current company could not be resumed. Check the latest workspace status.");
     } finally {
       setRefresh((value) => value + 1);
       setSwitching(false);
@@ -340,6 +343,11 @@ export default function TallyHealthPage() {
               {preview.data.destination.fiscal_year_start && <p>Destination financial year · {preview.data.destination.fiscal_year_start} to {preview.data.destination.fiscal_year_end}</p>}
               <p>{preview.data.archive.customers} customers and {preview.data.archive.orders} orders remain in the current workspace.</p>
               <p>{preview.data.archive.open_orders} open orders and drafts · {preview.data.pending_sync ?? 0} pending synchronization requests</p>
+              {stoppableSyncRequests.length > 0 && <button type="button" className="rounded border px-3 py-2"
+                disabled={switching}
+                onClick={() => void manageSwitch({ action: "stop_queued_sync", request_ids: stoppableSyncRequests })}>
+                {stoppableSyncRequests.length === 1 ? "Stop queued sync" : `Stop ${stoppableSyncRequests.length} queued syncs`}
+              </button>}
               {preview.data.archive.reserved_orders !== undefined && <p>
                 {preview.data.archive.reserved_orders} orders with stock reserved · {preview.data.archive.pending_dispatches} awaiting dispatch · {preview.data.archive.pending_invoices} pending Tally invoices
               </p>}
@@ -367,7 +375,9 @@ export default function TallyHealthPage() {
               {switchPause && <>
                 <p>Resume the current company to finish pending work or return to normal operations.</p>
                 <button type="button" className="rounded border px-3 py-2" disabled={switching}
-                  onClick={() => void resumeCurrentCompany(switchPause)}>Resume current company</button>
+                  onClick={() => void manageSwitch({ action: "resume_after_switch_pause", pause: switchPause })}>
+                  Resume current company
+                </button>
               </>}
               {preview.data.confirmation && (
                 <button type="button" className="rounded border px-3 py-2"

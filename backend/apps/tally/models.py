@@ -1517,6 +1517,7 @@ class TallySyncRequest(models.Model):
         ("CLAIMED", "Claimed"),
         ("COMPLETED", "Completed"),
         ("FAILED", "Failed"),
+        ("CANCELLED", "Cancelled"),
     )
 
     company = models.ForeignKey("business.Brand", on_delete=models.CASCADE, related_name="tally_sync_requests")

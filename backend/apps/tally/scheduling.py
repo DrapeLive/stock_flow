@@ -26,6 +26,7 @@ MINIMUM_SECONDS = {
 }
 MAXIMUM_SECONDS = 7 * 24 * 60 * 60
 RETRY_SECONDS = (30, 60, 120)
+SWITCH_SYNC_GRACE_SECONDS = 120
 TRANSIENT_READ_FAILURES = {"provider_unavailable", "backend_unavailable"}
 READ_FAILURES = TRANSIENT_READ_FAILURES | {
     "identity_mismatch", "malformed_evidence", "unsupported", "reference_changed", "verification_pending",
@@ -259,6 +260,10 @@ def master_diagnostics(connection, interval, now, *, lease=None, include_checkpo
                 connection=connection, workspace_revision=revision).exists():
             due = min(due, last_success + timedelta(seconds=MINIMUM_SECONDS["outstanding"]))
         due = future_financial_due(connection, rows, revision, last_success, due)
+    if due and last_closed and last_closed.status == "CANCELLED":
+        # Give the administrator time to request the outgoing fleet drain.
+        # A manual refresh still uses the normal request path.
+        due = max(due, last_closed.completed_at + timedelta(seconds=SWITCH_SYNC_GRACE_SECONDS))
     if lease:
         pending = "EXPIRED_HELD" if not lease.claim_expires_at or lease.claim_expires_at <= now else "RUNNING"
     else:
