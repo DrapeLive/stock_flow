@@ -6,11 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/core/cache/app_cache.dart';
+import 'package:stock_flow_admin/core/config/app_config.dart';
 import 'package:stock_flow_admin/core/sync/sync_client.dart';
 import 'package:stock_flow_admin/core/sync/sync_signals.dart';
 import 'package:stock_flow_admin/data/repositories.dart';
 import 'package:stock_flow_admin/features/users/customer_detail_screen.dart';
-import 'package:stock_flow_admin/features/items/catalogue_sync.dart';
 import 'package:stock_flow_admin/providers.dart';
 
 import 'package:stock_flow_admin/features/items/item_sync_service.dart';
@@ -133,5 +133,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     ItemSyncService.instance.detach();
     await SyncClient.instance.stop();
-  }, skip: !CatalogueSync.directoryEnabled);
+  },
+      variant: const TargetPlatformVariant({TargetPlatform.android}),
+      skip: !AppConfig.localDirectory);
 }
