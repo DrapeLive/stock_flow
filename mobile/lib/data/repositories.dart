@@ -378,6 +378,8 @@ class OrderRepo {
     String? expectedDeliveryDate,
     int? preferredTransport,
     String? notes,
+    int? detailsRevision,
+    bool mergeDuplicates = false,
   }) async {
     try {
       await ApiClient.dio.post(
@@ -387,6 +389,8 @@ class OrderRepo {
           'expected_delivery_date': expectedDeliveryDate,
           'preferred_transport': preferredTransport,
           'notes': notes,
+          if (detailsRevision != null) 'details_revision': detailsRevision,
+          if (mergeDuplicates) 'merge_duplicates': true,
         },
       );
       await _invalidateOrders();
@@ -653,6 +657,15 @@ class OrderRepo {
     } catch (e) {
       throw ApiClient.mapError(e);
     }
+  }
+
+  Future<int?> saveDraftDetails(int id, Map<String, dynamic> body) async {
+    final response = await ApiClient.dio.patch<Map<String, dynamic>>(
+      '/api/orders/$id/',
+      data: body,
+      options: _draftWorkspace(id),
+    );
+    return asInt(response.data?['details_revision']);
   }
 
   Future<void> updateItem(int itemId, Map<String, dynamic> body,

@@ -102,12 +102,16 @@ it("refreshes a peer draft and clears it even if that peer retries before the fi
   expect(await readLocalDraft(draftOwner(), customerId)).toEqual(replacement);
 });
 
-it("keeps the exact draft after a lost response or stale workspace rejection", async () => {
+it("keeps the exact draft after lost responses, access denial and stale workspace rejection", async () => {
   const customerId = 802;
   const draft = setup(customerId);
   await waitFor(() => expect(draft.result.current.local).toBeDefined());
   await act(async () => { await draft.result.current.local!.saveLine(line); });
   fixture.post.mockRejectedValueOnce(new Error("Lost response"));
+  await act(async () => { await expect(draft.result.current.local!.submit()).rejects.toThrow("unconfirmed"); });
+  const denied = new AxiosError("The customer is no longer accessible");
+  denied.response = { status: 403, data: { detail: "Permission denied." } } as AxiosError["response"];
+  fixture.post.mockRejectedValueOnce(denied);
   await act(async () => { await expect(draft.result.current.local!.submit()).rejects.toThrow("unconfirmed"); });
   const pending = await readLocalDraft(draftOwner(), customerId);
   expect(pending?.pending).toBe(true);
@@ -120,10 +124,11 @@ it("keeps the exact draft after a lost response or stale workspace rejection", a
     await expect(draft.result.current.local!.saveLine({ ...line, quantity: 3 })).rejects.toThrow("Confirm the previous submission");
   });
   expect(fixture.post.mock.calls[1]).toEqual(fixture.post.mock.calls[0]);
+  expect(fixture.post.mock.calls[2]).toEqual(fixture.post.mock.calls[0]);
   expect(await readLocalDraft(draftOwner(), customerId)).toEqual(pending);
 
   const stockChanged = new AxiosError("Stock changed");
-  stockChanged.response = { status: 409, data: { error: "There is insufficient stock.", line: 1 } } as AxiosError["response"];
+  stockChanged.response = { status: 409, data: { code: "order_stock_insufficient", error: "There is insufficient stock.", line: 1 } } as AxiosError["response"];
   fixture.post.mockRejectedValueOnce(stockChanged);
   await act(async () => { await expect(draft.result.current.local!.submit()).rejects.toThrow("There is insufficient stock."); });
   expect((await readLocalDraft(draftOwner(), customerId))?.pending).toBe(false);

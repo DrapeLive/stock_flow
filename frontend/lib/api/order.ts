@@ -135,6 +135,16 @@ export const orderApi = {
       .then((r) => r.data);
   },
 
+  saveDraftDetails(id: number, data: {
+    expected_delivery_date: string | null;
+    preferred_transport: number | null;
+    notes: string | null;
+    details_revision?: number;
+  }): Promise<OrderResponse> {
+    return api.patch<OrderResponse>(`/api/orders/${id}/`, data, draftRequest(id))
+      .then((r) => r.data);
+  },
+
   updateItem(itemId: number, data: UpdateOrderItemRequest, draftOrderId?: number) {
     return api
       .patch(`/api/orders/order-items/${itemId}/`, data, draftOrderId === undefined ? undefined : draftRequest(draftOrderId))
@@ -169,6 +179,8 @@ export const orderApi = {
       expected_delivery_date?: string | null;
       preferred_transport?: number | null;
       notes?: string | null;
+      details_revision?: number;
+      merge_duplicates?: boolean;
     },
   ): Promise<{ message: string; order_id: number }> {
     return api

@@ -16,6 +16,7 @@ import {
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { orderApi } from "@/lib/api/order";
+import { captureCommercialWorkspace } from "@/lib/api/commercialWorkspace";
 import { OrderResponse, OutOfStockItem, PlaceOrderError } from "@/types/order";
 import { PageLoading } from "@/components/ui/Loading";
 import StockFlowButton from "@/components/ui/custom/stockFlowButton";
@@ -90,25 +91,48 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
   });
 
   const isReady = useRef(false);
+  const placing = useRef(false);
+  const deliveryWrites = useRef(Promise.resolve());
+  const deliveryRevision = useRef<number | undefined>(undefined);
+  const loadedWorkspace = useRef<string | null>(null);
+  const deliveryChanged = useRef(false);
+  const loadedDraftId = useRef<number | undefined>(undefined);
+  const draftId = serverOrder?.id;
+
+  const deliveryFields = () => ({
+    expected_delivery_date: expectedDeliveryDate || null,
+    preferred_transport: preferredTransportID ?? null,
+    notes: notes || null,
+    details_revision: deliveryRevision.current,
+  });
 
   useEffect(() => {
-    if (fromLocal || !isReady.current) return; // skip until data is loaded
-
-    const key = localStorage.getItem("orderKey");
-    if (!key) return;
-
+    if (fromLocal || !isReady.current || !deliveryChanged.current || draftId === undefined) return;
+    let current = true;
+    const workspace = loadedWorkspace.current;
     const timer = setTimeout(() => {
-      orderApi
-        .update(Number(key), {
+      deliveryWrites.current = deliveryWrites.current.then(async () => {
+        if (!current || !isReady.current || placing.current || captureCommercialWorkspace() !== workspace ||
+            loadedDraftId.current !== draftId) return;
+        const saved = await orderApi.saveDraftDetails(draftId, {
           expected_delivery_date: expectedDeliveryDate || null,
-          preferred_transport: preferredTransportID || null,
+          preferred_transport: preferredTransportID ?? null,
           notes: notes || null,
-        })
-        .catch(console.error);
+          details_revision: deliveryRevision.current,
+        });
+        if (loadedDraftId.current === draftId && loadedWorkspace.current === workspace) {
+          deliveryRevision.current = saved.details_revision;
+        }
+      }).catch((error: AxiosError) => {
+        if (error.response?.status === 409 && !placing.current && loadedDraftId.current === draftId &&
+            captureCommercialWorkspace() === workspace) {
+          toastError("Order details changed. Reload before saving these changes.");
+        }
+      });
     }, 600);
 
-    return () => clearTimeout(timer);
-  }, [expectedDeliveryDate, preferredTransportID, notes, fromLocal]);
+    return () => { current = false; clearTimeout(timer); };
+  }, [expectedDeliveryDate, preferredTransportID, notes, fromLocal, draftId]);
 
   interface MergeGroup {
     item_name: string;
@@ -124,7 +148,8 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
       Array<{ id: number; quantity: number; item_name: string }>
     >();
     for (const item of orders.items) {
-      const key = `${item.item?.id ?? "unknown"}-${item.variant ?? "none"}-${item.size_group ?? "none"}`;
+      if (!item.item || item.variant == null) continue;
+      const key = `${item.item.id}-${item.variant}-${item.size_group}-${item.item_price}`;
       const group = map.get(key) || [];
       group.push({
         id: item.id,
@@ -170,8 +195,9 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
     ) || 0;
 
   const handlePlaceOrder = async () => {
-    if (placingOrder) return;
+    if (placing.current) return;
     if (local) {
+      placing.current = true;
       setPlacingOrder(true);
       try {
         const orderId = await local.submit();
@@ -180,25 +206,27 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
       } catch (error) {
         toastError(error instanceof Error ? error.message : "Failed to place order");
       } finally {
+        placing.current = false;
         setPlacingOrder(false);
       }
       return;
     }
-    const orderKey = localStorage.getItem("orderKey");
-    if (!orderKey) return;
+    const workspace = loadedWorkspace.current;
+    if (draftId === undefined || captureCommercialWorkspace() !== workspace) return;
     if (duplicateGroups.length > 0) {
       setShowMergeWarning(true);
       return;
     }
+    placing.current = true;
     setPlacingOrder(true);
     try {
-      await orderApi.placeOrder(Number(orderKey), {
-        expected_delivery_date: expectedDeliveryDate || null,
-        preferred_transport: preferredTransportID || null,
-        notes: notes || null,
-      });
+      await deliveryWrites.current;
+      if (captureCommercialWorkspace() !== workspace || loadedDraftId.current !== draftId) return;
+      await orderApi.placeOrder(draftId, deliveryFields());
+      if (captureCommercialWorkspace() !== workspace || loadedDraftId.current !== draftId) return;
+      isReady.current = false;
       toastSuccess("Order placed successfully!");
-      router.push(afterPlacePath(Number(orderKey)));
+      router.push(afterPlacePath(draftId));
     } catch (error) {
       const axiosError = error as AxiosError<PlaceOrderError>;
       if (axiosError.response?.data?.out_of_stock_items) {
@@ -208,28 +236,25 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
         toastError(axiosError.response?.data?.error || "Failed to place order");
       }
     } finally {
+      placing.current = false;
       setPlacingOrder(false);
     }
   };
 
   const handleProceedWithPlaceOrder = async () => {
     setShowMergeWarning(false);
-    const orderKey = localStorage.getItem("orderKey");
-    if (!orderKey) return;
+    const workspace = loadedWorkspace.current;
+    if (placing.current || draftId === undefined || captureCommercialWorkspace() !== workspace) return;
+    placing.current = true;
     setPlacingOrder(true);
     try {
-      for (const group of duplicateGroups) {
-        const firstItemId = group.items[0].id;
-        await orderApi.updateItem(firstItemId, { quantity: group.total }, Number(orderKey));
-        for (let i = 1; i < group.items.length; i++) {
-          await orderApi.deleteItem(Number(orderKey), group.items[i].id);
-        }
-      }
-      const res = await orderApi.getOne(Number(orderKey));
-      setOrders(res);
-      await orderApi.placeOrder(Number(orderKey));
+      await deliveryWrites.current;
+      if (captureCommercialWorkspace() !== workspace || loadedDraftId.current !== draftId) return;
+      await orderApi.placeOrder(draftId, { ...deliveryFields(), merge_duplicates: true });
+      if (captureCommercialWorkspace() !== workspace || loadedDraftId.current !== draftId) return;
+      isReady.current = false;
       toastSuccess("Order placed successfully!");
-      router.push(afterPlacePath(Number(orderKey)));
+      router.push(afterPlacePath(draftId));
     } catch (error) {
       const axiosError = error as AxiosError<PlaceOrderError>;
       if (axiosError.response?.data?.out_of_stock_items) {
@@ -239,6 +264,7 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
         toastError(axiosError.response?.data?.error || "Failed to place order");
       }
     } finally {
+      placing.current = false;
       setPlacingOrder(false);
     }
   };
@@ -246,6 +272,10 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
   useEffect(() => {
     if (fromLocal) return;
     let current = true;
+    isReady.current = false;
+    deliveryChanged.current = false;
+    loadedDraftId.current = undefined;
+    const workspace = captureCommercialWorkspace();
     const fetchData = async () => {
       try {
         const numericId = parseInt(id, 10);
@@ -256,6 +286,13 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
         if (key) {
           const res2 = await orderApi.getOne(Number(key));
           if (!current) return;
+          if (captureCommercialWorkspace() !== workspace || res2.customer_details.id !== numericId) {
+            setLoadError({ kind: "notfound" });
+            return;
+          }
+          deliveryRevision.current = res2.details_revision;
+          loadedWorkspace.current = workspace;
+          loadedDraftId.current = res2.id;
           setOrders(res2);
           setLoadError(null);
           setPreferredTransportID(
@@ -443,6 +480,7 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
                     value={expectedDeliveryDate}
                     disabled={locked}
                     onChange={(e) => {
+                      deliveryChanged.current = true;
                       setExpectedDeliveryDate(e.target.value);
                       saveDelivery({ expected_delivery_date: e.target.value || null });
                     }}
@@ -462,6 +500,7 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
                 <select
                   value={preferredTransportID || ""}
                   onChange={(e) => {
+                    deliveryChanged.current = true;
                     const preferred = Number(e.target.value) || null;
                     setPreferredTransportID(preferred);
                     saveDelivery({ preferred_transport: preferred });
@@ -487,6 +526,7 @@ export default function OrderDetailsPage({ local }: { local?: LocalOrder }) {
                 disabled={locked}
                 maxLength={200}
                 onChange={(e) => {
+                  deliveryChanged.current = true;
                   setNotes(e.target.value);
                   saveDelivery({ notes: e.target.value || null });
                 }}

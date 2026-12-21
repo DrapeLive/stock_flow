@@ -222,8 +222,12 @@ export function useLocalOrderDraft(user: AuthUser | null, customerId: number, qr
       } catch (error) {
         const response = axios.isAxiosError(error) ? error.response : undefined;
         const details = response?.data;
-        if (response && [400, 409].includes(response.status) && !details?.workspace &&
-            details?.error !== "This submission reference has already been used.") {
+        const canRevise = response?.status === 400 && !details?.workspace &&
+            (details?.items !== undefined || details?.customer !== undefined) ||
+          response?.status === 409 &&
+            (["order_price_changed", "order_stock_insufficient"].includes(details?.code) ||
+              details?.current_price != null || Array.isArray(details?.out_of_stock_items));
+        if (canRevise) {
           await update((draft) => draft.pending && draft.revision === pending.revision
             ? { pending: false, submissionWorkspace: undefined } : null, true);
           throw new Error([

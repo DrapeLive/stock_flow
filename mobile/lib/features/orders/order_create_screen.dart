@@ -58,6 +58,9 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
     with RouteAware {
   final _notesController = TextEditingController();
   Timer? _saveDebounce;
+  Future<void> _deliveryWrites = Future.value();
+  int? _detailsRevision;
+  int? _draftScope;
   Timer? _draftLease;
   late final _local =
       _isEdit ? null : OrderDraftSession.localFor(widget.customerId);
@@ -223,9 +226,14 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       if (!mounted) return;
       final customer = results[0] as Customer;
       final order = results[1] as Order;
+      if (!_isEdit && customerId != order.customer.id) {
+        throw const FormatException('This draft belongs to a different customer.');
+      }
       setState(() {
         _customer = customer;
         _order = order;
+        _draftScope = ApiClient.commercialReadRevision.value;
+        _detailsRevision = order.detailsRevision;
         _preferredTransport =
             order.preferredTransport ?? customer.preferredTransport;
         _expectedDate = DateTime.tryParse(order.expectedDeliveryDate ?? '');
@@ -249,7 +257,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
   }
 
   void _scheduleSave() {
-    if (!_ready) return;
+    if (!_ready || _placing) return;
     _saveDebounce?.cancel();
     if (_local != null) {
       unawaited(_saveFields().catchError((Object error) {
@@ -277,19 +285,37 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
         });
       return;
     }
-    final orderId = OrderDraftSession.orderId;
+    final orderId = _order?.id;
+    final draftScope = _draftScope;
     if (orderId == null) return;
-    try {
-      await repos.order.update(
-          orderId,
-          {
-            'expected_delivery_date':
-                _expectedDate == null ? null : toApiDate(_expectedDate!),
-            'preferred_transport': _preferredTransport,
-            'notes': _notes.isEmpty ? null : _notes,
-          },
-          draft: true);
-    } catch (_) {}
+    final fields = {
+      'expected_delivery_date':
+          _expectedDate == null ? null : toApiDate(_expectedDate!),
+      'preferred_transport': _preferredTransport,
+      'notes': _notes.isEmpty ? null : _notes,
+    };
+    _deliveryWrites = _deliveryWrites.then((_) async {
+      if (!mounted ||
+          !_ready ||
+          _placing ||
+          orderId != _orderId ||
+          draftScope != ApiClient.commercialReadRevision.value) return;
+      try {
+        _detailsRevision = await repos.order.saveDraftDetails(orderId, {
+          ...fields,
+          if (_detailsRevision != null) 'details_revision': _detailsRevision,
+        });
+      } catch (error) {
+        if (mounted &&
+            !_placing &&
+            orderId == _orderId &&
+            draftScope == ApiClient.commercialReadRevision.value &&
+            ApiClient.mapError(error).statusCode == 409) {
+          AppToast.error(context, 'Order details changed. Reload before saving these changes.');
+        }
+      }
+    });
+    await _deliveryWrites;
   }
 
   List<OutOfStockItem> _outOfStockItems(dynamic data) {
@@ -352,7 +378,9 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       try {
         await _saveFields();
         final orderId = await draft.submit();
-        OrderDraftSession.clear();
+        if (identical(OrderDraftSession.localFor(widget.customerId), draft)) {
+          OrderDraftSession.clear();
+        }
         if (mounted && draft.sameScope) {
           AppToast.success(context, 'Order placed successfully!');
           context.go('/admin/order/status/$orderId/form');
@@ -369,30 +397,43 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       }
       return;
     }
-    final orderId = OrderDraftSession.orderId;
-    if (orderId == null || _order == null) return;
+    final orderId = _order?.id;
+    if (_placing || orderId == null || orderId != _orderId) return;
     final duplicates = computeDuplicateGroups(_order!.items);
     if (duplicates.isNotEmpty) {
       final proceed = await _confirmMerge(duplicates);
-      if (proceed != true) return;
-      await _mergeThenPlace(orderId, duplicates);
+      if (proceed != true || !mounted || _placing) return;
+      await _place(orderId, mergeDuplicates: true);
       return;
     }
     await _place(orderId);
   }
 
-  Future<void> _place(int orderId) async {
+  Future<void> _place(int orderId, {bool mergeDuplicates = false}) async {
     setState(() => _placing = true);
     try {
       _saveDebounce?.cancel();
-      await _saveFields();
+      await _deliveryWrites;
+      if (!mounted ||
+          orderId != _orderId ||
+          _draftScope != ApiClient.commercialReadRevision.value) {
+        throw const FormatException('Reopen the draft in the current workspace.');
+      }
       await repos.order.place(
         orderId,
         expectedDeliveryDate:
             _expectedDate == null ? null : toApiDate(_expectedDate!),
         preferredTransport: _preferredTransport,
         notes: _notes.isEmpty ? null : _notes,
+        detailsRevision: _detailsRevision,
+        mergeDuplicates: mergeDuplicates,
       );
+      _ready = false;
+      if (orderId != _orderId ||
+          _draftScope != ApiClient.commercialReadRevision.value) {
+        if (mounted) setState(() => _placing = false);
+        return;
+      }
       OrderDraftSession.clear();
       if (!mounted) return;
       AppToast.success(context, 'Order placed successfully!');
@@ -405,29 +446,6 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
         AppToast.error(context, e.message);
       }
       if (mounted) setState(() => _placing = false);
-    } catch (e) {
-      if (mounted) {
-        AppToast.error(context, e.toString().replaceFirst('Exception: ', ''));
-        setState(() => _placing = false);
-      }
-    }
-  }
-
-  Future<void> _mergeThenPlace(
-      int orderId, List<OrderMergeGroup> groups) async {
-    setState(() => _placing = true);
-    try {
-      for (final group in groups) {
-        await repos.order.updateItem(
-            group.items.first.id, {'quantity': group.total},
-            draftOrderId: orderId);
-        for (var i = 1; i < group.items.length; i++) {
-          await repos.order.deleteItem(orderId, group.items[i].id);
-        }
-      }
-      final refreshed = await repos.order.getOne(orderId);
-      if (mounted) setState(() => _order = refreshed);
-      await _place(orderId);
     } catch (e) {
       if (mounted) {
         AppToast.error(context, e.toString().replaceFirst('Exception: ', ''));

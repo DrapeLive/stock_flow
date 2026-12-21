@@ -644,6 +644,7 @@ class DispatchedBundle {
 class Order {
   const Order({
     required this.id,
+    this.detailsRevision,
     required this.items,
     required this.agent,
     required this.customer,
@@ -672,6 +673,7 @@ class Order {
   });
 
   final int id;
+  final int? detailsRevision;
   final List<OrderItem> items;
   final SimpleAgent agent;
   final SimpleCustomer customer;
@@ -703,6 +705,7 @@ class Order {
 
   factory Order.fromJson(Map<String, dynamic> json) => Order(
         id: asInt(json['id']) ?? 0,
+        detailsRevision: asInt(json['details_revision']),
         items: asList(json['items'], OrderItem.fromJson),
         agent: json['agent_details'] == null
             ? const SimpleAgent(id: 0)

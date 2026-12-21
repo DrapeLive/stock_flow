@@ -319,6 +319,14 @@ class AddOrderItemSerializer(serializers.Serializer):
         return attrs
 
 
+class DraftDeliverySerializer(serializers.ModelSerializer):
+    details_revision = serializers.IntegerField(min_value=0, max_value=2**63 - 1, required=False)
+
+    class Meta:
+        model = Order
+        fields = ("expected_delivery_date", "preferred_transport", "notes", "details_revision")
+
+
 class LocalOrderLineSerializer(serializers.Serializer):
     qr_code = serializers.UUIDField()
     size_group = serializers.CharField(max_length=50)

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +52,15 @@ void main() {
     mockGet('/api/customers/3/', body: customerJson());
     mockGet('/api/orders/1/', body: orderJson());
     mockGet('/api/transports/active/', body: [transportJson()]);
+    var autosaves = 0;
+    Object? submission;
+    ApiClient.dio.interceptors.add(InterceptorsWrapper(onRequest: (request, next) {
+      if (request.method == 'PATCH' && request.path == '/api/orders/1/') {
+        autosaves++;
+      }
+      if (request.path == '/api/orders/1/place-order/') submission = request.data;
+      next.next(request);
+    }));
     mockPatch('/api/orders/1/');
     mockPost('/api/orders/1/place-order/');
     mockGet('/api/orders/1/invoice/', body: _formJson());
@@ -61,8 +71,15 @@ void main() {
       child: MaterialApp.router(routerConfig: router),
     ));
     await tester.pumpAndSettle();
+    final notes = find.byType(TextField);
+    await tester.ensureVisible(notes);
+    await tester.enterText(notes, 'New delivery instruction');
+    await tester.pump();
     await tester.tap(find.text('Place Order'));
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    expect(autosaves, 0);
+    expect(submission, containsPair('notes', 'New delivery instruction'));
 
     expect(router.routeInformationProvider.value.uri.path,
         '/admin/order/status/1/form');

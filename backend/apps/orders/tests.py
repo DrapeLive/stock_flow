@@ -1,12 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from decimal import Decimal
-from threading import Barrier
+from threading import Barrier, Event
+from time import monotonic, sleep
 from uuid import uuid4
 from unittest import mock, skipUnless
 
 from django.contrib.auth import get_user_model
-from django.db import connection, connections
+from django.db import connection, connections, transaction
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 from kombu.exceptions import OperationalError
@@ -18,7 +19,7 @@ from apps.agents.models import Agent, AgentItem
 from apps.business.models import Brand
 from apps.customers.models import Customer
 from apps.items.models import Item, ItemVariant, ItemVariantSize
-from apps.orders.models import DispatchInvoice, LocalOrderSubmission, Order, OrderItem
+from apps.orders.models import DispatchInvoice, LocalOrderSubmission, Order, OrderItem, OrderLog
 from apps.orders.serializers import DispatchInvoiceSerializer, OrderSerializer
 from apps.orders.utils import get_piece_count
 
@@ -115,6 +116,17 @@ class LocalOrderSubmissionTests(TestCase):
 class ConcurrentLocalOrderSubmissionTests(TransactionTestCase):
     setUp = LocalOrderSubmissionTests.setUp
 
+    def assert_waiting_for_this_connection(self, backend_pid):
+        deadline = monotonic() + 10
+        with connection.cursor() as cursor:
+            coordinator_pid = connection.connection.info.backend_pid
+            while monotonic() < deadline:
+                cursor.execute("SELECT pg_blocking_pids(%s)", [backend_pid])
+                if coordinator_pid in cursor.fetchone()[0]:
+                    return
+                sleep(0.02)
+        self.fail("The submitted request did not reach the held PostgreSQL lock.")
+
     @skipUnless(connection.vendor == "postgresql", "requires concurrent PostgreSQL reservations")
     def test_same_operation_commits_one_order_across_two_connections(self):
         barrier = Barrier(2)
@@ -138,6 +150,156 @@ class ConcurrentLocalOrderSubmissionTests(TransactionTestCase):
         self.assertEqual(results[0][1]["order_id"], results[1][1]["order_id"])
         self.assertEqual(Order.objects.count(), 1)
         self.assertEqual(LocalOrderSubmission.objects.count(), 1)
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 2)
+
+    @skipUnless(connection.vendor == "postgresql", "requires concurrent PostgreSQL reservations")
+    def test_two_agents_cannot_reserve_the_same_stock(self):
+        other = User.objects.create_user(
+            username="other-draft-agent", role="AGENT", brand=self.agent_user.brand,
+            email="other-draft-agent@example.com",
+        )
+        agent = Agent.objects.create(user=other)
+        customer = Customer.objects.create(name="Second", company=other.brand, agent=agent)
+        AgentItem.objects.create(agent=agent, variant=self.variant)
+        barrier = Barrier(2)
+
+        def submit(user, body):
+            client = APIClient()
+            client.force_authenticate(user)
+            try:
+                barrier.wait(timeout=10)
+                return client.post("/api/orders/submit-local-draft/", body, format="json",
+                                   HTTP_X_STOCKFLOW_WORKSPACE=self.workspace)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            one = workers.submit(submit, self.agent_user, self.body)
+            two = workers.submit(submit, other, {**self.body, "customer": customer.pk, "operation": str(uuid4())})
+            responses = [future.result(timeout=20) for future in (one, two)]
+        self.assertEqual(sorted(response.status_code for response in responses), [200, 409])
+        self.assertEqual(OrderLog.objects.filter(action="ORDER_SUBMITTED").count(), 1)
+        self.assertEqual(LocalOrderSubmission.objects.count(), 1)
+        self.assertEqual(OrderItem.objects.get().quantity, 3)
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 2)
+
+    @skipUnless(connection.vendor == "postgresql", "requires concurrent PostgreSQL reservations")
+    def test_unrelated_order_commits_while_another_product_is_locked(self):
+        product = Item.objects.create(name="Independent shirt", price="125", type="gents",
+                                      brand=self.agent_user.brand)
+        variant = ItemVariant.objects.create(item=product, qr_code=uuid4())
+        stock = ItemVariantSize.objects.create(item_variant=variant, size=self.size.size, stock=5)
+        AgentItem.objects.create(agent=self.customer.agent, variant=variant)
+        line = {**self.body["items"][0], "qr_code": str(variant.qr_code)}
+        other_body = {**self.body, "operation": str(uuid4()), "items": [line]}
+        waiting = Event()
+        blocked_pids = []
+
+        def submit(body):
+            client = APIClient()
+            client.force_authenticate(self.agent_user)
+            try:
+                if body == self.body:
+                    connection.ensure_connection()
+                    blocked_pids.append(connection.connection.info.backend_pid)
+                    waiting.set()
+                return client.post("/api/orders/submit-local-draft/", body, format="json",
+                                   HTTP_X_STOCKFLOW_WORKSPACE=self.workspace)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            with transaction.atomic():
+                Item.objects.select_for_update().get(pk=self.variant.item_id)
+                first = workers.submit(submit, self.body)
+                self.assertTrue(waiting.wait(timeout=10))
+                self.assert_waiting_for_this_connection(blocked_pids[0])
+                independent = workers.submit(submit, other_body).result(timeout=10)
+                self.assertEqual(independent.status_code, 200, independent.data)
+                self.assertFalse(first.done())
+            result = first.result(timeout=15)
+        self.assertEqual(result.status_code, 200, result.data)
+        self.size.refresh_from_db()
+        stock.refresh_from_db()
+        self.assertEqual((self.size.stock, stock.stock), (2, 2))
+
+    @skipUnless(connection.vendor == "postgresql", "requires separate PostgreSQL sessions")
+    def test_customer_reassignment_wins_before_submission(self):
+        waiting = Event()
+        blocked_pids = []
+
+        def submit():
+            client = APIClient()
+            client.force_authenticate(self.agent_user)
+            try:
+                connection.ensure_connection()
+                blocked_pids.append(connection.connection.info.backend_pid)
+                waiting.set()
+                return client.post("/api/orders/submit-local-draft/", self.body, format="json",
+                                   HTTP_X_STOCKFLOW_WORKSPACE=self.workspace)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            with transaction.atomic():
+                Brand.objects.select_for_update().get(pk=self.agent_user.brand_id)
+                Customer.objects.filter(pk=self.customer.pk).update(agent=None)
+                pending = workers.submit(submit)
+                self.assertTrue(waiting.wait(timeout=10))
+                self.assert_waiting_for_this_connection(blocked_pids[0])
+            result = pending.result(timeout=15)
+        self.assertEqual(result.status_code, 404, result.data)
+        self.assertFalse(Order.objects.exists())
+        self.assertFalse(LocalOrderSubmission.objects.exists())
+        self.size.refresh_from_db()
+        self.assertEqual(self.size.stock, 5)
+
+    @skipUnless(connection.vendor == "postgresql", "requires separate PostgreSQL sessions")
+    def test_stale_autosave_resumes_after_placement_without_reverting_it(self):
+        from apps.orders.views import OrderViewSet, place_draft_order
+
+        draft = Order.objects.create(
+            customer=self.customer, agent=self.customer.agent, created_by=self.agent_user,
+        )
+        OrderItem.objects.create(
+            order=draft, item=self.variant.item, variant=self.variant, item_type="gents",
+            item_name="Draft shirt", item_price="125", quantity=3, size_group=self.size.size,
+        )
+        read = Event()
+        placed = Event()
+        get_object = OrderViewSet.get_object
+
+        def capture(view):
+            order = get_object(view)
+            self.assertEqual(order.status, "DRAFT")
+            read.set()
+            self.assertTrue(placed.wait(timeout=10))
+            return order
+
+        def autosave():
+            client = APIClient()
+            client.force_authenticate(self.agent_user)
+            try:
+                return client.patch(f"/api/orders/{draft.pk}/", {"notes": "Stale note"}, format="json",
+                                    HTTP_X_STOCKFLOW_WORKSPACE=self.workspace)
+            finally:
+                connections.close_all()
+
+        with mock.patch.object(OrderViewSet, "get_object", capture), ThreadPoolExecutor() as workers:
+            response = workers.submit(autosave)
+            try:
+                self.assertTrue(read.wait(timeout=10))
+                self.assertEqual(place_draft_order(draft, {"notes": "Confirmed note"}).status_code, 200)
+            finally:
+                placed.set()
+            self.assertEqual(response.result(timeout=20).status_code, 409)
+
+        draft.refresh_from_db()
+        self.assertEqual((draft.status, draft.notes), ("PENDING", "Confirmed note"))
+        self.assertIsNotNone(draft.submitted_at)
+        self.assertEqual(draft.logs.get(action="ORDER_SUBMITTED").performed_by_id, self.agent_user.pk)
         self.size.refresh_from_db()
         self.assertEqual(self.size.stock, 2)
 
@@ -975,6 +1137,49 @@ class AdminPerformCreateTests(DraftTestBase):
 
 
 class PatchGuardTests(DraftTestBase):
+    def test_out_of_order_autosave_and_submitted_draft_reset_are_rejected(self):
+        draft = self.make_draft(created_by=self.agent_user)
+        self.client.credentials(**get_auth_header(self.agent_user))
+        path = f"/api/orders/{draft.pk}/"
+        newest = self.client.patch(path, {"notes": "Newest", "details_revision": 0}, format="json")
+        self.assertEqual(newest.status_code, 200, newest.data)
+        self.assertEqual(newest.data["details_revision"], 1)
+        self.assertEqual(self.client.patch(path, {"notes": "Older", "details_revision": 0},
+                                           format="json").status_code, 409)
+        self.make_order_item(draft)
+        ItemVariantSize.objects.create(item_variant=self.variant, size="M,L,XL", stock=20)
+        place = f"/api/orders/{draft.pk}/place-order/"
+        first = self.client.post(place, {"notes": None}, format="json")
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(self.client.post(place, {}, format="json").data["order_id"], draft.pk)
+        self.assertEqual(self.client.patch(path, {"status": "DRAFT"}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch(path, {"notes": "After"}, format="json").status_code, 409)
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, "PENDING")
+        self.assertIsNone(draft.notes)
+        self.assertEqual(draft.logs.filter(action="ORDER_SUBMITTED").count(), 1)
+
+    def test_draft_metadata_cannot_modify_server_owned_fields(self):
+        draft = self.make_draft(created_by=self.agent_user)
+        self.client.credentials(**get_auth_header(self.agent_user))
+        path = f"/api/orders/{draft.pk}/"
+        for field, value in {"customer": draft.customer_id, "agent": draft.agent_id,
+                             "reservation_snapshot": [], "submitted_at": None,
+                             "dispatched_at": None, "editing_started_at": None}.items():
+            with self.subTest(field=field):
+                self.assertEqual(self.client.patch(path, {field: value}, format="json").status_code, 400)
+
+    def test_autosave_from_before_edit_session_cannot_modify_edit(self):
+        self.make_order_item(self.order)
+        self.client.credentials(**get_auth_header(self.agent_user))
+        path = f"/api/orders/{self.order.pk}/"
+        self.assertEqual(self.client.post(f"{path}start-edit/", {}, format="json").status_code, 200)
+        stale = self.client.patch(path, {"notes": "Before edit", "details_revision": 0}, format="json")
+        self.assertEqual(stale.status_code, 409, stale.data)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, "EDITING")
+        self.assertIsNone(self.order.notes)
+
     def test_patch_dispatched_is_blocked(self):
         self.make_order_item(self.order)
 
@@ -2272,6 +2477,42 @@ class OrderEditFlowTests(DraftTestBase):
 
 
 class PlaceDraftOrderIdempotencyTests(DraftTestBase):
+    def test_place_merges_compatible_lines_once_without_reserving_again(self):
+        draft = self.make_draft(created_by=self.agent_user)
+        reserved = self.make_order_item(draft, quantity=2)
+        reserved.stock_reserved = True
+        reserved.save(update_fields=["stock_reserved"])
+        self.make_order_item(draft, quantity=3)
+        different_rate = self.make_order_item(draft, quantity=1)
+        different_rate.item_price = Decimal("450")
+        different_rate.save(update_fields=["item_price"])
+        stock = ItemVariantSize.objects.create(item_variant=self.variant, size="M,L,XL", stock=4)
+        self.client.credentials(**get_auth_header(self.agent_user))
+        path = f"/api/orders/{draft.pk}/place-order/"
+        for _ in range(2):
+            response = self.client.post(path, {"merge_duplicates": True}, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(list(draft.items.order_by("pk").values_list("quantity", "stock_reserved")),
+                         [(5, True), (1, True)])
+        self.assertEqual(draft.logs.get(action="ORDER_SUBMITTED").details["merged_lines"], 1)
+        stock.refresh_from_db()
+        self.assertEqual(stock.stock, 0)
+
+    def test_legacy_unreserved_lines_share_the_same_stock_budget(self):
+        draft = self.make_draft(created_by=self.agent_user)
+        self.make_order_item(draft, quantity=3)
+        self.make_order_item(draft, quantity=3)
+        stock = ItemVariantSize.objects.create(item_variant=self.variant, size="M,L,XL", stock=5)
+        self.client.credentials(**get_auth_header(self.agent_user))
+        response = self.client.post(f"/api/orders/{draft.pk}/place-order/", {}, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertEqual(response.data["out_of_stock_items"][0]["available"], 2)
+        draft.refresh_from_db()
+        stock.refresh_from_db()
+        self.assertEqual(draft.status, "DRAFT")
+        self.assertFalse(draft.items.filter(stock_reserved=True).exists())
+        self.assertEqual(stock.stock, 5)
+
     def test_shared_place_function_rejects_already_placed_order(self):
         from apps.orders.views import place_draft_order
 

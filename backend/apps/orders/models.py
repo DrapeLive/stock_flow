@@ -39,6 +39,16 @@ class Order(models.Model):
     )
 
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="DRAFT")
+    submitted_at = models.DateTimeField(null=True, editable=False)
+    details_revision = models.PositiveBigIntegerField(default=0, editable=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(submitted_at__isnull=True) | ~models.Q(status="DRAFT"),
+                name="submitted_order_cannot_be_draft",
+            ),
+        ]
 
     expected_delivery_date = models.DateField(null=True, blank=True)
     preferred_transport = models.ForeignKey(
@@ -90,6 +100,7 @@ class LocalOrderSubmission(models.Model):
 
 class OrderLog(models.Model):
     ACTION_CHOICES = (
+        ("ORDER_SUBMITTED", "Order Submitted"),
         ("ITEM_DELETED", "Item Deleted"),
         ("ORDER_DELETED", "Order Deleted"),
         ("ORDER_EDITED", "Order Edited"),

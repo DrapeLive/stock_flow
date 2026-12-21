@@ -159,8 +159,9 @@ class OrderMergeGroup {
 List<OrderMergeGroup> computeDuplicateGroups(List<OrderItem> items) {
   final map = <String, List<OrderItem>>{};
   for (final item in items) {
+    if (item.item == null || item.variant == null) continue;
     final key =
-        '${item.item?.id ?? 'unknown'}-${item.variant ?? 'none'}-${item.sizeGroup ?? 'none'}';
+        '${item.item!.id}-${item.variant}-${item.sizeGroup}-${item.itemPrice}';
     (map[key] ??= []).add(item);
   }
   final groups = <OrderMergeGroup>[];

@@ -273,10 +273,16 @@ class LocalOrderDraft {
       final status = error.response?.statusCode;
       final problem = error.response?.data;
       // A previous committed UUID must never be edited or assigned a new payload.
-      if (const [400, 403, 409].contains(status) &&
-          !(problem is Map &&
-              problem['error'] ==
-                  'This submission reference has already been used.')) {
+      final canRevise = problem is Map &&
+          (status == 400 &&
+                  !problem.containsKey('workspace') &&
+                  (problem.containsKey('items') || problem.containsKey('customer')) ||
+              status == 409 &&
+                  (const {'order_price_changed', 'order_stock_insufficient'}
+                          .contains(problem['code']) ||
+                      problem['current_price'] != null ||
+                      problem['out_of_stock_items'] is List));
+      if (canRevise && sameScope) {
         await _persist(() => {'pending': false}, allowPending: true);
         final price = problem is Map ? problem['current_price'] : null;
         if (price != null) {

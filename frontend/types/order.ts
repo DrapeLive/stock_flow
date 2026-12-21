@@ -56,6 +56,7 @@ export interface OrderItem {
 
 export interface Order {
   id: number;
+  details_revision?: number;
   items: OrderItem[];
   agent_details: SimpleAgent;
   customer_details: SimpleCustomer;
