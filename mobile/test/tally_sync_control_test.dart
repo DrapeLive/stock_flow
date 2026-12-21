@@ -66,6 +66,7 @@ void main() {
       };
 
   void mockStatus(Map<String, dynamic> Function() body) {
+    for (final requestId in <int?>[null, 7]) {
     dioAdapter.onGet(
       '/api/tally/sync-requests/',
       (server) => server.replyCallback(200, (_) {
@@ -74,10 +75,12 @@ void main() {
       }),
       queryParameters: {
         'connection': 41,
+        if (requestId != null) 'request_id': requestId,
         'page': 1,
         'page_size': 20,
       },
     );
+    }
   }
 
   void mockSubmit(Map<String, dynamic> Function() body) {
@@ -269,7 +272,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('queued request with the connector offline is not polled',
+  testWidgets('offline queued request resumes without submitting a duplicate',
       (tester) async {
     mockStatus(() => {
           'count': rows.length,
@@ -288,9 +291,10 @@ void main() {
     await advance(tester, const Duration(seconds: 9));
     expect(getCalls, calls);
 
-    await tester.tap(find.text('Refresh status'));
-    await tester.pumpAndSettle();
+    rows = [status(7, 'CLAIMED', received: 1)];
+    await advance(tester, const Duration(seconds: 6));
     expect(getCalls, calls + 1);
+    expect(find.text('Sync processing'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
   });

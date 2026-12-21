@@ -35,8 +35,10 @@ void main() {
     const amount = 'INR 1234567890.00';
     mockGet('/api/tally/overview/', body: {
       'connections': [
+        {'id': 42, 'name': 'Other connection', 'status': 'ACTIVE'},
         {'id': 41, 'name': company, 'status': status},
       ],
+      'active_connection_id': 41,
       'currency': 'INR',
       'total_receivable': '1234567890.00',
     });

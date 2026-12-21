@@ -35,6 +35,8 @@ class _TallySyncControlState extends State<TallySyncControl> {
   String? _error;
   DateTime? _watchStarted;
   int _missedPolls = 0;
+  int _submission = 0;
+  String? _blockedReason;
   bool _observed = false;
   bool get _trackLatest =>
       widget.compact || widget.connection['ledger_sync_enabled'] == true;
@@ -49,17 +51,15 @@ class _TallySyncControlState extends State<TallySyncControl> {
     super.initState();
     _check();
     SyncSignals.instance.tallyStatus.addListener(_check);
-    if (_trackLatest) {
-      _idleTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+    _idleTimer = Timer.periodic(const Duration(seconds: 15), (_) {
         final state = WidgetsBinding.instance.lifecycleState;
         if (mounted &&
-            _timer == null &&
+            _timer == null && (_trackLatest || _waiting) &&
             ModalRoute.of(context)?.isCurrent != false &&
             (state == null || state == AppLifecycleState.resumed)) {
           _check();
         }
-      });
-    }
+    });
   }
 
   @override
@@ -114,14 +114,17 @@ class _TallySyncControlState extends State<TallySyncControl> {
       setState(() => _error = 'Select an enabled Tally company first.');
       return;
     }
+    final revision = ApiClient.commercialReadRevision.value;
+    _submission++;
     setState(() {
       _sending = true;
       _error = null;
       _timedOut = false;
     });
     try {
-      final request = await repos.tally.requestSync(connectionId: id);
-      if (!mounted) return;
+      final request = await repos.tally.requestSync(connectionId: id, workspace: ApiClient.workspace);
+      if (!mounted || widget.connection['id'] != id ||
+          revision != ApiClient.commercialReadRevision.value) return;
       if (request['id'] is! int) {
         setState(() => _error = 'The server returned an invalid sync request.');
         return;
@@ -153,13 +156,17 @@ class _TallySyncControlState extends State<TallySyncControl> {
   }
 
   Future<void> _check() async {
-    if (_checking) return;
+    if (_checking || _sending) return;
     final connectionId = widget.connection['id'];
     if (connectionId is! int || connectionId <= 0) return;
     _checking = true;
+    final submission = _submission;
+    final revision = ApiClient.commercialReadRevision.value;
     try {
-      final data = await repos.tally.syncRequests(connectionId: connectionId);
-      if (!mounted || widget.connection['id'] != connectionId) return;
+      final data = await repos.tally.syncRequests(connectionId: connectionId,
+          workspace: ApiClient.workspace, requestId: _waiting ? _requestId : null);
+      if (!mounted || widget.connection['id'] != connectionId ||
+          submission != _submission || revision != ApiClient.commercialReadRevision.value) return;
       final results = data['results'];
       if (results is! List) {
         _fail('The server returned an invalid sync status.');
@@ -167,8 +174,11 @@ class _TallySyncControlState extends State<TallySyncControl> {
       }
       final fleet = data['fleet'];
       final components = data['components'];
+      final schedule = data['scheduling'];
       setState(() {
         _fleet = fleet is Map ? Map<String, dynamic>.from(fleet) : null;
+        _blockedReason = schedule is Map && schedule['request_state'] == 'BLOCKED'
+            ? schedule['action']?.toString() : null;
         _financialRefreshHeld = components is Map &&
             ['voucher_history', 'ledger_balance', 'outstanding'].every((key) =>
                 components[key] is Map &&
@@ -189,6 +199,7 @@ class _TallySyncControlState extends State<TallySyncControl> {
         if (id == null) return;
         _missedPolls++;
         if (_missedPolls >= 3) {
+          _request = null;
           _fail('The sync request is no longer available. Request a new sync.');
         }
         return;
@@ -237,7 +248,14 @@ class _TallySyncControlState extends State<TallySyncControl> {
         }
       }
     } catch (e) {
-      _fail(ApiClient.mapError(e).message);
+      if (!mounted || submission != _submission ||
+          revision != ApiClient.commercialReadRevision.value) return;
+      if (_active) {
+        setState(() => _error = 'Could not check sync status. The existing request will be checked again.');
+        _stop();
+      } else {
+        _fail(ApiClient.mapError(e).message);
+      }
     } finally {
       _checking = false;
     }
@@ -272,6 +290,7 @@ class _TallySyncControlState extends State<TallySyncControl> {
                     'CANCELLED' => 'Sync cancelled',
                     'COMPLETED' when _financialRefreshHeld =>
                       'Master sync completed',
+                    'COMPLETED' => 'Sync completed',
                     _ => null,
                   },
       );
@@ -326,6 +345,8 @@ class _TallySyncControlState extends State<TallySyncControl> {
           ),
         if (verificationPending && !paused)
           const Text('The next refresh continues verification.'),
+        if (_active && _blockedReason != null) Text(_blockedReason!),
+        if (_timedOut) const Text('Still waiting for the existing sync request.'),
         if (widget.onDetails != null)
           TextButton(
               onPressed: widget.onDetails,
@@ -368,6 +389,7 @@ class _TallySyncControlState extends State<TallySyncControl> {
       if (progress is Map)
         Text(
             'Ledgers: ${progress['received_ledgers']} / ${progress['total_ledgers']}'),
+      if (_active && _blockedReason != null) Text(_blockedReason!),
       if (_timedOut)
         const Text(
             'Still waiting after 10 minutes. The request remains queued; refresh status to check again.'),

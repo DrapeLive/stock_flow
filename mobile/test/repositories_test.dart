@@ -179,6 +179,7 @@ void main() {
       mockDelete('/api/orders/1/');
 
       await repos.order.markViewed(1);
+      expect(await AppCache.read('order-views', 'viewed'), [1]);
       await repos.order.deleteItem(1, 11);
       await repos.order.dispatch(1, transportCompany: 1, lrNumber: 'LR-1');
       await repos.order.delete(1, '123456');

@@ -239,6 +239,19 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
       (order.transportCompany != null &&
           (order.transportCompanyName ?? '').isEmpty);
 
+  ({int order, int revision})? _viewRecorded;
+
+  void _recordView(Order order, int revision) {
+    if (widget.archiveDataset != null ||
+        !const {'PENDING', 'PACKED'}.contains(order.status)) return;
+    final view = (order: order.id, revision: revision);
+    if (_viewRecorded == view) return;
+    _viewRecorded = view;
+    unawaited(repos.order.markViewed(order.id).catchError((Object _) {
+      if (_viewRecorded == view) _viewRecorded = null;
+    }));
+  }
+
   void _refreshTransportOptions() => _readTransportOptions(forceRefresh: true);
 
   void _readTransportOptions({bool forceRefresh = false}) {
@@ -384,6 +397,7 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
           }
           _loading = false;
         });
+        _recordView(order, revision);
         _readTransportOptions();
         _loadInvoiceSync(order);
         Perf.end('ostatus', 'TTC');

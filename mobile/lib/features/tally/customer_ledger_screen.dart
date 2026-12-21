@@ -103,6 +103,8 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
   @override
   void initState() {
     super.initState();
+    // Release the search input on the preceding route on ledger entry only.
+    FocusManager.instance.primaryFocus?.unfocus();
     _lifecycle = AppLifecycleListener(onResume: () {
       if (_data['_retained_until'] case final int expiry
           when expiry <= DateTime.now().millisecondsSinceEpoch) {

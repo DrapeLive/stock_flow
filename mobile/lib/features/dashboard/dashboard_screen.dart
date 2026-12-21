@@ -401,6 +401,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   Future<void> _loadCounts() async {
     final gen = ++_loadCountsGen;
+    final viewedRevision = SyncSignals.instance.viewedOrders.value;
     try {
       final results = await Future.wait([
         repos.order.getViewedIds(),
@@ -410,7 +411,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       final allIds = results[1] as List<({int id, String status})>;
       if (mounted && gen == _loadCountsGen) {
         setState(() {
-          _viewedIds = viewed.toSet();
+          if (viewedRevision == SyncSignals.instance.viewedOrders.value) {
+            _viewedIds = {...viewed, ...repos.order.pendingViewedIds};
+          }
           _allIds = allIds;
         });
         Perf.end('dash:counts', 'TTC');
@@ -420,14 +423,22 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   Future<void> _reloadViewedOrders() async {
+    final pending = repos.order.pendingViewedIds;
+    if (pending.isNotEmpty && mounted) {
+      setState(() => _viewedIds = {..._viewedIds, ...pending});
+      _syncPulse();
+      return;
+    }
     final revision = ApiClient.commercialReadRevision.value;
     final counts = _loadCountsGen;
+    final viewedRevision = SyncSignals.instance.viewedOrders.value;
     try {
       final ids = await repos.order.getViewedIds();
       if (mounted &&
           ApiClient.commercialReadRevision.value == revision &&
+          SyncSignals.instance.viewedOrders.value == viewedRevision &&
           counts == _loadCountsGen) {
-        setState(() => _viewedIds = ids.toSet());
+        setState(() => _viewedIds = {...ids, ...repos.order.pendingViewedIds});
         _syncPulse();
       }
     } catch (_) {
@@ -898,14 +909,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     setState(() => _draftCustomerFilter = selected.id);
   }
 
-  void _markViewed(Order o) {
-    if (o.status == 'DISPATCHED') return;
-    repos.order.markViewed(o.id).catchError((_) {});
-    setState(() => _viewedIds = {..._viewedIds, o.id});
-    AppCache.invalidate('orders');
-    _syncPulse();
-  }
-
   @override
   Widget build(BuildContext context) {
     final unread = _countFor(_tab);
@@ -1068,12 +1071,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           const SizedBox(height: 4),
           if (_loading && isDrafts && _drafts.isNotEmpty)
             const LinearProgressIndicator(minHeight: 2),
-          if (_hasRetainedOrderPage)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Text(
-                  'Last synced orders · ${DateFormat.yMMMd().add_jm().format(DateTime.fromMillisecondsSinceEpoch(_retainedOrders!.savedAt))}'),
-            ),
           if (CatalogueSync.ordersEnabled && !isDrafts && _retainedOrders == null && _hasLiveOrderPage)
             const Padding(padding: EdgeInsets.symmetric(horizontal: 12),
               child: Text('Order history is still being saved for offline use.')),
@@ -1174,7 +1171,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                                         onTap: () async {
                                           Perf.start('tap:order-detail',
                                               restart: true);
-                                          if (savedRows.isEmpty) _markViewed(o);
                                           await context.push(
                                               '/admin/order/status/${o.id}');
                                           // Refresh so pack/dispatch changes

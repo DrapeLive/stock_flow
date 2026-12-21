@@ -99,6 +99,7 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
   Map<String, dynamic> _overview = {};
   List<dynamic> _connections = [];
   List<dynamic> _keys = [];
+  bool _keysLoaded = false;
   String? _error;
   Timer? _overviewRefresh;
   int _overviewRequest = 0;
@@ -106,6 +107,11 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
   @override
   void initState() {
     super.initState();
+    if (repos.tally.retainedOverview() case final saved?) {
+      _overview = saved;
+      _connections = saved['connections'] is List ? saved['connections'] as List : [];
+      _loading = false;
+    }
     ApiClient.commercialReadRevision.addListener(_onWorkspaceChanged);
     SyncSignals.instance.tallyStatus.addListener(_onTallyStatus);
     SyncSignals.instance.financial.addListener(_onTallyStatus);
@@ -128,6 +134,7 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
       _overview = {};
       _connections = [];
       _keys = [];
+      _keysLoaded = false;
       _error = null;
     });
     if (!ApiClient.commercialRefreshPending && ApiClient.workspace != null) {
@@ -148,7 +155,7 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
     final revision = ApiClient.commercialReadRevision.value;
     final request = ++_overviewRequest;
     bool current() => mounted && revision == ApiClient.commercialReadRevision.value && request == _overviewRequest;
-    if (!background) {
+    if (!background && _overview.isEmpty) {
       setState(() {
         _loading = true;
         _error = null;
@@ -159,15 +166,20 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
       final connections = overview['connections'] is List
           ? overview['connections'] as List<dynamic>
           : await repos.tally.connections();
-      final keys =
-          widget.advanced ? await repos.tally.connectorKeys() : <dynamic>[];
       if (!current()) return;
       setState(() {
         _overview = overview;
         _connections = connections;
-        _keys = keys;
+        _error = null;
         _loading = false;
       });
+      if (widget.advanced && (!background || !_keysLoaded)) {
+        final keys = await repos.tally.connectorKeys();
+        if (current()) setState(() {
+          _keys = keys;
+          _keysLoaded = true;
+        });
+      }
     } catch (e) {
       if (!current()) return;
       final failure = ApiClient.mapError(e);
@@ -191,6 +203,11 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
         }
       }
       setState(() {
+        if ([401, 403, 409].contains(failure.statusCode)) {
+          _overview = {};
+          _connections = [];
+          _keys = [];
+        }
         _error = failure.message;
         _loading = false;
       });
@@ -534,7 +551,10 @@ class _TallySettingsScreenState extends ConsumerState<TallySettingsScreen> {
   Widget build(BuildContext context) {
     if (widget.advanced) return _advancedPage();
 
-    final active = _connections.whereType<Map>().firstOrNull;
+    final activeId = _overview['active_connection_id'];
+    final active = activeId == null
+        ? (_overview.containsKey('active_connection_id') ? null : _connections.whereType<Map>().firstOrNull)
+        : _connections.whereType<Map>().where((row) => row['id'] == activeId).firstOrNull;
     final currency = _overview['currency'];
     final receivable = _overview['total_receivable'];
     final receivablesCoverage = tallyReceivablesCoverageText(_overview['receivables_coverage']);

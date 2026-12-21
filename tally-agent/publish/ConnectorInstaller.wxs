@@ -3,6 +3,8 @@
            Language="1033" Version="$(var.Version)" Scope="perMachine"
            UpgradeCode="DB3FDCF1-AAF3-4C80-87EF-B0C7EEF9A7C5">
     <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer connector is already installed." />
+    <!-- All files are private to this connector. Replace them together when a bundled dependency changes version. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
     <MediaTemplate EmbedCab="yes" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="ConnectorInstallFolder" Name="XL Apparals Tally Connector">

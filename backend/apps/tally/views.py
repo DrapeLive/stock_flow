@@ -1432,6 +1432,7 @@ class AdminOverviewView(AccountingAdminWriteMixin, APIView):
                 "company": {"id": company.id, "name": company.name},
                 "workspace_switch_enabled": workspace_switch_enabled(company.pk),
                 "company_workspaces_available": company.commercial_datasets.exists(),
+                "active_connection_id": active.pk if active else None,
                 "prepared_connections": [
                     {**entry, **({"ledger_sync_enabled": True,
                                  "ledger_count": TallyLedger.objects.filter(connection_id=entry["id"], company=company).count()}
@@ -3222,18 +3223,25 @@ class AdminSyncRequestView(AccountingAdminWriteMixin, APIView):
 
         company = admin_company(request)
         connection_id = request.query_params.get("connection")
+        request_id = request.query_params.get("request_id")
+        if request_id is not None and (not request_id.isascii() or not request_id.isdecimal() or len(request_id) > 18):
+            raise ValidationError({"request_id": "Enter a valid sync request ID."})
         prepared = prepared_scope(company.pk, connection_id)
         if prepared:
-            return _paginated_list_response(requests_for(prepared[0]).select_related("connection", "sync_run__snapshot")
-                .order_by("-requested_at"), request, self, TallySyncRequestSerializer)
+            rows = requests_for(prepared[0]).select_related("connection", "sync_run__snapshot")
+            if request_id is not None:
+                rows = rows.filter(pk=request_id)
+            return _paginated_list_response(rows.order_by("-requested_at", "-pk"), request, self, TallySyncRequestSerializer)
         qs = accounting(TallySyncRequest.objects.all(), company).filter(
             company=company, connection__company=company,
         ).select_related("connection", "sync_run__snapshot")
         if connection_id:
             qs = qs.filter(connection_id=connection_id)
+        if request_id is not None:
+            qs = qs.filter(pk=request_id)
         self._expire_stale_claims(company, connection_id)
         response = _paginated_list_response(
-            qs.order_by("-requested_at"), request, self, TallySyncRequestSerializer
+            qs.order_by("-requested_at", "-pk"), request, self, TallySyncRequestSerializer
         )
         context = operating_context(company.pk)
         if context.managed and connection_id and connection_id.isdecimal() and len(connection_id) < 19:

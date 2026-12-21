@@ -292,7 +292,6 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(bottom: 40),
         children: [
-          if (_retainedCustomers) const Text('Last synced customer list'),
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Row(

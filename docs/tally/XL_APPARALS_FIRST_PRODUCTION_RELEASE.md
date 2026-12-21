@@ -56,6 +56,14 @@ Local candidates are under `D:\dev-cache\stockflow-development-builds\xl-apparal
 
 The Compose definition now defaults test imports off for web, worker and scheduler. All three effective defaults were verified without resolving secrets. The local Docker and web candidates were not deployed.
 
+### Follow-up candidates
+
+`xl-apparals-backend-mobile-fixes-local.tar` supersedes the backend archive above. Its SHA-256 is `6172046f3767a02abf0847d450ed72f64a78ee1dcd72effa62b94f4794734d4b`. The offline deployment check reproduced all 337 baseline diagnostics exactly, with 210 `drf_spectacular.W001` and 127 `drf_spectacular.W002`. There was no new security warning or Django check error. Web source was unchanged by the mobile fixes, so the existing web artifact stays in the release set.
+
+The test workstation installed 1.0.66. The first start failed because the major upgrade omitted a bundled dependency with a lower file version than the prior MSI's version. The legacy profile remained intact. After successful MSI repair, the repaired desktop and verifier payload files matched their packaged hashes. Normal startup encrypted the profile in place. The read-only SQLCipher probe returned `ok`, 56 settings rows, an enrollment token entry and 19 acknowledged receipts. The refreshed, closed-profile rollback file is `closed-pre-upgrade-20261222-014840.db.dpapi` with plaintext SHA-256 `052c74d1f62043a85bbda0507bd2398876d573593da7b6a338931268f091fb7a`. Effective Local-only firewall inspection verified IPv4 and IPv6. The configured verifier task was ready. Its protected authority record and a new execution still require acceptance.
+
+The packaging source forces replacement of the connector's private files at upgrade. Signed test MSI 1.0.67 is in `D:\dev-cache\stockflow-development-builds\connector-backendtest-1.0.67-upgrade-repair` with SHA-256 `aeff79f5c4a25467cc0a31175ac50b1b67c793a47763a96582bc3eee8a606e66`. WiX metadata verified the upgrade family and `REINSTALLMODE=amus`. A clean upgrade from a pre-encryption MSI with this package remains an acceptance step. [Windows Installer file replacement modes](https://learn.microsoft.com/en-us/windows/win32/msi/reinstallmode)
+
 ## Backend cutover and rollback
 
 On the approved release host, supply a protected env file, explicit Compose project and a reviewed override pinning the same immutable backend image for `web`, `celery`, `celery-beat` and `migrate`. Map the approved persistent database and media volumes and keep application, Redis and PostgreSQL listeners private. Set `DEBUG=False`, `BROWSER_SESSION_ENABLED=True`, `SYNC_REALTIME_ENABLED=True` and `TALLY_TEST_IMPORT_ENABLED=False`. Leave outbound Tally writes disabled until the approved accounting acceptance step. Verify environment, volume and origin identities before any write. Prepare a consistent, encrypted and independently restored database/media backup and the prior known-good image and configuration.

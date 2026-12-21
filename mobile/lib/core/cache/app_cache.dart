@@ -52,6 +52,7 @@ class AppCache {
     'customers',
     'customer',
     'orders',
+    'order-views',
     'order',
     'logs',
     'unpacked',

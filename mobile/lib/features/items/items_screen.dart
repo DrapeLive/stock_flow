@@ -723,13 +723,8 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
                 if (ItemSyncService.instance.snapshotItems.value
                     case final int staged)
                   Text('Downloaded $staged items'),
-                if (CatalogueImageCache.instance.coverage.value
-                    case final images?
-                    when images.failed > 0 || images.unavailable > 0)
-                  Text(
-                      'Offline images: ${images.retained} of ${images.authorized} saved'
-                      '${images.lowStorage ? ' · Storage is low' : ''}'
-                      '${images.unavailable > 0 ? ' · ${images.unavailable} unavailable from the source' : ''}'),
+                if (CatalogueImageCache.instance.coverage.value?.lowStorage == true)
+                  const Text('Storage is low. Some item images may be unavailable offline.'),
                 if (ItemSyncService.instance.lastError.value != null)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),

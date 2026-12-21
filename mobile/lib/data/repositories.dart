@@ -614,9 +614,15 @@ class OrderRepo {
     return _fromList(response.data, OrderLog.fromJson);
   }
 
+  final Map<int, int> _pendingViewed = {};
+
+  Iterable<int> get pendingViewedIds => _pendingViewed.entries
+      .where((entry) => entry.value == ApiClient.commercialReadRevision.value)
+      .map((entry) => entry.key);
+
   Future<List<int>> getViewedIds() async {
     final data = await AppCache.staleWhileRevalidate(
-      'orders',
+      'order-views',
       'viewed',
       () async {
         final res = await ApiClient.dio
@@ -625,7 +631,7 @@ class OrderRepo {
       },
       ttl: const Duration(minutes: 5),
     );
-    return _ints(data);
+    return {..._ints(data), ...pendingViewedIds}.toList();
   }
 
   /// Cheap `{id, status}` snapshot for per-tab unread counts (mirrors
@@ -648,9 +654,25 @@ class OrderRepo {
   }
 
   Future<void> markViewed(int orderId) async {
-    await ApiClient.dio.post('/api/orders/$orderId/mark-viewed/');
-    await AppCache.invalidate('orders');
-    SyncSignals.instance.orders.value++;
+    final revision = ApiClient.commercialReadRevision.value;
+    if (_pendingViewed[orderId] == revision || ApiClient.commercialRefreshPending) return;
+    final workspace = ApiClient.workspace;
+    _pendingViewed[orderId] = revision;
+    SyncSignals.instance.viewedOrders.value++;
+    try {
+      await ApiClient.dio.post('/api/orders/$orderId/mark-viewed/',
+          options: ApiClient.pinWorkspace(workspace));
+      if (ApiClient.commercialReadRevision.value != revision) return;
+      final cached = await AppCache.read('order-views', 'viewed');
+      if (ApiClient.commercialReadRevision.value == revision) {
+        await AppCache.write('order-views', 'viewed', {..._ints(cached), orderId}.toList());
+      }
+    } finally {
+      if (_pendingViewed[orderId] == revision) _pendingViewed.remove(orderId);
+      if (ApiClient.commercialReadRevision.value == revision) {
+        SyncSignals.instance.viewedOrders.value++;
+      }
+    }
   }
 
   Future<void> update(int id, Map<String, dynamic> body,
@@ -2077,6 +2099,7 @@ class TallyRepo {
 
   Future<Map<String, dynamic>> syncRequests({
     int? connectionId,
+    int? requestId,
     String? workspace,
     int page = 1,
     int pageSize = 20,
@@ -2085,6 +2108,7 @@ class TallyRepo {
       '/api/tally/sync-requests/',
       queryParameters: {
         if (connectionId != null) 'connection': connectionId,
+        if (requestId != null) 'request_id': requestId,
         'page': page,
         'page_size': pageSize,
       },
@@ -2322,10 +2346,44 @@ class TallyRepo {
     return res.data ?? {};
   }
 
-  Future<Map<String, dynamic>> overview() async {
-    final res =
-        await ApiClient.dio.get<Map<String, dynamic>>('/api/tally/overview/');
-    return res.data ?? {};
+  ({String owner, int revision})? get _overviewScope {
+    final owner = CatalogueSync.owner();
+    if (owner == null || ApiClient.commercialRefreshPending) return null;
+    return (owner: owner, revision: ApiClient.commercialReadRevision.value);
+  }
+
+  ({String owner, int revision})? _savedOverviewScope;
+  Map<String, dynamic>? _savedOverview;
+  ({String owner, int revision})? _pendingOverviewScope;
+  Future<Map<String, dynamic>>? _pendingOverview;
+
+  Map<String, dynamic>? retainedOverview() =>
+      _overviewScope != null && _overviewScope == _savedOverviewScope
+          ? _savedOverview : null;
+
+  Future<Map<String, dynamic>> overview() {
+    final scope = _overviewScope;
+    if (scope != null && scope == _pendingOverviewScope && _pendingOverview != null) {
+      return _pendingOverview!;
+    }
+    _pendingOverviewScope = scope;
+    late final Future<Map<String, dynamic>> pending;
+    pending = ApiClient.dio.get<Map<String, dynamic>>('/api/tally/overview/',
+        options: ApiClient.pinWorkspace(ApiClient.workspace)).then((response) {
+      final data = response.data ?? <String, dynamic>{};
+      if (scope != null && scope == _overviewScope) {
+        _savedOverviewScope = scope;
+        _savedOverview = data;
+      }
+      return data;
+    }).catchError((Object error) {
+      if (scope != null && scope == _savedOverviewScope &&
+          !AppCache.isNetworkFailure(error)) _savedOverview = null;
+      throw error;
+    }).whenComplete(() {
+      if (identical(_pendingOverview, pending)) _pendingOverview = null;
+    });
+    return _pendingOverview = pending;
   }
 
   Future<List<dynamic>> connections({bool allowRetained = false}) async {
