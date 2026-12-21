@@ -54,11 +54,13 @@ void main() {
     mockGet('/api/transports/active/', body: [transportJson()]);
     var autosaves = 0;
     Object? submission;
-    ApiClient.dio.interceptors.add(InterceptorsWrapper(onRequest: (request, next) {
+    ApiClient.dio.interceptors
+        .add(InterceptorsWrapper(onRequest: (request, next) {
       if (request.method == 'PATCH' && request.path == '/api/orders/1/') {
         autosaves++;
       }
-      if (request.path == '/api/orders/1/place-order/') submission = request.data;
+      if (request.path == '/api/orders/1/place-order/')
+        submission = request.data;
       next.next(request);
     }));
     mockPatch('/api/orders/1/');
@@ -98,6 +100,51 @@ void main() {
             )
             .first);
     expect(find.text('Ordered item 57 (1)'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testSessionWidgets('a lost placement response opens the confirmed order',
+      (tester) async {
+    useTallSurface(tester);
+    seedAdminSession();
+    ApiClient.setToken('test-access');
+    final container = makeTestContainer();
+    addTearDown(container.dispose);
+    final router = container.read(routerProvider);
+    addTearDown(router.dispose);
+    OrderDraftSession.start(orderId: 1, customerId: 3);
+    addTearDown(OrderDraftSession.clear);
+    mockGet('/api/customers/3/', body: customerJson());
+    mockGet('/api/orders/1/', body: {...orderJson(), 'status': 'DRAFT'});
+    mockGet('/api/transports/active/', body: [transportJson()]);
+    var placements = 0;
+    ApiClient.dio.interceptors
+        .add(InterceptorsWrapper(onRequest: (request, next) {
+      if (request.path == '/api/orders/1/place-order/') {
+        placements++;
+        mockGet('/api/orders/1/', body: {...orderJson(), 'status': 'PENDING'});
+        next.reject(DioException(
+          requestOptions: request,
+          type: DioExceptionType.connectionError,
+        ));
+        return;
+      }
+      next.next(request);
+    }));
+
+    router.go('/admin/order/new/3');
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp.router(routerConfig: router),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Place Order'));
+    await tester.pumpAndSettle();
+
+    expect(placements, 1);
+    expect(router.routeInformationProvider.value.uri.path,
+        '/admin/order/status/1');
+    expect(OrderDraftSession.orderId, isNull);
     await tester.pump(const Duration(seconds: 3));
   });
 

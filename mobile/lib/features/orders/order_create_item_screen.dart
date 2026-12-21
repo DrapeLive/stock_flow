@@ -162,6 +162,7 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
     final read = ++_read;
     final revision = ApiClient.commercialReadRevision.value;
     final orderId = OrderDraftSession.orderId;
+    final cartItems = OrderDraftSession.cartItems;
     final local = OrderDraftSession.localFor(widget.customerId);
     if ((orderId == null ||
             OrderDraftSession.customerId != widget.customerId) &&
@@ -182,7 +183,7 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
       var lastKnown = false;
       final offline = ref.read(connectivityProvider).valueOrNull == false;
       final (draftItems, retained) = await (
-        local?.items() ?? Future.value(const <OrderItem>[]),
+        local?.items() ?? Future.value(cartItems ?? const <OrderItem>[]),
         _verifyItemAccess
             ? Future.value(null)
             : retainedOrderItem(qr: widget.qr, itemId: widget.itemId),
@@ -195,7 +196,7 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
         resolved = retained.item;
         sizeRanges = retained.options;
         lastKnown = offline || !SyncClient.instance.isConnected;
-        if (orderId != null) {
+        if (orderId != null && cartItems == null) {
           order = readOrder || _order?.id != orderId
               ? await repos.order.getOne(orderId)
               : _order;
@@ -207,7 +208,7 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
         }
         final results = await Future.wait<Object?>([
           hasQr ? repos.item.byQr(widget.qr) : Future<ItemQR?>.value(null),
-          if (orderId != null)
+          if (orderId != null && cartItems == null)
             repos.order.getOne(orderId)
           else
             Future.value(null),

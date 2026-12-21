@@ -378,30 +378,31 @@ def _edit_access_error(user, order):
     return Response({"error": "Unauthorized"}, status=status.HTTP_403_FORBIDDEN)
 
 
-def _reap_stale_drafts(user):
+def _draft_expiry_cutoff(user):
+    minutes = getattr(settings, "ADMIN_DRAFT_EXPIRY_MINUTES", 30) if user.role == "ADMIN" else 30
+    return timezone.now() - timedelta(minutes=minutes)
+
+
+def _reap_stale_drafts(user, *, order_id=None):
     """Delete stale DRAFT orders using role-based expiry (Option A lazy sweep).
 
     * Agents: drafts they created (or legacy drafts owned via their agent FK)
       older than 30 minutes.
     * Admins: drafts they created older than ``ADMIN_DRAFT_EXPIRY_MINUTES``.
     """
-    if user.role == "ADMIN":
-        cutoff = timezone.now() - timedelta(
-            minutes=getattr(settings, "ADMIN_DRAFT_EXPIRY_MINUTES", 30)
-        )
-        stale_orders = tenant_orders(user).filter(
-            status="DRAFT", submitted_at__isnull=True, created_by=user, created_at__lt=cutoff
-        )
-        _delete_stale_drafts(stale_orders, actor=user)
-        return
-
-    cutoff = timezone.now() - timedelta(minutes=30)
     stale_orders = tenant_orders(user).filter(
         status="DRAFT",
         submitted_at__isnull=True,
-        agent__user=user,
-        created_at__lt=cutoff,
-    ).filter(Q(created_by=user) | Q(created_by__isnull=True))
+        created_at__lt=_draft_expiry_cutoff(user),
+    )
+    if order_id is not None:
+        stale_orders = stale_orders.filter(pk=order_id)
+    if user.role == "ADMIN":
+        stale_orders = stale_orders.filter(created_by=user)
+    else:
+        stale_orders = stale_orders.filter(agent__user=user).filter(
+            Q(created_by=user) | Q(created_by__isnull=True)
+        )
     _delete_stale_drafts(stale_orders, actor=user)
 
 
@@ -1470,6 +1471,17 @@ class OrderViewSet(OrderCommercialWriteMixin, ModelViewSet):
             context = actor_context(request.user).require()
             check_workspace(request, context)
         order = self.get_object()
+        user = request.user
+        if (user.brand_id and order.status == "DRAFT" and order.submitted_at is None
+                and _is_creator(user, order) and order.created_at < _draft_expiry_cutoff(user)):
+            # A reconnect can reopen the cart directly without listing orders.
+            # Run the same scoped cleanup against just this draft.
+            try:
+                with commercial_operation(user.brand_id, lane="orders"), defer_publication_changes(user.brand_id):
+                    _reap_stale_drafts(user, order_id=order.pk)
+            except CommercialMaintenance:
+                return Response({"error": "Wait for the workspace update before reopening this draft."}, status=409)
+            order = self.get_object()
         payload = self.get_serializer(order).data
         if request.user.role == "ADMIN" and order.status == "DISPATCHED":
             accounting_context = operating_context(self.commercial_brand(request))

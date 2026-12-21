@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/config/app_config.dart';
+import '../../core/utils/perf.dart';
 import '../../core/utils/piece_counts.dart';
 import '../../data/catalogue_database.dart';
 import '../../models/models.dart';
@@ -89,6 +90,7 @@ class OrderDraftSession {
     mutating = true;
     mutationError = null;
     cartItems = optimistic;
+    Perf.start('tap:order-cart-change', restart: true);
     cartRevision.value++;
     try {
       final confirmed = await write();

@@ -167,6 +167,13 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
     if (!mounted || _order == null || _order!.id != OrderDraftSession.orderId)
       return;
     setState(() {});
+    if (OrderDraftSession.mutating && Perf.isRunning('tap:order-cart-change')) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          Perf.end('tap:order-cart-change', 'accepted action to cart frame');
+        }
+      });
+    }
     if (OrderDraftSession.refreshNeeded) _reloadOrder();
   }
 
@@ -498,6 +505,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
         AppToast.error(context, e.message);
       }
       if (mounted) setState(() => _placing = false);
+      if (mounted && e.isNetwork) unawaited(_reloadOrder());
     } catch (e) {
       if (mounted) {
         AppToast.error(context, e.toString().replaceFirst('Exception: ', ''));
@@ -561,6 +569,11 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       final order = await repos.order.getOne(orderId);
       if (!current() || cartRevision != OrderDraftSession.cartRevision.value)
         return;
+      if (!_isEdit && order.status != 'DRAFT') {
+        OrderDraftSession.clear();
+        context.go('/admin/order/status/$orderId');
+        return;
+      }
       OrderDraftSession.replaceCart(order.items);
       setState(() => _order = order);
     } catch (error) {
@@ -726,9 +739,12 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
             const OfflineBanner(),
             if (_local == null && OrderDraftSession.mutating)
               const LinearProgressIndicator(minHeight: 2),
-            if (_local == null && OrderDraftSession.mutationError != null)
+            if (_local == null &&
+                (OrderDraftSession.mutationError != null ||
+                    OrderDraftSession.refreshNeeded))
               ListTile(
-                title: Text(OrderDraftSession.mutationError!),
+                title: Text(OrderDraftSession.mutationError ??
+                    'Confirm the latest draft before making more changes.'),
                 trailing: OrderDraftSession.refreshNeeded
                     ? TextButton(
                         onPressed: _reloadOrder,

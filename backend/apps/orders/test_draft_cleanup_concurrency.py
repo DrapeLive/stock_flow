@@ -85,6 +85,15 @@ class DraftCleanupConcurrencyTests(TransactionTestCase):
             cursor.execute("SELECT pg_backend_pid()")
             return cursor.fetchone()[0]
 
+    def test_reopening_an_expired_draft_releases_stock_once_without_listing(self):
+        path = f"/api/orders/{self.order.pk}/"
+        for _ in range(2):
+            response = self.api.get(path, **self.workspace)
+            self.assertEqual(response.status_code, 404, response.data)
+            self.stock.refresh_from_db()
+            self.assertEqual(self.stock.stock, 10)
+        self.assertFalse(Order.objects.filter(pk=self.order.pk).exists())
+
     def test_cleanup_preserves_an_order_submitted_after_selection(self):
         def submit():
             response = self.api.post(f"/api/orders/{self.order.pk}/place-order/", {}, format="json", **self.workspace)
