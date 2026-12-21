@@ -120,6 +120,7 @@ class _CustomersTab extends ConsumerStatefulWidget {
 
 class _CustomersTabState extends ConsumerState<_CustomersTab> {
   final _firstContent = FirstContentTiming();
+  FirstContentTiming? _searchContent;
   List<Customer> _customers = const [];
   bool _loading = true;
   bool _loadingMore = false;
@@ -178,7 +179,11 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
     if (!ApiClient.commercialRefreshPending) _fetch();
   }
 
-  Future<void> _fetch({bool force = false, bool nextPage = false}) async {
+  Future<void> _fetch({
+    bool force = false,
+    bool nextPage = false,
+    bool searchInput = false,
+  }) async {
     final request = ++_request;
     final scope = ApiClient.commercialReadRevision.value;
     bool current() => mounted && request == _request && scope == ApiClient.commercialReadRevision.value;
@@ -207,6 +212,8 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
           _checkingRetainedCustomers = false;
         });
         if (!force) {
+          _searchContent?.submit('customer-search-retained', context);
+          _searchContent = null;
           Perf.end('users:customers', 'TTC');
           return;
         }
@@ -215,6 +222,16 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
         setState(() => _checkingRetainedCustomers = false);
       }
     }
+    if (searchInput) {
+      _debounce = Timer(const Duration(milliseconds: 400), () {
+        if (current()) _fetchLive(current);
+      });
+      return;
+    }
+    await _fetchLive(current);
+  }
+
+  Future<void> _fetchLive(bool Function() current) async {
     try {
       final page = await repos.customer.list(
           page: _page, pageSize: _pageSize, search: _search);
@@ -228,6 +245,8 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
         _loadingMore = false;
         _hasCustomerPage = true;
       });
+      _searchContent?.submit('customer-search-live', context);
+      _searchContent = null;
       Perf.end('users:customers', 'TTC');
     } catch (error) {
       if (current()) setState(() {
@@ -242,13 +261,13 @@ class _CustomersTabState extends ConsumerState<_CustomersTab> {
   }
 
   void _onSearch(String v) {
-    setState(() => _search = v);
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 400), () {
-      if (!mounted) return;
-      setState(() => _page = 1);
-      _fetch();
+    _searchContent = FirstContentTiming();
+    setState(() {
+      _search = v;
+      _page = 1;
     });
+    _fetch(searchInput: true);
   }
 
   bool get _hasNext => _total > _page * _pageSize;

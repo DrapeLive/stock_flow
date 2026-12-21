@@ -91,9 +91,16 @@ class _OrderCreateCustomerScreenState
     unawaited(_load(quiet: true));
   }
 
-  Future<void> _load({bool append = false, bool quiet = false}) async {
+  Future<void> _load({
+    bool append = false,
+    bool quiet = false,
+    bool retainedSearch = false,
+  }) async {
     final request = ++_loadRequest;
     final workspace = ApiClient.workspace;
+    bool current() => mounted &&
+        request == _loadRequest &&
+        workspace == ApiClient.workspace;
     if (append) {
       setState(() => _loadingMore = true);
     } else {
@@ -103,14 +110,16 @@ class _OrderCreateCustomerScreenState
       });
     }
     try {
-      final selected = await repos.customer.selection(
-        page: _page,
-        pageSize: _pageSize,
-        search: _search,
-      );
-      if (!mounted ||
-          request != _loadRequest ||
-          workspace != ApiClient.workspace) {
+      final selected = retainedSearch
+          ? await repos.customer.retainedSelection(
+              page: _page, pageSize: _pageSize, search: _search)
+          : await repos.customer.selection(
+              page: _page, pageSize: _pageSize, search: _search);
+      if (!current()) return;
+      if (selected == null) {
+        _debounce = Timer(const Duration(milliseconds: 400), () {
+          if (current()) _load();
+        });
         return;
       }
       _leaseTimer?.cancel();
@@ -131,11 +140,7 @@ class _OrderCreateCustomerScreenState
       });
       Perf.end('ocust', 'TTC');
     } catch (e) {
-      if (!mounted ||
-          request != _loadRequest ||
-          workspace != ApiClient.workspace) {
-        return;
-      }
+      if (!current()) return;
       setState(() {
         _error = e.toString().replaceFirst('Exception: ', '');
         _loading = false;
@@ -146,6 +151,12 @@ class _OrderCreateCustomerScreenState
 
   void _onSearchChanged(String value) {
     _debounce?.cancel();
+    if (CatalogueSync.directoryEnabled) {
+      _search = value;
+      _page = 1;
+      _load(quiet: true, retainedSearch: true);
+      return;
+    }
     _debounce = Timer(const Duration(milliseconds: 400), () {
       setState(() {
         _search = value;

@@ -93,6 +93,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   bool _showFilters = false;
   String _search = '';
   String _debouncedSearch = '';
+  FirstContentTiming? _searchContent;
+  final _firstOrders = FirstContentTiming();
   String _from = '';
   String _to = '';
   int? _agentFilter;
@@ -459,7 +461,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         customer: _customerFilter,
       );
 
-  Future<bool> _loadOrders({bool force = false}) async {
+  Future<bool> _loadOrders({
+    bool force = false,
+    bool retainedSearch = false,
+  }) async {
     final gen = ++_loadOrdersGen;
     // Drafts are loaded separately because they combine admin-owned drafts
     // with the dedicated recent-agent-drafts endpoint.
@@ -500,9 +505,23 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             _loading = false;
             _error = _hasRetainedOrderPage ? null : 'Offline order history has not finished syncing.';
           });
+          if (_hasRetainedOrderPage && query.search == _search) {
+            _searchContent?.submit('order-search-retained', context);
+            _searchContent = null;
+          }
           _syncPulse();
           return _hasRetainedOrderPage;
         }
+      }
+      if (retainedSearch) {
+        _searchDebounce = Timer(const Duration(milliseconds: 400), () {
+          if (mounted &&
+              gen == _loadOrdersGen &&
+              revision == ApiClient.commercialReadRevision.value) {
+            _loadOrders();
+          }
+        });
+        return false;
       }
       final res = await repos.order.getAll(query, forceRefresh: force);
       if (mounted &&
@@ -516,6 +535,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           _loading = false;
         });
         _expireLivePage();
+        if (query.search == _search) {
+          _searchContent?.submit('order-search-live', context);
+          _searchContent = null;
+        }
         Perf.end('dash:orders', 'TTC');
         _syncPulse();
         return true;
@@ -722,6 +745,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     setState(() => _search = v);
     _saveSearch(v);
     _searchDebounce?.cancel();
+    _searchContent = FirstContentTiming();
+    if (CatalogueSync.ordersEnabled &&
+        _tab != AdminTab.drafts &&
+        !_showUnreadOnly) {
+      _debouncedSearch = v;
+      _pageByTab[_tab] = 1;
+      _loadOrders(retainedSearch: true);
+      return;
+    }
     _searchDebounce = Timer(const Duration(milliseconds: 400), () {
       _debouncedSearch = v;
       _pageByTab[_tab] = 1;
@@ -873,6 +905,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       AdminTab.drafts => 'Drafts',
     };
     final isDrafts = _tab == AdminTab.drafts;
+    if (!isDrafts && filteredOrders.isNotEmpty) {
+      _firstOrders.submit('orders', context);
+    }
     if (Perf.isRunning('startup:orders') &&
         !isDrafts &&
         filteredOrders.isNotEmpty) {

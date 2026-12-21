@@ -2,6 +2,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/api/api_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers.dart';
 import 'widgets.dart';
@@ -53,7 +54,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _errorTitle = 'No internet connection';
       _errorSub = 'Check your connection and try again.';
       _warn = false;
-    } else if (msg.toLowerCase().contains('password') || msg.toLowerCase().contains('invalid credentials')) {
+    } else if ((error is ApiException && error.statusCode == 401) ||
+        msg.toLowerCase().contains('invalid email or password') ||
+        msg.toLowerCase().contains('invalid credentials')) {
+      _errorTitle = 'Email or password not accepted';
+      _errorSub =
+          'Check that this account can sign in on this server. You can reset your password below.';
+      _warn = false;
+    } else if (msg.toLowerCase().contains('password')) {
       _errorTitle = 'Wrong password';
       _errorSub = 'Double-check your password and try again.';
       _warn = false;

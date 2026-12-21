@@ -72,6 +72,26 @@ void main() {
       expect(container.read(sessionProvider)?.user.role, 'ADMIN');
       expect(container.read(sessionProvider)?.access, 'mock-access-token');
     });
+
+    testSessionWidgets('an ambiguous sign-in rejection does not blame the password',
+        (tester) async {
+      useTallSurface(tester);
+      dioAdapter.onPost(
+        '/api/auth/login/',
+        (server) => server.reply(401, {'error': 'Invalid email or password'}),
+        data: Matchers.any,
+      );
+      await pumpScreen(tester, const LoginScreen(), container);
+      final fields = find.byType(TextField);
+      await tester.enterText(fields.at(0), 'agent@fixture.invalid');
+      await tester.enterText(fields.at(1), 'fixture-password');
+      await tester.tap(find.text('Sign in'));
+      await settle(tester);
+
+      expect(find.text('Email or password not accepted'), findsOneWidget);
+      expect(find.text('Wrong password'), findsNothing);
+      expect(container.read(sessionProvider), isNull);
+    });
   });
 
   group('admin screens render with mocked data', () {
@@ -93,6 +113,36 @@ void main() {
 
       expect(find.text('Customers'), findsWidgets);
       expect(find.text('XL Fashions'), findsOneWidget);
+    });
+
+    testSessionWidgets('customer search debounces the live fallback',
+        (tester) async {
+      useTallSurface(tester);
+      seedAdminSession();
+      mockGet('/api/customers/',
+          query: const {'page': 1, 'page_size': 50},
+          body: {'count': 1, 'results': [customerJson()]});
+      mockGet('/api/customers/',
+          query: const {'page': 1, 'page_size': 50, 'search': 'final'},
+          body: {
+            'count': 1,
+            'results': [
+              {...customerJson(), 'name': 'Final customer'},
+            ],
+          });
+      await pumpScreen(tester, const UsersScreen(), container);
+      await settle(tester);
+
+      final field = find.byType(TextField).first;
+      await tester.enterText(field, 'older');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.enterText(field, 'final');
+      await tester.pump(const Duration(milliseconds: 399));
+      expect(find.text('XL Fashions'), findsOneWidget);
+      expect(find.text('Final customer'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+      await settle(tester);
+      expect(find.text('Final customer'), findsOneWidget);
     });
 
     testSessionWidgets('Agents shows current client counts after assignment changes',

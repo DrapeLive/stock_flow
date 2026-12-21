@@ -1235,24 +1235,32 @@ class CustomerRepo {
         'tally_ledger': row['tally_ledger_id']
       });
 
+  Future<({Paginated<Customer> page, int expiresAt})?> retainedSelection(
+      {required int page,
+      required int pageSize,
+      required String search}) async {
+    if (!CatalogueSync.directoryEnabled) return null;
+    final saved = await CatalogueSync.directory
+        .readDirectory(
+            limit: pageSize, offset: (page - 1) * pageSize, search: search)
+        .catchError((Object _) => null);
+    if (saved == null) return null;
+    return (
+      page: Paginated(
+        count: saved.count,
+        results: saved.rows.map(fromSelection).toList(),
+      ),
+      expiresAt: saved.expiresAt,
+    );
+  }
+
   Future<({Paginated<Customer> page, int? expiresAt})> selection(
       {required int page,
       required int pageSize,
       required String search}) async {
-    if (CatalogueSync.directoryEnabled) {
-      final saved = await CatalogueSync.directory
-          .readDirectory(
-              limit: pageSize, offset: (page - 1) * pageSize, search: search)
-          .catchError((Object _) => null);
-      if (saved != null) {
-        return (
-          page: Paginated(
-              count: saved.count,
-              results: saved.rows.map(fromSelection).toList()),
-          expiresAt: saved.expiresAt,
-        );
-      }
-    }
+    final saved = await retainedSelection(
+        page: page, pageSize: pageSize, search: search);
+    if (saved != null) return saved;
     return (
       page: await list(page: page, pageSize: pageSize, search: search),
       expiresAt: null
