@@ -513,3 +513,19 @@ Revision `0b783ff2` fixes a second restriction on invoices under custom Tally vo
 Both focused PostgreSQL tests and all 26 focused Flutter tests passed after this change. The same test API and worker received the revised view without a migration. Django system checks passed. Scoped reads for the two agents returned HTTP 200 and itemized documents with four and one lines respectively. There were no Tally writes.
 
 Signed profile build `0.2.113+185` was installed in place on both phones on the existing fixture package. APK SHA-256 `d631324fb2eff833317483d1cc13d29f943db734163196f4cc552277f1e65724`. The test API recorded an exact-version background refetch for each invoice. On the S22, Arul opened FY2627INT248 from the retained customer ledger in airplane mode with Wi-Fi disabled. The shared voucher screen showed Item Invoice, quantity and rate columns, subtotal, IGST and grand total. The S22 network settings were restored. A31 offline verification remained open while its screen was locked. This establishes a successful background refresh on both sessions and an offline display on one phone. It does not measure voucher render latency or complete finance backfill.
+
+### Protected ledger read latency on build 187
+
+During S22 background backfill, individual secure entitlement reads commonly took about 65–82 ms. Cached navigation previously performed two directory entitlement reads around the ledger query. Revision `401bc8b2` reads the grant-bound directory row and the exact ledger revision in one SQLCipher transaction. It rechecks session, workspace, authorization generation and expiry before returning. Revision `d400235d` preserves online fallback if protected storage cannot open. Eighteen focused ledger and document tests passed on the final source.
+
+Signed profile `0.2.113+187` from `401bc8b2` was installed in place on both phones with the existing fixture identity. APK SHA-256 `688b21a1748942295c966f649ab7adf86d0f28cf3b582b016a80e5c26b31e4fd`. These are tap callback to submitted populated-frame observations on retained agent ledgers.
+
+| Phone and condition | Samples (ms) |
+| --- | --- |
+| S22, build 186 warm | 221, 224, 191, 225 |
+| S22, build 187 warm | 162, 139, 143 |
+| S22, build 187 first open after upgrade and offline reopen | 370, 151 |
+| A31, build 187 warm | 230, 150, 99 |
+| A31, build 187 first open after upgrade and offline reopen | 343, 94 |
+
+The S22 warm median fell from 222.5 ms to 143 ms. Both disconnected opens displayed retained opening and closing balances and the verified sync time. On the A31, Balaji also opened retained invoice FY2627INT285 offline and saw the item-invoice representation with IGST, rounding and total. Both phones returned to their original network settings. The cold opens and one A31 warm sample exceeded 200 ms. These samples do not establish a release percentile. Installed admin measurements, qualification of full ledger backfill, and actual financial publication to visible-frame timing remain open.
