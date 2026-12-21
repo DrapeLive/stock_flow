@@ -21,6 +21,7 @@ from apps.business.test_phase_one_cutover import headers
 from apps.customers.models import Customer
 from apps.orders.models import Order
 from apps.sync.events import record_change
+from apps.sync.models import SyncChange
 from apps.sync.visibility import visible_changes
 
 from . import test_activation as fixtures, test_financial_capture as finance, test_voucher_history as vouchers
@@ -399,14 +400,32 @@ class FinancialReportingTests(fixtures.ActivationFixture):
         self.assertNotEqual(refreshed["rows"][0]["ledger_history"]["revision"], changed_revision)
         assigned = page(self.agent.user)
         self.assertEqual([row["id"] for row in assigned["rows"]], [self.customer.pk])
-        self.assertNotIn("ledger_history", assigned["rows"][0])
+        self.assertEqual(assigned["rows"][0]["ledger_history"]["ledger_id"], self.ledger.pk)
+        self.assertNotEqual(assigned["scope"], first["scope"])
         other = Agent.objects.create(user=fixtures.user(self.brand, "projection-other", role="AGENT"))
         self.assertEqual(page(other.user, since=first["cursor"], scope=first["scope"])["mode"], "reset")
+        self.assertEqual(page(other.user, since=assigned["cursor"], scope=assigned["scope"])["mode"], "reset")
         self.assertEqual(page(other.user)["rows"], [])
         self.assertEqual(page(other.user, snapshot=first["next_snapshot"])["mode"], "reset")
 
         self.capture_balances([self.row("32000.00")])
         self.assertEqual(page(since=changed["cursor"], scope=first["scope"])["mode"], "reset")
+
+        assigned = page(self.agent.user)
+        revoked = self.admin_api().delete(f"/api/tally/assignments/{self.assignment.pk}/",
+                                         **headers(self.brand))
+        self.assertEqual(revoked.status_code, 204)
+        removed = page(self.agent.user, since=assigned["cursor"], scope=assigned["scope"])
+        self.assertEqual(removed["mode"], "reset")
+        self.assertNotIn("offline_entitlement", removed)
+        self.assertTrue(SyncChange.objects.filter(
+            company_id=self.brand.pk, seq__gt=int(assigned["cursor"]),
+            entity="customer", entity_id=str(self.customer.pk),
+            action="invalidated", scope=f"agent:{self.agent.pk}",
+        ).exists())
+        self.assertEqual(page(self.agent.user)["rows"], [])
+        self.assertEqual(self.get(f"ledgers/{self.ledger.pk}/statement/", actor=self.agent.user,
+                                  params={"customer": self.customer.pk}).status_code, 404)
 
     def test_native_outstanding_pages_are_exact_revision_bound_and_scoped(self):
         bills = [self.bill(f"Page bill {n:03}", "15.25" if n != 3 else "-10.50",

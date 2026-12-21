@@ -162,9 +162,12 @@ def customer_finance(request, limit):
             component="ledgers", recovery_reason="", publication__status="COMPLETED",
         )
         master_epoch = masters.values_list("source__epoch", flat=True).first()
+        # Refresh existing agent projections once to populate their newly eligible
+        # history targets while keeping administrator generations stable.
+        history_format = "ledger-history-agent-1" if agent_id else "ledger-history-2"
         generation = canonical_hash([connection_id, checkpoint.get("epoch"), master_epoch,
                                      checkpoint.get("period_start"), checkpoint.get("period_end"),
-                                     "ledger-history-2"])
+                                     history_format])
         scope = f"{scope}:{generation}"
         queryset = authorized_customers(actor, company_id=company.pk)
         paged_bills = request.query_params.get("bill_pages") == "1"
@@ -180,7 +183,7 @@ def customer_finance(request, limit):
                                             connection_id=connection_id, include_activity=False,
                                             include_bill_identity=paged_bills)
             tracking = masters.values_list("evidence__records", flat=True).first() or {}
-            history = ledger_associations(company, people) if actor.role == "ADMIN" else {}
+            history = ledger_associations(company, people)
             history_versions = {}
             history_floor = 0
             if history:
