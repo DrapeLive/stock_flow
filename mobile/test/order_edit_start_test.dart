@@ -66,6 +66,7 @@ void main() {
     await resetTestInfra();
     container = makeTestContainer();
     seedAdminSession();
+    ApiClient.setToken('test-access');
     // The session is a process-wide singleton that is only released when the
     // edit screen pops, so a test that never navigates would leak its order id
     // into the next one.

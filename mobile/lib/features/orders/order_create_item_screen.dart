@@ -315,7 +315,9 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
           read != _read ||
           revision != ApiClient.commercialReadRevision.value) return;
       final failure = switch (e) {
-        ParallelWaitError(errors: (final AsyncError? draft, final AsyncError? item)) =>
+        ParallelWaitError(
+          errors: (final AsyncError? draft, final AsyncError? item)
+        ) =>
           draft?.error ?? item?.error ?? e,
         _ => e,
       };
@@ -442,6 +444,7 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
     final orderId = OrderDraftSession.orderId;
     final local = OrderDraftSession.localFor(widget.customerId);
     final variant = _selectedVariant;
@@ -475,6 +478,52 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
       return;
     }
 
+    if (local == null && orderId != null) {
+      if (OrderDraftSession.mutating ||
+          OrderDraftSession.refreshNeeded ||
+          ApiClient.commercialRefreshPending) return;
+      final existing = _existingItem(variant.id, group);
+      final before = OrderDraftSession.cartItems ?? _items;
+      final quantity = _quantity;
+      final line = existing?.copyWith(quantity: quantity) ??
+          OrderItem(
+            id: -1,
+            variant: variant.id,
+            variantDisplayOrder: variant.displayOrder ?? '',
+            variantQrCode: variant.qrCode,
+            variantImage: variant.image,
+            itemName: _data?.name,
+            itemPrice: _data?.price,
+            sizeGroup: group,
+            quantity: quantity,
+            pieceCount: pieceCountFor(group),
+          );
+      List<OrderItem> withLine(OrderItem replacement) => [
+            for (final row in before)
+              if (row.id == existing?.id) replacement else row,
+            if (existing == null) replacement,
+          ];
+      unawaited(OrderDraftSession.mutate(
+        draftId: orderId,
+        before: before,
+        optimistic: withLine(line),
+        write: () async {
+          final confirmed = existing == null
+              ? await repos.order.addItem(orderId,
+                  qrCode: variant.qrCode!,
+                  quantity: quantity,
+                  sizeGroup: group,
+                  expectedAbsent: true)
+              : await repos.order.updateItem(
+                  existing.id, {'quantity': quantity},
+                  draftOrderId: orderId);
+          return confirmed == null ? null : withLine(confirmed);
+        },
+      ));
+      _back();
+      return;
+    }
+
     setState(() {
       _validationError = null;
       _submitting = true;
@@ -486,18 +535,6 @@ class _OrderCreateItemScreenState extends ConsumerState<OrderCreateItemScreen> {
         if (mounted)
           AppToast.success(
               context, existing == null ? 'Item Added' : 'Item Updated');
-      } else if (existing != null) {
-        await repos.order.updateItem(existing.id, {'quantity': _quantity},
-            draftOrderId: orderId);
-        if (mounted) AppToast.success(context, 'Item Updated');
-      } else {
-        await repos.order.addItem(
-          orderId!,
-          qrCode: variant.qrCode!,
-          quantity: _quantity,
-          sizeGroup: group,
-        );
-        if (mounted) AppToast.success(context, 'Item Added');
       }
       if (mounted) _back();
     } catch (e) {

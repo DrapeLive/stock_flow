@@ -66,6 +66,10 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       _isEdit ? null : OrderDraftSession.localFor(widget.customerId);
   List<OrderItem> _localItems = const [];
   int _draftRead = 0;
+  bool _checkingCart = false;
+  bool get _cartBusy =>
+      _local == null &&
+      (OrderDraftSession.mutating || OrderDraftSession.refreshNeeded);
 
   Customer? _customer;
   Order? _order;
@@ -101,11 +105,20 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       ApiClient.commercialReadRevision.addListener(_refreshLocal);
       CatalogueSync.directory.directoryRevision.addListener(_refreshLocal);
       SyncSignals.instance.customers.addListener(_refreshLocal);
+    } else {
+      OrderDraftSession.cartRevision.addListener(_onCartMutation);
+      ApiClient.commercialReadRevision.addListener(_onCartScopeChanged);
+      ref.listenManual(connectivityProvider, (before, after) {
+        if (before?.valueOrNull == false && after.valueOrNull == true) {
+          _reloadOrder();
+        }
+      });
     }
     _load();
     _loadTransports();
     SyncSignals.instance.transports.addListener(_refreshTransportOptions);
-    CatalogueSync.transports.directoryRevision.addListener(_readTransportOptions);
+    CatalogueSync.transports.directoryRevision
+        .addListener(_readTransportOptions);
   }
 
   @override
@@ -123,19 +136,38 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
     ApiClient.commercialReadRevision.removeListener(_refreshLocal);
     CatalogueSync.directory.directoryRevision.removeListener(_refreshLocal);
     SyncSignals.instance.customers.removeListener(_refreshLocal);
+    OrderDraftSession.cartRevision.removeListener(_onCartMutation);
+    ApiClient.commercialReadRevision.removeListener(_onCartScopeChanged);
     SyncSignals.instance.transports.removeListener(_refreshTransportOptions);
-    CatalogueSync.transports.directoryRevision.removeListener(_readTransportOptions);
+    CatalogueSync.transports.directoryRevision
+        .removeListener(_readTransportOptions);
     _notesController.dispose();
     super.dispose();
   }
 
-  /// Re-fetch the draft whenever the scanner/item picker above pops back to
-  /// this screen so a freshly added or updated line (and the total sets /
-  /// pieces / value derived from it) shows immediately. Without this the
-  /// screen would keep showing its stale, still-empty initState snapshot.
   @override
   void didPopNext() {
-    _reloadOrder();
+    if (_local != null) _loadLocal();
+  }
+
+  void _onCartScopeChanged() {
+    if (_draftScope == null ||
+        _draftScope == ApiClient.commercialReadRevision.value) return;
+    OrderDraftSession.clear();
+    setState(() {
+      _customer = null;
+      _order = null;
+      _ready = false;
+      _loadError =
+          const _LoadError.error('Reopen the draft in the current workspace.');
+    });
+  }
+
+  void _onCartMutation() {
+    if (!mounted || _order == null || _order!.id != OrderDraftSession.orderId)
+      return;
+    setState(() {});
+    if (OrderDraftSession.refreshNeeded) _reloadOrder();
   }
 
   void _refreshTransportOptions() => _loadTransports(forceRefresh: true);
@@ -150,7 +182,8 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
         _transports = transports;
         _transportsAvailable = true;
         if (_preferredTransport != null &&
-            !transports.any((transport) => transport.id == _preferredTransport)) {
+            !transports
+                .any((transport) => transport.id == _preferredTransport)) {
           _preferredTransport = null;
         }
       });
@@ -205,6 +238,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
   Future<void> _load() async {
     if (_local != null) return _loadLocal(initial: true);
     final orderId = _orderId;
+    final scope = ApiClient.commercialReadRevision.value;
     if (orderId == null) {
       setState(() {
         _loadError = const _LoadError.notfound();
@@ -216,6 +250,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       // In edit mode the customer is resolved from the order itself (the route
       // only carries the order id), so fetch it first.
       final editOrder = _isEdit ? await repos.order.getOne(orderId) : null;
+      if (!mounted || scope != ApiClient.commercialReadRevision.value) return;
       final customerId = _isEdit ? editOrder!.customer.id : widget.customerId;
       OrderDraftSession.start(orderId: orderId, customerId: customerId);
 
@@ -223,16 +258,18 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
         repos.customer.getOne(customerId),
         _isEdit ? Future<Order>.value(editOrder!) : repos.order.getOne(orderId),
       ]);
-      if (!mounted) return;
+      if (!mounted || scope != ApiClient.commercialReadRevision.value) return;
       final customer = results[0] as Customer;
       final order = results[1] as Order;
       if (!_isEdit && customerId != order.customer.id) {
-        throw const FormatException('This draft belongs to a different customer.');
+        throw const FormatException(
+            'This draft belongs to a different customer.');
       }
+      OrderDraftSession.replaceCart(order.items);
       setState(() {
         _customer = customer;
         _order = order;
-        _draftScope = ApiClient.commercialReadRevision.value;
+        _draftScope = scope;
         _detailsRevision = order.detailsRevision;
         _preferredTransport =
             order.preferredTransport ?? customer.preferredTransport;
@@ -311,7 +348,8 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
             orderId == _orderId &&
             draftScope == ApiClient.commercialReadRevision.value &&
             ApiClient.mapError(error).statusCode == 409) {
-          AppToast.error(context, 'Order details changed. Reload before saving these changes.');
+          AppToast.error(context,
+              'Order details changed. Reload before saving these changes.');
         }
       }
     });
@@ -331,7 +369,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
   /// control returns to the order status screen (which reloads).
   Future<void> _finishEdit() async {
     final orderId = OrderDraftSession.orderId;
-    if (orderId == null || _placing) return;
+    if (orderId == null || _placing || _cartBusy) return;
     _saveDebounce?.cancel();
     setState(() => _placing = true);
     try {
@@ -409,8 +447,9 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       return;
     }
     final orderId = _order?.id;
-    if (_placing || orderId == null || orderId != _orderId) return;
-    final duplicates = computeDuplicateGroups(_order!.items);
+    if (_placing || _cartBusy || orderId == null || orderId != _orderId) return;
+    final duplicates =
+        computeDuplicateGroups(OrderDraftSession.cartItems ?? _order!.items);
     if (duplicates.isNotEmpty) {
       final proceed = await _confirmMerge(duplicates);
       if (proceed != true || !mounted || _placing) return;
@@ -421,6 +460,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
   }
 
   Future<void> _place(int orderId, {bool mergeDuplicates = false}) async {
+    if (_placing || _cartBusy || orderId != _orderId) return;
     setState(() => _placing = true);
     try {
       _saveDebounce?.cancel();
@@ -428,7 +468,8 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       if (!mounted ||
           orderId != _orderId ||
           _draftScope != ApiClient.commercialReadRevision.value) {
-        throw const FormatException('Reopen the draft in the current workspace.');
+        throw const FormatException(
+            'Reopen the draft in the current workspace.');
       }
       await repos.order.place(
         orderId,
@@ -467,7 +508,10 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
 
   Future<void> _deleteItem(OrderItem item) async {
     final orderId = OrderDraftSession.orderId;
-    if (_local?.pending == true || (orderId == null && _local == null)) return;
+    if (_cartBusy ||
+        _placing ||
+        _local?.pending == true ||
+        (orderId == null && _local == null)) return;
     final ok = await confirmDialog(
       context,
       title: 'Remove item?',
@@ -475,14 +519,26 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       confirmLabel: 'Remove',
       destructive: true,
     );
-    if (!ok) return;
+    if (!ok || !mounted || _cartBusy || orderId != _orderId && orderId != null)
+      return;
     try {
       if (_local case final LocalOrderDraft draft) {
         await draft.remove(item.id);
+        await _loadLocal();
       } else {
-        await repos.order.deleteItem(orderId!, item.id);
+        final before = OrderDraftSession.cartItems ?? _order!.items;
+        final remaining = before.where((line) => line.id != item.id).toList();
+        final draftId = orderId!;
+        await OrderDraftSession.mutate(
+          draftId: draftId,
+          before: before,
+          optimistic: remaining,
+          write: () async {
+            await repos.order.deleteItem(draftId, item.id);
+            return remaining;
+          },
+        );
       }
-      await _reloadOrder();
     } catch (e) {
       if (mounted) {
         AppToast.error(context, e.toString().replaceFirst('Exception: ', ''));
@@ -492,16 +548,46 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
 
   Future<void> _reloadOrder() async {
     if (_local != null) return _loadLocal();
-    final orderId = OrderDraftSession.orderId;
-    if (orderId == null) return;
-    final order = await repos.order.getOne(orderId);
-    if (mounted) setState(() => _order = order);
+    final orderId = _orderId;
+    if (orderId == null || _checkingCart || OrderDraftSession.mutating) return;
+    final scope = ApiClient.commercialReadRevision.value;
+    final cartRevision = OrderDraftSession.cartRevision.value;
+    bool current() =>
+        mounted &&
+        orderId == _orderId &&
+        scope == ApiClient.commercialReadRevision.value;
+    _checkingCart = true;
+    try {
+      final order = await repos.order.getOne(orderId);
+      if (!current() || cartRevision != OrderDraftSession.cartRevision.value)
+        return;
+      OrderDraftSession.replaceCart(order.items);
+      setState(() => _order = order);
+    } catch (error) {
+      if (!current()) return;
+      final failure = ApiClient.mapError(error);
+      if ({401, 403, 404, 409}.contains(failure.statusCode)) {
+        OrderDraftSession.clear();
+        setState(() {
+          _order = null;
+          _ready = false;
+          _loadError = failure.statusCode == 404
+              ? const _LoadError.notfound()
+              : _LoadError.error(failure.message);
+        });
+      }
+    } finally {
+      _checkingCart = false;
+    }
   }
 
-  void _addItem() =>
-      context.push('/admin/order/new/$_effectiveCustomerId/scan');
+  void _addItem() {
+    if (_cartBusy || _placing) return;
+    context.push('/admin/order/new/$_effectiveCustomerId/scan');
+  }
 
   void _editItem(OrderItem item) {
+    if (_cartBusy || _placing) return;
     final qr = item.variantQrCode ??
         item.item?.variants
             .where((variant) => variant.id == item.variant)
@@ -569,7 +655,8 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       }
       return;
     }
-    final items = _order?.items ?? const <OrderItem>[];
+    final items =
+        OrderDraftSession.cartItems ?? _order?.items ?? const <OrderItem>[];
     if (items.isNotEmpty) {
       final leave = await confirmDialog(
         context,
@@ -616,7 +703,9 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
           _errorScaffold(const _LoadError.error('Order unavailable.')));
     }
 
-    final items = _local == null ? order!.items : _localItems;
+    final items = _local == null
+        ? OrderDraftSession.cartItems ?? order!.items
+        : _localItems;
     final totalSets = items.fold<int>(0, (sum, i) => sum + i.quantity);
     final totalPieces =
         items.fold<int>(0, (sum, i) => sum + i.quantity * (i.pieceCount ?? 1));
@@ -635,6 +724,17 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
           children: [
             _header(items.length),
             const OfflineBanner(),
+            if (_local == null && OrderDraftSession.mutating)
+              const LinearProgressIndicator(minHeight: 2),
+            if (_local == null && OrderDraftSession.mutationError != null)
+              ListTile(
+                title: Text(OrderDraftSession.mutationError!),
+                trailing: OrderDraftSession.refreshNeeded
+                    ? TextButton(
+                        onPressed: _reloadOrder,
+                        child: const Text('Check draft'))
+                    : null,
+              ),
             if (_local != null &&
                 (ref.watch(connectivityProvider).valueOrNull == false ||
                     _local.pending))
@@ -977,7 +1077,8 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
               ? _preferredTransport
               : null,
           isExpanded: true,
-          decoration: _fieldDecoration('None').copyWith(helperText: switch (_transportsAvailable) {
+          decoration: _fieldDecoration('None').copyWith(
+              helperText: switch (_transportsAvailable) {
             null => 'Loading transport options…',
             false => 'Transport options are unavailable.',
             true => null,
@@ -987,10 +1088,12 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
             for (final t in _transports)
               DropdownMenuItem<int?>(value: t.id, child: Text(t.name)),
           ],
-          onChanged: _transportsAvailable != true ? null : (v) {
-            setState(() => _preferredTransport = v);
-            _scheduleSave();
-          },
+          onChanged: _transportsAvailable != true
+              ? null
+              : (v) {
+                  setState(() => _preferredTransport = v);
+                  _scheduleSave();
+                },
         ),
       ],
     );
@@ -1027,7 +1130,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
             StockFlowButton(
               label: 'Add Item',
               icon: const Icon(Icons.add, size: 16, color: Colors.white),
-              onPressed: _local?.pending == true ? null : _addItem,
+              onPressed: _local?.pending == true || _cartBusy ? null : _addItem,
               expand: false,
             ),
           ],
@@ -1101,13 +1204,16 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
           ),
           const SizedBox(height: 16),
           StockFlowButton(
-            label: _isEdit ? 'Save Order' :
-                _local != null && ref.watch(connectivityProvider).valueOrNull == false
-                    ? 'Queue for submission' : 'Place Order',
+            label: _isEdit
+                ? 'Save Order'
+                : _local != null &&
+                        ref.watch(connectivityProvider).valueOrNull == false
+                    ? 'Queue for submission'
+                    : 'Place Order',
             loading: _placing,
             icon: const Icon(Icons.check_circle_outline,
                 size: 18, color: Colors.white),
-            onPressed: _placing ? null : _footerAction,
+            onPressed: _placing || _cartBusy ? null : _footerAction,
           ),
         ],
       ),

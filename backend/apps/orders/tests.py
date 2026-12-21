@@ -2189,6 +2189,11 @@ class AdminDraftEndToEndTests(DraftTestBase):
         line = draft.items.get()
         self.assertTrue(line.stock_reserved)
         self.assertEqual(self._stock(self.variant), 3)
+        self.assertEqual(response.data["item"]["id"], line.pk)
+        duplicate = self.client.post(path, {**body, "expected_absent": True}, format="json")
+        self.assertEqual(duplicate.status_code, 409, duplicate.data)
+        self.assertEqual(draft.items.count(), 1)
+        self.assertEqual(self._stock(self.variant), 3)
         for quantity, expected in ((4, 1), (1, 4)):
             response = self.client.patch(
                 f"/api/orders/order-items/{line.pk}/", {"quantity": quantity}, format="json",

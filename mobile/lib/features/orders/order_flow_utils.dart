@@ -4,6 +4,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import '../../core/api/api_client.dart';
 import '../../core/config/app_config.dart';
 import '../../core/utils/piece_counts.dart';
@@ -62,23 +64,87 @@ class OrderDraftSession {
   static int? orderId;
   static int? customerId;
   static LocalOrderDraft? local;
+  static final cartRevision = ValueNotifier<int>(0);
+  static List<OrderItem>? cartItems;
+  static bool mutating = false;
+  static bool refreshNeeded = false;
+  static String? mutationError;
+  static Object _binding = Object();
+
+  static Future<void> mutate({
+    required int draftId,
+    required List<OrderItem> before,
+    required List<OrderItem> optimistic,
+    required Future<List<OrderItem>?> Function() write,
+  }) async {
+    if (orderId != draftId ||
+        mutating ||
+        refreshNeeded ||
+        ApiClient.commercialRefreshPending) return;
+    final binding = _binding;
+    final scope = ApiClient.commercialReadRevision.value;
+    bool current() =>
+        identical(binding, _binding) &&
+        scope == ApiClient.commercialReadRevision.value;
+    mutating = true;
+    mutationError = null;
+    cartItems = optimistic;
+    cartRevision.value++;
+    try {
+      final confirmed = await write();
+      if (!current()) return;
+      cartItems = confirmed ?? before;
+      refreshNeeded = confirmed == null;
+    } catch (error) {
+      if (!current()) return;
+      final failure = ApiClient.mapError(error);
+      cartItems = before;
+      mutationError = failure.message;
+      refreshNeeded = failure.isNetwork ||
+          failure.statusCode == null ||
+          failure.statusCode == 404 ||
+          failure.statusCode == 409 ||
+          (failure.statusCode ?? 0) >= 500;
+    } finally {
+      if (identical(binding, _binding)) {
+        mutating = false;
+        cartRevision.value++;
+      }
+    }
+  }
+
+  static void replaceCart(List<OrderItem> items) {
+    cartItems = items;
+    refreshNeeded = false;
+  }
+
+  static void _resetCart() {
+    _binding = Object();
+    cartItems = null;
+    mutating = false;
+    refreshNeeded = false;
+    mutationError = null;
+  }
 
   static LocalOrderDraft? localFor(int customer) =>
       customer == customerId ? local : null;
 
   static void startLocal(LocalOrderDraft draft) {
+    _resetCart();
     orderId = null;
     customerId = draft.customer.id;
     local = draft;
   }
 
   static void start({required int orderId, required int customerId}) {
+    if (OrderDraftSession.orderId != orderId) _resetCart();
     OrderDraftSession.orderId = orderId;
     OrderDraftSession.customerId = customerId;
     local = null;
   }
 
   static void clear() {
+    _resetCart();
     orderId = null;
     customerId = null;
     local = null;

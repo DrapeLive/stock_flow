@@ -28,7 +28,8 @@ import 'tally_invoice_preparation_screen.dart';
 enum _OrderTab { packing, dispatching }
 
 class OrderStatusScreen extends ConsumerStatefulWidget {
-  const OrderStatusScreen({super.key, required this.orderId, this.archiveDataset});
+  const OrderStatusScreen(
+      {super.key, required this.orderId, this.archiveDataset});
   final int orderId;
   final int? archiveDataset;
 
@@ -80,7 +81,9 @@ class RetainedOrderInvoiceLink extends StatelessWidget {
 }
 
 class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
-  CatalogueSync get _projection => widget.archiveDataset == null ? CatalogueSync.orders : CatalogueSync.orderArchives;
+  CatalogueSync get _projection => widget.archiveDataset == null
+      ? CatalogueSync.orders
+      : CatalogueSync.orderArchives;
   final _firstContent = FirstContentTiming();
   final _firstPacking = FirstContentTiming();
   _OrderTab _tab = _OrderTab.packing;
@@ -117,20 +120,14 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   bool get _anyItemPacked => (_order?.items ?? const [])
       .any((item) => (item.packedQuantity ?? 0) >= (item.pieceCount ?? 1));
 
-  bool get _isDeletable =>
-      !CatalogueSync.isAgent &&
-      (_order?.status == 'PENDING' || _order?.status == 'PACKED');
-
-  bool get _isEditable =>
-      _order?.status == 'PENDING' || _order?.status == 'PACKED';
-
   @override
   void initState() {
     super.initState();
     Perf.start('ostatus');
     _load();
     SyncSignals.instance.transports.addListener(_refreshTransportOptions);
-    CatalogueSync.transports.directoryRevision.addListener(_readTransportOptions);
+    CatalogueSync.transports.directoryRevision
+        .addListener(_readTransportOptions);
     SyncSignals.instance.orderDetails.addListener(_onOrderChanged);
     SyncSignals.instance.invoice.addListener(_onInvoiceChanged);
     if (CatalogueSync.ordersEnabled) {
@@ -152,7 +149,8 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   void dispose() {
     SyncSignals.instance.orderDetails.removeListener(_onOrderChanged);
     SyncSignals.instance.transports.removeListener(_refreshTransportOptions);
-    CatalogueSync.transports.directoryRevision.removeListener(_readTransportOptions);
+    CatalogueSync.transports.directoryRevision
+        .removeListener(_readTransportOptions);
     SyncSignals.instance.invoice.removeListener(_onInvoiceChanged);
     _transportOptions.dispose();
     _invoiceSyncJob.dispose();
@@ -193,7 +191,6 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     } else if (_savingPacking.isNotEmpty) {
       _packingRefreshPending = true;
     } else {
-      if (_retained != null) setState(() => _retained = null);
       _load(keepTab: true, showRetained: false, coalesce: true);
     }
   }
@@ -202,7 +199,8 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     final order = _order;
     if (order != null &&
         order.dispatchInvoiceId != null &&
-        order.dispatchInvoiceId == SyncSignals.instance.invoice.value?.entityId) {
+        order.dispatchInvoiceId ==
+            SyncSignals.instance.invoice.value?.entityId) {
       unawaited(_loadInvoiceSync(order));
     }
   }
@@ -210,12 +208,16 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
   @override
   void didUpdateWidget(covariant OrderStatusScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.archiveDataset != widget.archiveDataset && CatalogueSync.ordersEnabled) {
-      final previous = oldWidget.archiveDataset == null ? CatalogueSync.orders : CatalogueSync.orderArchives;
+    if (oldWidget.archiveDataset != widget.archiveDataset &&
+        CatalogueSync.ordersEnabled) {
+      final previous = oldWidget.archiveDataset == null
+          ? CatalogueSync.orders
+          : CatalogueSync.orderArchives;
       previous.directoryRevision.removeListener(_onRetainedChanged);
       _projection.directoryRevision.addListener(_onRetainedChanged);
     }
-    if (oldWidget.orderId != widget.orderId || oldWidget.archiveDataset != widget.archiveDataset) {
+    if (oldWidget.orderId != widget.orderId ||
+        oldWidget.archiveDataset != widget.archiveDataset) {
       setState(() {
         _order = null;
         _retained = null;
@@ -252,7 +254,8 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
     try {
       final transports =
           await repos.transport.active(forceRefresh: forceRefresh);
-      if (mounted && orderId == widget.orderId &&
+      if (mounted &&
+          orderId == widget.orderId &&
           revision == ApiClient.commercialReadRevision.value) {
         _transportOptions.value = transports;
         setState(() {
@@ -292,61 +295,72 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         revision == ApiClient.commercialReadRevision.value &&
         (scope == null || scope == ApiClient.workspace);
     final localOnly = widget.archiveDataset != null ||
-        (CatalogueSync.ordersEnabled && ref.read(connectivityProvider).valueOrNull == false);
+        (CatalogueSync.ordersEnabled &&
+            ref.read(connectivityProvider).valueOrNull == false);
     Future<void> loadSaved() async {
-        try {
-          final saved =
-              await _projection.readOrderDetail(widget.orderId, archiveDataset: widget.archiveDataset);
-          if (!current() ||
-              _order != null ||
-              revision != ApiClient.commercialReadRevision.value) {
-            return;
+      try {
+        final saved = await _projection.readOrderDetail(widget.orderId,
+            archiveDataset: widget.archiveDataset);
+        if (!current() ||
+            _order != null ||
+            revision != ApiClient.commercialReadRevision.value) {
+          return;
+        }
+        _retainedExpiry?.cancel();
+        final retained = saved == null
+            ? null
+            : (
+                order: Order.fromJson(saved.payload),
+                payload: saved.payload,
+                savedAt: saved.savedAt,
+              );
+        setState(() {
+          _retained = retained;
+          if (!keepTab &&
+              _tab == _OrderTab.packing &&
+              {'PACKED', 'DISPATCHED'}.contains(retained?.order.status)) {
+            _tab = _OrderTab.dispatching;
           }
-          _retainedExpiry?.cancel();
-          final retained = saved == null
-              ? null
-              : (
-                  order: Order.fromJson(saved.payload),
-                  payload: saved.payload,
-                  savedAt: saved.savedAt,
-                );
-          setState(() {
-            _retained = retained;
-            if (localOnly) {
-              _loading = false;
-              _error = saved == null ? 'This order has not been saved for offline viewing or access has expired.' : null;
+          if (localOnly) {
+            _loading = false;
+            _error = saved == null
+                ? 'This order has not been saved for offline viewing or access has expired.'
+                : null;
+          }
+        });
+        if (saved == null) return;
+        _retainedExpiry = Timer(
+          Duration(
+              milliseconds:
+                  saved.expiresAt - DateTime.now().millisecondsSinceEpoch),
+          () {
+            if (mounted && identical(_retained, retained)) {
+              setState(() {
+                _retained = null;
+                _error = 'Reconnect to verify access to this order.';
+                _loading = false;
+              });
             }
-          });
-          if (saved == null) return;
-          _retainedExpiry = Timer(
-            Duration(
-                milliseconds:
-                    saved.expiresAt - DateTime.now().millisecondsSinceEpoch),
-            () {
-              if (mounted && identical(_retained, retained)) {
-                setState(() {
-                  _retained = null;
-                  _error = 'Reconnect to verify access to this order.';
-                  _loading = false;
-                });
-              }
-            },
-          );
-        } catch (_) {
-          if (current() && localOnly) setState(() {
+          },
+        );
+      } catch (_) {
+        if (current() && localOnly)
+          setState(() {
             _retained = null;
             _loading = false;
             _error = 'Saved order details are unavailable.';
           });
-        }
+      }
     }
+
     if (localOnly) {
       if (_order != null) setState(() => _order = null);
       await loadSaved();
       if (_activeLoad?.read == read) _activeLoad = null;
       return;
     }
-    if (showRetained && _order == null && CatalogueSync.ordersEnabled) unawaited(loadSaved());
+    if (showRetained && _order == null && CatalogueSync.ordersEnabled)
+      unawaited(loadSaved());
     try {
       final order =
           await repos.order.getOne(widget.orderId, retainDetail: true);
@@ -394,7 +408,8 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
 
   Future<void> _loadInvoiceSync(Order order) async {
     final invoiceId = order.dispatchInvoiceId;
-    if (invoiceId == null || CatalogueSync.isAgent ||
+    if (invoiceId == null ||
+        CatalogueSync.isAgent ||
         ApiClient.commercialRefreshPending) return;
     final revision = ApiClient.commercialReadRevision.value;
     final read = _read;
@@ -640,8 +655,10 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
       final salesOptions =
           await repos.order.dispatchSalesLedgers(orderId, workspace);
       await loadingTransports;
-      if (!mounted || orderId != widget.orderId ||
-          workspace != ApiClient.workspace || ApiClient.commercialRefreshPending) return;
+      if (!mounted ||
+          orderId != widget.orderId ||
+          workspace != ApiClient.workspace ||
+          ApiClient.commercialRefreshPending) return;
       var transport = _dispatchTransport;
       var transportLabel =
           _transports.where((row) => row.id == transport).firstOrNull?.name;
@@ -1290,8 +1307,9 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final role = ref.watch(sessionProvider.select((s) => s?.user.role));
     final saved = _order == null ? _retained : null;
-    if (_loading && _order == null && saved == null) {
+    if (role == null || (_loading && _order == null && saved == null)) {
       return Scaffold(
         backgroundColor: Colors.white,
         body: Column(
@@ -1328,7 +1346,14 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
         ),
       );
     }
-    final isAgent = ref.watch(sessionProvider.select((s) => s?.user.role == 'AGENT'));
+    final isAgent = role == 'AGENT';
+    final knownRole = isAgent || role == 'ADMIN';
+    final activeOrder = widget.archiveDataset == null;
+    final editable = knownRole &&
+        activeOrder &&
+        {'PENDING', 'PACKED'}.contains(order.status);
+    final showForm = knownRole && activeOrder && order.status != 'DRAFT';
+    final live = saved == null && !ApiClient.commercialRefreshPending;
     final shownItems = isAgent ? order.items : _shownItems(order.items);
     _firstContent.submit('order-detail', context,
         navigationTag: 'tap:order-detail');
@@ -1361,31 +1386,43 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                       _packingItems = null;
                     }),
                   ),
-                if (saved != null)
+                if (saved != null &&
+                    (widget.archiveDataset != null ||
+                        ref.watch(connectivityProvider).valueOrNull == false))
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Text(
                         'Last synced order · ${formatDateTime(DateTime.fromMillisecondsSinceEpoch(saved.savedAt).toIso8601String())}. Reconnect to make changes.'),
                   ),
-                if (saved == null && (_isEditable || _isDeletable))
+                if (editable || showForm)
                   Align(
                     alignment: Alignment.centerRight,
                     child: Padding(
                       padding: const EdgeInsets.only(bottom: 8),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
                         children: [
-                          if (_isEditable)
-                            _OrderEditButton(
+                          if (editable)
+                            _OrderSummaryButton(
+                              label: 'Edit',
+                              icon: Icons.edit_outlined,
                               loading: _editStarting,
-                              onTap: _openEdit,
+                              onTap: live ? _openEdit : null,
                             ),
-                          if (_isEditable && _isDeletable)
-                            const SizedBox(width: 8),
-                          if (_isDeletable)
+                          if (showForm)
+                            _OrderSummaryButton(
+                              label: 'Order form',
+                              icon: Icons.description_outlined,
+                              onTap: live
+                                  ? () => context.push(
+                                      '/admin/order/status/${order.id}/form')
+                                  : null,
+                            ),
+                          if (editable && role == 'ADMIN')
                             _OrderDeleteButton(
                               loading: _deleting,
-                              onTap: _deleteOrder,
+                              onTap: live ? _deleteOrder : null,
                             ),
                         ],
                       ),
@@ -1395,17 +1432,11 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                     order: order,
                     transports: saved == null ? _transports : const [],
                     archiveDataset: widget.archiveDataset),
-                if (saved == null && widget.archiveDataset == null && order.status != 'DRAFT')
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () => context.push('/admin/order/status/${order.id}/form'),
-                      icon: const Icon(Icons.description_outlined),
-                      label: const Text('Order form'),
-                    ),
-                  ),
                 if (saved != null)
-                  for (final invoice in (saved.payload['dispatch_invoices'] as List? ?? const []).whereType<Map>())
+                  for (final invoice
+                      in (saved.payload['dispatch_invoices'] as List? ??
+                              const [])
+                          .whereType<Map>())
                     RetainedOrderInvoiceLink(
                       invoice: invoice,
                       customerId: order.customer.id,
@@ -1444,14 +1475,13 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                   isPackingMode: _packingMode,
                   busy: _packingBusy,
                   onTogglePackingMode:
-                      saved == null && !isAgent
-                          ? _togglePackingMode
-                          : null,
+                      saved == null && !isAgent ? _togglePackingMode : null,
                 ),
                 ...shownItems.map(
                   (item) => _OrderItemRowView(
                     item: item,
-                    isPacking: saved == null && !isAgent &&
+                    isPacking: saved == null &&
+                        !isAgent &&
                         _packingMode &&
                         _tab == _OrderTab.packing,
                     onTogglePacked: () {
@@ -1675,7 +1705,7 @@ class _OrderDetailHeader extends StatelessWidget {
 class _OrderDeleteButton extends StatelessWidget {
   const _OrderDeleteButton({required this.loading, required this.onTap});
   final bool loading;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1717,13 +1747,23 @@ class _OrderDeleteButton extends StatelessWidget {
   }
 }
 
-class _OrderEditButton extends StatelessWidget {
-  const _OrderEditButton({required this.onTap, this.loading = false});
-  final VoidCallback onTap;
+class _OrderSummaryButton extends StatelessWidget {
+  const _OrderSummaryButton({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.loading = false,
+  });
+  final String label;
+  final IconData icon;
+  final VoidCallback? onTap;
   final bool loading;
 
   @override
   Widget build(BuildContext context) {
+    final color = onTap == null
+        ? Theme.of(context).disabledColor
+        : Theme.of(context).colorScheme.primary;
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: loading ? null : onTap,
@@ -1740,19 +1780,17 @@ class _OrderEditButton extends StatelessWidget {
               const SizedBox(
                 width: 14,
                 height: 14,
-                child: CircularProgressIndicator(
-                    strokeWidth: 2, color: Color(0xFF4F46E5)),
+                child: CircularProgressIndicator(strokeWidth: 2),
               )
             else
-              const Icon(Icons.edit_outlined,
-                  size: 16, color: Color(0xFF4F46E5)),
+              Icon(icon, size: 16, color: color),
             const SizedBox(width: 6),
             Text(
-              'Edit',
+              label,
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
-                color: Color(0xFF4F46E5),
+                color: color,
               ),
             ),
           ],
@@ -1834,7 +1872,8 @@ class _OrderTabs extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _OrderSummaryCard extends StatelessWidget {
-  const _OrderSummaryCard({required this.order, required this.transports, this.archiveDataset});
+  const _OrderSummaryCard(
+      {required this.order, required this.transports, this.archiveDataset});
   final Order order;
   final List<Transport> transports;
   final int? archiveDataset;
@@ -1843,8 +1882,9 @@ class _OrderSummaryCard extends StatelessWidget {
     if (archiveDataset == null) {
       context.push('/admin/order/status/$id');
     } else {
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) =>
-          OrderStatusScreen(orderId: id, archiveDataset: archiveDataset)));
+      Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) =>
+              OrderStatusScreen(orderId: id, archiveDataset: archiveDataset)));
     }
   }
 
@@ -1944,7 +1984,8 @@ class _OrderSummaryCard extends StatelessWidget {
                   if (order.dispatchHistory.isNotEmpty)
                     for (var i = 0; i < order.dispatchHistory.length; i++)
                       TextButton(
-                        onPressed: () => _openBundle(context, order.dispatchHistory[i].id),
+                        onPressed: () =>
+                            _openBundle(context, order.dispatchHistory[i].id),
                         child: Text(
                           'Bundle ${i + 1} · order #${order.dispatchHistory[i].id} · '
                           '${formatInrInt(num.tryParse(order.dispatchHistory[i].totalPrice ?? '') ?? 0)}',

@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:stock_flow_admin/core/api/api_client.dart';
 import 'package:stock_flow_admin/features/orders/order_flow_utils.dart';
 import 'package:stock_flow_admin/models/models.dart';
 
@@ -8,6 +11,55 @@ import 'package:stock_flow_admin/models/models.dart';
 /// that resolution (mirror of the web `getAvailableSizeRanges` /
 /// `getAvailableStockForSizeGroup`).
 void main() {
+  group('server draft cart', () {
+    const pending = OrderItem(id: -1, quantity: 2, variantDisplayOrder: '1');
+    const confirmed = OrderItem(id: 84, quantity: 2, variantDisplayOrder: '1');
+
+    setUp(() => OrderDraftSession.start(orderId: 12, customerId: 4));
+    tearDown(OrderDraftSession.clear);
+
+    test('shows the local change before acknowledgement and commits once',
+        () async {
+      final response = Completer<List<OrderItem>?>();
+      final mutation = OrderDraftSession.mutate(
+        draftId: 12,
+        before: const [],
+        optimistic: const [pending],
+        write: () => response.future,
+      );
+      expect(OrderDraftSession.cartItems, [pending]);
+      await OrderDraftSession.mutate(
+        draftId: 12,
+        before: const [],
+        optimistic: const [pending],
+        write: () async => throw StateError('Duplicate request'),
+      );
+      response.complete([confirmed]);
+      await mutation;
+      expect(OrderDraftSession.cartItems, [confirmed]);
+      expect(OrderDraftSession.refreshNeeded, isFalse);
+      expect(OrderDraftSession.mutationError, isNull);
+    });
+
+    test('rolls back rejection and requires a read after uncertain writes',
+        () async {
+      for (final failure in [
+        ApiException('Insufficient stock', statusCode: 400),
+        ApiException('Connection lost', isNetwork: true),
+      ]) {
+        await OrderDraftSession.mutate(
+          draftId: 12,
+          before: const [confirmed],
+          optimistic: const [],
+          write: () async => throw failure,
+        );
+        expect(OrderDraftSession.cartItems, [confirmed]);
+        expect(OrderDraftSession.mutationError, failure.message);
+        expect(OrderDraftSession.refreshNeeded, failure.isNetwork);
+      }
+    });
+  });
+
   group('availableSizeRanges', () {
     const gentsOrderGroups = [
       'S,M,L,XL,XXL',
@@ -60,8 +112,8 @@ void main() {
         totalStock: 15,
       );
 
-      expect(availableSizeRanges(variant, 'kids', kidsGroups),
-          ['20-24', '20-36']);
+      expect(
+          availableSizeRanges(variant, 'kids', kidsGroups), ['20-24', '20-36']);
     });
 
     test('kids variant with no bucket rows produces no reachable group', () {
@@ -73,8 +125,8 @@ void main() {
         totalStock: 5,
       );
 
-      expect(availableSizeRanges(variant, 'kids', const ['20-24', '38']),
-          isEmpty);
+      expect(
+          availableSizeRanges(variant, 'kids', const ['20-24', '38']), isEmpty);
     });
 
     test('defaults to empty when the variant is missing', () {
@@ -96,8 +148,7 @@ void main() {
     test('returns the minimum per-size stock for a group', () {
       final variant = variantWith(3, 5, 7);
       expect(availableStockForSizeGroup(variant, 'S,M,L,XL', const []), 3);
-      expect(
-          availableStockForSizeGroup(variant, 'S,M,L,XL,XXL', const []), 3);
+      expect(availableStockForSizeGroup(variant, 'S,M,L,XL,XXL', const []), 3);
     });
 
     test('subtracts already-added order items per size', () {
@@ -115,8 +166,7 @@ void main() {
       const overReserved = [
         (sizeGroup: 'S,M,L,XL', quantity: 5),
       ];
-      expect(
-          availableStockForSizeGroup(variant, 'S,M,L,XL', overReserved), 0);
+      expect(availableStockForSizeGroup(variant, 'S,M,L,XL', overReserved), 0);
       expect(availableStockForSizeGroup(variant, '20-38', const []), 0);
       expect(availableStockForSizeGroup(null, 'S,M,L,XL', const []), 0);
     });

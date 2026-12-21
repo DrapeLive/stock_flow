@@ -2514,6 +2514,10 @@ class AddOrderItemView(OrderCommercialWriteMixin, APIView):
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            if serializer.validated_data["expected_absent"] and order.items.filter(
+                variant=variant, size_group=size_group,
+            ).exists():
+                return Response({"error": "This line already exists. Review the current draft."}, status=409)
             order_item = OrderItem(
                 order=order,
                 item=item,
@@ -2541,7 +2545,8 @@ class AddOrderItemView(OrderCommercialWriteMixin, APIView):
             order_item.save()
 
         return Response(
-            {"message": "Item added successfully"}, status=status.HTTP_201_CREATED
+            {"message": "Item added successfully", "item": OrderItemSerializer(order_item).data},
+            status=status.HTTP_201_CREATED,
         )
 
 

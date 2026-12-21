@@ -349,23 +349,27 @@ class OrderRepo {
   }
 
   /// Adds a scanned variant to a DRAFT order (mirrors `orderApi.addItem`).
-  Future<void> addItem(
+  Future<OrderItem?> addItem(
     int orderId, {
     required String qrCode,
     required int quantity,
     required String sizeGroup,
+    bool expectedAbsent = false,
   }) async {
     try {
-      await ApiClient.dio.post(
+      final response = await ApiClient.dio.post(
         '/api/orders/$orderId/add-item/',
         options: _draftWorkspace(orderId),
         data: {
           'qr_code': qrCode,
           'quantity': quantity,
           'size_group': sizeGroup,
+          if (expectedAbsent) 'expected_absent': true,
         },
       );
       await _invalidateOrders();
+      final item = (response.data as Map?)?['item'];
+      return item is Map<String, dynamic> ? OrderItem.fromJson(item) : null;
     } catch (e) {
       throw ApiClient.mapError(e);
     }
@@ -668,15 +672,19 @@ class OrderRepo {
     return asInt(response.data?['details_revision']);
   }
 
-  Future<void> updateItem(int itemId, Map<String, dynamic> body,
+  Future<OrderItem?> updateItem(int itemId, Map<String, dynamic> body,
       {int? draftOrderId}) async {
     try {
-      await ApiClient.dio.patch(
+      final response = await ApiClient.dio.patch(
         '/api/orders/order-items/$itemId/',
         data: body,
         options: draftOrderId == null ? null : _draftWorkspace(draftOrderId),
       );
       await _invalidateOrders();
+      final line = response.data;
+      return line is Map<String, dynamic> && asInt(line['id']) == itemId
+          ? OrderItem.fromJson(line)
+          : null;
     } catch (e) {
       throw ApiClient.mapError(e);
     }
