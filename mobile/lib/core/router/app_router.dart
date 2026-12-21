@@ -21,6 +21,7 @@ import '../../features/orders/order_create_item_screen.dart';
 import '../../features/orders/order_create_scanner_screen.dart';
 import '../../features/orders/order_create_search_screen.dart';
 import '../../features/orders/order_create_screen.dart';
+import '../../features/orders/order_form_screen.dart';
 import '../../features/orders/order_status_screen.dart';
 import '../../features/orders/dispatch_invoice_review_screen.dart';
 import '../../features/tally/tally_diagnostics_screen.dart';
@@ -67,6 +68,7 @@ const _agentRoutes = {
   '/admin/order/new/:id/search', '/admin/order/new/:id/pick/:itemId',
   '/admin/order/new/:id/item/:qr', '/admin/order/status/:id',
   '/admin/order/status/:id/edit',
+  '/admin/order/status/:id/form',
 };
 
 int? _positiveId(String? value) {
@@ -421,6 +423,14 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (c, s) => OrderStatusScreen(
           orderId: int.parse(s.pathParameters['id'] ?? '0'),
         ),
+        routes: [
+          GoRoute(
+            path: 'form',
+            builder: (c, s) => OrderFormScreen(
+              orderId: int.parse(s.pathParameters['id'] ?? '0'),
+            ),
+          ),
+        ],
       ),
       GoRoute(
         path: '/admin/invoice/:id',

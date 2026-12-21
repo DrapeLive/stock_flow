@@ -355,7 +355,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
         OrderDraftSession.clear();
         if (mounted && draft.sameScope) {
           AppToast.success(context, 'Order placed successfully!');
-          context.pushReplacement('/admin/order/status/$orderId');
+          context.go('/admin/order/status/$orderId/form');
         }
       } catch (error) {
         if (mounted)
@@ -396,11 +396,7 @@ class _OrderCreateScreenState extends ConsumerState<OrderCreateScreen>
       OrderDraftSession.clear();
       if (!mounted) return;
       AppToast.success(context, 'Order placed successfully!');
-      final router = GoRouter.of(context);
-      router.go('/admin');
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        router.push('/admin/order/status/$orderId');
-      });
+      context.go('/admin/order/status/$orderId/form');
     } on ApiException catch (e) {
       final items = _outOfStockItems(e.data);
       if (items.isNotEmpty) {

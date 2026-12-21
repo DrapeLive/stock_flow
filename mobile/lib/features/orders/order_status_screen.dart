@@ -1380,6 +1380,15 @@ class _OrderStatusScreenState extends ConsumerState<OrderStatusScreen> {
                     ),
                   ),
                 _OrderSummaryCard(order: order, transports: transports, archiveDataset: widget.archiveDataset),
+                if (saved == null && widget.archiveDataset == null && order.status != 'DRAFT')
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => context.push('/admin/order/status/${order.id}/form'),
+                      icon: const Icon(Icons.description_outlined),
+                      label: const Text('Order form'),
+                    ),
+                  ),
                 if (saved != null)
                   for (final invoice in (saved.payload['dispatch_invoices'] as List? ?? const []).whereType<Map>())
                     RetainedOrderInvoiceLink(
