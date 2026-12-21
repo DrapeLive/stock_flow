@@ -4,6 +4,14 @@ $script = Join-Path $PSScriptRoot '../src/StockFlowTallyAgent.Desktop/TallyNetwo
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$errors)
 if ($errors) { throw ($errors | Out-String) }
+$roleCheck = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and
+        $node.Member.Extent.Text -eq 'IsInRole'
+}, $true)
+if (!$roleCheck -or $roleCheck.Arguments[0].Extent.Text -ne '[Security.Principal.WindowsBuiltInRole]::Administrator') {
+    throw 'Firewall changes require the built-in administrator role on the current Windows token.'
+}
 Add-Type -AssemblyName System.Numerics
 foreach ($name in 'ConvertTo-Number','ConvertTo-Address','Get-Range','Get-Plan','Read-Expiry','Normalize-Devices','Get-LiveDevices','Test-TrustedOverlap') {
     $declaration = $ast.Find({

@@ -308,7 +308,7 @@ if ($Operation -eq 'Inspect') {
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-if (!([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole('Administrator')) {
+if (!([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Windows administrator approval is required.'
 }
 $mutex = [Threading.Mutex]::new($false, "Global\$prefix")
