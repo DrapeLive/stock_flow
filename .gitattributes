@@ -1,0 +1,2 @@
+# Linux container startup scripts must survive Windows checkouts.
+backend/scripts/runtime-entrypoint.sh text eol=lf
