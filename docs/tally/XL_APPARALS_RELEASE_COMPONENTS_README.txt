@@ -2,6 +2,7 @@ XL Apparals first-release components - local staging only
 
 The Backend, Web and Android folders contain deployment candidates, not an
 authorization to deploy. Verify each file against SHA256SUMS.txt before use.
+Release source commit: b2069216 on tally-integration.
 
 Backend
 -------
