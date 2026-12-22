@@ -33,6 +33,8 @@ The production issuer must come from the approved deployment secret store. The l
 Use the committed release revision throughout. Stage the single configurable customer MSI through the approved publisher and runtime inputs documented in the recovery runbook. Keep the test MSI restricted to the test backend. Supply the Android signing variables through the approved runner as documented in [Android release signing](PHASE_13_S03_ANDROID_RELEASE_SIGNING.md).
 
 ```powershell
+$approvedApiOrigin = 'https://backend.xlapparals.in'
+
 # Android. Run from mobile after setting the approved HTTPS API origin.
 flutter build apk --release --dart-define="API_BASE_URL=$approvedApiOrigin" `
     --dart-define=REALTIME_SYNC=true --dart-define=LOCAL_CATALOGUE=true `
@@ -40,6 +42,12 @@ flutter build apk --release --dart-define="API_BASE_URL=$approvedApiOrigin" `
     --dart-define=LOCAL_FINANCIAL=true --dart-define=ROTATING_SESSIONS=true
 & $aapt dump badging $productionApk
 & $apksigner verify --print-certs $productionApk
+
+# Windows. Run from the repository root with the approved publisher and runtime.
+& ./tally-agent/publish/Build-ConnectorInstaller.ps1 `
+    -BackendOrigin $approvedApiOrigin -Output $releaseOutput -Version $approvedConnectorVersion `
+    -PublisherThumbprint $approvedPublisherThumbprint -TimestampUrl $approvedTimestampUrl `
+    -SqlCipherLibrary $approvedCipherDll -SqlCipherSha256 $approvedCipherSha256 -SignTool $signTool
 
 # Web. Run from frontend with the locked dependencies installed.
 $env:NEXT_PUBLIC_BROWSER_SESSION='true'
@@ -51,6 +59,8 @@ npm.cmd run build
 ```
 
 Compare APK package ID, approved signing fingerprint and version to the release record. Record all artifact digests. Serve the web build with `/api/` and `/ws/` on its own HTTPS origin. Keep browser financial retention online-only and prevent caching private responses. Route WSS to ASGI with Redis and cursor recovery. Verify the signed native entitlement caps authorized access at eight hours and preserves offline continuity and scope checks.
+
+Distribute the signed connector MSI. It contains the signed desktop EXE, protected verifier and approved SQLCipher runtime. The EXE is part of the installed payload.
 
 Local candidates are under `D:\dev-cache\stockflow-development-builds\xl-apparals-first-production-local`.
 
