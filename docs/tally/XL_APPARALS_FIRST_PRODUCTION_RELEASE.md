@@ -70,6 +70,25 @@ The Samsung showed the authorized Tally overview and completion feedback, opened
 
 ## Backend cutover and rollback
 
+### Provision database roles after migration
+
+Run this on the authorized deployment database after the owner applies the migrations and before starting the application services. Use the approved PostgreSQL provisioning administrator with role management, grant and session logging permissions. Supply that login’s password through a mounted secret referenced by `DB_PASSWORD_FILE`. Mount the runtime and reviewer passwords from the deployment secret store. Use distinct randomly generated passwords and distinct role names reserved for this database. Keep the owner and provisioning credentials out of the web, worker and scheduler containers.
+
+```sh
+python manage.py provision_tally_roles \
+  --expected-database "$APPROVED_DATABASE" \
+  --runtime-role "$APPROVED_RUNTIME_ROLE" --runtime-password-file /run/secrets/stockflow_runtime \
+  --reviewer-role "$APPROVED_REVIEWER_ROLE" --reviewer-password-file /run/secrets/stockflow_reviewer
+```
+
+Configure the application services with `DB_USER` set to the runtime role and `DB_PASSWORD_FILE=/run/secrets/stockflow_runtime`. For durable onboarding, set `TALLY_DURABLE_ONBOARDING_ENABLED=True`, `TALLY_AUTHORITY_DB_USER` to the reviewer role and `TALLY_AUTHORITY_DB_PASSWORD_FILE=/run/secrets/stockflow_reviewer`. Remove plaintext password variables after mounting their replacements. Keep secret sources outside the repository and restrict their access to the deployment operator and the service that consumes them.
+
+In the deployment Compose override, give the application and migration services separate `env_file` and secret mounts. Use a dedicated migration environment with the owner login. Keep PostgreSQL initialization credentials out of the application env file. Review the rendered service configuration without printing resolved environment values. The reviewer login should have no application table grants and both application logins should lack `CREATE` on the `public` schema.
+
+Repeat provisioning after owner-run migrations to grant access to newly created tables. The command checks the database name, refuses elevated or incompatible runtime and reviewer roles, and applies role and grant changes in one transaction. It sets both login passwords from the supplied files on every successful run. Keep those files stable across routine runs and coordinate secret replacement and service restarts when rotating credentials. The command provisions database access only. Reviewer assignment, company review and PIN approval remain product workflows.
+
+### Deploy and verify
+
 On the approved release host, supply a protected env file, explicit Compose project and a reviewed override pinning the same immutable backend image for `web`, `celery`, `celery-beat` and `migrate`. Map the approved persistent database and media volumes and keep application, Redis and PostgreSQL listeners private. Set `DEBUG=False`, `BROWSER_SESSION_ENABLED=True`, `SYNC_REALTIME_ENABLED=True` and `TALLY_TEST_IMPORT_ENABLED=False`. Leave outbound Tally writes disabled until the approved accounting acceptance step. Verify environment, volume and origin identities before any write. Prepare a consistent, encrypted and independently restored database/media backup and the prior known-good image and configuration.
 
 ```powershell
