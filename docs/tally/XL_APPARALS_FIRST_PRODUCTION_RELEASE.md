@@ -24,6 +24,12 @@ The test workspace baseline was `dataset:1@19`, publication 460 with 2,123 vouch
 
 ## Build and stage
 
+The current local candidate is staged from revision `233c9cb3` under `D:\dev-cache\stockflow-development-builds\xl-apparals-release-233c9cb3`. The backend image tag is `stockflow-backend:xl-release-233c9cb3`. The release build checks exposed a Windows line-ending failure in the Linux entrypoint. The corrected image passes the network-isolated deployment settings and Django security checks. The full deployment check reports 337 warnings and no errors. The Galaxy S22 test established offline Inventory after a cold restart with no active network. Offline Order Summary, customer ledgers and offline order submission still need acceptance on the signed release. The 29 focused Flutter tests passed and one was skipped.
+
+The directory contains `xl-apparals-backend-233c9cb3.tar`, `xl-apparals-web-233c9cb3.tar.gz` and `SHA256SUMS.txt`. The backend image passed 14 restore and directory regressions on disposable PostgreSQL. The rebuilt web application returned HTTP 200 for its landing page and `/manifest.webmanifest` on loopback. The earlier web archive did not match its recorded checksum and was replaced with the fresh build. The web host needs the locked production Node dependencies as well as the archive. These are local candidates and have not been deployed.
+
+The production issuer must come from the approved deployment secret store. The laptop test issuer was recovered from the previous test configuration and stays scoped to that environment. Credentials previously shared outside the secret store require rotation before production use. Independent backup restoration, active storage protection and approved Android and Windows signing remain release gates. The current Optional voucher flow still requires an authorized test connection. Keep outbound writes off until the intended production Optional workflow is available and verified.
+
 Use the committed release revision throughout. Stage the single configurable customer MSI through the approved publisher and runtime inputs documented in the recovery runbook. Keep the test MSI restricted to the test backend. Supply the Android signing variables through the approved runner as documented in [Android release signing](PHASE_13_S03_ANDROID_RELEASE_SIGNING.md).
 
 ```powershell
@@ -103,12 +109,14 @@ On the approved release host, supply a protected env file, explicit Compose proj
 $dc = @('compose','--project-name',$approvedProject,'--env-file',$protectedEnv,
         '-f',$baseCompose,'-f',$approvedOverride)
 docker @dc config --quiet
-docker @dc run --rm --no-deps --no-build web python manage.py check --deploy --tag security --fail-level WARNING
-docker @dc run --rm --no-deps --no-build web python manage.py check --deploy --fail-level ERROR
-docker @dc run --rm --no-deps --no-build web python manage.py migrate --plan
+docker @dc run --rm --no-deps web python manage.py check --deploy --tag security --fail-level WARNING
+docker @dc run --rm --no-deps web python manage.py check --deploy --fail-level ERROR
+docker @dc --profile manual run --rm --no-deps migrate python manage.py migrate --plan
 # After approval, drain traffic and accounting work before applying the approved plan.
 docker @dc stop celery-beat celery web
-docker @dc --profile manual run --rm --no-deps --no-build migrate
+docker @dc --profile manual run --rm --no-deps migrate
+# Re-run provision_tally_roles with the approved provisioning login and mounted secrets.
+docker @dc run --rm --no-deps web python manage.py validate_deployment
 docker @dc up -d --no-build --no-deps web celery celery-beat
 Invoke-RestMethod "$approvedApiOrigin/health/"
 ```
