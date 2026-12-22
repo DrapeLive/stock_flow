@@ -108,6 +108,10 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   List<ItemStockEntry> _itemRows = const [];
   List<ItemStockEntry> get _items {
     if (!AppConfig.localCatalogue && !CatalogueSync.isAgent) return _itemRows;
+    if (AppConfig.localCatalogue && !_hasRetainedCatalogue &&
+        ref.read(connectivityProvider).valueOrNull == false) {
+      return const [];
+    }
     final owner = _hasRetainedCatalogue
         ? CatalogueSync.retainedOwner()
         : CatalogueSync.owner();
@@ -115,9 +119,28 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
         ? _itemRows
         : const [];
   }
+
   set _items(List<ItemStockEntry> rows) => _itemRows = rows;
   List<UnpackedItem> _unpacked = const [];
   Map<String, List<String>> _orderGroups = const {};
+  ({
+    String owner,
+    Future<List<ItemStockEntry>> response
+  })? _liveCatalogueRequest;
+
+  Future<List<ItemStockEntry>> _loadLiveCatalogue(String owner) async {
+    final pending = _liveCatalogueRequest;
+    if (pending?.owner == owner) return pending!.response;
+    final request = (owner: owner, response: repos.item.liveStockList());
+    _liveCatalogueRequest = request;
+    try {
+      return await request.response;
+    } finally {
+      if (identical(_liveCatalogueRequest, request)) {
+        _liveCatalogueRequest = null;
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -127,6 +150,12 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       ItemSyncService.instance.attach();
     }
     ItemSyncService.instance.revision.addListener(_onStoreChanged);
+    ref.listenManual(connectivityProvider, (previous, next) {
+      if (AppConfig.localCatalogue &&
+          previous?.valueOrNull != next.valueOrNull) {
+        unawaited(_readCatalogue());
+      }
+    });
     _load();
   }
 
@@ -156,7 +185,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
   Future<void> _readCatalogue({bool append = false}) async {
     final owner = CatalogueSync.retainedOwner();
     final tag = ++_catalogueRead;
-    bool current() => mounted && tag == _catalogueRead &&
+    bool current() =>
+        mounted &&
+        tag == _catalogueRead &&
         CatalogueSync.retainedOwner() == owner;
     if (owner == null) {
       if (mounted) {
@@ -182,7 +213,8 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     var publication = append ? _cataloguePublication : null;
     var catalogueTotal = append ? _catalogueTotal : null;
     var groups = _orderGroups;
-    var matches = items.where((item) => _matchesStockTab(item, tab, groups, qr)).length;
+    var matches =
+        items.where((item) => _matchesStockTab(item, tab, groups, qr)).length;
     var more = false;
     int? expiry;
     final measureInitial = _checkingInitialCatalogue && Perf.enabled;
@@ -196,7 +228,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
         final cached = await CatalogueDatabase.instance.read(owner,
             limit: publication == null ? 2 * _pageSize : _pageSize,
             includeTotal: catalogueTotal == null,
-            before: before, search: search, qr: qr,
+            before: before,
+            search: search,
+            qr: qr,
             category: category);
         if (phase != null) {
           readMicros += phase.elapsedMicroseconds;
@@ -211,7 +245,8 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
           break;
         }
         final readPublication = (
-          cached.state['slot'] as int, cached.state['cursor'] as String,
+          cached.state['slot'] as int,
+          cached.state['cursor'] as String,
         );
         if (publication != null && readPublication != publication) {
           // A committed delta or replacement arrived between local pages.
@@ -230,7 +265,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
         expiry = cached.state['expires_at'] as int;
         final rows = ItemSyncData.toEntries(cached.rows);
         items.addAll(rows);
-        matches += rows.where((item) => _matchesStockTab(item, tab, groups, qr)).length;
+        matches += rows
+            .where((item) => _matchesStockTab(item, tab, groups, qr))
+            .length;
         before = rows.lastOrNull?.id ?? before;
         more = cached.more;
         if (phase != null) {
@@ -241,20 +278,33 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       } while (more && tab != StockTab.ordered && matches <= visible);
     } catch (_) {
       if (!current()) return;
-      // The legacy live fallback still serves a device whose local DB fails.
-      try {
-        final live = await repos.item.liveStockList();
-        items..clear()..addAll(live);
-        catalogueTotal = live.length;
-      } catch (_) {
-        items.clear();
-        catalogueTotal = null;
-      }
       expiry = null;
+    }
+    String? liveError;
+    if (expiry == null && current()) {
+      // A fresh restore or an unavailable offline grant can leave no readable
+      // local catalogue even though the signed-in account has live access.
+      items.clear();
+      catalogueTotal = null;
       more = false;
+      try {
+        if (CatalogueSync.owner() == owner &&
+            ref.read(connectivityProvider).valueOrNull != false) {
+          final live = await _loadLiveCatalogue(owner);
+          if (!current()) return;
+          if (CatalogueSync.owner() == owner &&
+              ref.read(connectivityProvider).valueOrNull != false) {
+            items.addAll(live);
+            catalogueTotal = live.length;
+          }
+        }
+      } catch (error) {
+        liveError = ApiClient.mapError(error).message;
+      }
     }
     if (!current()) return;
-    final retained = expiry != null && expiry > DateTime.now().millisecondsSinceEpoch;
+    final retained =
+        expiry != null && expiry > DateTime.now().millisecondsSinceEpoch;
     if (expiry != null && !retained) {
       items.clear();
       catalogueTotal = null;
@@ -262,7 +312,8 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     _catalogueExpiry?.cancel();
     if (retained) {
       _catalogueExpiry = Timer(
-          Duration(milliseconds: expiry - DateTime.now().millisecondsSinceEpoch),
+          Duration(
+              milliseconds: expiry - DateTime.now().millisecondsSinceEpoch),
           () {
         if (!mounted) return;
         setState(() {
@@ -283,23 +334,34 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
       _hasMoreCatalogue = retained && more;
       _hasRetainedCatalogue = retained;
       _loadingMore = false;
-      if (items.isNotEmpty || _showingRetainedStock) _loading = false;
+      if (catalogueTotal != null || retained || liveError != null) {
+        _loading = false;
+        _error = liveError;
+      }
     });
     if (items.isNotEmpty || retained) Perf.end('items', 'TTC');
     if (measureInitial) {
-      Perf.log('inventory:local',
+      Perf.log(
+          'inventory:local',
           'pages=$pagesRead rows=${items.length} retained=$retained '
-          'read=${readMicros}us prepare=${prepareMicros}us');
+              'read=${readMicros}us prepare=${prepareMicros}us');
     }
   }
 
   Map<String, List<String>> _sizeGroups(Map<String, dynamic> options) => {
-    for (final entry in (options['order_creation_sizes_by_type'] as Map? ?? const {}).entries)
-      entry.key as String: List<String>.from(entry.value as List? ?? const []),
-  };
+        for (final entry
+            in (options['order_creation_sizes_by_type'] as Map? ?? const {})
+                .entries)
+          entry.key as String:
+              List<String>.from(entry.value as List? ?? const []),
+      };
 
   void _refreshCatalogueQuery() {
     if (!AppConfig.localCatalogue || _tab == StockTab.ordered) return;
+    if (!_hasRetainedCatalogue && _catalogueTotal != null &&
+        _displayedCatalogueOwner == CatalogueSync.owner()) {
+      return;
+    }
     _catalogueSearch?.cancel();
     _catalogueSearch = Timer(const Duration(milliseconds: 100), _readCatalogue);
   }
@@ -312,19 +374,24 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     // Items render instantly from the synced store (offline-safe); the network
     // round only brightens detail in the background.
     if (AppConfig.localCatalogue) {
+      unawaited(ItemSyncService.instance.refreshIfNeeded());
       await _readCatalogue();
     } else if (CatalogueSync.isAgent) {
       final revision = ApiClient.commercialReadRevision.value;
       try {
         final visible = await repos.item.liveStockList();
-        if (!mounted || revision != ApiClient.commercialReadRevision.value) return;
+        if (!mounted || revision != ApiClient.commercialReadRevision.value) {
+          return;
+        }
         setState(() {
           _displayedCatalogueOwner = CatalogueSync.owner();
           _items = visible;
           _loading = false;
         });
       } catch (error) {
-        if (!mounted || revision != ApiClient.commercialReadRevision.value) return;
+        if (!mounted || revision != ApiClient.commercialReadRevision.value) {
+          return;
+        }
         setState(() {
           _loading = false;
           _error = ApiClient.mapError(error).message;
@@ -339,13 +406,14 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     if (_checkingInitialCatalogue) {
       setState(() => _checkingInitialCatalogue = false);
     }
-    if (AppConfig.localCatalogue || !CatalogueSync.isAgent) {
+    if (!AppConfig.localCatalogue && !CatalogueSync.isAgent) {
       unawaited(ItemSyncService.instance.refreshIfNeeded());
     }
     try {
       final results = await Future.wait([
         repos.order.unpacked(),
-        if (!_showingRetainedStock || _orderGroups.isEmpty) repos.item.sizeRanges(),
+        if (!_showingRetainedStock || _orderGroups.isEmpty)
+          repos.item.sizeRanges(),
       ]);
       final u = (results[0] as List)
           .map((e) => UnpackedItem.fromJson((e as Map).cast<String, dynamic>()))
@@ -354,7 +422,8 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
         setState(() {
           _unpacked = u;
           _hasOrderedItems = true;
-          if (results.length > 1 && (!_showingRetainedStock || _orderGroups.isEmpty)) {
+          if (results.length > 1 &&
+              (!_showingRetainedStock || _orderGroups.isEmpty)) {
             _orderGroups = _sizeGroups(results[1] as Map<String, dynamic>);
           }
           _loading = false;
@@ -363,7 +432,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.toString();
+          if (_tab == StockTab.ordered || !AppConfig.localCatalogue) {
+            _error ??= ApiClient.mapError(e).message;
+          }
           _loading = false;
         });
       }

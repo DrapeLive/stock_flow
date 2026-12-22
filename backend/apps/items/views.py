@@ -378,9 +378,7 @@ class ItemViewSet(InventoryWriteMixin, ModelViewSet):
 
         cursor = str(fence)
         window = []
-        use_full = since_seq is None
-        if not use_full and since_seq < pruned_through(company):
-            use_full = True
+        use_full = since_seq is None or not pruned_through(company) <= since_seq <= fence
         if not use_full:
             window_qs = SyncChange.objects.filter(
                 company_id=company,

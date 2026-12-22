@@ -17,7 +17,7 @@ SALT = "stockflow.catalogue.snapshot.v2"
 def catalogue_page(request, items, limit, serialize, size_options):
     user = request.user
     company = user.brand_id
-    if not company:
+    if not company or not user.brand.is_active:
         raise PermissionDenied("Choose a company before synchronizing the catalogue.")
     items = items.filter(brand_id=company)
     variants = ItemVariant.objects.order_by("id").prefetch_related("sizes")
@@ -30,7 +30,7 @@ def catalogue_page(request, items, limit, serialize, size_options):
         items = items.filter(pk__in=assigned.values("variant__item_id"))
         variants = variants.filter(pk__in=assigned.values("variant_id"))
 
-    scope = f"{company}:{user.pk}:{user.role}:{admin_business(user) or ''}:{agent_id or 0}"
+    scope = f"{company}:{user.pk}:{user.role}:{admin_business(user) or ''}:{agent_id or 0}:bootstrap-v1"
     types = Q(entity__in=("item", "item_variant", "inventory"))
     if agent_id:
         types |= Q(entity="catalogue_access", scope=f"agent:{agent_id}")

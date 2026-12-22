@@ -1,6 +1,8 @@
 import base64
 import json
 from datetime import timedelta
+from importlib import import_module
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -10,8 +12,9 @@ from channels.testing import WebsocketCommunicator
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from django.apps import apps
 from django.contrib.auth import get_user_model
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, connection, transaction
 from django.db.models import F
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -63,6 +66,66 @@ class SyncTestBase(TestCase):
     def clear_sync(self):
         SyncChange.objects.all().delete()
         SyncSequence.objects.all().delete()
+
+
+class LegacyRestoreTests(SyncTestBase):
+    def test_shared_catalogue_bootstraps_at_zero_and_catches_up(self):
+        other = Brand.objects.create(name="Other", email="other-restore@example.com")
+        items = Item.objects.bulk_create([
+            Item(name="Visible one", price="100", type="kids", brand=self.brand),
+            Item(name="Visible two", price="100", type="kids", brand=self.brand),
+            Item(name="Foreign", price="100", type="kids", brand=other),
+            Item(name="Archived deletion", price="100", type="kids", brand=self.brand, is_deleted=True),
+        ])
+        self.admin.business = "kids"
+        self.clear_sync()
+        self.client.force_authenticate(self.admin)
+        path = "/api/items/sync/"
+        first = self.client.get(path, {"protocol": 2, "page_size": 1}).data
+        self.assertEqual((first["mode"], first["cursor"]), ("snapshot", "0"))
+        second = self.client.get(path, {
+            "protocol": 2, "snapshot": first["next_snapshot"], "page_size": 1,
+        }).data
+        self.assertIsNone(second["next_snapshot"])
+        self.assertEqual({row["id"] for row in first["items"] + second["items"]},
+                         {items[0].pk, items[1].pk})
+        stock = self.client.get("/api/items/stock-list/")
+        self.assertEqual(stock.status_code, 200, stock.data)
+        self.assertEqual({row["id"] for row in stock.data}, {items[0].pk, items[1].pk})
+        previous = first["scope"].removesuffix(":bootstrap-v1")
+        self.assertEqual(self.client.get(path, {
+            "protocol": 2, "scope": previous, "since": 0,
+        }).data["mode"], "reset")
+        self.assertEqual(self.client.get(path, {"since": 17}).data["mode"], "full")
+        record_change(self.brand.pk, "item", items[0].pk, "updated")
+        delta = self.client.get(path, {"protocol": 2, "scope": first["scope"], "since": 0}).data
+        self.assertEqual([row["id"] for row in delta["items"]], [items[0].pk])
+
+    def test_ownership_requires_unambiguous_evidence_and_agents_are_shared(self):
+        other = Brand.objects.create(name="Other", email="other-agents@example.com")
+
+        def legacy(name):
+            return Agent.objects.create(user=User.objects.create_user(
+                username=name, email=f"{name}@example.com", role="AGENT"), contact="1")
+
+        proven, conflict, unknown = (legacy(name) for name in ("proven", "conflict", "unknown"))
+        Customer.objects.create(company=self.brand, name="Known", agent=proven)
+        Customer.objects.create(company=self.brand, name="Mixed one", agent=conflict)
+        Customer.objects.create(company=other, name="Mixed two", agent=conflict)
+        recover = import_module("apps.agents.migrations.0005_recover_legacy_agent_brands")
+        editor = SimpleNamespace(connection=connection)
+        recover.recover_legacy_agent_brands(apps, editor)
+        recover.recover_legacy_agent_brands(apps, editor)
+        self.assertEqual(User.objects.get(pk=proven.user_id).brand_id, self.brand.pk)
+        self.assertFalse(User.objects.filter(pk__in=[conflict.user_id, unknown.user_id],
+                                              brand__isnull=False).exists())
+        self.clear_sync()
+        self.client.force_authenticate(self.admin)
+        page = self.client.get("/api/sync/snapshot/", {
+            "protocol": 2, "entity": "agents", "reference_scope": "shared",
+        }).data
+        self.assertEqual(page["cursor"], "0")
+        self.assertEqual({row["id"] for row in page["rows"]}, {proven.pk, self.agent.pk})
 
 
 class CustomerDirectoryTests(SyncTestBase):

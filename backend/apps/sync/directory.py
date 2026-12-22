@@ -158,6 +158,8 @@ def shared_reference(request, limit, topic, queryset=None, serialize=None):
             raise PermissionDenied()
     workspace = f"references:{user.brand_id}"
     scope = f"{user.brand_id}:{user.pk}:{user.role}:{admin_business(user) or ''}:{agent or 0}:{workspace}"
+    if topic == "agent":
+        scope += ":bootstrap-v1"
     if queryset is None:
         queryset = ItemCategory.objects.all() if topic == "item_category" else Transport.objects.filter(is_active=True)
         fields = ("pk", "name") if topic == "item_category" else ("pk", "name", "is_active", "created_at")
