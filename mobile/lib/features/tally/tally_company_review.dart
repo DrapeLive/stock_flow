@@ -62,7 +62,9 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
   Widget _companyReview(Map row, Map<String, dynamic>? preview) {
     final name = tallyText(row['name'], 'Company workspace');
     final canConfirm = !_busy && !_confirming && _switchReady(preview);
-    final hasFooter = _checking ? _switchReady(preview) : preview != null;
+    final archivesLegacyData = preview?['initial_migration'] == true;
+    final hasFooter =
+        _checking ? archivesLegacyData || _switchReady(preview) : preview != null;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (popped, _) {
@@ -89,13 +91,17 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
                 onPressed: _checking
                     ? (canConfirm ? () => _confirmSwitch(preview!) : null)
                     : (_busy ? null : _beginChecks),
-                icon: Icon(_checking ? Icons.lock_outline : Icons.swap_horiz),
+                icon: Icon(!_checking
+                    ? Icons.swap_horiz
+                    : archivesLegacyData
+                        ? Icons.archive_outlined
+                        : Icons.lock_outline),
                 label: Text(_switching
                     ? 'Switching company…'
                     : !_checking
                         ? 'Switch company'
-                        : preview?['initial_migration'] == true
-                            ? 'Review data migration'
+                        : archivesLegacyData
+                            ? 'Archive StockFlow data and switch'
                             : 'Continue to confirmation'),
               )
             : null,
@@ -364,9 +370,11 @@ extension _CompanyReview on _TallyWorkspaceScreenState {
           note: awaitingFirstLedgerSync
               ? 'Financial readiness is checked after the first verified ledger sync.'
               : null),
-      if (blockers.containsKey('LEGACY_ARCHIVE_REQUIRED'))
+      if (preview?['initial_migration'] == true ||
+          blockers.containsKey('LEGACY_ARCHIVE_REQUIRED'))
         _checkRow('Archive existing StockFlow data',
             const {'LEGACY_ARCHIVE_REQUIRED'}, blockers,
+            checked: preview != null,
             guidance: preview?['blocker_guidance'] as Map?),
       if (otherCodes.isNotEmpty)
         _checkRow('Other switching requirements', otherCodes, blockers),

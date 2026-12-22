@@ -294,6 +294,7 @@ void main() {
       'destination': company,
       'archive': {'customers': 1431, 'orders': 326, 'open_orders': 12},
       'destination_customers': 1425,
+      'initial_migration': true,
       'blockers': [
         {'code': 'LEGACY_ARCHIVE_REQUIRED', 'count': 1},
         {'code': 'VERIFIED_LEDGER_SYNC_REQUIRED', 'count': 1},
@@ -323,6 +324,8 @@ void main() {
     expect(find.textContaining('No verified import is configured'),
         findsOneWidget);
     expect(find.text('Switch not ready'), findsOneWidget);
+    final archive = find.widgetWithText(FilledButton, 'Archive StockFlow data and switch');
+    expect(tester.widget<FilledButton>(archive).onPressed, isNull);
     expect(find.text('Review and confirm'), findsNothing);
   });
 
@@ -355,7 +358,7 @@ void main() {
     await tester.tap(find.text('XL APPARAL - 26-27'));
     await tester.pumpAndSettle();
     await _openChecks(tester);
-    final review = find.text('Review data migration');
+    final review = find.text('Archive StockFlow data and switch');
     await tester.ensureVisible(review);
     await tester.tap(review);
     await tester.pumpAndSettle();

@@ -566,12 +566,13 @@ class _TallyWorkspaceScreenState extends State<TallyWorkspaceScreen> {
       } else if (await confirmDialog(
         context,
         title: migration
-            ? 'Migrate data and activate $name?'
+            ? 'Archive StockFlow data and activate $name?'
             : tallyCompany
                 ? 'Make $name active?'
                 : 'Switch to $name?',
-        message:
-            'Customers and orders stay with their financial workspace. Items, stock and agents are shared.',
+        message: migration
+            ? 'Existing customers and orders will be kept in the StockFlow archive when the new workspace is activated. Items, stock and agents stay shared.'
+            : 'Customers and orders stay with their financial workspace. Items, stock and agents are shared.',
         confirmLabel: migration
             ? 'Archive and activate'
             : tallyCompany
