@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
@@ -310,6 +311,43 @@ class CatalogueImageCache {
           const Duration(minutes: 30).inMilliseconds;
 
   Future<CataloguePhoto?> visible(String url) => firstVisible([url]);
+
+  /// Display a photo from a live stock response without retaining it offline.
+  Future<Uint8List?> livePhoto(String owner, List<String> urls) async {
+    final revision = ApiClient.commercialReadRevision.value;
+    bool current() => CatalogueSync.owner() == owner &&
+        ApiClient.commercialReadRevision.value == revision;
+    for (final url in urls) {
+      if (!current()) return null;
+      if (AppConfig.catalogueImageUrl(url, ApiClient.dio.options.baseUrl) != url) continue;
+      try {
+        final headers = await ApiClient.catalogueImageHeaders(url);
+        if (headers.isEmpty || !current()) return null;
+        final response = await _media.get<ResponseBody>(url,
+            options: Options(headers: headers, responseType: ResponseType.stream));
+        final body = response.data;
+        if (body == null) continue;
+        final mime = response.headers.value(Headers.contentTypeHeader)?.split(';').first;
+        if (!_extensions.contains(mime)) {
+          await body.stream.listen(null).cancel();
+          continue;
+        }
+        final bytes = BytesBuilder(copy: false);
+        await for (final chunk in body.stream) {
+          if (!current()) return null;
+          if (bytes.length + chunk.length > 8 * 1024 * 1024) {
+            bytes.clear();
+            break;
+          }
+          bytes.add(chunk);
+        }
+        if (current() && bytes.isNotEmpty) return bytes.takeBytes();
+      } on DioException {
+        // A missing variant can use another image from the same live item.
+      }
+    }
+    return null;
+  }
 
   Future<CataloguePhoto?> firstVisible(List<String> urls) async {
     if (!enabled ||

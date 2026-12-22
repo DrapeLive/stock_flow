@@ -921,6 +921,9 @@ class _ItemsScreenState extends ConsumerState<ItemsScreen> {
           padding: const EdgeInsets.only(bottom: 8),
           child: _ItemCardView(
             item: item,
+            liveImageOwner: AppConfig.localCatalogue && !_hasRetainedCatalogue
+                ? _displayedCatalogueOwner
+                : null,
             orderGroups: _groupsFor(item.type ?? 'gents'),
             expanded: _expanded.contains(item.id),
             onToggle: () => setState(() {
@@ -1243,6 +1246,7 @@ class _ItemsSearchField extends StatelessWidget {
 class _ItemCardView extends StatelessWidget {
   const _ItemCardView({
     required this.item,
+    required this.liveImageOwner,
     required this.orderGroups,
     required this.expanded,
     required this.onToggle,
@@ -1251,6 +1255,7 @@ class _ItemCardView extends StatelessWidget {
     required this.onPrintQR,
   });
   final ItemStockEntry item;
+  final String? liveImageOwner;
   final List<String> orderGroups;
   final bool expanded;
   final VoidCallback onToggle;
@@ -1298,7 +1303,7 @@ class _ItemCardView extends StatelessWidget {
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: const Color(0xFFF3F4F6)),
                       ),
-                    child: AppImage(item.image, iconSize: 20,
+                    child: AppImage(item.image, iconSize: 20, liveImageOwner: liveImageOwner,
                         fallbackUrls: [
                           for (final variant in variants)
                             if (variant.image case final String url) url,
@@ -1392,6 +1397,7 @@ class _ItemCardView extends StatelessWidget {
                   for (var i = 0; i < variants.length; i++)
                     _VariantCardView(
                       variant: variants[i],
+                      liveImageOwner: liveImageOwner,
                       index: i,
                       itemType: item.type ?? 'gents',
                       orderGroups: orderGroups,
@@ -1409,12 +1415,14 @@ class _ItemCardView extends StatelessWidget {
 class _VariantCardView extends StatelessWidget {
   const _VariantCardView({
     required this.variant,
+    required this.liveImageOwner,
     required this.index,
     required this.itemType,
     required this.orderGroups,
     required this.onPrintQR,
   });
   final ItemVariantQR variant;
+  final String? liveImageOwner;
   final int index;
   final String itemType;
   final List<String> orderGroups;
@@ -1446,7 +1454,7 @@ class _VariantCardView extends StatelessWidget {
                 child: SizedBox(
                     width: 32,
                     height: 32,
-                    child: AppImage(variant.image, previewEnabled: true)),
+                    child: AppImage(variant.image, previewEnabled: true, liveImageOwner: liveImageOwner)),
               ),
               const SizedBox(width: 8),
               Expanded(

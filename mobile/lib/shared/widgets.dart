@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -477,7 +478,8 @@ class AppImage extends StatelessWidget {
       this.iconSize = 22,
       this.previewEnabled = false,
       this.fallbackUrls = const [],
-      this.retainedCatalogue = true});
+      this.retainedCatalogue = true,
+      this.liveImageOwner});
   final String? url;
   final BoxFit fit;
   final double iconSize;
@@ -489,6 +491,7 @@ class AppImage extends StatelessWidget {
   final bool previewEnabled;
   final List<String> fallbackUrls;
   final bool retainedCatalogue;
+  final String? liveImageOwner;
 
   @override
   Widget build(BuildContext context) {
@@ -511,6 +514,10 @@ class AppImage extends StatelessWidget {
           dpr,
           fallback: iconSize,
         );
+        if (liveImageOwner case final owner?) {
+          return _LiveCataloguePhoto(owner: owner, photos: photos, fit: fit,
+              decodeSide: decodeSide, placeholder: _placeholder());
+        }
         if (retainedCatalogue && _usesCatalogueImage(resolved)) {
           return _ScopedCataloguePhoto(photos.where(_usesCatalogueImage).toList(), fit: fit, decodeSide: decodeSide,
               placeholder: _placeholder());
@@ -535,7 +542,8 @@ class AppImage extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => showImagePreview(context, url,
-          retainedCatalogue: retainedCatalogue, fallbackUrls: fallbackUrls),
+          retainedCatalogue: retainedCatalogue, fallbackUrls: fallbackUrls,
+          liveImageOwner: liveImageOwner),
       child: image,
     );
   }
@@ -558,7 +566,8 @@ class AppImage extends StatelessWidget {
 /// when there is no actual image. Closes via Android back, the close button,
 /// or by tapping anywhere.
 Future<void> showImagePreview(BuildContext context, String? path,
-    {bool retainedCatalogue = true, List<String> fallbackUrls = const []}) async {
+    {bool retainedCatalogue = true, List<String> fallbackUrls = const [],
+    String? liveImageOwner}) async {
   final photos = _resolvedPhotos(path, fallbackUrls);
   if (photos.isEmpty) return;
   await showGeneralDialog<void>(
@@ -572,12 +581,13 @@ Future<void> showImagePreview(BuildContext context, String? path,
     transitionBuilder: (_, animation, __, child) =>
         FadeTransition(opacity: animation, child: child),
     pageBuilder: (ctx, _, __) => _ImagePreview(
-        photos: photos, retainedCatalogue: retainedCatalogue),
+        photos: photos, retainedCatalogue: retainedCatalogue, liveImageOwner: liveImageOwner),
   );
 }
 
 class _ImagePreview extends StatelessWidget {
-  const _ImagePreview({required this.photos, required this.retainedCatalogue});
+  const _ImagePreview({required this.photos, required this.retainedCatalogue, required this.liveImageOwner});
+  final String? liveImageOwner;
   final List<String> photos;
   final bool retainedCatalogue;
 
@@ -592,7 +602,10 @@ class _ImagePreview extends StatelessWidget {
           children: [
             Positioned.fill(
               child: Center(
-                child: retainedCatalogue && _usesCatalogueImage(resolved)
+                child: liveImageOwner != null
+                    ? _LiveCataloguePhoto(owner: liveImageOwner!, photos: photos, fit: BoxFit.contain,
+                        placeholder: const Icon(Icons.image_outlined, color: Colors.white54))
+                    : retainedCatalogue && _usesCatalogueImage(resolved)
                     ? _ScopedCataloguePhoto(photos.where(_usesCatalogueImage).toList(), fit: BoxFit.contain,
                         placeholder: const Icon(Icons.image_outlined, color: Colors.white54))
                     : CachedNetworkImage(
@@ -642,6 +655,54 @@ List<String> _resolvedPhotos(String? url, List<String> fallbackUrls) => {
   for (final path in [url, ...fallbackUrls])
     if (path != null && path.isNotEmpty) AppConfig.resolveImageUrl(path),
 }.toList(growable: false);
+
+class _LiveCataloguePhoto extends ConsumerStatefulWidget {
+  const _LiveCataloguePhoto({required this.owner, required this.photos,
+    required this.fit, required this.placeholder, this.decodeSide});
+  final String owner;
+  final List<String> photos;
+  final BoxFit fit;
+  final Widget placeholder;
+  final int? decodeSide;
+
+  @override
+  ConsumerState<_LiveCataloguePhoto> createState() => _LiveCataloguePhotoState();
+}
+
+class _LiveCataloguePhotoState extends ConsumerState<_LiveCataloguePhoto> {
+  late Future<Uint8List?> _photo = _load();
+
+  Future<Uint8List?> _load() =>
+      CatalogueImageCache.instance.livePhoto(widget.owner, widget.photos);
+
+  @override
+  void didUpdateWidget(covariant _LiveCataloguePhoto oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.owner != widget.owner ||
+        !listEquals(oldWidget.photos, widget.photos)) {
+      _photo = _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final online = ref.watch(connectivityProvider).valueOrNull != false;
+    ref.watch(sessionProvider);
+    if (!online || CatalogueSync.owner() != widget.owner) return widget.placeholder;
+    return FutureBuilder<Uint8List?>(
+      future: _photo,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done ||
+            snapshot.data == null || CatalogueSync.owner() != widget.owner) {
+          return widget.placeholder;
+        }
+        return Image.memory(snapshot.data!, fit: widget.fit,
+            cacheWidth: widget.decodeSide,
+            errorBuilder: (_, __, ___) => widget.placeholder);
+      },
+    );
+  }
+}
 
 class _ScopedCataloguePhoto extends StatelessWidget {
   const _ScopedCataloguePhoto(this.photos,
