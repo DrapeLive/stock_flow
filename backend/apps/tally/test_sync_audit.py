@@ -69,14 +69,20 @@ class SyncAuditTests(TallyTestBase):
 
     def test_delete_connection_endpoint(self):
         self.admin_credentials()
+        self.admin.set_pin("123456")
+        self.admin.save(update_fields=["pin"])
         fresh_conn = self.company.tally_connections.create(name="To Delete", external_id="to-delete-1")
         
         # Fresh connection can be deleted
-        res = self.client.delete(f"/api/tally/connections/{fresh_conn.pk}/")
+        res = self.client.delete(f"/api/tally/connections/{fresh_conn.pk}/", {"pin": "123456"}, format="json")
         self.assertEqual(res.status_code, 204)
 
         # Connection with imported ledgers cannot be deleted
-        res_blocked = self.client.delete(f"/api/tally/connections/{self.connection.pk}/")
+        res_blocked = self.client.delete(
+            f"/api/tally/connections/{self.connection.pk}/",
+            {"pin": "123456"},
+            format="json",
+        )
         self.assertEqual(res_blocked.status_code, 400)
         self.assertIn("imported ledgers", str(res_blocked.data))
 

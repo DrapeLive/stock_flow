@@ -1,7 +1,15 @@
 import asyncio
 import logging
 import uuid
-from itertools import batched
+try:
+    from itertools import batched
+except ImportError:
+    from itertools import islice
+
+    def batched(iterable, n):
+        iterator = iter(iterable)
+        while batch := tuple(islice(iterator, n)):
+            yield batch
 from contextlib import contextmanager
 from contextvars import ContextVar
 

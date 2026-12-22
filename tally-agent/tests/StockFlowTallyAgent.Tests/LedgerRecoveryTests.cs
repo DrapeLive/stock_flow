@@ -48,6 +48,16 @@ public partial class LedgerSafetyTests
             return command.ExecuteScalar();
         }
 
+        public object? LegacySql(string statement)
+        {
+            Directory.CreateDirectory(_directory);
+            using var connection = new SqliteConnection($"Data Source={Db};Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = statement;
+            return command.ExecuteScalar();
+        }
+
         public void Dispose()
         {
             SqliteConnection.ClearAllPools();
@@ -204,7 +214,7 @@ public partial class LedgerSafetyTests
     public async Task JournalUpgradeRollsBackAndPreservesOldSettingsAndProgress()
     {
         using var storage = new LedgerStorage();
-        storage.Sql("""
+        storage.LegacySql("""
             CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             INSERT INTO settings VALUES ('connection', '{"LastSyncAt":"2026-06-01T12:00:00","CompanyName":"Old fixture"}');
             CREATE VIEW ledger_execution AS SELECT 1;

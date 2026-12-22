@@ -76,7 +76,9 @@ class ApiClient {
             } on ApiException catch (error) {
               handler.reject(DioException(
                 requestOptions: options,
-                type: error.isNetwork ? DioExceptionType.connectionError : DioExceptionType.unknown,
+                type: error.isNetwork
+                    ? DioExceptionType.connectionError
+                    : DioExceptionType.unknown,
                 error: error,
               ));
               return;
@@ -127,6 +129,7 @@ class ApiClient {
           if (e.response?.statusCode == 401 &&
               e.requestOptions.path != '/api/auth/logout/' &&
               e.requestOptions.path != '/api/auth/refresh/' &&
+              e.requestOptions.path != '/api/notification/unregister-token/' &&
               _token != null &&
               e.requestOptions.headers['Authorization'] == 'Bearer $_token' &&
               (revision == null || revision == commercialReadRevision.value)) {

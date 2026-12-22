@@ -50,7 +50,13 @@ class SwitchingReadinessTests(TransactionTestCase):
     def test_paired_or_history_connections_cannot_be_removed(self):
         technical = TallyCompanyConnection.objects.create(company=self.brand, external_id="legacy-one")
         TallyStockGroup.objects.create(company=self.brand, connection=technical, external_id="stock-group", name="Scope")
-        response = self.client.delete(f"/api/tally/connections/{technical.pk}/")
+        self.admin.set_pin("123456")
+        self.admin.save(update_fields=["pin"])
+        response = self.client.delete(
+            f"/api/tally/connections/{technical.pk}/",
+            {"pin": "123456"},
+            format="json",
+        )
         self.assertEqual(response.status_code, 400)
         with self.assertRaisesMessage(IntegrityError, "must be retained"):
             TallyCompanyConnection.objects.filter(pk=technical.pk).delete()

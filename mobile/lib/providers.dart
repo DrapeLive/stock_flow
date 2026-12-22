@@ -73,10 +73,15 @@ class SessionController extends Notifier<Session?> {
           identical(_current, updated) &&
           ApiClient.replaceAccess(current.access, updated.access)) {
         state = updated;
+        unawaited(PushService.instance.updateAccess(
+          userId: updated.user.id,
+          access: updated.access,
+        ));
       }
     } on ApiException catch (error) {
       if (error.statusCode == 401 &&
-          intent == _authIntent && identical(_current, current)) {
+          intent == _authIntent &&
+          identical(_current, current)) {
         ApiClient.onUnauthorized?.call();
       }
       // Retry through the existing reconnect path. Sending the old access
@@ -102,7 +107,10 @@ class SessionController extends Notifier<Session?> {
         // The Profile page then renders complete details without a visible
         // gap instead of a few seconds after opening it.
         Future.microtask(refreshProfile);
-        unawaited(PushService.instance.registerForUser());
+        unawaited(PushService.instance.registerForUser(
+          userId: _current!.user.id,
+          access: access,
+        ));
         unawaited(SyncClient.instance.start());
         _startCatalogue();
       }
@@ -124,6 +132,9 @@ class SessionController extends Notifier<Session?> {
             previousUser.business != session.user.business ||
             previousUser.role != session.user.role);
     if (identityChanged) {
+      await PushService.instance.unregisterForUser(
+        access: previousSession!.access,
+      );
       _current = null;
       state = null;
       ApiClient.setToken(null);
@@ -148,7 +159,10 @@ class SessionController extends Notifier<Session?> {
     if (previous != null && previous != session.access) {
       unawaited(ApiClient.revokeSession(previous));
     }
-    unawaited(PushService.instance.registerForUser());
+    unawaited(PushService.instance.registerForUser(
+      userId: session.user.id,
+      access: session.access,
+    ));
     unawaited(refreshProfile());
     unawaited(SyncClient.instance.start());
     _startCatalogue();
@@ -206,17 +220,20 @@ class SessionController extends Notifier<Session?> {
         'user': session.user.toJson(),
       });
 
-  Future<void> logout() => _signOut ??= _logout().whenComplete(() => _signOut = null);
+  Future<void> logout() =>
+      _signOut ??= _logout().whenComplete(() => _signOut = null);
 
   Future<void> _logout() async {
-    _authIntent++;
     final access = (_current ?? state)?.access;
+    if (access != null) {
+      await PushService.instance.unregisterForUser(access: access);
+    }
+    _authIntent++;
     _current = null;
     ApiClient.setToken(null);
     AppCache.clearDecodedImages();
     state = null;
     final stop = SyncClient.instance.stop();
-    final push = PushService.instance.unregisterForUser(access: access);
     await AppCache.clearSession();
     await _clearCatalogue();
     await _clearLedgerMirror();
@@ -226,17 +243,16 @@ class SessionController extends Notifier<Session?> {
     await AppCache.clearItemSync();
     ItemSyncService.instance.revision.value++;
     await stop;
-    await push;
     if (access != null) unawaited(ApiClient.revokeSession(access));
   }
 
   void _startCatalogue() {
     if (!AppConfig.localCatalogue) return;
-    CatalogueSync.instance.onAuthorizationChanged =
-        () {
+    CatalogueSync.instance.onAuthorizationChanged = () {
       if (CatalogueImageCache.enabled) {
         CatalogueImageCache.instance.suspendAuthorization();
-        unawaited(CatalogueImageCache.instance.purge().catchError((Object _) {}));
+        unawaited(
+            CatalogueImageCache.instance.purge().catchError((Object _) {}));
       }
       unawaited(refreshProfile());
     };
@@ -249,7 +265,8 @@ class SessionController extends Notifier<Session?> {
         unawaited(projection.refreshDirectory());
       }
     } else {
-      unawaited(repos.item.categories().then<void>((_) {}, onError: (Object _) {}));
+      unawaited(
+          repos.item.categories().then<void>((_) {}, onError: (Object _) {}));
     }
   }
 

@@ -7,7 +7,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../api/api_client.dart';
+import '../router/agent_route_policy.dart';
 import '../../features/tally/tally_diagnostic_navigation.dart';
+import 'push_token_registration.dart';
 
 /// Best-effort Firebase Cloud Messaging wiring.
 ///
@@ -23,16 +25,26 @@ class PushService {
   /// start, background, or foreground). `main.dart` wires this to the router.
   void Function(Map<String, dynamic> data)? onOpen;
 
-  bool _initialized = false;
   bool _available = false;
+  Future<void>? _initialization;
+  StreamSubscription<String>? _tokenRefreshSubscription;
 
   final FlutterLocalNotificationsPlugin _local =
       FlutterLocalNotificationsPlugin();
+  late final PushTokenRegistration _registration = PushTokenRegistration(
+    getMessagingToken: FirebaseMessaging.instance.getToken,
+    register: _registerToken,
+    unregister: _unregisterToken,
+    deleteMessagingToken: FirebaseMessaging.instance.deleteToken,
+    isRetryable: _isRetryable,
+    retryDelay: _retryDelay,
+    onError: (error, _) =>
+        debugPrint('[push] token lifecycle failed: ${error.runtimeType}'),
+  );
 
-  Future<void> init() async {
-    if (_initialized) return;
-    _initialized = true;
+  Future<void> init() => _initialization ??= _initialize();
 
+  Future<void> _initialize() async {
     try {
       await Firebase.initializeApp();
       final messaging = FirebaseMessaging.instance;
@@ -46,6 +58,20 @@ class PushService {
 
       FirebaseMessaging.onBackgroundMessage(_onBackgroundMessage);
       FirebaseMessaging.onMessage.listen(_onForegroundMessage);
+      _tokenRefreshSubscription ??= messaging.onTokenRefresh.listen(
+        (token) {
+          unawaited(_registration.tokenRefreshed(token).catchError(
+            (Object error, StackTrace stackTrace) {
+              debugPrint(
+                  '[push] token refresh registration failed: ${error.runtimeType}');
+            },
+          ));
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          debugPrint(
+              '[push] token refresh stream failed: ${error.runtimeType}');
+        },
+      );
       // Taps in background/quiescent states; cold-start taps are handled via
       // getInitialMessage below.
       FirebaseMessaging.onMessageOpenedApp.listen(_onOpenMessage);
@@ -58,10 +84,15 @@ class PushService {
         sound: true,
       );
 
-      // Pull tokens eagerly so a queued push can reach this install once the
-      // backend FCM endpoint is enabled.
-      await messaging.getToken();
       _available = true;
+      try {
+        final token = await messaging.getToken();
+        if (token != null && token.isNotEmpty) {
+          await _registration.tokenRefreshed(token);
+        }
+      } catch (error) {
+        debugPrint('[push] initial token fetch failed: ${error.runtimeType}');
+      }
       debugPrint('[push] Firebase messaging ready.');
     } catch (e) {
       _available = false;
@@ -71,53 +102,108 @@ class PushService {
 
   /// Called when a user logs in / a session is restored. No-op until Firebase
   /// is available; a firebase unavailability here must never break auth.
-  Future<void> registerForUser() async {
+  Future<void> registerForUser({
+    required int userId,
+    required String access,
+  }) async {
+    await init();
     if (!_available) return;
-    String? token;
     try {
-      token = await FirebaseMessaging.instance.getToken();
-    } catch (e) {
-      debugPrint('[push] registerForUser getToken failed: $e');
-      return;
-    }
-    if (token == null || token.isEmpty) {
-      debugPrint('[push] registerForUser: no token yet');
-      return;
-    }
-    try {
-      await ApiClient.dio.post(
-        '/api/notification/register-token/',
-        data: {'token': token, 'platform': 'android'},
+      await _registration.activate(
+        userId: userId,
+        accessToken: access,
       );
     } catch (e) {
-      debugPrint('[push] register-token failed: $e');
+      debugPrint('[push] register-token failed: ${e.runtimeType}');
     }
   }
 
-  /// Called on logout. Best-effort; failures are swallowed.
-  Future<void> unregisterForUser({required String? access}) async {
+  Future<void> updateAccess({
+    required int userId,
+    required String access,
+  }) async {
+    final initialization = _initialization;
+    if (initialization == null) return;
+    await initialization;
     if (!_available) return;
     try {
-      final token = await FirebaseMessaging.instance.getToken();
-      if (token != null && token.isNotEmpty && access != null) {
-        try {
-          await ApiClient.dio.post(
-            '/api/notification/unregister-token/',
-            data: {'token': token},
-            options: Options(
-              headers: {'Authorization': 'Bearer $access'},
-              sendTimeout: const Duration(seconds: 4),
-              receiveTimeout: const Duration(seconds: 4),
-            ),
-          );
-        } catch (e) {
-          debugPrint('[push] unregister-token failed: $e');
-        }
-      }
-      await FirebaseMessaging.instance.deleteToken();
+      await _registration.updateAccess(userId: userId, accessToken: access);
     } catch (e) {
-      debugPrint('[push] unregisterForUser failed: $e');
+      debugPrint(
+          '[push] refreshed access registration failed: ${e.runtimeType}');
     }
+  }
+
+  /// Unregister before clearing the session, so account changes cannot leave
+  /// the old account associated with this device.
+  Future<void> unregisterForUser({required String? access}) async {
+    final initialization = _initialization;
+    if (initialization == null) return;
+    await initialization;
+    if (!_available) return;
+    if (access == null) return;
+    await _registration.deactivate(accessToken: access);
+  }
+
+  Future<void> _registerToken(String token, int userId) async {
+    if (userId <= 0) {
+      throw StateError('Push tokens require an authenticated user.');
+    }
+    await ApiClient.dio.post(
+      '/api/notification/register-token/',
+      data: {'token': token, 'platform': 'android'},
+      options: Options(
+        sendTimeout: const Duration(seconds: 4),
+        receiveTimeout: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  Future<void> _unregisterToken(String token, String access) async {
+    await ApiClient.dio.post(
+      '/api/notification/unregister-token/',
+      data: {'token': token},
+      options: Options(
+        headers: {'Authorization': 'Bearer $access'},
+        sendTimeout: const Duration(seconds: 4),
+        receiveTimeout: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  bool _isRetryable(Object error) {
+    if (error is DioException) {
+      final statusCode = error.response?.statusCode;
+      if (statusCode != null) {
+        return statusCode == 408 ||
+            statusCode == 425 ||
+            statusCode == 429 ||
+            statusCode >= 500;
+      }
+      return error.type == DioExceptionType.connectionTimeout ||
+          error.type == DioExceptionType.sendTimeout ||
+          error.type == DioExceptionType.receiveTimeout ||
+          error.type == DioExceptionType.connectionError ||
+          error.type == DioExceptionType.unknown;
+    }
+    if (error is FirebaseException) {
+      return const {
+        'network-request-failed',
+        'server-unavailable',
+        'unavailable',
+        'too-many-requests',
+      }.contains(error.code);
+    }
+    return false;
+  }
+
+  Duration _retryDelay(int attempt) {
+    final exponent = attempt < 2
+        ? 0
+        : attempt > 9
+            ? 8
+            : attempt - 1;
+    return Duration(seconds: 1 << exponent);
   }
 
   Future<void> _requestPermissions() async {
@@ -142,26 +228,30 @@ class PushService {
 /// Maps a push payload to a deep-link route. Accepts either an explicit
 /// `route` field or structured `screen`/`order_id`/`item_id` fields. Falls
 /// back to the dashboard, which `main.dart` treats as a root reset.
-String routeForPush(Map<String, dynamic> data) {
+String routeForPush(Map<String, dynamic> data, {String? role}) {
+  var route = '/admin';
   if (data['screen'] == 'tally_incident') {
     final incident = data['incident_id'];
-    return isTallyIncidentId(incident) ? '$tallyIncidentsPath/$incident' : '/admin';
-  }
-  final route = data['route'];
-  if (route is String && route.startsWith('/')) return route;
+    if (isTallyIncidentId(incident)) route = '$tallyIncidentsPath/$incident';
+  } else if (data['route'] is String &&
+      (data['route'] as String).startsWith('/')) {
+    route = data['route'] as String;
+  } else {
+    final screen = data['screen'] ?? data['type'] ?? data['target'];
+    final orderId =
+        int.tryParse('${data['order_id'] ?? data['orderId'] ?? ''}');
+    final itemId = int.tryParse('${data['item_id'] ?? data['itemId'] ?? ''}');
 
-  final screen = data['screen'] ?? data['type'] ?? data['target'];
-  final orderId = int.tryParse('${data['order_id'] ?? data['orderId'] ?? ''}');
-  final itemId = int.tryParse('${data['item_id'] ?? data['itemId'] ?? ''}');
-
-  if ((screen == 'order' || screen == 'order_status') && orderId != null) {
-    return '/admin/order/status/$orderId';
+    if ((screen == 'order' || screen == 'order_status') && orderId != null) {
+      route = '/admin/order/status/$orderId';
+    } else if (screen == 'item_assignment') {
+      route = '/admin/items';
+    } else if (screen == 'item' && itemId != null) {
+      route = role == 'AGENT' ? '/admin/items' : '/admin/items/edit/$itemId';
+    }
   }
-  if (screen == 'item_assignment') return '/admin/items';
-  if (screen == 'item' && itemId != null) {
-    return '/admin/items/edit/$itemId';
-  }
-  return '/admin';
+  if (role == 'AGENT' && !isAgentLocationAllowed(route)) return '/admin';
+  return route;
 }
 
 /// Runs in a background isolate; cannot capture [PushService] instance state.

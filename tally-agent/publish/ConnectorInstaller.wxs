@@ -12,6 +12,8 @@
           <File Id="ConnectorApp" Source="$(var.Payload)\StockFlowTallyAgent.Desktop.exe" KeyPath="yes">
             <Shortcut Id="OpenConnector" Directory="ProgramMenuFolder" Name="XL Apparals Tally Connector"
                       Arguments="--show" WorkingDirectory="ConnectorInstallFolder" />
+            <Shortcut Id="OpenConnectorDesktop" Directory="DesktopFolder" Name="XL Apparals Tally Connector"
+                      Arguments="--show" WorkingDirectory="ConnectorInstallFolder" />
           </File>
         </Component>
       </Directory>

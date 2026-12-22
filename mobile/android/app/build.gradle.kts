@@ -136,6 +136,44 @@ flutter {
     source = "../.."
 }
 
+val releaseRegistrant = file("src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java")
+val releaseRegistrantBackup = layout.buildDirectory
+    .file("stockflow-release-registrant/GeneratedPluginRegistrant.java")
+
+val restoreReleaseRegistrant = tasks.register("restoreStockFlowReleaseRegistrant") {
+    doLast {
+        val backup = releaseRegistrantBackup.get().asFile
+        if (backup.isFile && releaseRegistrant.isFile) {
+            releaseRegistrant.writeText(backup.readText())
+            backup.delete()
+        }
+    }
+}
+
+tasks.matching { it.name == "compileReleaseJavaWithJavac" }.configureEach {
+    doFirst {
+        val backup = releaseRegistrantBackup.get().asFile
+        if (backup.isFile && releaseRegistrant.isFile) {
+            releaseRegistrant.writeText(backup.readText())
+            backup.delete()
+        }
+        if (releaseRegistrant.isFile) {
+            val original = releaseRegistrant.readText()
+            if (original.contains("IntegrationTestPlugin")) {
+                val registration = Regex(
+                    """(?m)^[ \t]*try \{\r?\n[ \t]*flutterEngine\.getPlugins\(\)\.add\(new dev\.flutter\.plugins\.integration_test\.IntegrationTestPlugin\(\)\);\r?\n[ \t]*\} catch \(Exception e\) \{\r?\n[ \t]*Log\.e\(TAG, "Error registering plugin integration_test, dev\.flutter\.plugins\.integration_test\.IntegrationTestPlugin", e\);\r?\n[ \t]*\}""",
+                )
+                val match = registration.find(original)
+                    ?: error("Could not isolate the dev-only integration_test registration.")
+                backup.parentFile.mkdirs()
+                backup.writeText(original)
+                releaseRegistrant.writeText(original.replaceRange(match.range, ""))
+            }
+        }
+    }
+    finalizedBy(restoreReleaseRegistrant)
+}
+
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     // Match flutter_secure_storage 9.2.4's encrypted preferences provider.

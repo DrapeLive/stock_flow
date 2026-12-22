@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/notifications/push_token_registration.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/text_symbols.dart';
 import '../../data/repositories.dart';
@@ -59,7 +60,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   void dispose() {
     ApiClient.commercialReadRevision.removeListener(_clearOrderArchives);
-    CatalogueSync.orders.directoryRevision.removeListener(_refreshOrderArchives);
+    CatalogueSync.orders.directoryRevision
+        .removeListener(_refreshOrderArchives);
     _orderArchiveExpiry?.cancel();
     super.dispose();
   }
@@ -118,7 +120,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final request = ++_orderArchiveRequest;
     try {
       final saved = await repos.order.archived(page: _orderArchivePage);
-      final expiry = CatalogueSync.ordersEnabled ? await CatalogueSync.orders.retainedDeadline() : null;
+      final expiry = CatalogueSync.ordersEnabled
+          ? await CatalogueSync.orders.retainedDeadline()
+          : null;
       if (!mounted || request != _orderArchiveRequest) return;
       _orderArchiveExpiry?.cancel();
       setState(() {
@@ -127,7 +131,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         _nextOrderArchivePage = saved.next != null;
       });
       if (expiry != null) {
-        _orderArchiveExpiry = Timer(Duration(milliseconds: max(0, expiry - DateTime.now().millisecondsSinceEpoch)),
+        _orderArchiveExpiry = Timer(
+            Duration(
+                milliseconds:
+                    max(0, expiry - DateTime.now().millisecondsSinceEpoch)),
             _clearOrderArchives);
       }
     } catch (_) {
@@ -160,7 +167,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       destructive: true,
     );
     if (!ok || !mounted) return;
-    await ref.read(sessionProvider.notifier).logout();
+    try {
+      await ref.read(sessionProvider.notifier).logout();
+    } on PushTokenCleanupException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not safely unregister notifications. Check your connection and try signing out again.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
     if (mounted) context.go('/');
   }
 
@@ -196,7 +216,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
-  Widget _header(AuthUser user, String displayName, {required bool profileOnly}) {
+  Widget _header(AuthUser user, String displayName,
+      {required bool profileOnly}) {
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -250,43 +271,45 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ],
           ),
           if (!profileOnly) const SizedBox(height: 10),
-          if (!profileOnly) Container(
-            padding: const EdgeInsets.all(4),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF3F4F6),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFFE5E7EB)),
-            ),
-            child: Row(
-              children: [
-                for (final t in ['profile', 'settings', 'archives'])
-                  Expanded(
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(6),
-                      onTap: () => _switchTab(t),
-                      child: Container(
-                        alignment: Alignment.center,
-                        padding: const EdgeInsets.symmetric(vertical: 9),
-                        decoration: BoxDecoration(
-                          color: _tab == t ? Colors.black : Colors.transparent,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          t[0].toUpperCase() + t.substring(1),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            color: _tab == t
-                                ? Colors.white
-                                : const Color(0xFF9CA3AF),
+          if (!profileOnly)
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF3F4F6),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFE5E7EB)),
+              ),
+              child: Row(
+                children: [
+                  for (final t in ['profile', 'settings', 'archives'])
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: () => _switchTab(t),
+                        child: Container(
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          decoration: BoxDecoration(
+                            color:
+                                _tab == t ? Colors.black : Colors.transparent,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            t[0].toUpperCase() + t.substring(1),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                              color: _tab == t
+                                  ? Colors.white
+                                  : const Color(0xFF9CA3AF),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -327,7 +350,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       padding: const EdgeInsets.all(16),
       children: [
         if (sessionUser?.role == 'ADMIN' && sessionUser?.brandId != null) ...[
-          CompanyLogoCard(key: ValueKey((sessionUser!.id, sessionUser.brandId))),
+          CompanyLogoCard(
+              key: ValueKey((sessionUser!.id, sessionUser.brandId))),
           const SizedBox(height: 12),
         ],
         Container(
@@ -346,25 +370,27 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        if (user.role != 'AGENT') _actionCard([
-          _Action(
-            icon: Icons.upload_outlined,
-            iconColor: const Color(0xFF6366F1),
-            iconBg: const Color(0xFFEEF2FF),
-            label: 'Bulk Import',
-            onTap: () => context.push('/admin/bulk-import'),
-          ),
-        ]),
+        if (user.role != 'AGENT')
+          _actionCard([
+            _Action(
+              icon: Icons.upload_outlined,
+              iconColor: const Color(0xFF6366F1),
+              iconBg: const Color(0xFFEEF2FF),
+              label: 'Bulk Import',
+              onTap: () => context.push('/admin/bulk-import'),
+            ),
+          ]),
         const SizedBox(height: 12),
-        if (user.role != 'AGENT') _actionCard([
-          _Action(
-            icon: Icons.insert_drive_file_outlined,
-            iconColor: const Color(0xFF6366F1),
-            iconBg: const Color(0xFFEEF2FF),
-            label: 'Summary',
-            onTap: () => context.push('/admin/summary'),
-          ),
-        ]),
+        if (user.role != 'AGENT')
+          _actionCard([
+            _Action(
+              icon: Icons.insert_drive_file_outlined,
+              iconColor: const Color(0xFF6366F1),
+              iconBg: const Color(0xFFEEF2FF),
+              label: 'Summary',
+              onTap: () => context.push('/admin/summary'),
+            ),
+          ]),
         const SizedBox(height: 20),
         OutlinedButton(
           style: OutlinedButton.styleFrom(
@@ -538,8 +564,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ..._archivedOrders.map((order) => _archivedOrderRow(order)),
         if (_orderArchivePage > 1 || _nextOrderArchivePage)
           Row(children: [
-            if (_orderArchivePage > 1) TextButton(onPressed: () => _pageOrderArchives(-1), child: const Text('Previous')),
-            if (_nextOrderArchivePage) TextButton(onPressed: () => _pageOrderArchives(1), child: const Text('Next')),
+            if (_orderArchivePage > 1)
+              TextButton(
+                  onPressed: () => _pageOrderArchives(-1),
+                  child: const Text('Previous')),
+            if (_nextOrderArchivePage)
+              TextButton(
+                  onPressed: () => _pageOrderArchives(1),
+                  child: const Text('Next')),
           ]),
         const SizedBox(height: 20),
       ],

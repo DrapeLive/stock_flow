@@ -1,7 +1,9 @@
 from datetime import date
 from types import SimpleNamespace
+from unittest import skipUnless
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import SimpleTestCase
 from rest_framework.exceptions import ValidationError
 
@@ -286,6 +288,7 @@ class CustomerSalesRulePreferenceTests(TestCase):
         self.assertEqual([(row["id"], row["classes"]) for row in options],
                          [(native.pk, []), (approved.pk, [])])
 
+    @skipUnless(connection.vendor == "postgresql", "requires PostgreSQL relationship guards")
     def test_preference_is_company_scoped_and_a_selection_does_not_write_it(self):
         from apps.business.models import Brand
         from apps.business.test_commercial_relationships import accounting_fixture, bind

@@ -6,7 +6,15 @@ from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal
 from hashlib import sha256
-from itertools import batched
+try:
+    from itertools import batched
+except ImportError:
+    from itertools import islice
+
+    def batched(iterable, n):
+        iterator = iter(iterable)
+        while batch := tuple(islice(iterator, n)):
+            yield batch
 
 from django.db.models import F, Q
 from django.db.models.functions import Lower

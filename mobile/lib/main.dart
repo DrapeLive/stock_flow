@@ -36,13 +36,21 @@ Future<void> main() async {
   // Hoist a container so the static 401 hook can reach the session notifier.
   final container = ProviderContainer();
   ApiClient.onUnauthorized = () {
-    container.read(sessionProvider.notifier).logout();
+    unawaited(
+      container
+          .read(sessionProvider.notifier)
+          .logout()
+          .catchError((Object error) {
+        debugPrint('[auth] secure sign-out failed: ${error.runtimeType}');
+      }),
+    );
   };
 
   // Best-effort push wiring; no-ops when Firebase isn't configured yet.
   PushService.instance.onOpen = (data) {
     final router = container.read(routerProvider);
-    final route = routeForPush(data);
+    final role = container.read(sessionProvider)?.user.role;
+    final route = routeForPush(data, role: role);
     // Defer until the router is attached so cold-start taps (getInitialMessage)
     // navigate reliably. Order deep-links are pushed on top of the current
     // stack so the system back button returns to the dashboard instead of

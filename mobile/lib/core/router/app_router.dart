@@ -57,24 +57,8 @@ import '../../features/users/customer_detail_screen.dart';
 import '../../features/users/customer_new_screen.dart';
 import '../../features/users/users_screen.dart';
 import '../../providers.dart';
+import 'agent_route_policy.dart';
 import 'route_observer.dart';
-
-// Agents use the same commercial screens. Only these shared routes are
-// available to them, including customer-scoped voucher documents.
-const _agentRoutes = {
-  '/admin', '/admin/users', '/admin/items', '/admin/profile', '/admin/analytics',
-  '/admin/users/customers/:id',
-  '/admin/order/new', '/admin/order/new/:id', '/admin/order/new/:id/scan',
-  '/admin/order/new/:id/search', '/admin/order/new/:id/pick/:itemId',
-  '/admin/order/new/:id/item/:qr', '/admin/order/status/:id',
-  '/admin/order/status/:id/edit',
-  '/admin/order/status/:id/form',
-};
-
-int? _positiveId(String? value) {
-  final id = int.tryParse(value ?? '');
-  return id != null && id > 0 ? id : null;
-}
 
 final routerProvider = Provider<GoRouter>((ref) {
   final refreshListenable = ValueNotifier<int>(0);
@@ -99,14 +83,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (session?.user.role == 'AGENT') {
         final route = state.fullPath;
         final query = state.uri.queryParameters;
-        final scopedLedger = _positiveId(query['ledger']) != null &&
-            _positiveId(query['customer']) != null;
-        final customerFinancialRoute = scopedLedger &&
-            (route == '/admin/tally/ledger' ||
-                (route == '/admin/tally/voucher/:id' &&
-                    _positiveId(query['version']) != null));
-        if ((!_agentRoutes.contains(route) && !customerFinancialRoute) ||
-            (route == '/admin/profile' && query['tab'] != null &&
+        if ((!isAgentRouteTemplateAllowed(route) &&
+                !isAgentLocationAllowed(state.uri.toString())) ||
+            (route == '/admin/profile' &&
+                query['tab'] != null &&
                 query['tab'] != 'profile')) {
           return '/admin';
         }
@@ -448,3 +428,8 @@ final routerProvider = Provider<GoRouter>((ref) {
     ],
   );
 });
+
+int _positiveId(String? value) {
+  final id = int.tryParse(value ?? '');
+  return id != null && id > 0 ? id : 0;
+}

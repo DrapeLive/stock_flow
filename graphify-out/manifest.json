@@ -588,9 +588,9 @@
     "semantic_hash": "498d8f6a0c69731ef7cf8d3a82daa81d"
   },
   "backend/apps/items/views.py": {
-    "mtime": 1797257831.9423227,
-    "seen": 1797259932.5836208,
-    "ast_hash": "73e4c8ff4824abb1992bf96f2c5e96a3",
+    "mtime": 1797916855.1968224,
+    "seen": 1797917349.8208575,
+    "ast_hash": "c2fa1030766fd384918243c9fc5adc6c",
     "semantic_hash": ""
   },
   "backend/apps/notification/__init__.py": {
@@ -864,9 +864,9 @@
     "semantic_hash": "67b73625f58d87258c3c58fba348950d"
   },
   "backend/config/settings.py": {
-    "mtime": 1797843695.717062,
-    "seen": 1797843784.79751,
-    "ast_hash": "482aa29d9e29053287dc1d2719ffcd83",
+    "mtime": 1797924396.6319387,
+    "seen": 1797924502.3081698,
+    "ast_hash": "37138b9f0198b62cbdafe99996a98582",
     "semantic_hash": ""
   },
   "backend/config/settings_local_test.py": {
@@ -2472,9 +2472,9 @@
     "semantic_hash": "e38fe0d2e86faf5f44f0a3e73e7fb736"
   },
   "mobile/android/app/build.gradle.kts": {
-    "mtime": 1797815804.096038,
-    "seen": 1797816277.2897408,
-    "ast_hash": "5c737f68fe649aef8d2699e7730b3975",
+    "mtime": 1797942472.4292555,
+    "seen": 1797942678.8930168,
+    "ast_hash": "f7f72d73c9d0b75c0206065e4657965f",
     "semantic_hash": ""
   },
   "mobile/android/app/google-services.json": {
@@ -2514,15 +2514,15 @@
     "semantic_hash": ""
   },
   "mobile/lib/core/api/api_client.dart": {
-    "mtime": 1797608524.204807,
-    "seen": 1797608882.059938,
-    "ast_hash": "bb6b7604e5258672e33d249109fa2c25",
+    "mtime": 1797938689.781317,
+    "seen": 1797939067.9843028,
+    "ast_hash": "68e73a4018f876f6421a39ce36d18059",
     "semantic_hash": ""
   },
   "mobile/lib/core/cache/app_cache.dart": {
-    "mtime": 1797829424.9115384,
-    "seen": 1797829801.858533,
-    "ast_hash": "463e177a9335dae49eb57f6939805e17",
+    "mtime": 1797884018.7814188,
+    "seen": 1797884479.7834756,
+    "ast_hash": "f74fffcf27671ac919c38c7cbb2dd0be",
     "semantic_hash": ""
   },
   "mobile/lib/core/config/app_config.dart": {
@@ -2532,15 +2532,15 @@
     "semantic_hash": ""
   },
   "mobile/lib/core/notifications/push_service.dart": {
-    "mtime": 1797479852.6708167,
-    "seen": 1797480425.70941,
-    "ast_hash": "82d8ee0b2044c04b2cb9a5e8cb8a432c",
+    "mtime": 1797939143.9211297,
+    "seen": 1797939365.201618,
+    "ast_hash": "524288793f5bcbe5e92ccd66c21b854b",
     "semantic_hash": ""
   },
   "mobile/lib/core/router/app_router.dart": {
-    "mtime": 1797821318.5946696,
-    "seen": 1797821686.3002846,
-    "ast_hash": "25971a210535eefaacf3cd9d301a9325",
+    "mtime": 1797938924.0909212,
+    "seen": 1797939067.9853225,
+    "ast_hash": "60753be8d26cde570435013ddb66a2b3",
     "semantic_hash": ""
   },
   "mobile/lib/core/router/route_observer.dart": {
@@ -2622,9 +2622,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/data/repositories.dart": {
-    "mtime": 1797855416.935738,
-    "seen": 1797855584.291669,
-    "ast_hash": "0ba11d738f5a8af63e597d6c6872f8e3",
+    "mtime": 1797884019.139524,
+    "seen": 1797884479.7946208,
+    "ast_hash": "48213d0cea0dba8674bdca4fee50473b",
     "semantic_hash": ""
   },
   "mobile/lib/features/analytics/analytics_screen.dart": {
@@ -2664,9 +2664,9 @@
     "semantic_hash": "06fd54a84d83d7762712b4bace081431"
   },
   "mobile/lib/features/dashboard/dashboard_screen.dart": {
-    "mtime": 1797844151.4405339,
-    "seen": 1797844239.5666652,
-    "ast_hash": "51f816a566852120e20a14c1f6bcccec",
+    "mtime": 1797884019.6019013,
+    "seen": 1797884479.8012304,
+    "ast_hash": "311988519020108b258ae4e7e0f4c979",
     "semantic_hash": ""
   },
   "mobile/lib/features/items/display_order.dart": {
@@ -2694,9 +2694,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/items/items_screen.dart": {
-    "mtime": 1797819849.6932933,
-    "seen": 1797819953.528382,
-    "ast_hash": "fc0791435de6e217b128580c21aa943d",
+    "mtime": 1797923272.6249785,
+    "seen": 1797923452.146533,
+    "ast_hash": "5db13926fcfe1c655ea65275e0d4a9cb",
     "semantic_hash": ""
   },
   "mobile/lib/features/items/ordered_items_screen.dart": {
@@ -2766,9 +2766,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/orders/order_status_screen.dart": {
-    "mtime": 1797848973.6411693,
-    "seen": 1797849213.5660756,
-    "ast_hash": "a53ea47ad6f0dd1384c855d6f608cf8e",
+    "mtime": 1797883887.9164197,
+    "seen": 1797884479.8128695,
+    "ast_hash": "0d5bb5f5aeb5dd337fa171d4d15c1288",
     "semantic_hash": ""
   },
   "mobile/lib/features/profile/archived_item_card.dart": {
@@ -2778,9 +2778,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/profile/profile_screen.dart": {
-    "mtime": 1797837543.6792595,
-    "seen": 1797837995.5975025,
-    "ast_hash": "1d3bac425378c4ec17f1bf5daba0b492",
+    "mtime": 1797938433.777097,
+    "seen": 1797939067.995301,
+    "ast_hash": "825e94847fb94978071da710b290c025",
     "semantic_hash": ""
   },
   "mobile/lib/features/summary/summary_screen.dart": {
@@ -2814,15 +2814,15 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/users/users_screen.dart": {
-    "mtime": 1797831934.9390485,
-    "seen": 1797832165.7306557,
-    "ast_hash": "3a74b25ee7f41adecef815dcf486da88",
+    "mtime": 1797883859.4818912,
+    "seen": 1797884479.836593,
+    "ast_hash": "ccb96230438e74c9b7e53f6695247001",
     "semantic_hash": ""
   },
   "mobile/lib/main.dart": {
-    "mtime": 1797828961.7947538,
-    "seen": 1797829801.8725765,
-    "ast_hash": "8a9a58f172254f7b8099870ba496f892",
+    "mtime": 1797938560.6135812,
+    "seen": 1797939068.0033169,
+    "ast_hash": "02352269507418efeb08620d1e9f8e0d",
     "semantic_hash": ""
   },
   "mobile/lib/models/models.dart": {
@@ -2832,9 +2832,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/providers.dart": {
-    "mtime": 1797802888.6209095,
-    "seen": 1797803255.4758725,
-    "ast_hash": "0ac4512025d3e79bb0e5cdffd6886538",
+    "mtime": 1797938433.7570846,
+    "seen": 1797939068.0033169,
+    "ast_hash": "ef61532bc7ca3dd3d1593544844aa5da",
     "semantic_hash": ""
   },
   "mobile/lib/shared/admin_shell.dart": {
@@ -2850,9 +2850,9 @@
     "semantic_hash": "172668cb72c0a82150d8684047b8d615"
   },
   "mobile/lib/shared/widgets.dart": {
-    "mtime": 1797852293.2769911,
-    "seen": 1797852594.2925708,
-    "ast_hash": "a89aad657c9f3a7a9a8cf13c3e183efd",
+    "mtime": 1797923297.5668406,
+    "seen": 1797923452.1680677,
+    "ast_hash": "9b00b41a3f4aecc4534886720713e1da",
     "semantic_hash": ""
   },
   "mobile/test/admin_abandoned_drafts_test.dart": {
@@ -3012,9 +3012,9 @@
     "semantic_hash": "242d7d1c91269e39645250c67bef7fdf"
   },
   "mobile/test/repositories_test.dart": {
-    "mtime": 1797493380.7435386,
-    "seen": 1797494340.8909273,
-    "ast_hash": "745178b86c7fc8602a90700c350a40d6",
+    "mtime": 1797884209.252063,
+    "seen": 1797884479.8746493,
+    "ast_hash": "540637245b1f5be80d7b648ab7f34a05",
     "semantic_hash": ""
   },
   "mobile/test/summary_no_mojibake_test.dart": {
@@ -3360,9 +3360,9 @@
     "semantic_hash": ""
   },
   "backend/docker-compose.yml": {
-    "mtime": 1797141388.2248797,
-    "seen": 1797143368.621107,
-    "ast_hash": "420ac92231e7aadd0eafb896238ba812",
+    "mtime": 1797924309.8223302,
+    "seen": 1797924502.5000982,
+    "ast_hash": "85cd72db9c77b8dc45ed4734ddcbff0f",
     "semantic_hash": ""
   },
   "backend/requirements.txt": {
@@ -3612,9 +3612,9 @@
     "semantic_hash": ""
   },
   "mobile/test/push_route_test.dart": {
-    "mtime": 1792766657.666798,
-    "seen": 1792768260.9195957,
-    "ast_hash": "b0f605c925d6920f919f60b0fbdb1543",
+    "mtime": 1797938656.3571348,
+    "seen": 1797939068.0103562,
+    "ast_hash": "e6340f2e78fdd61524364ace2baa867a",
     "semantic_hash": ""
   },
   "opencode.json": {
@@ -3701,48 +3701,6 @@
     "ast_hash": "a09b26111c660da58a84b7d66e16c694",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Core/bin/Debug/net8.0/StockFlowTallyAgent.Core.deps.json": {
-    "mtime": 1797191389.5168924,
-    "seen": 1797192100.011204,
-    "ast_hash": "c80962db761a49e9f20159f890818784",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Core/obj/Debug/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
-    "mtime": 1793729445.1684947,
-    "seen": 1793731816.2644427,
-    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Core/obj/Debug/net8.0/StockFlowTallyAgent.Core.AssemblyInfo.cs": {
-    "mtime": 1797787677.17599,
-    "seen": 1797787753.1033316,
-    "ast_hash": "d7e14412eca00fd11285f2f4e556b87e",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Core/obj/Debug/net8.0/StockFlowTallyAgent.Core.GlobalUsings.g.cs": {
-    "mtime": 1793729445.1718817,
-    "seen": 1793731816.2644427,
-    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Core/obj/Debug/net8.0/StockFlowTallyAgent.Core.sourcelink.json": {
-    "mtime": 1797787677.2626796,
-    "seen": 1797787753.1033316,
-    "ast_hash": "44c65445798ca153ecd12fd50fec025a",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Core/obj/StockFlowTallyAgent.Core.csproj.nuget.dgspec.json": {
-    "mtime": 1797191384.5239525,
-    "seen": 1797192100.012213,
-    "ast_hash": "361e52abc7cd1e127526c5cc4011c5ac",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Core/obj/project.assets.json": {
-    "mtime": 1797191384.5102704,
-    "seen": 1797192100.012213,
-    "ast_hash": "ca89096cc2e604395bab15f564bbda5d",
-    "semantic_hash": ""
-  },
   "tally-agent/src/StockFlowTallyAgent.Desktop/App.xaml": {
     "mtime": 1797077008.2054985,
     "seen": 1797077281.6424987,
@@ -3768,9 +3726,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/MainWindow.xaml.cs": {
-    "mtime": 1797731758.5914526,
-    "seen": 1797732418.7529457,
-    "ast_hash": "4efc649f15da17bcaf50426451a6e32a",
+    "mtime": 1797878806.8099072,
+    "seen": 1797879072.3374019,
+    "ast_hash": "3f130dfa08a6388ef8e35a12949b0672",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/Services/NavigationService.cs": {
@@ -3780,9 +3738,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/StockFlowTallyAgent.Desktop.csproj": {
-    "mtime": 1797612623.0158095,
-    "seen": 1797612897.2514226,
-    "ast_hash": "f722dc04a3d8f59eef6d0ab3403b08d8",
+    "mtime": 1797878531.7593465,
+    "seen": 1797879072.3374019,
+    "ast_hash": "f70a0b46eb24a904bd349d7e60f206c4",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/Views/AboutView.xaml": {
@@ -3804,9 +3762,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/Views/DashboardView.xaml.cs": {
-    "mtime": 1797783184.890641,
-    "seen": 1797783278.7729301,
-    "ast_hash": "0dc03351dccb4221b35296458056878f",
+    "mtime": 1797878600.3902547,
+    "seen": 1797879072.3384027,
+    "ast_hash": "d923df66e607ef97a6248689721a14c8",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/Views/HistoryView.xaml": {
@@ -3822,123 +3780,15 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/Views/SettingsView.xaml": {
-    "mtime": 1797624226.8790646,
-    "seen": 1797625214.012637,
-    "ast_hash": "c78e2c7fc7808830293f39c213ee1616",
+    "mtime": 1797881704.3369238,
+    "seen": 1797881898.5368786,
+    "ast_hash": "2c6a6475828922d74b9c8ac696d9c3a9",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Desktop/Views/SettingsView.xaml.cs": {
-    "mtime": 1797624226.8768516,
-    "seen": 1797625214.012637,
-    "ast_hash": "e271de28237c8830ca9d1bb3c894fd19",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
-    "mtime": 1793729446.8652234,
-    "seen": 1793731816.2644427,
-    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/App.g.cs": {
-    "mtime": 1796874928.0677836,
-    "seen": 1796875038.8917305,
-    "ast_hash": "986630ec3f6addab46b0e658218c224c",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/MainWindow.g.cs": {
-    "mtime": 1796874928.069812,
-    "seen": 1796875038.8917305,
-    "ast_hash": "43bc714c2a3d4bba903af98e890c08da",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop.AssemblyInfo.cs": {
-    "mtime": 1796874928.069812,
-    "seen": 1796875038.8917305,
-    "ast_hash": "61b152f88691cb97233ca6ea174de94d",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop.GlobalUsings.g.cs": {
-    "mtime": 1793729446.8735712,
-    "seen": 1793731816.2644427,
-    "ast_hash": "4fbed6aaa1f15b8c17aad7964dc1454d",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop.sourcelink.json": {
-    "mtime": 1796874928.0783162,
-    "seen": 1796875038.8917305,
-    "ast_hash": "bf1033c4136e40895fe1b0cc7e64083c",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop_fhk50oil_wpftmp.AssemblyInfo.cs": {
-    "mtime": 1793729446.8838117,
-    "seen": 1793731816.2644427,
-    "ast_hash": "87910429c91ee725a9bd6a28c9e4566d",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop_fhk50oil_wpftmp.GlobalUsings.g.cs": {
-    "mtime": 1793729446.8860269,
-    "seen": 1793731816.2644427,
-    "ast_hash": "4fbed6aaa1f15b8c17aad7964dc1454d",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop_fhk50oil_wpftmp.sourcelink.json": {
-    "mtime": 1793729446.8860269,
-    "seen": 1793731816.2644427,
-    "ast_hash": "d63deb81c46f3f0d79256a4f578ef5d3",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop_nydgxlt0_wpftmp.AssemblyInfo.cs": {
-    "mtime": 1793729446.8885612,
-    "seen": 1793731816.2644427,
-    "ast_hash": "87910429c91ee725a9bd6a28c9e4566d",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop_nydgxlt0_wpftmp.GlobalUsings.g.cs": {
-    "mtime": 1793729446.8899975,
-    "seen": 1793731816.2644427,
-    "ast_hash": "4fbed6aaa1f15b8c17aad7964dc1454d",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop_nydgxlt0_wpftmp.sourcelink.json": {
-    "mtime": 1793729446.8899975,
-    "seen": 1793731816.2644427,
-    "ast_hash": "d63deb81c46f3f0d79256a4f578ef5d3",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/Views/AboutView.g.cs": {
-    "mtime": 1796874928.082335,
-    "seen": 1796875038.8917305,
-    "ast_hash": "4733031beb24d49e2863fe1259400b9c",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/Views/DashboardView.g.cs": {
-    "mtime": 1796874928.08531,
-    "seen": 1796875038.8917305,
-    "ast_hash": "792111770405158a0124939b80d9ff82",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/Views/HistoryView.g.cs": {
-    "mtime": 1796874928.08531,
-    "seen": 1796875038.8917305,
-    "ast_hash": "77a62e00f7d8cab294e5c5d72c3a6043",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/Views/SettingsView.g.cs": {
-    "mtime": 1796874928.088475,
-    "seen": 1796875038.8917305,
-    "ast_hash": "9f642660d93c8d1889f6fd52762328a2",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/StockFlowTallyAgent.Desktop.csproj.nuget.dgspec.json": {
-    "mtime": 1797188654.5079017,
-    "seen": 1797189792.6434474,
-    "ast_hash": "cf9d236330c0f0af5f73cfb73280a01b",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/project.assets.json": {
-    "mtime": 1797188654.4878483,
-    "seen": 1797189792.6434474,
-    "ast_hash": "68b54ee957b75a17753bc9e97a5ecddb",
+    "mtime": 1797881704.8158286,
+    "seen": 1797881898.5368786,
+    "ast_hash": "db236c793bdc04e1aa628099f75284dc",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Class1.cs": {
@@ -3948,9 +3798,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Data/SqliteSettingsRepository.cs": {
-    "mtime": 1797613845.0922315,
-    "seen": 1797614014.4398143,
-    "ast_hash": "586766e594964d098d844f117f1d654b",
+    "mtime": 1797882149.986753,
+    "seen": 1797882752.156139,
+    "ast_hash": "230867bc302346534deb354d228d7ca3",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Logging/FileLogger.cs": {
@@ -3972,51 +3822,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/StockFlowTallyAgent.Infrastructure.csproj": {
-    "mtime": 1796894330.3048,
-    "seen": 1796897042.2608068,
-    "ast_hash": "e34e48295c63178d9afa84b24c953cd2",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/bin/Debug/net8.0/StockFlowTallyAgent.Infrastructure.deps.json": {
-    "mtime": 1797191398.4799345,
-    "seen": 1797192100.029663,
-    "ast_hash": "d770b82fab50ef0deef8bd9b3c0ad4bd",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Debug/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
-    "mtime": 1793729446.9730885,
-    "seen": 1793731816.2644427,
-    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Debug/net8.0/StockFlowTallyAgent.Infrastructure.AssemblyInfo.cs": {
-    "mtime": 1797787681.823503,
-    "seen": 1797787753.1218224,
-    "ast_hash": "232ebb975a108cbd643ddebe750bea79",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Debug/net8.0/StockFlowTallyAgent.Infrastructure.GlobalUsings.g.cs": {
-    "mtime": 1793729446.9770794,
-    "seen": 1793731816.2644427,
-    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Debug/net8.0/StockFlowTallyAgent.Infrastructure.sourcelink.json": {
-    "mtime": 1797787681.8616683,
-    "seen": 1797787753.1218224,
-    "ast_hash": "44c65445798ca153ecd12fd50fec025a",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/StockFlowTallyAgent.Infrastructure.csproj.nuget.dgspec.json": {
-    "mtime": 1797191387.873253,
-    "seen": 1797192100.029663,
-    "ast_hash": "f5151d4a3046bfca4bed917424b2772f",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/project.assets.json": {
-    "mtime": 1797191387.8621614,
-    "seen": 1797192100.029663,
-    "ast_hash": "7a7dc3530d9ff0410f8acaff881af58a",
+    "mtime": 1797882551.4035463,
+    "seen": 1797882752.1631684,
+    "ast_hash": "6ba0f4c5db543f04353ecee9f4a7e298",
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/StockFlowTallyAgent.Tests.csproj": {
@@ -4029,54 +3837,6 @@
     "mtime": 1796087562.3891385,
     "seen": 1796089010.9995131,
     "ast_hash": "400a43a9f21288bd775c282778404d85",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/bin/Debug/net8.0/StockFlowTallyAgent.Tests.deps.json": {
-    "mtime": 1796922406.0806112,
-    "seen": 1796922822.0785716,
-    "ast_hash": "487549f5069e2f7383326d55d43d0a61",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/bin/Debug/net8.0/StockFlowTallyAgent.Tests.runtimeconfig.json": {
-    "mtime": 1796922406.2024484,
-    "seen": 1796922822.0785716,
-    "ast_hash": "9fcdf880f73e74cf6347f8194b9f3509",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Debug/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
-    "mtime": 1793729448.78511,
-    "seen": 1793731816.2644427,
-    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Debug/net8.0/StockFlowTallyAgent.Tests.AssemblyInfo.cs": {
-    "mtime": 1797787688.465016,
-    "seen": 1797787753.1330857,
-    "ast_hash": "4aa8a6daed5ee1776457a4c17cc735e3",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Debug/net8.0/StockFlowTallyAgent.Tests.GlobalUsings.g.cs": {
-    "mtime": 1793729448.7876172,
-    "seen": 1793731816.2644427,
-    "ast_hash": "85ade9612eda34da064d8501bc008ac7",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Debug/net8.0/StockFlowTallyAgent.Tests.sourcelink.json": {
-    "mtime": 1797787688.4776747,
-    "seen": 1797787753.1330857,
-    "ast_hash": "44c65445798ca153ecd12fd50fec025a",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/StockFlowTallyAgent.Tests.csproj.nuget.dgspec.json": {
-    "mtime": 1796922398.6430037,
-    "seen": 1796922822.0785716,
-    "ast_hash": "ecf69d50f90fd99ac49347b4a1240a17",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/project.assets.json": {
-    "mtime": 1796922398.6390035,
-    "seen": 1796922822.0785716,
-    "ast_hash": "d83155891cb8c4348275491cabac66ff",
     "semantic_hash": ""
   },
   "tally-agent/build.out.txt": {
@@ -4121,34 +3881,10 @@
     "ast_hash": "8cd9403da9d12872be063fa9352e1005",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Core/obj/Debug/net8.0/StockFlowTallyAgent.Core.csproj.FileListAbsolute.txt": {
-    "mtime": 1797166225.8631487,
-    "seen": 1797166285.5798168,
-    "ast_hash": "982ac5032a64d10930e00093e2f59ec5",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop.csproj.FileListAbsolute.txt": {
-    "mtime": 1796707013.5964496,
-    "seen": 1796707700.621378,
-    "ast_hash": "cec649f2cd06f0762a8e1da8d200dfb6",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Debug/net8.0/StockFlowTallyAgent.Infrastructure.csproj.FileListAbsolute.txt": {
-    "mtime": 1797166229.841622,
-    "seen": 1797166285.6056058,
-    "ast_hash": "df0a1872c0bd559e3d456ec161a7f52f",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Debug/net8.0/StockFlowTallyAgent.Tests.csproj.FileListAbsolute.txt": {
-    "mtime": 1794460492.880594,
-    "seen": 1794729185.5071757,
-    "ast_hash": "08cdb385676cc7184c62217a2bdcc324",
-    "semantic_hash": ""
-  },
   "tally-agent/tests/StockFlowTallyAgent.Tests/SqliteSettingsRepositoryTests.cs": {
-    "mtime": 1796578004.6205842,
-    "seen": 1796578122.9475176,
-    "ast_hash": "14fad6a22e99dd376f3549a1da0c050e",
+    "mtime": 1797882262.6602345,
+    "seen": 1797882752.2011206,
+    "ast_hash": "ab8724aef73930f045ffd8d3af74f720",
     "semantic_hash": ""
   },
   "backend/apps/tally/__init__.py": {
@@ -4212,9 +3948,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/models.py": {
-    "mtime": 1797429284.4475133,
-    "seen": 1797429326.920996,
-    "ast_hash": "bf2e0ace699e90a9a042b27ccfb640aa",
+    "mtime": 1797869830.4196424,
+    "seen": 1797870243.702145,
+    "ast_hash": "377547599f7bd961d86521432532d74c",
     "semantic_hash": ""
   },
   "backend/apps/tally/permissions.py": {
@@ -4224,9 +3960,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/serializers.py": {
-    "mtime": 1797793902.4754877,
-    "seen": 1797794137.8118746,
-    "ast_hash": "1b175c9f47287da2a38a4551d5db7d9b",
+    "mtime": 1797863750.0169795,
+    "seen": 1797864151.2044117,
+    "ast_hash": "93bde90ba59bf0199f6c844aa1ad6961",
     "semantic_hash": ""
   },
   "backend/apps/tally/services.py": {
@@ -4254,15 +3990,15 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/views.py": {
-    "mtime": 1797823910.0300858,
-    "seen": 1797824212.1419458,
-    "ast_hash": "989453a8221268bdfbd9d8c68ce608ab",
+    "mtime": 1797883993.3842752,
+    "seen": 1797884479.46111,
+    "ast_hash": "d67ecb929cd8955c8b8dc26f04f0d408",
     "semantic_hash": ""
   },
   "mobile/lib/features/profile/tally_settings_screen.dart": {
-    "mtime": 1797791322.8358803,
-    "seen": 1797791597.291923,
-    "ast_hash": "221876e59b7be3f1ab03b7997b3ebb62",
+    "mtime": 1797884020.0884492,
+    "seen": 1797884479.8183832,
+    "ast_hash": "a44dc58b9cdc08cdd5ab6010f4c28e42",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Core/Interfaces/ITallySyncClient.cs": {
@@ -4278,9 +4014,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Sync/TallySyncService.cs": {
-    "mtime": 1797783184.8891299,
-    "seen": 1797783278.7896507,
-    "ast_hash": "baf04678bd4fe14a92428d9487504777",
+    "mtime": 1797878649.934878,
+    "seen": 1797879072.3585691,
+    "ast_hash": "d56173e4aad98d298aaf271ea5fcad06",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0003_tallyconnectorapikey.py": {
@@ -4362,63 +4098,15 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Http/XmlTallyDataSource.cs": {
-    "mtime": 1797779558.6042895,
-    "seen": 1797779907.897127,
-    "ast_hash": "19277fc15b7bb9bfc7b8b04157898a93",
+    "mtime": 1797862559.8138084,
+    "seen": 1797862812.748862,
+    "ast_hash": "5e7c7df5a0f0f884db69521668c9868f",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.TestTool/Program.cs": {
-    "mtime": 1797596649.0017262,
-    "seen": 1797597321.0204375,
-    "ast_hash": "93317b56ec31a1f21b5e86eb36387170",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/bin/Debug/net8.0/tally-agent.TestTool.deps.json": {
-    "mtime": 1794333674.212912,
-    "seen": 1794388732.8517334,
-    "ast_hash": "5a9166e06186d0a45fa4ccb300e08e31",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/bin/Debug/net8.0/tally-agent.TestTool.runtimeconfig.json": {
-    "mtime": 1794333674.2804725,
-    "seen": 1794388732.8517334,
-    "ast_hash": "9fcdf880f73e74cf6347f8194b9f3509",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Debug/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
-    "mtime": 1793729447.7642205,
-    "seen": 1793731816.2644427,
-    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Debug/net8.0/tally-agent.TestTool.AssemblyInfo.cs": {
-    "mtime": 1793729447.7720141,
-    "seen": 1793731816.2644427,
-    "ast_hash": "cb1b5392a9a68e5fe1ff33712704cb66",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Debug/net8.0/tally-agent.TestTool.GlobalUsings.g.cs": {
-    "mtime": 1793729447.77403,
-    "seen": 1793731816.2644427,
-    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Debug/net8.0/tally-agent.TestTool.sourcelink.json": {
-    "mtime": 1793729447.7816515,
-    "seen": 1793731816.2644427,
-    "ast_hash": "bf1033c4136e40895fe1b0cc7e64083c",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/project.assets.json": {
-    "mtime": 1797005619.6551056,
-    "seen": 1797007498.1412363,
-    "ast_hash": "9538ef9fbe6b9e74e908af0c7795206f",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/tally-agent.TestTool.csproj.nuget.dgspec.json": {
-    "mtime": 1797005619.6646245,
-    "seen": 1797007498.1412363,
-    "ast_hash": "03606d77e79ca13b62abef7c86ad681b",
+    "mtime": 1797862701.8468113,
+    "seen": 1797862812.7616427,
+    "ast_hash": "84f4ce8aadbc2f6969b4080a4b30466b",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.TestTool/tally-agent.TestTool.csproj": {
@@ -4434,9 +4122,9 @@
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/XmlTallyDataSourceHttpTests.cs": {
-    "mtime": 1797787663.9689553,
-    "seen": 1797787753.1320772,
-    "ast_hash": "a6485787b20d86e3a7200e5863b17478",
+    "mtime": 1797872406.627004,
+    "seen": 1797872707.7295952,
+    "ast_hash": "adb24d3214444c0c01db298331464ade",
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/XmlTallyDataSourceTests.cs": {
@@ -4469,12 +4157,6 @@
     "ast_hash": "3f04ef98b33ea58b04aa039299aa907d",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Debug/net8.0/tally-agent.TestTool.csproj.FileListAbsolute.txt": {
-    "mtime": 1793729447.7800777,
-    "seen": 1793731816.2644427,
-    "ast_hash": "c3d0a76a3863c2bd3b0121d29344215a",
-    "semantic_hash": ""
-  },
   "mobile/lib/features/tally/tally_data_viewer_screen.dart": {
     "mtime": 1797824119.9927244,
     "seen": 1797824212.3403573,
@@ -4503,96 +4185,6 @@
     "mtime": 1797823979.1194334,
     "seen": 1797824212.3620996,
     "ast_hash": "8d8e6f843da140a79052cae34af7d13d",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Core/bin/Release/net8.0/StockFlowTallyAgent.Core.deps.json": {
-    "mtime": 1797191646.060185,
-    "seen": 1797192100.011204,
-    "ast_hash": "ec157322e52e789d0d60eed8db8c6277",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Core/obj/Release/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
-    "mtime": 1793729445.181547,
-    "seen": 1793731816.2644427,
-    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Core/obj/Release/net8.0/StockFlowTallyAgent.Core.AssemblyInfo.cs": {
-    "mtime": 1797219739.2466998,
-    "seen": 1797223855.045819,
-    "ast_hash": "ba5db589287f3cf3009cc4cfd0f201eb",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Core/obj/Release/net8.0/StockFlowTallyAgent.Core.GlobalUsings.g.cs": {
-    "mtime": 1793729445.186856,
-    "seen": 1793731816.2644427,
-    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
-    "mtime": 1793729446.9029424,
-    "seen": 1793731816.2644427,
-    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/StockFlowTallyAgent.Desktop.AssemblyInfo.cs": {
-    "mtime": 1797109765.8641555,
-    "seen": 1797110171.8086927,
-    "ast_hash": "07dd6421754f0c917e65f275c546e3dc",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/StockFlowTallyAgent.Desktop.GlobalUsings.g.cs": {
-    "mtime": 1793729446.9049454,
-    "seen": 1793731816.2644427,
-    "ast_hash": "4fbed6aaa1f15b8c17aad7964dc1454d",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/StockFlowTallyAgent.Desktop.sourcelink.json": {
-    "mtime": 1797076921.4428334,
-    "seen": 1797077281.6424987,
-    "ast_hash": "d555ef91d0fe73d48a02484d27031a11",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/bin/Release/net8.0/StockFlowTallyAgent.Infrastructure.deps.json": {
-    "mtime": 1797191650.8117154,
-    "seen": 1797192100.029663,
-    "ast_hash": "6c9bbd2056090d8802f31d45d500131f",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Release/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
-    "mtime": 1793729446.9794903,
-    "seen": 1793731816.2644427,
-    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Release/net8.0/StockFlowTallyAgent.Infrastructure.AssemblyInfo.cs": {
-    "mtime": 1797219739.606468,
-    "seen": 1797223855.075983,
-    "ast_hash": "2ec0e9d7bfd374f34ff28bb85ce857fe",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Release/net8.0/StockFlowTallyAgent.Infrastructure.GlobalUsings.g.cs": {
-    "mtime": 1793729446.9946795,
-    "seen": 1793731816.2644427,
-    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Core/obj/Release/net8.0/StockFlowTallyAgent.Core.csproj.FileListAbsolute.txt": {
-    "mtime": 1797157409.3318202,
-    "seen": 1797158031.6275535,
-    "ast_hash": "0e330721d14f2592eefcc72696b2d87a",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/StockFlowTallyAgent.Desktop.csproj.FileListAbsolute.txt": {
-    "mtime": 1796605331.618768,
-    "seen": 1796605514.4680495,
-    "ast_hash": "7643b89dffe8c84a76b1ce80ace258c0",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Release/net8.0/StockFlowTallyAgent.Infrastructure.csproj.FileListAbsolute.txt": {
-    "mtime": 1797157412.75935,
-    "seen": 1797158031.6926582,
-    "ast_hash": "be8b755dfdf29f1cb6579856323ed24d",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0008_tallymanagementaudit.py": {
@@ -4733,12 +4325,6 @@
     "ast_hash": "b39c326b20427f8358072ce2d8c6c992",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.c9be09b53e.txt": {
-    "mtime": 1794093380.9945452,
-    "seen": 1794094318.147677,
-    "ast_hash": "74e2ee25368d4594b29a29d73bc0666a",
-    "semantic_hash": ""
-  },
   "mobile/lib/features/tally/tally_voucher_detail_screen.dart": {
     "mtime": 1797802044.9380832,
     "seen": 1797802347.629857,
@@ -4812,9 +4398,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/test_sync_audit.py": {
-    "mtime": 1797281754.422865,
-    "seen": 1797282611.2432356,
-    "ast_hash": "b780b1c5956fc8d46186052630b28b64",
+    "mtime": 1797933917.7593875,
+    "seen": 1797934109.2534788,
+    "ast_hash": "2df39bbc83fdde1b3203c33aee664816",
     "semantic_hash": ""
   },
   "mobile/lib/core/utils/tally_invoice_status.dart": {
@@ -4824,9 +4410,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/tally/tally_sync_control.dart": {
-    "mtime": 1797272903.341885,
-    "seen": 1797274504.972349,
-    "ast_hash": "8cbe7a101bf40cbed311968857a54116",
+    "mtime": 1797884098.5217776,
+    "seen": 1797884479.8276951,
+    "ast_hash": "210f293053aecd9b48d8604fe9678732",
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/InvoiceSafetyTests.cs": {
@@ -4890,9 +4476,9 @@
     "semantic_hash": ""
   },
   "mobile/test/tally_sync_control_test.dart": {
-    "mtime": 1797789882.1126502,
-    "seen": 1797790153.9711776,
-    "ast_hash": "85001531113619fa861206fd2df8ba90",
+    "mtime": 1797884234.2197604,
+    "seen": 1797884479.883196,
+    "ast_hash": "044ae07d7df0d6376ebc6ab5ca0db057",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0022_tallyinvoicesyncjob_reconciliation_details_and_more.py": {
@@ -5082,9 +4668,9 @@
     "semantic_hash": ""
   },
   "backend/apps/sync/events.py": {
-    "mtime": 1797533094.429147,
-    "seen": 1797534115.7905354,
-    "ast_hash": "901839f9f85f6f49d969f56ad0687560",
+    "mtime": 1797933600.765802,
+    "seen": 1797934109.206437,
+    "ast_hash": "a2287d638b5cd9b1f7a2799de355d7b5",
     "semantic_hash": ""
   },
   "backend/apps/sync/migrations/0001_initial.py": {
@@ -5124,9 +4710,9 @@
     "semantic_hash": ""
   },
   "backend/apps/sync/tests.py": {
-    "mtime": 1797561644.5819907,
-    "seen": 1797561900.6228569,
-    "ast_hash": "880d2392f19379e99e13ef347fc419e6",
+    "mtime": 1797917161.695016,
+    "seen": 1797917349.8434587,
+    "ast_hash": "32c867408ab319b99b419f8e7dd54e3a",
     "semantic_hash": ""
   },
   "backend/apps/sync/tickets.py": {
@@ -5241,48 +4827,6 @@
     "mtime": 1797830476.6536384,
     "seen": 1797831774.015201,
     "ast_hash": "998e29526fe8d16fb67a2798494f6360",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/bin/Release/net8.0/StockFlowTallyAgent.Tests.deps.json": {
-    "mtime": 1796973967.1207223,
-    "seen": 1796974675.03915,
-    "ast_hash": "487549f5069e2f7383326d55d43d0a61",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/bin/Release/net8.0/StockFlowTallyAgent.Tests.runtimeconfig.json": {
-    "mtime": 1796973967.1840935,
-    "seen": 1796974675.03915,
-    "ast_hash": "253333997e82f7d44ea8072dfae6db39",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Release/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
-    "mtime": 1794047057.3057907,
-    "seen": 1794048344.0135918,
-    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Release/net8.0/StockFlowTallyAgent.Tests.AssemblyInfo.cs": {
-    "mtime": 1797069338.172847,
-    "seen": 1797069563.8063538,
-    "ast_hash": "26719f423a99bec02117b00e68dc4b86",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Release/net8.0/StockFlowTallyAgent.Tests.GlobalUsings.g.cs": {
-    "mtime": 1794047053.0728464,
-    "seen": 1794048344.0135918,
-    "ast_hash": "85ade9612eda34da064d8501bc008ac7",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Release/net8.0/StockFlowTallyAgent.Tests.sourcelink.json": {
-    "mtime": 1797069338.189592,
-    "seen": 1797069563.8063538,
-    "ast_hash": "d555ef91d0fe73d48a02484d27031a11",
-    "semantic_hash": ""
-  },
-  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Release/net8.0/StockFlowTallyAgent.Tests.csproj.FileListAbsolute.txt": {
-    "mtime": 1794460479.813805,
-    "seen": 1794729185.5071757,
-    "ast_hash": "6c4acc8622a5fa342dfadc9f34f9b5f1",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0027_tallyinvoicesyncjob_reconciliation_only.py": {
@@ -5433,12 +4977,6 @@
     "mtime": 1794131948.0242922,
     "seen": 1794131971.5459638,
     "ast_hash": "036410677dfc4e9dcbc22453aaa47738",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.3ff407ffd2.txt": {
-    "mtime": 1794128566.2630906,
-    "seen": 1794131971.5459638,
-    "ast_hash": "7e69a3a79b8fa56192651b0af715b941",
     "semantic_hash": ""
   },
   "docs/tally/PHASE4B9_ACCOUNTING_READINESS_REPORT.md": {
@@ -5969,58 +5507,10 @@
     "ast_hash": "1df30e3a0b1f71021b92b299c4dfbd3a",
     "semantic_hash": ""
   },
-  "tally-agent/TestOdbcConnection/bin/Debug/net8.0/TestOdbcConnection.deps.json": {
-    "mtime": 1794338407.6306672,
-    "seen": 1794388732.8517334,
-    "ast_hash": "52a163dfcbde6c5a9faa6f70905d8889",
-    "semantic_hash": ""
-  },
-  "tally-agent/TestOdbcConnection/bin/Debug/net8.0/TestOdbcConnection.runtimeconfig.json": {
-    "mtime": 1794338407.6928573,
-    "seen": 1794388732.8517334,
-    "ast_hash": "9fcdf880f73e74cf6347f8194b9f3509",
-    "semantic_hash": ""
-  },
   "tally-agent/TestOdbcConnection/check_dsn.ps1": {
     "mtime": 1794337482.2839334,
     "seen": 1794388732.8517334,
     "ast_hash": "161f7e4c344141ff6f4a5a2a8dfe6eb8",
-    "semantic_hash": ""
-  },
-  "tally-agent/TestOdbcConnection/obj/Debug/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
-    "mtime": 1794333992.2747712,
-    "seen": 1794388732.8517334,
-    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
-    "semantic_hash": ""
-  },
-  "tally-agent/TestOdbcConnection/obj/Debug/net8.0/TestOdbcConnection.AssemblyInfo.cs": {
-    "mtime": 1794333992.3583415,
-    "seen": 1794388732.8517334,
-    "ast_hash": "723f77588360c22796a4cdd7cfb4c136",
-    "semantic_hash": ""
-  },
-  "tally-agent/TestOdbcConnection/obj/Debug/net8.0/TestOdbcConnection.GlobalUsings.g.cs": {
-    "mtime": 1794333992.0259235,
-    "seen": 1794388732.8517334,
-    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
-    "semantic_hash": ""
-  },
-  "tally-agent/TestOdbcConnection/obj/Debug/net8.0/TestOdbcConnection.sourcelink.json": {
-    "mtime": 1794333992.3957558,
-    "seen": 1794388732.8517334,
-    "ast_hash": "bf1033c4136e40895fe1b0cc7e64083c",
-    "semantic_hash": ""
-  },
-  "tally-agent/TestOdbcConnection/obj/TestOdbcConnection.csproj.nuget.dgspec.json": {
-    "mtime": 1794338405.1060169,
-    "seen": 1794388732.8517334,
-    "ast_hash": "9b82c791ac715fc58b5c459944377206",
-    "semantic_hash": ""
-  },
-  "tally-agent/TestOdbcConnection/obj/project.assets.json": {
-    "mtime": 1794338405.0952373,
-    "seen": 1794388732.8517334,
-    "ast_hash": "8ea4b8b30c5275594d683c686350c23a",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Core/Models/GstRegistration.cs": {
@@ -6036,9 +5526,9 @@
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/XmlStabilityTests.cs": {
-    "mtime": 1797689824.2688046,
-    "seen": 1797690603.9215238,
-    "ast_hash": "d886eed240dbc72c3ab411b99427c668",
+    "mtime": 1797860807.8995378,
+    "seen": 1797860884.981306,
+    "ast_hash": "d893fcca2f506363e6133a0cbe94604b",
     "semantic_hash": ""
   },
   "backend/tally_test.txt": {
@@ -6131,12 +5621,6 @@
     "ast_hash": "f3d9482ce9a57c008f710e46bb7a3681",
     "semantic_hash": ""
   },
-  "tally-agent/TestOdbcConnection/obj/Debug/net8.0/TestOdbcConnection.csproj.FileListAbsolute.txt": {
-    "mtime": 1794338407.7050052,
-    "seen": 1794388732.8527312,
-    "ast_hash": "9ba3477b9d4aee7ae1ac21aa9ee7994d",
-    "semantic_hash": ""
-  },
   "backend/manual_verification/r1_2s_bounded_probe.py": {
     "mtime": 1794389645.9792178,
     "seen": 1794390657.7345204,
@@ -6209,36 +5693,6 @@
     "ast_hash": "344929fb0474a420056b8f980bfa7111",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/bin/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.deps.json": {
-    "mtime": 1797188663.5397234,
-    "seen": 1797189792.6306746,
-    "ast_hash": "2581e4984992c1bf9bed7d75a78994ba",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/bin/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.runtimeconfig.json": {
-    "mtime": 1797188663.584096,
-    "seen": 1797189792.6306746,
-    "ast_hash": "07b9a30265ca4e69c7016a1b6e3ffc27",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
-    "mtime": 1794416169.8843093,
-    "seen": 1794422477.4932928,
-    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.AssemblyInfo.cs": {
-    "mtime": 1797219742.9345915,
-    "seen": 1797223855.0528572,
-    "ast_hash": "b8d63f31ad541ae5c3b0765139764376",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.GlobalUsings.g.cs": {
-    "mtime": 1794416159.2841694,
-    "seen": 1794422477.4932928,
-    "ast_hash": "4fbed6aaa1f15b8c17aad7964dc1454d",
-    "semantic_hash": ""
-  },
   "docs/tally/PHASE_R1_2X_COMPLETE_INVOICE_SYNC.md": {
     "mtime": 1794404288.8236966,
     "seen": 1794422477.4932928,
@@ -6255,18 +5709,6 @@
     "mtime": 1794405779.6482422,
     "seen": 1794422477.4932928,
     "ast_hash": "83f24331bdf03f5ea82ff2bb205eeb52",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.3ff407ffd2.txt": {
-    "mtime": 1794417298.8915973,
-    "seen": 1794422477.4932928,
-    "ast_hash": "5f08db4480eb005984f2ac7e4837e1cf",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.csproj.FileListAbsolute.txt": {
-    "mtime": 1797182782.5945132,
-    "seen": 1797183814.7994895,
-    "ast_hash": "7bbc3e04798647946b29ff694ca43583",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_R1_3B_INVOICE_IMPORT_REPAIR.md": {
@@ -6438,9 +5880,9 @@
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/PhaseZeroSecurityTests.cs": {
-    "mtime": 1795856783.3071556,
-    "seen": 1795857059.8419352,
-    "ast_hash": "db0fe5c893324de1976370f94e6bbdf4",
+    "mtime": 1797882262.2351935,
+    "seen": 1797882752.200119,
+    "ast_hash": "1a7a17c3e963b07713bb3cdc2be5c1d0",
     "semantic_hash": ""
   },
   "docs/tally/TALLY_INTEGRATION_COMPLETE_AUDIT.md": {
@@ -6816,15 +6258,15 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/switching_readiness.py": {
-    "mtime": 1797776658.864894,
-    "seen": 1797776763.0340967,
-    "ast_hash": "03f1cca8bd3f2a6a03714edccdf2d147",
+    "mtime": 1797871799.759519,
+    "seen": 1797872306.6561956,
+    "ast_hash": "1de7b221ed0663149b3d825a646e72e5",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_switching_readiness.py": {
-    "mtime": 1795888593.4444194,
-    "seen": 1795888629.1219418,
-    "ast_hash": "a093f2d3623cb5d608b2f7d3ed62773c",
+    "mtime": 1797933917.7663944,
+    "seen": 1797934109.2534788,
+    "ast_hash": "f33018bb67a8b4dddd67eb222490cbd1",
     "semantic_hash": ""
   },
   "docs/tally/examples/PHASE_2D_FULL_MIGRATION_REHEARSAL.json": {
@@ -6858,9 +6300,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/test_company_lifecycle.py": {
-    "mtime": 1796182962.590519,
-    "seen": 1796183378.5690255,
-    "ast_hash": "6a4989a2bb301d0ae0b4d593ad177ca8",
+    "mtime": 1797868353.5052598,
+    "seen": 1797868751.9345307,
+    "ast_hash": "f75d3d7f6510223335ba90f1aeed8aaf",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_3B_DISCONNECTION_AND_PREPARATION_REPORT.md": {
@@ -6996,9 +6438,9 @@
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/LedgerRecoveryTests.cs": {
-    "mtime": 1796569527.6606393,
-    "seen": 1796569628.8935695,
-    "ast_hash": "075d751f8c5d56a30dfd4086e329bf49",
+    "mtime": 1797931067.6699533,
+    "seen": 1797934109.4458408,
+    "ast_hash": "9f68667b23ba531b727b2cfb9d01a2e1",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_5C_COMPLETE_CUSTOMER_SYNCHRONIZATION_REPORT.md": {
@@ -7026,15 +6468,15 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/stock_mapping.py": {
-    "mtime": 1797448869.5979009,
-    "seen": 1797450234.8942637,
+    "mtime": 1797867731.399005,
+    "seen": 1797868031.432,
     "ast_hash": "61db09d801f33cd74c36a7939a1cbce8",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_dispatch_readiness.py": {
-    "mtime": 1797756127.988422,
-    "seen": 1797756364.9515262,
-    "ast_hash": "1868ecdce4a92ea3ea5a3b798119e5be",
+    "mtime": 1797868354.8600152,
+    "seen": 1797868751.9375288,
+    "ast_hash": "df3f8a065d7fa5203ae44b5f8f776c79",
     "semantic_hash": ""
   },
   "docs/tally/examples/PHASE_6A_SYNTHETIC_CATEGORY_MAPPING_AND_GROUPING.json": {
@@ -7110,9 +6552,9 @@
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/OptionalInvoiceRecoveryTests.cs": {
-    "mtime": 1797743225.7423456,
-    "seen": 1797744520.3236713,
-    "ast_hash": "c3401bcbbceb85b9c953552f913877c4",
+    "mtime": 1797882261.8589306,
+    "seen": 1797882752.200119,
+    "ast_hash": "6f5460b1d34f8201abae151c955cd933",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_7B_OPTIONAL_SALES_EXECUTION_AND_VERIFIED_READBACK_REPORT.md": {
@@ -7200,9 +6642,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/financial_capture.py": {
-    "mtime": 1797536950.504089,
-    "seen": 1797537118.0545614,
-    "ast_hash": "880cd8363c7551f63744681f8e0ed577",
+    "mtime": 1797863476.9576545,
+    "seen": 1797864151.129479,
+    "ast_hash": "b3f640c6e42f04ab03e3c69f607b1d0f",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0046_financial_capture_provenance.py": {
@@ -7278,9 +6720,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/voucher_history.py": {
-    "mtime": 1797507887.2612717,
-    "seen": 1797509656.0435915,
-    "ast_hash": "5beabb60b0dd5b4644bf0faa2473f6e5",
+    "mtime": 1797872795.2079353,
+    "seen": 1797873002.3927283,
+    "ast_hash": "496a407c0457478f2c23143a5cb5c88f",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Http/SyntheticVoucherHistory.cs": {
@@ -7392,9 +6834,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/scheduling.py": {
-    "mtime": 1797789706.6909392,
-    "seen": 1797790153.3581336,
-    "ast_hash": "c9193288b7689d1e2dec9ee559dd0bdc",
+    "mtime": 1797869831.5651467,
+    "seen": 1797870243.7111182,
+    "ast_hash": "9d52eb7f8afde6d3e926a3e994514f58",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_scheduling.py": {
@@ -7446,9 +6888,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/test_fleet.py": {
-    "mtime": 1797775429.372271,
-    "seen": 1797775575.5081263,
-    "ast_hash": "7cf0c5fe5b7741b66b335b8e3381eb8a",
+    "mtime": 1797870074.7195356,
+    "seen": 1797870243.7365162,
+    "ast_hash": "3225e2078ab459dd96f5cc12ddcaa1c2",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Sync/FleetWorker.cs": {
@@ -7458,9 +6900,9 @@
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/FleetWorkerTests.cs": {
-    "mtime": 1797639894.5025666,
-    "seen": 1797640268.2040477,
-    "ast_hash": "c65616fe78d4f93b803b45279279e282",
+    "mtime": 1797882261.0275798,
+    "seen": 1797882752.1976016,
+    "ast_hash": "062b47ae62c1373e8a6fae6ec2fbec13",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_scheduler_performance.py": {
@@ -7500,9 +6942,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/admin_health.py": {
-    "mtime": 1796619753.705345,
-    "seen": 1796619868.007786,
-    "ast_hash": "4929b6963be368f6cc29ef9dbe39ac28",
+    "mtime": 1797868352.9147983,
+    "seen": 1797868751.8721838,
+    "ast_hash": "b2e513e3d82119f0abff206f331c5d69",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_admin_health.py": {
@@ -7650,9 +7092,9 @@
     "semantic_hash": ""
   },
   "frontend/app/(admin)/admin/tally/page.tsx": {
-    "mtime": 1797791195.9709265,
-    "seen": 1797791597.0772023,
-    "ast_hash": "cc70fcefad40418e86eb5873ab43cdc6",
+    "mtime": 1797869904.1548972,
+    "seen": 1797870243.8341308,
+    "ast_hash": "9dc148af1f97780b65d8c73abd90f32f",
     "semantic_hash": ""
   },
   "frontend/tests/lib/tallyIncidentAdministration.test.tsx": {
@@ -7722,9 +7164,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/master_sync.py": {
-    "mtime": 1797779576.8192937,
-    "seen": 1797779907.7485228,
-    "ast_hash": "1cd18d230702f63ff3ac3c2f3fe0a8f9",
+    "mtime": 1797867730.8581514,
+    "seen": 1797868031.3525925,
+    "ast_hash": "260785b5b940bccd83054d6fcfe058e6",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0052_master_checkpoints.py": {
@@ -7746,9 +7188,9 @@
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/SyntheticMasterSyncTests.cs": {
-    "mtime": 1796205003.569575,
-    "seen": 1796205689.2522802,
-    "ast_hash": "1680c7be55912fad58317198e238e469",
+    "mtime": 1797867201.3479989,
+    "seen": 1797867474.4309783,
+    "ast_hash": "ae5fcbdce37243795a41b3ed917b50a2",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_12D1_INCREMENTAL_MASTER_SYNCHRONIZATION_REPORT.md": {
@@ -7853,12 +7295,6 @@
     "ast_hash": "b1f14ede8caf7e82e1c011830c3a4662",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.a8bdcda6a1.txt": {
-    "mtime": 1796194743.8798487,
-    "seen": 1796194916.1586711,
-    "ast_hash": "56ebdb25e022437e7720db91c39eaafc",
-    "semantic_hash": ""
-  },
   "backend/config/settings_tally_manual.py": {
     "mtime": 1796202110.1246088,
     "seen": 1796202628.0853648,
@@ -7883,12 +7319,6 @@
     "ast_hash": "095c265cfa387f8217e850330d0253b8",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.50780eb433.txt": {
-    "mtime": 1796202690.5388927,
-    "seen": 1796202719.6769514,
-    "ast_hash": "36c5864badd5c6f4e105f55a37953077",
-    "semantic_hash": ""
-  },
   "backend/config/settings_tally_actual.py": {
     "mtime": 1797145632.6400127,
     "seen": 1797147267.9450204,
@@ -7902,9 +7332,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Sync/MasterCaptureSync.cs": {
-    "mtime": 1797561569.998445,
-    "seen": 1797561900.8242266,
-    "ast_hash": "21cfa64f05f01b2e7beaa747c5d92fb8",
+    "mtime": 1797876396.7559135,
+    "seen": 1797876630.056837,
+    "ast_hash": "26068af57d30bbadd557728420d30cb1",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13B1_ACTUAL_TALLY_READONLY_SYNCHRONIZATION_REPORT.md": {
@@ -7917,48 +7347,6 @@
     "mtime": 1796480792.0798953,
     "seen": 1796480829.0949895,
     "ast_hash": "53ee505bf96d8791eae163ea4757268a",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/bin/Release/net8.0/tally-agent.TestTool.deps.json": {
-    "mtime": 1796206593.6188085,
-    "seen": 1796207224.3124967,
-    "ast_hash": "5a9166e06186d0a45fa4ccb300e08e31",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/bin/Release/net8.0/tally-agent.TestTool.runtimeconfig.json": {
-    "mtime": 1796206593.719212,
-    "seen": 1796207224.3124967,
-    "ast_hash": "253333997e82f7d44ea8072dfae6db39",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
-    "mtime": 1796206592.9484496,
-    "seen": 1796207224.3124967,
-    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/tally-agent.TestTool.AssemblyInfo.cs": {
-    "mtime": 1797003254.576284,
-    "seen": 1797003971.985455,
-    "ast_hash": "2f5ca05378e3e563ffce04e0d1cd164e",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/tally-agent.TestTool.GlobalUsings.g.cs": {
-    "mtime": 1796206589.7271147,
-    "seen": 1796207224.3124967,
-    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/tally-agent.TestTool.sourcelink.json": {
-    "mtime": 1797003254.590712,
-    "seen": 1797003971.985455,
-    "ast_hash": "8c2191392421ab296a0d3c9f5e906477",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/tally-agent.TestTool.csproj.FileListAbsolute.txt": {
-    "mtime": 1796625994.9050965,
-    "seen": 1796626570.7484188,
-    "ast_hash": "cac5aa4ca66bc871220c79e12c1db339",
     "semantic_hash": ""
   },
   "backend/apps/tally/device_pairing.py": {
@@ -8010,57 +7398,21 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/actual_financial.py": {
-    "mtime": 1797794043.588544,
-    "seen": 1797794137.6986506,
-    "ast_hash": "0ce83fc790c27f671c6465dd2b514e82",
+    "mtime": 1797933600.7778106,
+    "seen": 1797934109.210444,
+    "ast_hash": "c3a575507d7a477935d28ca95ff18808",
     "semantic_hash": ""
   },
   "backend/apps/tally/test_actual_financial.py": {
-    "mtime": 1797854438.9600644,
-    "seen": 1797854725.1941476,
-    "ast_hash": "a56d1bbaff7f00d42c61732b51a21afe",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/App.g.cs": {
-    "mtime": 1797111208.0966737,
-    "seen": 1797111579.2287855,
-    "ast_hash": "36fc07a3ed66444cec3ff583ea9ed62e",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/MainWindow.g.cs": {
-    "mtime": 1797111208.1136289,
-    "seen": 1797111579.2287855,
-    "ast_hash": "6a974ffac257e4f5c43c0f243b54ac15",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/Views/AboutView.g.cs": {
-    "mtime": 1797111208.118204,
-    "seen": 1797111579.2287855,
-    "ast_hash": "6baf45b95185ed23748f519b417c8f77",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/Views/DashboardView.g.cs": {
-    "mtime": 1797111208.1325524,
-    "seen": 1797111579.2287855,
-    "ast_hash": "c890002b3ce86bba8e454add6611e9c8",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/Views/HistoryView.g.cs": {
-    "mtime": 1797111208.1480904,
-    "seen": 1797111579.2287855,
-    "ast_hash": "f0b11e6c45af75469b2f30329353a226",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/Views/SettingsView.g.cs": {
-    "mtime": 1797111208.1497657,
-    "seen": 1797111579.2287855,
-    "ast_hash": "81fa11b0b2317344f22f47a934775149",
+    "mtime": 1797872796.2533977,
+    "seen": 1797873002.3747206,
+    "ast_hash": "aae938566cf23275f998552a5ace7ba1",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Http/XmlVoucherAlterWindow.cs": {
-    "mtime": 1797783124.7412467,
-    "seen": 1797783278.785034,
-    "ast_hash": "d09c2894bc6835df8a58c1bad64909df",
+    "mtime": 1797861097.0244663,
+    "seen": 1797861588.4988234,
+    "ast_hash": "9390651f4de6feffc967817ff9520a8d",
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/AtomicMasterWorkerTests.cs": {
@@ -8135,12 +7487,6 @@
     "ast_hash": "5ef73c9bff7c2c2af195be8adaffba59",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.39722bdb24.txt": {
-    "mtime": 1796571353.2193644,
-    "seen": 1796571486.1352344,
-    "ast_hash": "ea52ea89e30e576486e9e5842d86fedd",
-    "semantic_hash": ""
-  },
   "backend/apps/tally/migrations/0054_tallycustomersalesledger.py": {
     "mtime": 1796572904.3218844,
     "seen": 1796573291.680747,
@@ -8159,16 +7505,10 @@
     "ast_hash": "2e909c8fb85d810cb1d336727594b597",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.376d8ff7b4.txt": {
-    "mtime": 1796574643.8418634,
-    "seen": 1796574757.8744285,
-    "ast_hash": "695e454e94e7e98f186b49a10f71a42c",
-    "semantic_hash": ""
-  },
   "mobile/test/tally_layout_test.dart": {
-    "mtime": 1797733615.0614195,
-    "seen": 1797733928.4576864,
-    "ast_hash": "616c9b20dd27b3eb7661013caf4abafe",
+    "mtime": 1797884209.8114977,
+    "seen": 1797884479.8816473,
+    "ast_hash": "b8162a43cede9ce388597cae5c911f3b",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Core/Models/SyncProgress.cs": {
@@ -8177,34 +7517,10 @@
     "ast_hash": "a86e986bd271d89754f2a75380a20744",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.02d0e23eeb.txt": {
-    "mtime": 1796576711.4320538,
-    "seen": 1796576952.8975155,
-    "ast_hash": "13f69b4d470224d85ce190563bba4dad",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.003275fcd5.txt": {
-    "mtime": 1796576908.3401248,
-    "seen": 1796577415.4965053,
-    "ast_hash": "6744324ec0b73212e15009b8ee02c03a",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.da22481bb5.txt": {
-    "mtime": 1796577305.2904189,
-    "seen": 1796577415.501729,
-    "ast_hash": "10c886e87f898a0355aa6ead635096ee",
-    "semantic_hash": ""
-  },
   "tally-agent/src/StockFlowTallyAgent.Desktop/Services/WindowsStartup.cs": {
     "mtime": 1797006110.2286434,
     "seen": 1797007498.1152587,
     "ast_hash": "cb01213bd2e28263926332401bcdd26b",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.92aa0f1e9c.txt": {
-    "mtime": 1796578022.4692512,
-    "seen": 1796578122.9989362,
-    "ast_hash": "1f85b4cbf9283f5da0595335415e7139",
     "semantic_hash": ""
   },
   "backend/apps/tally/qualification_http.py": {
@@ -8213,124 +7529,16 @@
     "ast_hash": "842aa799184d798344cee9640e241779",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.19c0e787e1.txt": {
-    "mtime": 1796581119.8729737,
-    "seen": 1796582990.746432,
-    "ast_hash": "1a47b0b1e0385e3526e3a88e1c5bc618",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.7e8c33ab33.txt": {
-    "mtime": 1796582920.5500047,
-    "seen": 1796582990.746432,
-    "ast_hash": "67c7a0f671efda974bebef4adfe21c25",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.1a3830907f.txt": {
-    "mtime": 1796586332.8182724,
-    "seen": 1796586467.7698238,
-    "ast_hash": "b81197eff378a6d7cfdd55de88e3aaa2",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.cf9ace6acc.txt": {
-    "mtime": 1796587431.824627,
-    "seen": 1796587472.118491,
-    "ast_hash": "c7c596caa314dc3ff968a60169180bbf",
-    "semantic_hash": ""
-  },
   "mobile/lib/features/tally/tally_ledger_vouchers.dart": {
     "mtime": 1797798611.7665486,
     "seen": 1797800185.3767047,
     "ast_hash": "b1170308c6e1646b5f36c08994e70f7a",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.b473f2427e.txt": {
-    "mtime": 1796590892.9234922,
-    "seen": 1796591440.1170704,
-    "ast_hash": "0f12271cf6412b475a5071fda56630a6",
-    "semantic_hash": ""
-  },
   "backend/apps/tally/migrations/0055_customer_dispatch_voucher_type.py": {
     "mtime": 1796624686.8824644,
     "seen": 1796625257.781639,
     "ast_hash": "ca6f1c096e618659852c3dabb876ab79",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.1979a512b1.txt": {
-    "mtime": 1796626648.2796166,
-    "seen": 1796628968.3603325,
-    "ast_hash": "e238253557bd310336eca3f5e2c2f30e",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.507d6b1767.txt": {
-    "mtime": 1796628998.6752272,
-    "seen": 1796629079.4654431,
-    "ast_hash": "f9b11cb74b3e6c8e814249ff244b8a08",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.4139b84773.txt": {
-    "mtime": 1796630073.5316787,
-    "seen": 1796630244.3203115,
-    "ast_hash": "2ab75852012101866717f4fb60a1b0c1",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c5f0b79ac1.txt": {
-    "mtime": 1796703333.8908334,
-    "seen": 1796703459.69686,
-    "ast_hash": "84bd1e2125fb0ddd7d3fcf840458832e",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.a30e1e9cea.txt": {
-    "mtime": 1796704933.0900638,
-    "seen": 1796706219.118327,
-    "ast_hash": "0f3b0971021e3c919f66554eca394c31",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.e6ee2d4bf5.txt": {
-    "mtime": 1796707660.4823658,
-    "seen": 1796707700.6400146,
-    "ast_hash": "ec896e001f0220fa34b08c9cc446b0db",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.c8e6bb93fd.txt": {
-    "mtime": 1796708926.827489,
-    "seen": 1796709200.021492,
-    "ast_hash": "a5f56b78c31d5ae923efec0a2971eace",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.91140afc08.txt": {
-    "mtime": 1796708827.8828206,
-    "seen": 1796709200.021492,
-    "ast_hash": "7e833f4a484cb38e7a3beb5a41b70c9c",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.bf284e2e41.txt": {
-    "mtime": 1796709217.163384,
-    "seen": 1796709969.8233907,
-    "ast_hash": "193d115df12f93837e782c3fc29ad58e",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.1fc28183d0.txt": {
-    "mtime": 1796709899.7510347,
-    "seen": 1796711371.1909468,
-    "ast_hash": "51735d20ab6416dd4450c6fdedb890af",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.7daedf8c7d.txt": {
-    "mtime": 1796711977.7629392,
-    "seen": 1796712184.286432,
-    "ast_hash": "ce4e3aecd380efbd3c3d2fd5afcfc3ff",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.3480e40e10.txt": {
-    "mtime": 1796714602.7948704,
-    "seen": 1796716735.18844,
-    "ast_hash": "27ac199ede26da18692e4efe9baf37c1",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c915dbf370.txt": {
-    "mtime": 1796735686.3180637,
-    "seen": 1796735821.3908784,
-    "ast_hash": "71abde426140dc11044fd49fe4abb0bc",
     "semantic_hash": ""
   },
   "backend/apps/tally/setup_pairing.py": {
@@ -8351,28 +7559,22 @@
     "ast_hash": "951c4ddfdf441b57d4f007e53fed41c5",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.9b0a7586b4.txt": {
-    "mtime": 1796750113.4536595,
-    "seen": 1796750200.0700579,
-    "ast_hash": "091c8248030b3b961ef89705d6f9791a",
-    "semantic_hash": ""
-  },
   "backend/apps/tally/workspace_switch.py": {
-    "mtime": 1797791097.1406178,
-    "seen": 1797791596.985038,
-    "ast_hash": "e5b8883b334955916f5ec93392f5322b",
+    "mtime": 1797870074.224845,
+    "seen": 1797870243.7523897,
+    "ast_hash": "d350861df8b03bfb3afab0bb7bb5f191",
     "semantic_hash": ""
   },
   "mobile/lib/features/tally/tally_workspace_screen.dart": {
-    "mtime": 1797802044.935458,
-    "seen": 1797802347.629857,
-    "ast_hash": "6ff9bd11cb05cdd29366923e9915911d",
+    "mtime": 1797920365.7132263,
+    "seen": 1797920484.3653274,
+    "ast_hash": "e497fa73f2b5e7681430a1ec82a2472b",
     "semantic_hash": ""
   },
   "mobile/test/tally_workspace_test.dart": {
-    "mtime": 1797791322.9177792,
-    "seen": 1797791597.356236,
-    "ast_hash": "edc11f85899f61dcab97605af803b243",
+    "mtime": 1797920381.7367935,
+    "seen": 1797920484.3824844,
+    "ast_hash": "a113eb0229d468c2f930843683da6311",
     "semantic_hash": ""
   },
   "backend/apps/business/restored_archive_sql.py": {
@@ -8381,22 +7583,10 @@
     "ast_hash": "1f9ef64f00e12fdca458b3dc2ac97805",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.988a7b04c3.txt": {
-    "mtime": 1796753372.976432,
-    "seen": 1796753650.1849782,
-    "ast_hash": "4ab3b1e7007d9fcd386a74d9fbe70f8f",
-    "semantic_hash": ""
-  },
   "backend/apps/tally/restored_invoice_setup.py": {
     "mtime": 1796754650.4426506,
     "seen": 1796754702.7499785,
     "ast_hash": "bd196fca354e81581c2d3c200c4876f0",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.92a85fc582.txt": {
-    "mtime": 1796755024.3344288,
-    "seen": 1796755458.547519,
-    "ast_hash": "340a6aafe89fb6f57fc44a5513949ee7",
     "semantic_hash": ""
   },
   "mobile/lib/features/tally/tally_invoice_setup_screen.dart": {
@@ -8417,12 +7607,6 @@
     "ast_hash": "cdda7dad96c7d1e98f3bd67f9b7debb1",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.5137eadd8b.txt": {
-    "mtime": 1796780700.1396174,
-    "seen": 1796780833.333565,
-    "ast_hash": "34ae3aeef94aaeec74e4a71e4412f4ad",
-    "semantic_hash": ""
-  },
   "backend/apps/tally/optional_reference_repair.py": {
     "mtime": 1796787929.162841,
     "seen": 1796788037.1829572,
@@ -8433,12 +7617,6 @@
     "mtime": 1796787851.7871888,
     "seen": 1796788037.1942074,
     "ast_hash": "b59fb4e9d83e62da62732ac1d42b0aef",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.98e6e10095.txt": {
-    "mtime": 1796787981.7147982,
-    "seen": 1796789175.95302,
-    "ast_hash": "0bcf37e15e050fcebb27438537f68768",
     "semantic_hash": ""
   },
   "backend/apps/tally/installed_regularization.py": {
@@ -8460,9 +7638,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/tally/customer_ledger_screen.dart": {
-    "mtime": 1797853462.1459422,
-    "seen": 1797853534.096931,
-    "ast_hash": "3e992aa83669155f20c911d5938aac51",
+    "mtime": 1797883860.5612068,
+    "seen": 1797884479.819952,
+    "ast_hash": "3d3d941670339b9061f80ccdec430f8c",
     "semantic_hash": ""
   },
   "mobile/lib/features/tally/voucher_document_screen.dart": {
@@ -8501,18 +7679,6 @@
     "ast_hash": "46f3de02f9e75f9c8263fc192c7357a5",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/bin/Debug/net8.0-windows/StockFlowTallyAgent.Desktop.deps.json": {
-    "mtime": 1796848244.4960315,
-    "seen": 1796848422.2703443,
-    "ast_hash": "2d4f8772b2f77b8263ad6aec6f6abbde",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/bin/Debug/net8.0-windows/StockFlowTallyAgent.Desktop.runtimeconfig.json": {
-    "mtime": 1796848244.6018505,
-    "seen": 1796848422.2703443,
-    "ast_hash": "186a65581e2f29258f54d396660409fa",
-    "semantic_hash": ""
-  },
   "backend/apps/tally/company_onboarding.py": {
     "mtime": 1797195135.224572,
     "seen": 1797195147.8040762,
@@ -8526,9 +7692,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/test_company_onboarding.py": {
-    "mtime": 1797789852.5127134,
-    "seen": 1797790153.3987844,
-    "ast_hash": "9ccb0485ca4c60b9d280c2bf2b363c35",
+    "mtime": 1797867732.0453856,
+    "seen": 1797868031.4417984,
+    "ast_hash": "18501c77339e1688bc7d77c7351c5d1f",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0057_same_guid_source_reviews.py": {
@@ -8565,24 +7731,6 @@
     "mtime": 1797780318.1835504,
     "seen": 1797780427.6081471,
     "ast_hash": "8dcb8dec715e2f0f380dc01faba5d966",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/bin/Release/net8.0-windows/StockFlowTallyAgent.Desktop.deps.json": {
-    "mtime": 1797109766.3711286,
-    "seen": 1797110171.8066857,
-    "ast_hash": "6ffe6a8f2125eec7d11bc4ea4c7ef482",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/bin/Release/net8.0-windows/StockFlowTallyAgent.Desktop.runtimeconfig.json": {
-    "mtime": 1797109766.4063027,
-    "seen": 1797110171.8066857,
-    "ast_hash": "07b9a30265ca4e69c7016a1b6e3ffc27",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.bf9f8b5e94.txt": {
-    "mtime": 1796879233.7245047,
-    "seen": 1796879679.4796927,
-    "ast_hash": "dfa6def44b7ed56216d19d24b79e783d",
     "semantic_hash": ""
   },
   "frontend/app/(admin)/admin/tally/InvoiceSetup.tsx": {
@@ -8663,24 +7811,6 @@
     "ast_hash": "aba9dea74e9fd2b39f603730ee3d487b",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.0694b4e653.txt": {
-    "mtime": 1796913039.9884956,
-    "seen": 1796913237.9269989,
-    "ast_hash": "78283c9a9e220403b3be708509548e7d",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.befa4ab1df.txt": {
-    "mtime": 1796912427.1602108,
-    "seen": 1796913237.9322107,
-    "ast_hash": "56d710f7a4dad9ba5be9b7a8433aaf63",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.877b849645.txt": {
-    "mtime": 1796913778.234949,
-    "seen": 1796913792.8795757,
-    "ast_hash": "959e0f694dd26af2bb4cc3a9273c62e2",
-    "semantic_hash": ""
-  },
   "backend/apps/tally/invoice_stock_allocation.py": {
     "mtime": 1797687739.8999374,
     "seen": 1797688198.9373074,
@@ -8699,12 +7829,6 @@
     "ast_hash": "e1b7f63c2d7c21b8a01ac1a31f54387a",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.9ea0d53222.txt": {
-    "mtime": 1796918696.6464527,
-    "seen": 1796918714.3655367,
-    "ast_hash": "8d4ee2069bf02781033b9b76b006b26c",
-    "semantic_hash": ""
-  },
   "backend/apps/tally/migrations/0061_optional_execution_authority.py": {
     "mtime": 1796918836.0601637,
     "seen": 1796919675.1154537,
@@ -8717,28 +7841,10 @@
     "ast_hash": "7084678e9fd786952aab25f1377b28de",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.8d4d2b59f9.txt": {
-    "mtime": 1796919527.1703987,
-    "seen": 1796919675.2840652,
-    "ast_hash": "22439d9a7df3e2b5546cb66d05ef844e",
-    "semantic_hash": ""
-  },
   "backend/apps/tally/migrations/0062_optional_operation_profile.py": {
     "mtime": 1796921194.1188393,
     "seen": 1796922821.9786618,
     "ast_hash": "4e8021c7b03a15a3faf24f38b02c9cee",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.02e244d2d9.txt": {
-    "mtime": 1796922394.5797827,
-    "seen": 1796922822.1118724,
-    "ast_hash": "436ff1bbb4f9c1adf71bb28728762291",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.ce9deea066.txt": {
-    "mtime": 1796922587.918814,
-    "seen": 1796922822.1118724,
-    "ast_hash": "d4f0a9c89d8d34f0ed0a5a9126013a89",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0063_sales_rules.py": {
@@ -8754,9 +7860,9 @@
     "semantic_hash": ""
   },
   "backend/apps/tally/test_sales_rules.py": {
-    "mtime": 1797743204.0241241,
-    "seen": 1797744519.6760182,
-    "ast_hash": "733551fc55068aedaf6fe493fa1c52d6",
+    "mtime": 1797933927.0891168,
+    "seen": 1797934109.2514763,
+    "ast_hash": "beeece11845deab3c01bd5f9d8e09ff5",
     "semantic_hash": ""
   },
   "frontend/app/(admin)/admin/tally/SalesRules.tsx": {
@@ -8777,36 +7883,6 @@
     "ast_hash": "2703f2f8d85284c96a7e525ef28bc668",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.57a6e65f90.txt": {
-    "mtime": 1796933650.6371963,
-    "seen": 1796934513.664849,
-    "ast_hash": "695e47c3835a515085431e7d4896152a",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c7948047b2.txt": {
-    "mtime": 1796933263.0504887,
-    "seen": 1796934513.6667514,
-    "ast_hash": "7c895e16e7e9433c15ac113fe57e26f1",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.d615984685.txt": {
-    "mtime": 1796933026.650498,
-    "seen": 1796934513.6677494,
-    "ast_hash": "6c9cc8997b4bc77d59dfd6dc2e1c24d0",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.1d43ed6466.txt": {
-    "mtime": 1796935500.580335,
-    "seen": 1796935661.2693052,
-    "ast_hash": "710b0760b4498ed939af2a5f268084b9",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.a5f926e115.txt": {
-    "mtime": 1796938406.5373466,
-    "seen": 1796938541.7381604,
-    "ast_hash": "a41759f651e360d74149444033570f3b",
-    "semantic_hash": ""
-  },
   "mobile/test/customer_detail_sync_test.dart": {
     "mtime": 1797832385.214667,
     "seen": 1797832584.1243753,
@@ -8817,12 +7893,6 @@
     "mtime": 1797102292.7481976,
     "seen": 1797102362.085106,
     "ast_hash": "e03da0972758e9fe89495ac770bfd1d7",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.59fda473c3.txt": {
-    "mtime": 1796971154.1339297,
-    "seen": 1796971512.647627,
-    "ast_hash": "0832bc1ceba69e933b69ba2f0627ef3e",
     "semantic_hash": ""
   },
   "backend/apps/tally/financial_baseline_review.py": {
@@ -8837,46 +7907,10 @@
     "ast_hash": "de3e0ced37827818d434b69422128dbd",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.0e1925c1d5.txt": {
-    "mtime": 1796973925.668231,
-    "seen": 1796974675.0852766,
-    "ast_hash": "c05502ec2b554421c8ea465b9c460ede",
-    "semantic_hash": ""
-  },
   "backend/apps/tally/voucher_classification.py": {
     "mtime": 1796988012.4173994,
     "seen": 1796988378.5196917,
     "ast_hash": "562c945c9bb9084202d38b22ac49a510",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.78a06ec276.txt": {
-    "mtime": 1796988349.2981243,
-    "seen": 1796988653.9386985,
-    "ast_hash": "0163e0f56fa276125dcf69592d45c137",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.ac57a1332c.txt": {
-    "mtime": 1796990438.819775,
-    "seen": 1796990455.0251036,
-    "ast_hash": "b404c8bd91c7760ca9b2505ff29f7e93",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.111c176b7f.txt": {
-    "mtime": 1796994446.1336434,
-    "seen": 1796994498.312725,
-    "ast_hash": "7300f5f8054d17360437c00881ac4f7b",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.a145ac3436.txt": {
-    "mtime": 1796995054.115311,
-    "seen": 1796995929.1138473,
-    "ast_hash": "2030f2e2d0d19420eca98989f147e221",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.334060a9bc.txt": {
-    "mtime": 1796995850.1012762,
-    "seen": 1796996292.788533,
-    "ast_hash": "3472683f22f1aeff0f31bb27159fe50a",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Http/VoucherBrowseCache.cs": {
@@ -8892,45 +7926,27 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Http/XmlVoucherDayBook.cs": {
-    "mtime": 1797784032.3719528,
-    "seen": 1797784144.7264335,
-    "ast_hash": "2a94581c5274d93029563ae38a63c29b",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.5e5844a68a.txt": {
-    "mtime": 1796998111.981458,
-    "seen": 1796998501.275709,
-    "ast_hash": "63f7486ea6f23e5b638d3b79e75a102e",
+    "mtime": 1797874211.9255414,
+    "seen": 1797874356.1136408,
+    "ast_hash": "e663cdbe9c4384ede8d6af344bf04f3c",
     "semantic_hash": ""
   },
   "backend/apps/tally/routine_financial.py": {
-    "mtime": 1797793902.477482,
-    "seen": 1797794137.8103585,
-    "ast_hash": "18583bd98af541f7224f7dffe7189e1b",
+    "mtime": 1797867128.0235457,
+    "seen": 1797867473.6071923,
+    "ast_hash": "1ceed3b2f3b5f2f9c43f9cde36fd2bc6",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Sync/RoutineFinancialSync.cs": {
-    "mtime": 1797794043.5895424,
-    "seen": 1797794138.32168,
-    "ast_hash": "e7a3234a7540a197a6ec85582aee9d87",
+    "mtime": 1797867128.7828853,
+    "seen": 1797867474.3763614,
+    "ast_hash": "940e67c0643b7b5f672466edfe2d9a58",
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/RoutineFinancialSyncTests.cs": {
-    "mtime": 1797793938.474748,
-    "seen": 1797794138.3523521,
-    "ast_hash": "7b02e632aa00a2a4b65aa03fb531a4c7",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.618631ef9c.txt": {
-    "mtime": 1797001203.2024095,
-    "seen": 1797001688.8761878,
-    "ast_hash": "cbc1bc62ed5bf75f5190a1fe811a4b52",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.9ed1e9ed37.txt": {
-    "mtime": 1797001459.0774536,
-    "seen": 1797001688.8761878,
-    "ast_hash": "3aec7f257db03af148c37e2d9022c8ec",
+    "mtime": 1797876397.0043876,
+    "seen": 1797876630.0756626,
+    "ast_hash": "10c6a5f6a39be8d9cb3a6175b6c4362d",
     "semantic_hash": ""
   },
   "tally-agent/publish/Install-FinancialVerifier.ps1": {
@@ -8940,9 +7956,9 @@
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Sync/LiveFinancialVerification.cs": {
-    "mtime": 1797793902.47899,
-    "seen": 1797794138.32168,
-    "ast_hash": "edd83b81bdbf7bee1a7e3a87333fcb46",
+    "mtime": 1797876383.755186,
+    "seen": 1797876630.056837,
+    "ast_hash": "d0e772cc18bcd739f9291d73293634f5",
     "semantic_hash": ""
   },
   "tally-agent/src/StockFlowTallyAgent.TestTool/ProtectedFinancialVerifier.cs": {
@@ -8951,154 +7967,10 @@
     "ast_hash": "467c6ca4808b9b91181058b1097ae24e",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/bin/Release/net8.0/win-x64/tally-agent.TestTool.deps.json": {
-    "mtime": 1797005620.8407433,
-    "seen": 1797007498.1374323,
-    "ast_hash": "591e16eb747da7ef15d42ffae613bbfd",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/bin/Release/net8.0/win-x64/tally-agent.TestTool.runtimeconfig.json": {
-    "mtime": 1797005620.8470292,
-    "seen": 1797007498.1374323,
-    "ast_hash": "94952d768b2a4c79f4a46fdaa4701c48",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
-    "mtime": 1797003390.8871832,
-    "seen": 1797003971.985455,
-    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/tally-agent.TestTool.AssemblyInfo.cs": {
-    "mtime": 1797005279.8839567,
-    "seen": 1797007498.1412363,
-    "ast_hash": "2f5ca05378e3e563ffce04e0d1cd164e",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/tally-agent.TestTool.GlobalUsings.g.cs": {
-    "mtime": 1797003389.0136144,
-    "seen": 1797003971.985455,
-    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.406b5c5415.txt": {
-    "mtime": 1797003564.528064,
-    "seen": 1797003972.0398898,
-    "ast_hash": "8c6eac24f3e80c435f5db807266d5116",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/PublishOutputs.c5b0e221b2.txt": {
-    "mtime": 1797003625.6329803,
-    "seen": 1797003972.0449722,
-    "ast_hash": "f18a7b6b0597066214fef678acc90c12",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/tally-agent.TestTool.csproj.FileListAbsolute.txt": {
-    "mtime": 1797005280.7565377,
-    "seen": 1797007498.3369644,
-    "ast_hash": "30a01d0e4096bf0932381d67ede752c8",
-    "semantic_hash": ""
-  },
   "tally-agent/publish/Build-ConnectorInstaller.ps1": {
-    "mtime": 1797612645.4324913,
-    "seen": 1797612897.2452738,
-    "ast_hash": "54033ae41599b9e2248333a869c4fb21",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.deps.json": {
-    "mtime": 1797170174.3081398,
-    "seen": 1797170315.2772365,
-    "ast_hash": "851bcb6016acc1ff93134a1604106749",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/tally-agent.TestTool.deps.json": {
-    "mtime": 1797005281.0846815,
-    "seen": 1797007498.1412363,
-    "ast_hash": "918e09188a7b67a05ae253efcd1fa6b9",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.474f8e52a0.txt": {
-    "mtime": 1797005617.6547112,
-    "seen": 1797007498.3237438,
-    "ast_hash": "4deabe2e79427b9228d9b9b965170b2c",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.b6f127c4a3.txt": {
-    "mtime": 1797006568.5309355,
-    "seen": 1797007498.3369644,
-    "ast_hash": "718bda3df52edd7e6e9a2beb58d5267b",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c181950065.txt": {
-    "mtime": 1797005195.6453319,
-    "seen": 1797007498.3369644,
-    "ast_hash": "3ae173c3b8c806417bed9d214fc3c3a6",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.fb696876a9.txt": {
-    "mtime": 1797005278.1930273,
-    "seen": 1797007498.3369644,
-    "ast_hash": "99d3f4151f63783d1a114e3985da4f93",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/PublishOutputs.23824cbbb7.txt": {
-    "mtime": 1797005284.7242782,
-    "seen": 1797007498.3369644,
-    "ast_hash": "23e11586e55c94abfd646be889575834",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/PublishOutputs.4364d24dac.txt": {
-    "mtime": 1797006573.9743867,
-    "seen": 1797007498.3369644,
-    "ast_hash": "eb553dea3546acd7c7cecf8647746eed",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/PublishOutputs.f119e20126.txt": {
-    "mtime": 1797005620.9745946,
-    "seen": 1797007498.3369644,
-    "ast_hash": "0d966e3349c0675f183abf8098f525ba",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.dfa4fe3602.txt": {
-    "mtime": 1797007764.530169,
-    "seen": 1797008138.966786,
-    "ast_hash": "44620c991f424a585bd4f4f01c55bb6a",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/PublishOutputs.7049755632.txt": {
-    "mtime": 1797007766.7510445,
-    "seen": 1797008138.9709454,
-    "ast_hash": "0e4319f0aee349e1485483f567729dc7",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.f72e707760.txt": {
-    "mtime": 1797012160.1093607,
-    "seen": 1797012328.8057873,
-    "ast_hash": "84adc1060f4dfbe521d8a9b7dab87c7b",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/App.g.cs": {
-    "mtime": 1797219742.6937652,
-    "seen": 1797223855.0528572,
-    "ast_hash": "b73b1bd021a92c27e1e1c1d985b20251",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/MainWindow.g.cs": {
-    "mtime": 1797219742.7191112,
-    "seen": 1797223855.0528572,
-    "ast_hash": "184665e7c05407170feafe5bf119e4bf",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/Views/AboutView.g.cs": {
-    "mtime": 1797219742.7251196,
-    "seen": 1797223855.0528572,
-    "ast_hash": "21196c8ae3455af72e1929c09aa5d97d",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.305c8dd508.txt": {
-    "mtime": 1797013756.699731,
-    "seen": 1797014607.1663494,
-    "ast_hash": "0a187ed5f411cb4bd4141dedc5ffc752",
+    "mtime": 1797944807.3985486,
+    "seen": 1797945200.3923886,
+    "ast_hash": "41ccc23e7fc67a3ad005583a41d811da",
     "semantic_hash": ""
   },
   "mobile/lib/features/tally/customer_ledger_orders.dart": {
@@ -9119,118 +7991,16 @@
     "ast_hash": "bfe76e81d2341e4cd3e575457846ec1e",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.83efd106f4.txt": {
-    "mtime": 1797035959.0945566,
-    "seen": 1797036059.7840447,
-    "ast_hash": "4852e3b9719bd1d1f4f2af84f73b05b9",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c2d82f1a2f.txt": {
-    "mtime": 1797037485.9964128,
-    "seen": 1797038203.1078637,
-    "ast_hash": "12d84ea18966c4c3f1026faf8dd33fdb",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.728acdb4fc.txt": {
-    "mtime": 1797051014.4609504,
-    "seen": 1797051065.8788602,
-    "ast_hash": "1f613e8c93d996e24631aab1a164d9a3",
-    "semantic_hash": ""
-  },
   "backend/apps/orders/migrations/0026_partial_shipment_invoices.py": {
     "mtime": 1797052326.1301951,
     "seen": 1797053276.9338758,
     "ast_hash": "dbffec7ef68d83db79de0c7b3c7fb5ad",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.a2d7f41561.txt": {
-    "mtime": 1797055927.2480814,
-    "seen": 1797056012.6689262,
-    "ast_hash": "55921ecea5fa8ae0f93e3be6da83a590",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.83023aff10.txt": {
-    "mtime": 1797060466.429945,
-    "seen": 1797060596.2066042,
-    "ast_hash": "0d3f4cd19d44fa6f5fe213131d2076b9",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.a631e90bb7.txt": {
-    "mtime": 1797062776.1277947,
-    "seen": 1797062777.1476612,
-    "ast_hash": "574ce6438748460a3bc14abfef95ea08",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.1c03f300da.txt": {
-    "mtime": 1797064257.9231439,
-    "seen": 1797064954.276596,
-    "ast_hash": "6c58fa3ec61faa44f9f86ba468971eea",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.7571efc1d0.txt": {
-    "mtime": 1797064837.071555,
-    "seen": 1797064954.2888546,
-    "ast_hash": "3332fad9ce456a7cf897d453f363eb47",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.8777ee20d1.txt": {
-    "mtime": 1797064564.7931216,
-    "seen": 1797064954.2898955,
-    "ast_hash": "04dcb9a17b3b05ab997e5de32420ec5c",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.ffd8467ba2.txt": {
-    "mtime": 1797064760.6780415,
-    "seen": 1797064954.2942097,
-    "ast_hash": "8bd26149f4523d19b24fa2e6a2cac419",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.42b0963ef6.txt": {
-    "mtime": 1797065246.4140983,
-    "seen": 1797065982.8109994,
-    "ast_hash": "f19255d92648a6740c5b894bdd6d73dc",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.72ade998d1.txt": {
-    "mtime": 1797069431.5442154,
-    "seen": 1797069563.8922105,
-    "ast_hash": "7d2ab8be058e2efbd22cb93daafc3df2",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.2926d72fb8.txt": {
-    "mtime": 1797071758.8429556,
-    "seen": 1797071994.1913395,
-    "ast_hash": "0dbb54ca46f138589088e9957d227667",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.35183c4fd7.txt": {
-    "mtime": 1797073195.8686612,
-    "seen": 1797073414.366024,
-    "ast_hash": "3c25c83b93657fdd4fe65329602f3589",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.2061ed05ee.txt": {
-    "mtime": 1797075042.7049234,
-    "seen": 1797075439.74849,
-    "ast_hash": "229640242bf1996e1f006d8bd5c9ab88",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.ece6dd8b06.txt": {
-    "mtime": 1797077763.8408155,
-    "seen": 1797077834.311777,
-    "ast_hash": "4eb61dbef3228a58bd2d561436cbd0db",
-    "semantic_hash": ""
-  },
   "tally-agent/src/StockFlowTallyAgent.Infrastructure/Sync/InitialFinancialPages.cs": {
-    "mtime": 1797793902.4810007,
-    "seen": 1797794138.314479,
-    "ast_hash": "e14d5f19c50ccd604f6c906ecb6dbc2d",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.8b23d4c7a8.txt": {
-    "mtime": 1797080783.108039,
-    "seen": 1797080844.1350853,
-    "ast_hash": "760934e0de951281d1039288c1b3894f",
+    "mtime": 1797863392.4654543,
+    "seen": 1797864151.8447268,
+    "ast_hash": "6392af9ac5c64d8b9e1b56ce2b21c16e",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0065_installed_master_onboarding.py": {
@@ -9245,214 +8015,10 @@
     "ast_hash": "c98aa2ee354087c4ef8d227b0d485da3",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c51b30e40c.txt": {
-    "mtime": 1797084970.508526,
-    "seen": 1797086016.3456147,
-    "ast_hash": "18b51bd6dfc57d82bc820fc08d5b1c85",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c6dddf8775.txt": {
-    "mtime": 1797085958.848405,
-    "seen": 1797086016.3456147,
-    "ast_hash": "faa14fdedde631407c31ec72f3eeeb55",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.1a171063f8.txt": {
-    "mtime": 1797095775.1116326,
-    "seen": 1797096247.5136216,
-    "ast_hash": "fbc346b5b4a51b4106d3b2e0a7f6941f",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.2c3784c5fc.txt": {
-    "mtime": 1797096678.0919507,
-    "seen": 1797096841.7059896,
-    "ast_hash": "73b6da968a59945c62001e913f2d1def",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.32fb1b73bc.txt": {
-    "mtime": 1797098657.5747437,
-    "seen": 1797099835.307055,
-    "ast_hash": "21dcfb41f32efa9c5ed7147565519d91",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.dcb3ba10cb.txt": {
-    "mtime": 1797100271.6559317,
-    "seen": 1797100384.0411835,
-    "ast_hash": "554ea9a22801bdfc247be16cba541e3f",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.b26b78eb81.txt": {
-    "mtime": 1797100822.755609,
-    "seen": 1797100991.8585038,
-    "ast_hash": "c53a239de470b46d429efbf0132e78d5",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.91c47089d0.txt": {
-    "mtime": 1797102453.5959637,
-    "seen": 1797102511.6588998,
-    "ast_hash": "f4d731d8e715576321673edf5a364295",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.f73b1904db.txt": {
-    "mtime": 1797102974.2392676,
-    "seen": 1797104742.6379006,
-    "ast_hash": "f76956fac6bcf9720a1033b94977f3a9",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.bb32d528b0.txt": {
-    "mtime": 1797104864.2700167,
-    "seen": 1797107023.584227,
-    "ast_hash": "6449bf1bf1b3cb067d1e8d3aeea78ca7",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.6ec61dc622.txt": {
-    "mtime": 1797107214.071406,
-    "seen": 1797107367.1606717,
-    "ast_hash": "9d189bdd4819f6a95c09635327ef317a",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.9103c09e80.txt": {
-    "mtime": 1797111208.9129274,
-    "seen": 1797111579.2793355,
-    "ast_hash": "4c33d766fc8f9890bc40c5db2ff5fc69",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.4387259361.txt": {
-    "mtime": 1797126968.3551352,
-    "seen": 1797127394.970919,
-    "ast_hash": "f44efc894ce3684d2f27c68ff66495e3",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.14c48940b9.txt": {
-    "mtime": 1797128613.3841147,
-    "seen": 1797131045.824529,
-    "ast_hash": "683b3fb17c046ebf690308726e8eece6",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.ebade9a37e.txt": {
-    "mtime": 1797130996.7519128,
-    "seen": 1797131630.7131665,
-    "ast_hash": "81f8e0d0835e52e1f91cb888c124c6c5",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.6a4aee9855.txt": {
-    "mtime": 1797131661.29528,
-    "seen": 1797137948.195376,
-    "ast_hash": "b90818cba5ad10098a525a62c99f127e",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Core/obj/Release/net8.0/StockFlowTallyAgent.Core.sourcelink.json": {
-    "mtime": 1797138307.5181363,
-    "seen": 1797139809.0765958,
-    "ast_hash": "d555ef91d0fe73d48a02484d27031a11",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/Views/DashboardView.g.cs": {
-    "mtime": 1797219742.7818716,
-    "seen": 1797223855.0528572,
-    "ast_hash": "4f56a861879b06f242992e2749bb5cd6",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/Views/HistoryView.g.cs": {
-    "mtime": 1797219742.8056333,
-    "seen": 1797223855.0528572,
-    "ast_hash": "3af936bf9ea72d41799135bed8dfeae7",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/Views/SettingsView.g.cs": {
-    "mtime": 1797219742.841227,
-    "seen": 1797223855.0528572,
-    "ast_hash": "dddb5d267f2ada07403218159a95968f",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Release/net8.0/StockFlowTallyAgent.Infrastructure.sourcelink.json": {
-    "mtime": 1797138307.8814323,
-    "seen": 1797139809.1199405,
-    "ast_hash": "d555ef91d0fe73d48a02484d27031a11",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.cc1444f1c4.txt": {
-    "mtime": 1797137880.1261127,
-    "seen": 1797139809.3079607,
-    "ast_hash": "92c91f36c86a49d8e63c2c0505a098bb",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.sourcelink.json": {
-    "mtime": 1797157413.5665326,
-    "seen": 1797158031.2051194,
-    "ast_hash": "d555ef91d0fe73d48a02484d27031a11",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.061559b482.txt": {
-    "mtime": 1797157626.833202,
-    "seen": 1797158031.6455512,
-    "ast_hash": "909500160ddc4a9edb40481e8888ff70",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.2320bc24e1.txt": {
-    "mtime": 1797161607.646882,
-    "seen": 1797161935.4127634,
-    "ast_hash": "dc7ad596c76267bf13cc839810617fdb",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.ae1e26c716.txt": {
-    "mtime": 1797162292.1179545,
-    "seen": 1797162369.8589292,
-    "ast_hash": "20255e1fa07231f86335ed4354866d68",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.36394a6b8a.txt": {
-    "mtime": 1797166052.5663066,
-    "seen": 1797166285.5926254,
-    "ast_hash": "f571676eeda754cf6d27b151a399de31",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.3ce1812e99.txt": {
-    "mtime": 1797168079.3976092,
-    "seen": 1797168381.561007,
-    "ast_hash": "b2a20c391a6a0e3e640c9443c0950ddc",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.d3640b46bf.txt": {
-    "mtime": 1797170180.3691444,
-    "seen": 1797171148.6694586,
-    "ast_hash": "4cf9ff119720ce3e171b3b11aa569142",
-    "semantic_hash": ""
-  },
   "frontend/tests/lib/tallySupplierPayables.test.tsx": {
     "mtime": 1797243998.2524467,
     "seen": 1797244614.9080873,
     "ast_hash": "e3c74265325c06512b2c5e7214028dce",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.3cfa18d06b.txt": {
-    "mtime": 1797183010.6542106,
-    "seen": 1797183814.7344184,
-    "ast_hash": "40a86c31fd67e6dfa4cfe6705245453b",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.a339a50b13.txt": {
-    "mtime": 1797182782.6174514,
-    "seen": 1797183814.7586029,
-    "ast_hash": "90ac2c03fe683b2c4ba929c062dea3df",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.8db77c5389.txt": {
-    "mtime": 1797185622.0168047,
-    "seen": 1797186460.6127083,
-    "ast_hash": "9aac6a8362a1b1ba384288e9a8b6819f",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.fa0200ce79.txt": {
-    "mtime": 1797188921.4885328,
-    "seen": 1797189792.7306838,
-    "ast_hash": "6e4d278a259ad87b094c3e4223005e3f",
-    "semantic_hash": ""
-  },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c3052f8aa0.txt": {
-    "mtime": 1797192110.2814665,
-    "seen": 1797192456.1736317,
-    "ast_hash": "e9c0f9ab723664e382e2e6c50b731cf2",
     "semantic_hash": ""
   },
   "frontend/app/(admin)/admin/tally/HistoricalWorkspace.tsx": {
@@ -9462,9 +8028,9 @@
     "semantic_hash": ""
   },
   "backend/apps/items/catalogue_sync.py": {
-    "mtime": 1797561644.577991,
-    "seen": 1797561900.6028137,
-    "ast_hash": "339b16dec0ed65197c7c14412dbb4f10",
+    "mtime": 1797916854.9580665,
+    "seen": 1797917349.8138406,
+    "ast_hash": "4dfa36c0735db5dbab1c00fd79d4f423",
     "semantic_hash": ""
   },
   "frontend/lib/sync/catalogueStore.ts": {
@@ -9503,16 +8069,10 @@
     "ast_hash": "f4499d174d5b23d07f9a28d467eb78bb",
     "semantic_hash": ""
   },
-  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.d81fe3d91b.txt": {
-    "mtime": 1797219743.5415623,
-    "seen": 1797223855.186247,
-    "ast_hash": "bc7d42b1b67e666d32a76093de05f8fd",
-    "semantic_hash": ""
-  },
   "backend/apps/sync/directory.py": {
-    "mtime": 1797832406.775677,
-    "seen": 1797832583.9875882,
-    "ast_hash": "7e0e5a16c1bd03e47580196a0ea34941",
+    "mtime": 1797916855.4187436,
+    "seen": 1797917349.8394456,
+    "ast_hash": "ec33ead2596402f61ccd515b91cb29ca",
     "semantic_hash": ""
   },
   "backend/apps/sync/projection.py": {
@@ -9708,9 +8268,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/tally/tally_company_review.dart": {
-    "mtime": 1797802044.9365678,
-    "seen": 1797802347.6257966,
-    "ast_hash": "2fe4234ef914e95410a11c239a3a57c1",
+    "mtime": 1797920365.4278495,
+    "seen": 1797920484.3603287,
+    "ast_hash": "9f5a59f576af4b4362df34d7eacf80ab",
     "semantic_hash": ""
   },
   "backend/apps/tally/migrations/0067_customer_sales_rule_preference.py": {
@@ -9798,15 +8358,15 @@
     "semantic_hash": ""
   },
   "backend/apps/sync/offline_entitlement.py": {
-    "mtime": 1797561644.57999,
-    "seen": 1797561900.6218586,
-    "ast_hash": "300b53f58803f8143b1684101bff0d3e",
+    "mtime": 1797924237.8208735,
+    "seen": 1797924502.266167,
+    "ast_hash": "7eba088a613a3ec722ec68b674069eea",
     "semantic_hash": ""
   },
   "mobile/lib/core/sync/offline_entitlement.dart": {
-    "mtime": 1797815804.1595323,
-    "seen": 1797816277.2927463,
-    "ast_hash": "506fe5d5c3075efd7f42c21365eea7b5",
+    "mtime": 1797923722.381997,
+    "seen": 1797923841.8808236,
+    "ast_hash": "ff7482f7f1d51920c01c597a29588efc",
     "semantic_hash": ""
   },
   "mobile/test/offline_entitlement_test.dart": {
@@ -9828,9 +8388,9 @@
     "semantic_hash": ""
   },
   "tally-agent/tests/StockFlowTallyAgent.Tests/ConnectorBackendOriginTests.cs": {
-    "mtime": 1797597504.423957,
-    "seen": 1797597814.1588671,
-    "ast_hash": "a6afc18d6e46c25f452541c86777c7ca",
+    "mtime": 1797882664.0548723,
+    "seen": 1797882752.196603,
+    "ast_hash": "771e418aa562e8f1af9d818537183546",
     "semantic_hash": ""
   },
   "docs/OFFLINE_REALTIME_2026-12-17_CONTROLLED_FOLLOWUP.md": {
@@ -9882,9 +8442,9 @@
     "semantic_hash": ""
   },
   "mobile/lib/features/items/catalogue_image_cache.dart": {
-    "mtime": 1797763223.058384,
-    "seen": 1797763422.8350613,
-    "ast_hash": "86d087d297252dba87c78faf678ec680",
+    "mtime": 1797923271.9264853,
+    "seen": 1797923452.1450188,
+    "ast_hash": "039b97f0db26e1cca2310e2f0419320b",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_P04_PRODUCT_IMAGE_PREFETCH.md": {
@@ -10008,9 +8568,9 @@
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_S03_ANDROID_RELEASE_SIGNING.md": {
-    "mtime": 1797537206.134571,
-    "seen": 1797539162.888709,
-    "ast_hash": "2be263f36622c627d2ae1e9dd053c279",
+    "mtime": 1797943011.753337,
+    "seen": 1797945200.4624252,
+    "ast_hash": "bc10be923e471c02254fd07dd8d5d72e",
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_S04_BACKEND_BUILD_ARTIFACTS.md": {
@@ -10164,9 +8724,9 @@
     "semantic_hash": ""
   },
   "docs/tally/PHASE_13_TEST_FEATURE_AVAILABILITY.md": {
-    "mtime": 1797855020.7961397,
-    "seen": 1797855584.4719205,
-    "ast_hash": "63f72a38cc69c73be26d50f598bf56f3",
+    "mtime": 1797881711.6806402,
+    "seen": 1797881898.7572124,
+    "ast_hash": "91f71a8f773d98ab619eabfdf170c134",
     "semantic_hash": ""
   },
   "backend/apps/business/migrations/0011_automatic_legacy_archive.py": {
@@ -10302,9 +8862,9 @@
     "semantic_hash": ""
   },
   "docs/ORDER_INTEGRITY_VERIFICATION.md": {
-    "mtime": 1797855789.9414866,
-    "seen": 1797858130.2793968,
-    "ast_hash": "7bb68025fe112d2f9dc9108a48298e14",
+    "mtime": 1797858605.5343344,
+    "seen": 1797860885.0489233,
+    "ast_hash": "6f464df9d909c000f1ba2168264a7912",
     "semantic_hash": ""
   },
   "backend/apps/orders/migrations/0029_local_order_reconciliation.py": {
@@ -10347,6 +8907,1512 @@
     "mtime": 1797843695.7202573,
     "seen": 1797843784.758614,
     "ast_hash": "baa02a813a2b34b3f87e9de089eb17aa",
+    "semantic_hash": ""
+  },
+  "backend/scripts/Protect-LocalTestBackup.ps1": {
+    "mtime": 1797861970.998448,
+    "seen": 1797862409.62264,
+    "ast_hash": "766af19120b956a3cd1cbf67b3228c8d",
+    "semantic_hash": ""
+  },
+  "backend/apps/tally/migrations/0068_sync_request_cancelled.py": {
+    "mtime": 1797869830.9108293,
+    "seen": 1797870243.7011397,
+    "ast_hash": "9ff4062b167d3159b73861fcf813d5b2",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/Services/TallyNetworkSecurity.cs": {
+    "mtime": 1797879275.859477,
+    "seen": 1797879358.6593351,
+    "ast_hash": "8acc6fbac8449be8c530363c44c61112",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/TallyNetworkSecurity.ps1": {
+    "mtime": 1797881531.3155744,
+    "seen": 1797881898.5328674,
+    "ast_hash": "0609a0eb5b5063f84ed3949e9c4fdc60",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/TallyNetworkSecurity.Tests.ps1": {
+    "mtime": 1797881544.105255,
+    "seen": 1797881898.633989,
+    "ast_hash": "d9f3042bdd8131ae7fb4f6fe025da611",
+    "semantic_hash": ""
+  },
+  "backend/scripts/Protect-RecoveryBackup.ps1": {
+    "mtime": 1797882238.611224,
+    "seen": 1797882751.7993028,
+    "ast_hash": "03585cb2de1e31e85f9e0a8b4ffdaa58",
+    "semantic_hash": ""
+  },
+  "backend/scripts/Test-RecoveryBackup.ps1": {
+    "mtime": 1797881631.2459471,
+    "seen": 1797881898.0910149,
+    "ast_hash": "5a9b282da271e810360971ac22ed359e",
+    "semantic_hash": ""
+  },
+  "docs/tally/PHASE_13_RECOVERY_GATES.md": {
+    "mtime": 1797882847.9407942,
+    "seen": 1797883646.5582743,
+    "ast_hash": "c6631a8cdbbbce6626c1f90c64925bd5",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/Data/ConnectorDatabase.cs": {
+    "mtime": 1797882502.3310356,
+    "seen": 1797882752.155137,
+    "ast_hash": "c459f5a237bc5c57e3ab1df31e187c27",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/ConnectorDatabaseTests.cs": {
+    "mtime": 1797882516.1318896,
+    "seen": 1797882752.196603,
+    "ast_hash": "c90e6b0966b544d18b4399d1f9c861bf",
+    "semantic_hash": ""
+  },
+  "docs/tally/XL_APPARALS_FIRST_PRODUCTION_RELEASE.md": {
+    "mtime": 1797945063.720776,
+    "seen": 1797945200.4810054,
+    "ast_hash": "b5f7c45bd87753b12dc9e85e9b379fda",
+    "semantic_hash": ""
+  },
+  "backend/apps/agents/migrations/0005_recover_legacy_agent_brands.py": {
+    "mtime": 1797916855.6426606,
+    "seen": 1797917349.786109,
+    "ast_hash": "4e64a5e6ed2e1949ae28e80f1572957a",
+    "semantic_hash": ""
+  },
+  "backend/apps/tally/management/commands/provision_tally_roles.py": {
+    "mtime": 1797920225.4096282,
+    "seen": 1797920311.8279712,
+    "ast_hash": "4e8c18cb570091b96c7e730d8218dcd0",
+    "semantic_hash": ""
+  },
+  "backend/apps/tally/management/commands/validate_deployment.py": {
+    "mtime": 1797924238.1438131,
+    "seen": 1797924502.278166,
+    "ast_hash": "d4530aa9737d7b04ef472460db7af26a",
+    "semantic_hash": ""
+  },
+  "backend/scripts/runtime-entrypoint.sh": {
+    "mtime": 1797924245.4579544,
+    "seen": 1797924502.3172684,
+    "ast_hash": "9ca628373fff4498ff4cd6ac6e032475",
+    "semantic_hash": ""
+  },
+  "docs/REPOSITORY_CLEANUP_AUDIT.md": {
+    "mtime": 1797924677.7926974,
+    "seen": 1797928426.626209,
+    "ast_hash": "7a1632ba26e85444c39a7ca928cd8634",
+    "semantic_hash": ""
+  },
+  "docs/tally/XL_APPARALS_INTERNAL_RELEASE.md": {
+    "mtime": 1797945112.260529,
+    "seen": 1797945200.4810054,
+    "ast_hash": "dec17d5458c10bd8a7a3d27be2b40d9b",
+    "semantic_hash": ""
+  },
+  "tally-agent/TestOdbcConnection/bin/Debug/net8.0/TestOdbcConnection.deps.json": {
+    "mtime": 1794338407.6306672,
+    "seen": 1797930487.4640238,
+    "ast_hash": "52a163dfcbde6c5a9faa6f70905d8889",
+    "semantic_hash": ""
+  },
+  "tally-agent/TestOdbcConnection/bin/Debug/net8.0/TestOdbcConnection.runtimeconfig.json": {
+    "mtime": 1794338407.6928573,
+    "seen": 1797930487.4640238,
+    "ast_hash": "9fcdf880f73e74cf6347f8194b9f3509",
+    "semantic_hash": ""
+  },
+  "tally-agent/TestOdbcConnection/obj/Debug/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
+    "mtime": 1794333992.2747712,
+    "seen": 1797930487.4640238,
+    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
+    "semantic_hash": ""
+  },
+  "tally-agent/TestOdbcConnection/obj/Debug/net8.0/TestOdbcConnection.AssemblyInfo.cs": {
+    "mtime": 1794333992.3583415,
+    "seen": 1797930487.4640238,
+    "ast_hash": "723f77588360c22796a4cdd7cfb4c136",
+    "semantic_hash": ""
+  },
+  "tally-agent/TestOdbcConnection/obj/Debug/net8.0/TestOdbcConnection.GlobalUsings.g.cs": {
+    "mtime": 1794333992.0259235,
+    "seen": 1797930487.4640238,
+    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
+    "semantic_hash": ""
+  },
+  "tally-agent/TestOdbcConnection/obj/Debug/net8.0/TestOdbcConnection.sourcelink.json": {
+    "mtime": 1794333992.3957558,
+    "seen": 1797930487.4640238,
+    "ast_hash": "bf1033c4136e40895fe1b0cc7e64083c",
+    "semantic_hash": ""
+  },
+  "tally-agent/TestOdbcConnection/obj/TestOdbcConnection.csproj.nuget.dgspec.json": {
+    "mtime": 1794338405.1060169,
+    "seen": 1797930487.4640238,
+    "ast_hash": "9b82c791ac715fc58b5c459944377206",
+    "semantic_hash": ""
+  },
+  "tally-agent/TestOdbcConnection/obj/project.assets.json": {
+    "mtime": 1794338405.0952373,
+    "seen": 1797930487.4640238,
+    "ast_hash": "8ea4b8b30c5275594d683c686350c23a",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/bin/Debug/net8.0/StockFlowTallyAgent.Core.deps.json": {
+    "mtime": 1797933960.3658001,
+    "seen": 1797934109.4158366,
+    "ast_hash": "c80962db761a49e9f20159f890818784",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/bin/Release/net8.0/StockFlowTallyAgent.Core.deps.json": {
+    "mtime": 1797191646.060185,
+    "seen": 1797930487.4715548,
+    "ast_hash": "ec157322e52e789d0d60eed8db8c6277",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/obj/Debug/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
+    "mtime": 1793729445.1684947,
+    "seen": 1797930487.4715548,
+    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/obj/Debug/net8.0/StockFlowTallyAgent.Core.AssemblyInfo.cs": {
+    "mtime": 1797933959.8080795,
+    "seen": 1797934109.4158366,
+    "ast_hash": "a117016e5c61853ca35e98e8bbb70054",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/obj/Debug/net8.0/StockFlowTallyAgent.Core.GlobalUsings.g.cs": {
+    "mtime": 1793729445.1718817,
+    "seen": 1797930487.4715548,
+    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/obj/Debug/net8.0/StockFlowTallyAgent.Core.sourcelink.json": {
+    "mtime": 1797933959.839085,
+    "seen": 1797934109.4158366,
+    "ast_hash": "d048d87b7399923bbb1da22ca183e435",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/obj/Release/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
+    "mtime": 1793729445.181547,
+    "seen": 1797930487.4715548,
+    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/obj/Release/net8.0/StockFlowTallyAgent.Core.AssemblyInfo.cs": {
+    "mtime": 1797219739.2466998,
+    "seen": 1797930487.4715548,
+    "ast_hash": "ba5db589287f3cf3009cc4cfd0f201eb",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/obj/Release/net8.0/StockFlowTallyAgent.Core.GlobalUsings.g.cs": {
+    "mtime": 1793729445.186856,
+    "seen": 1797930487.4715548,
+    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/obj/Release/net8.0/StockFlowTallyAgent.Core.sourcelink.json": {
+    "mtime": 1797138307.5181363,
+    "seen": 1797930487.4715548,
+    "ast_hash": "d555ef91d0fe73d48a02484d27031a11",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/obj/StockFlowTallyAgent.Core.csproj.nuget.dgspec.json": {
+    "mtime": 1797191384.5239525,
+    "seen": 1797930487.4715548,
+    "ast_hash": "361e52abc7cd1e127526c5cc4011c5ac",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/obj/project.assets.json": {
+    "mtime": 1797191384.5102704,
+    "seen": 1797930487.4715548,
+    "ast_hash": "ca89096cc2e604395bab15f564bbda5d",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/bin/Release/net8.0-windows/StockFlowTallyAgent.Desktop.deps.json": {
+    "mtime": 1797109766.3711286,
+    "seen": 1797930487.476021,
+    "ast_hash": "6ffe6a8f2125eec7d11bc4ea4c7ef482",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/bin/Release/net8.0-windows/StockFlowTallyAgent.Desktop.runtimeconfig.json": {
+    "mtime": 1797109766.4063027,
+    "seen": 1797930487.476021,
+    "ast_hash": "07b9a30265ca4e69c7016a1b6e3ffc27",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/bin/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.deps.json": {
+    "mtime": 1797188663.5397234,
+    "seen": 1797930487.476021,
+    "ast_hash": "2581e4984992c1bf9bed7d75a78994ba",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/bin/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.runtimeconfig.json": {
+    "mtime": 1797188663.584096,
+    "seen": 1797930487.476021,
+    "ast_hash": "07b9a30265ca4e69c7016a1b6e3ffc27",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
+    "mtime": 1793729446.8652234,
+    "seen": 1797930487.476021,
+    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop.GlobalUsings.g.cs": {
+    "mtime": 1793729446.8735712,
+    "seen": 1797930487.476021,
+    "ast_hash": "4fbed6aaa1f15b8c17aad7964dc1454d",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop_fhk50oil_wpftmp.AssemblyInfo.cs": {
+    "mtime": 1793729446.8838117,
+    "seen": 1797930487.476021,
+    "ast_hash": "87910429c91ee725a9bd6a28c9e4566d",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop_fhk50oil_wpftmp.GlobalUsings.g.cs": {
+    "mtime": 1793729446.8860269,
+    "seen": 1797930487.476021,
+    "ast_hash": "4fbed6aaa1f15b8c17aad7964dc1454d",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop_fhk50oil_wpftmp.sourcelink.json": {
+    "mtime": 1793729446.8860269,
+    "seen": 1797930487.476021,
+    "ast_hash": "d63deb81c46f3f0d79256a4f578ef5d3",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop_nydgxlt0_wpftmp.AssemblyInfo.cs": {
+    "mtime": 1793729446.8885612,
+    "seen": 1797930487.476021,
+    "ast_hash": "87910429c91ee725a9bd6a28c9e4566d",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop_nydgxlt0_wpftmp.GlobalUsings.g.cs": {
+    "mtime": 1793729446.8899975,
+    "seen": 1797930487.476021,
+    "ast_hash": "4fbed6aaa1f15b8c17aad7964dc1454d",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop_nydgxlt0_wpftmp.sourcelink.json": {
+    "mtime": 1793729446.8899975,
+    "seen": 1797930487.476021,
+    "ast_hash": "d63deb81c46f3f0d79256a4f578ef5d3",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
+    "mtime": 1793729446.9029424,
+    "seen": 1797930487.476021,
+    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/App.g.cs": {
+    "mtime": 1797111208.0966737,
+    "seen": 1797930487.476021,
+    "ast_hash": "36fc07a3ed66444cec3ff583ea9ed62e",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/MainWindow.g.cs": {
+    "mtime": 1797111208.1136289,
+    "seen": 1797930487.476021,
+    "ast_hash": "6a974ffac257e4f5c43c0f243b54ac15",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/StockFlowTallyAgent.Desktop.AssemblyInfo.cs": {
+    "mtime": 1797109765.8641555,
+    "seen": 1797930487.476021,
+    "ast_hash": "07dd6421754f0c917e65f275c546e3dc",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/StockFlowTallyAgent.Desktop.GlobalUsings.g.cs": {
+    "mtime": 1793729446.9049454,
+    "seen": 1797930487.476021,
+    "ast_hash": "4fbed6aaa1f15b8c17aad7964dc1454d",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/StockFlowTallyAgent.Desktop.sourcelink.json": {
+    "mtime": 1797076921.4428334,
+    "seen": 1797930487.476021,
+    "ast_hash": "d555ef91d0fe73d48a02484d27031a11",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/Views/AboutView.g.cs": {
+    "mtime": 1797111208.118204,
+    "seen": 1797930487.476021,
+    "ast_hash": "6baf45b95185ed23748f519b417c8f77",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/Views/DashboardView.g.cs": {
+    "mtime": 1797111208.1325524,
+    "seen": 1797930487.476021,
+    "ast_hash": "c890002b3ce86bba8e454add6611e9c8",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/Views/HistoryView.g.cs": {
+    "mtime": 1797111208.1480904,
+    "seen": 1797930487.476021,
+    "ast_hash": "f0b11e6c45af75469b2f30329353a226",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/Views/SettingsView.g.cs": {
+    "mtime": 1797111208.1497657,
+    "seen": 1797930487.476021,
+    "ast_hash": "81fa11b0b2317344f22f47a934775149",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
+    "mtime": 1794416169.8843093,
+    "seen": 1797930487.476021,
+    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/App.g.cs": {
+    "mtime": 1797219742.6937652,
+    "seen": 1797930487.476021,
+    "ast_hash": "b73b1bd021a92c27e1e1c1d985b20251",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/MainWindow.g.cs": {
+    "mtime": 1797219742.7191112,
+    "seen": 1797930487.476021,
+    "ast_hash": "184665e7c05407170feafe5bf119e4bf",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.AssemblyInfo.cs": {
+    "mtime": 1797219742.9345915,
+    "seen": 1797930487.476021,
+    "ast_hash": "b8d63f31ad541ae5c3b0765139764376",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.GlobalUsings.g.cs": {
+    "mtime": 1794416159.2841694,
+    "seen": 1797930487.476021,
+    "ast_hash": "4fbed6aaa1f15b8c17aad7964dc1454d",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.deps.json": {
+    "mtime": 1797170174.3081398,
+    "seen": 1797930487.476021,
+    "ast_hash": "851bcb6016acc1ff93134a1604106749",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.sourcelink.json": {
+    "mtime": 1797157413.5665326,
+    "seen": 1797930487.476021,
+    "ast_hash": "d555ef91d0fe73d48a02484d27031a11",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/Views/AboutView.g.cs": {
+    "mtime": 1797219742.7251196,
+    "seen": 1797930487.476021,
+    "ast_hash": "21196c8ae3455af72e1929c09aa5d97d",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/Views/DashboardView.g.cs": {
+    "mtime": 1797219742.7818716,
+    "seen": 1797930487.476021,
+    "ast_hash": "4f56a861879b06f242992e2749bb5cd6",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/Views/HistoryView.g.cs": {
+    "mtime": 1797219742.8056333,
+    "seen": 1797930487.476021,
+    "ast_hash": "3af936bf9ea72d41799135bed8dfeae7",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/Views/SettingsView.g.cs": {
+    "mtime": 1797219742.841227,
+    "seen": 1797930487.476021,
+    "ast_hash": "dddb5d267f2ada07403218159a95968f",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/StockFlowTallyAgent.Desktop.csproj.nuget.dgspec.json": {
+    "mtime": 1797933959.0727973,
+    "seen": 1797934109.4258363,
+    "ast_hash": "53b49e86a697f1a39801b625a4dd2f89",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/project.assets.json": {
+    "mtime": 1797933959.057751,
+    "seen": 1797934109.4258363,
+    "ast_hash": "e49fa089f05c61e02894e5b1e9f8b21c",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/bin/Debug/net8.0/StockFlowTallyAgent.Infrastructure.deps.json": {
+    "mtime": 1797933965.351704,
+    "seen": 1797934109.4338357,
+    "ast_hash": "bb090097eaaf2865bb207c354978d3b2",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/bin/Release/net8.0/StockFlowTallyAgent.Infrastructure.deps.json": {
+    "mtime": 1797191650.8117154,
+    "seen": 1797930487.484669,
+    "ast_hash": "6c9bbd2056090d8802f31d45d500131f",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Debug/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
+    "mtime": 1793729446.9730885,
+    "seen": 1797930487.484669,
+    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Debug/net8.0/StockFlowTallyAgent.Infrastructure.AssemblyInfo.cs": {
+    "mtime": 1797933960.7282312,
+    "seen": 1797934109.434836,
+    "ast_hash": "15d06a9a1d00c7abb9964bb4394e36b4",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Debug/net8.0/StockFlowTallyAgent.Infrastructure.GlobalUsings.g.cs": {
+    "mtime": 1793729446.9770794,
+    "seen": 1797930487.484669,
+    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Debug/net8.0/StockFlowTallyAgent.Infrastructure.sourcelink.json": {
+    "mtime": 1797933960.7780716,
+    "seen": 1797934109.434836,
+    "ast_hash": "d048d87b7399923bbb1da22ca183e435",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Release/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
+    "mtime": 1793729446.9794903,
+    "seen": 1797930487.484669,
+    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Release/net8.0/StockFlowTallyAgent.Infrastructure.AssemblyInfo.cs": {
+    "mtime": 1797219739.606468,
+    "seen": 1797930487.484669,
+    "ast_hash": "2ec0e9d7bfd374f34ff28bb85ce857fe",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Release/net8.0/StockFlowTallyAgent.Infrastructure.GlobalUsings.g.cs": {
+    "mtime": 1793729446.9946795,
+    "seen": 1797930487.484669,
+    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Release/net8.0/StockFlowTallyAgent.Infrastructure.sourcelink.json": {
+    "mtime": 1797138307.8814323,
+    "seen": 1797930487.484669,
+    "ast_hash": "d555ef91d0fe73d48a02484d27031a11",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/StockFlowTallyAgent.Infrastructure.csproj.nuget.dgspec.json": {
+    "mtime": 1797933959.0668247,
+    "seen": 1797934109.434836,
+    "ast_hash": "e5092d9b651a847043c1b23960efc0cf",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/project.assets.json": {
+    "mtime": 1797933959.057751,
+    "seen": 1797934109.434836,
+    "ast_hash": "6fc60dcf37df95e418ed74da9a0eb09e",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/bin/Debug/net8.0/tally-agent.TestTool.deps.json": {
+    "mtime": 1794333674.212912,
+    "seen": 1797930487.484669,
+    "ast_hash": "5a9166e06186d0a45fa4ccb300e08e31",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/bin/Debug/net8.0/tally-agent.TestTool.runtimeconfig.json": {
+    "mtime": 1794333674.2804725,
+    "seen": 1797930487.484669,
+    "ast_hash": "9fcdf880f73e74cf6347f8194b9f3509",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/bin/Release/net8.0/tally-agent.TestTool.deps.json": {
+    "mtime": 1796206593.6188085,
+    "seen": 1797930487.484669,
+    "ast_hash": "5a9166e06186d0a45fa4ccb300e08e31",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/bin/Release/net8.0/tally-agent.TestTool.runtimeconfig.json": {
+    "mtime": 1796206593.719212,
+    "seen": 1797930487.484669,
+    "ast_hash": "253333997e82f7d44ea8072dfae6db39",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/bin/Release/net8.0/win-x64/tally-agent.TestTool.deps.json": {
+    "mtime": 1797005620.8407433,
+    "seen": 1797930487.484669,
+    "ast_hash": "591e16eb747da7ef15d42ffae613bbfd",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/bin/Release/net8.0/win-x64/tally-agent.TestTool.runtimeconfig.json": {
+    "mtime": 1797005620.8470292,
+    "seen": 1797930487.484669,
+    "ast_hash": "94952d768b2a4c79f4a46fdaa4701c48",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Debug/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
+    "mtime": 1793729447.7642205,
+    "seen": 1797930487.484669,
+    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Debug/net8.0/tally-agent.TestTool.AssemblyInfo.cs": {
+    "mtime": 1793729447.7720141,
+    "seen": 1797930487.484669,
+    "ast_hash": "cb1b5392a9a68e5fe1ff33712704cb66",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Debug/net8.0/tally-agent.TestTool.GlobalUsings.g.cs": {
+    "mtime": 1793729447.77403,
+    "seen": 1797930487.484669,
+    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Debug/net8.0/tally-agent.TestTool.sourcelink.json": {
+    "mtime": 1793729447.7816515,
+    "seen": 1797930487.484669,
+    "ast_hash": "bf1033c4136e40895fe1b0cc7e64083c",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
+    "mtime": 1796206592.9484496,
+    "seen": 1797930487.484669,
+    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/tally-agent.TestTool.AssemblyInfo.cs": {
+    "mtime": 1797003254.576284,
+    "seen": 1797930487.484669,
+    "ast_hash": "2f5ca05378e3e563ffce04e0d1cd164e",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/tally-agent.TestTool.GlobalUsings.g.cs": {
+    "mtime": 1796206589.7271147,
+    "seen": 1797930487.484669,
+    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/tally-agent.TestTool.sourcelink.json": {
+    "mtime": 1797003254.590712,
+    "seen": 1797930487.484669,
+    "ast_hash": "8c2191392421ab296a0d3c9f5e906477",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
+    "mtime": 1797003390.8871832,
+    "seen": 1797930487.484669,
+    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/tally-agent.TestTool.AssemblyInfo.cs": {
+    "mtime": 1797005279.8839567,
+    "seen": 1797930487.484669,
+    "ast_hash": "2f5ca05378e3e563ffce04e0d1cd164e",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/tally-agent.TestTool.GlobalUsings.g.cs": {
+    "mtime": 1797003389.0136144,
+    "seen": 1797930487.484669,
+    "ast_hash": "0ca42cbc4f22da0578a209aaeb544bf8",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/tally-agent.TestTool.deps.json": {
+    "mtime": 1797005281.0846815,
+    "seen": 1797930487.484669,
+    "ast_hash": "918e09188a7b67a05ae253efcd1fa6b9",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/project.assets.json": {
+    "mtime": 1797005619.6551056,
+    "seen": 1797930487.484669,
+    "ast_hash": "9538ef9fbe6b9e74e908af0c7795206f",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/tally-agent.TestTool.csproj.nuget.dgspec.json": {
+    "mtime": 1797005619.6646245,
+    "seen": 1797930487.484669,
+    "ast_hash": "03606d77e79ca13b62abef7c86ad681b",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/bin/Debug/net8.0/StockFlowTallyAgent.Tests.deps.json": {
+    "mtime": 1797933967.8357544,
+    "seen": 1797934109.4529958,
+    "ast_hash": "729bedfad368181001b689f3ece283a7",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/bin/Debug/net8.0/StockFlowTallyAgent.Tests.runtimeconfig.json": {
+    "mtime": 1797933967.955387,
+    "seen": 1797934109.4529958,
+    "ast_hash": "9fcdf880f73e74cf6347f8194b9f3509",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/bin/Release/net8.0/StockFlowTallyAgent.Tests.deps.json": {
+    "mtime": 1796973967.1207223,
+    "seen": 1797930487.4910944,
+    "ast_hash": "487549f5069e2f7383326d55d43d0a61",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/bin/Release/net8.0/StockFlowTallyAgent.Tests.runtimeconfig.json": {
+    "mtime": 1796973967.1840935,
+    "seen": 1797930487.4910944,
+    "ast_hash": "253333997e82f7d44ea8072dfae6db39",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Debug/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
+    "mtime": 1793729448.78511,
+    "seen": 1797930487.4910944,
+    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Debug/net8.0/StockFlowTallyAgent.Tests.AssemblyInfo.cs": {
+    "mtime": 1797933965.7258627,
+    "seen": 1797934109.4529958,
+    "ast_hash": "68c39379be555e36740d0b8304fc96ad",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Debug/net8.0/StockFlowTallyAgent.Tests.GlobalUsings.g.cs": {
+    "mtime": 1793729448.7876172,
+    "seen": 1797930487.4910944,
+    "ast_hash": "85ade9612eda34da064d8501bc008ac7",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Debug/net8.0/StockFlowTallyAgent.Tests.sourcelink.json": {
+    "mtime": 1797933965.7683809,
+    "seen": 1797934109.4540036,
+    "ast_hash": "d048d87b7399923bbb1da22ca183e435",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Release/net8.0/.NETCoreApp,Version=v8.0.AssemblyAttributes.cs": {
+    "mtime": 1794047057.3057907,
+    "seen": 1797930487.4910944,
+    "ast_hash": "9b225453b5a8008eefb62f6c5c66ce15",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Release/net8.0/StockFlowTallyAgent.Tests.AssemblyInfo.cs": {
+    "mtime": 1797069338.172847,
+    "seen": 1797930487.4910944,
+    "ast_hash": "26719f423a99bec02117b00e68dc4b86",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Release/net8.0/StockFlowTallyAgent.Tests.GlobalUsings.g.cs": {
+    "mtime": 1794047053.0728464,
+    "seen": 1797930487.4910944,
+    "ast_hash": "85ade9612eda34da064d8501bc008ac7",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Release/net8.0/StockFlowTallyAgent.Tests.sourcelink.json": {
+    "mtime": 1797069338.189592,
+    "seen": 1797930487.4910944,
+    "ast_hash": "d555ef91d0fe73d48a02484d27031a11",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/StockFlowTallyAgent.Tests.csproj.nuget.dgspec.json": {
+    "mtime": 1797933959.113386,
+    "seen": 1797934109.455003,
+    "ast_hash": "d305a8f51d78110d5e32d832842648a9",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/project.assets.json": {
+    "mtime": 1797933959.108384,
+    "seen": 1797934109.455003,
+    "ast_hash": "01e148e52516ba383f0d6bda95d4b4ba",
+    "semantic_hash": ""
+  },
+  "tally-agent/TestOdbcConnection/obj/Debug/net8.0/TestOdbcConnection.csproj.FileListAbsolute.txt": {
+    "mtime": 1794338407.7050052,
+    "seen": 1797930487.544488,
+    "ast_hash": "9ba3477b9d4aee7ae1ac21aa9ee7994d",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/obj/Debug/net8.0/StockFlowTallyAgent.Core.csproj.FileListAbsolute.txt": {
+    "mtime": 1797933960.392277,
+    "seen": 1797934109.5270405,
+    "ast_hash": "1a9fad985f22b7f4b345cc299a2af670",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Core/obj/Release/net8.0/StockFlowTallyAgent.Core.csproj.FileListAbsolute.txt": {
+    "mtime": 1797157409.3318202,
+    "seen": 1797930487.5460696,
+    "ast_hash": "0e330721d14f2592eefcc72696b2d87a",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Debug/net8.0-windows/StockFlowTallyAgent.Desktop.csproj.FileListAbsolute.txt": {
+    "mtime": 1797933952.0073514,
+    "seen": 1797934109.5270405,
+    "ast_hash": "e3cba3dcec31746126e94ddd7447aa06",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.003275fcd5.txt": {
+    "mtime": 1796576908.3401248,
+    "seen": 1797930487.5460696,
+    "ast_hash": "6744324ec0b73212e15009b8ee02c03a",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.02d0e23eeb.txt": {
+    "mtime": 1796576711.4320538,
+    "seen": 1797930487.5460696,
+    "ast_hash": "13f69b4d470224d85ce190563bba4dad",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.0694b4e653.txt": {
+    "mtime": 1796913039.9884956,
+    "seen": 1797930487.5460696,
+    "ast_hash": "78283c9a9e220403b3be708509548e7d",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.1979a512b1.txt": {
+    "mtime": 1796626648.2796166,
+    "seen": 1797930487.5460696,
+    "ast_hash": "e238253557bd310336eca3f5e2c2f30e",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.1fc28183d0.txt": {
+    "mtime": 1796709899.7510347,
+    "seen": 1797930487.5460696,
+    "ast_hash": "51735d20ab6416dd4450c6fdedb890af",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.376d8ff7b4.txt": {
+    "mtime": 1796574643.8418634,
+    "seen": 1797930487.5460696,
+    "ast_hash": "695e454e94e7e98f186b49a10f71a42c",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.39722bdb24.txt": {
+    "mtime": 1796571353.2193644,
+    "seen": 1797930487.5460696,
+    "ast_hash": "ea52ea89e30e576486e9e5842d86fedd",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.3ff407ffd2.txt": {
+    "mtime": 1794128566.2630906,
+    "seen": 1797930487.5460696,
+    "ast_hash": "7e69a3a79b8fa56192651b0af715b941",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.50780eb433.txt": {
+    "mtime": 1796202690.5388927,
+    "seen": 1797930487.5460696,
+    "ast_hash": "36c5864badd5c6f4e105f55a37953077",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.728acdb4fc.txt": {
+    "mtime": 1797051014.4609504,
+    "seen": 1797930487.5460696,
+    "ast_hash": "1f613e8c93d996e24631aab1a164d9a3",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.7daedf8c7d.txt": {
+    "mtime": 1796711977.7629392,
+    "seen": 1797930487.5460696,
+    "ast_hash": "ce4e3aecd380efbd3c3d2fd5afcfc3ff",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.877b849645.txt": {
+    "mtime": 1796913778.234949,
+    "seen": 1797930487.5460696,
+    "ast_hash": "959e0f694dd26af2bb4cc3a9273c62e2",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.8d4d2b59f9.txt": {
+    "mtime": 1796919527.1703987,
+    "seen": 1797930487.5460696,
+    "ast_hash": "22439d9a7df3e2b5546cb66d05ef844e",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.9103c09e80.txt": {
+    "mtime": 1797111208.9129274,
+    "seen": 1797930487.5460696,
+    "ast_hash": "4c33d766fc8f9890bc40c5db2ff5fc69",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.92aa0f1e9c.txt": {
+    "mtime": 1796578022.4692512,
+    "seen": 1797930487.5460696,
+    "ast_hash": "1f85b4cbf9283f5da0595335415e7139",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.9ea0d53222.txt": {
+    "mtime": 1796918696.6464527,
+    "seen": 1797930487.5460696,
+    "ast_hash": "8d4ee2069bf02781033b9b76b006b26c",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.a8bdcda6a1.txt": {
+    "mtime": 1796194743.8798487,
+    "seen": 1797930487.5460696,
+    "ast_hash": "56ebdb25e022437e7720db91c39eaafc",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.befa4ab1df.txt": {
+    "mtime": 1796912427.1602108,
+    "seen": 1797930487.5460696,
+    "ast_hash": "56d710f7a4dad9ba5be9b7a8433aaf63",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.bf284e2e41.txt": {
+    "mtime": 1796709217.163384,
+    "seen": 1797930487.5460696,
+    "ast_hash": "193d115df12f93837e782c3fc29ad58e",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.bf9f8b5e94.txt": {
+    "mtime": 1796879233.7245047,
+    "seen": 1797930487.5460696,
+    "ast_hash": "dfa6def44b7ed56216d19d24b79e783d",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.c8e6bb93fd.txt": {
+    "mtime": 1796708926.827489,
+    "seen": 1797930487.5460696,
+    "ast_hash": "a5f56b78c31d5ae923efec0a2971eace",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.c9be09b53e.txt": {
+    "mtime": 1794093380.9945452,
+    "seen": 1797930487.5460696,
+    "ast_hash": "74e2ee25368d4594b29a29d73bc0666a",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/PublishOutputs.da22481bb5.txt": {
+    "mtime": 1796577305.2904189,
+    "seen": 1797930487.5460696,
+    "ast_hash": "10c886e87f898a0355aa6ead635096ee",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/StockFlowTallyAgent.Desktop.csproj.FileListAbsolute.txt": {
+    "mtime": 1796605331.618768,
+    "seen": 1797930487.5460696,
+    "ast_hash": "7643b89dffe8c84a76b1ce80ace258c0",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.02e244d2d9.txt": {
+    "mtime": 1796922394.5797827,
+    "seen": 1797930487.5460696,
+    "ast_hash": "436ff1bbb4f9c1adf71bb28728762291",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.061559b482.txt": {
+    "mtime": 1797157626.833202,
+    "seen": 1797930487.5460696,
+    "ast_hash": "909500160ddc4a9edb40481e8888ff70",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.0e1925c1d5.txt": {
+    "mtime": 1796973925.668231,
+    "seen": 1797930487.5460696,
+    "ast_hash": "c05502ec2b554421c8ea465b9c460ede",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.111c176b7f.txt": {
+    "mtime": 1796994446.1336434,
+    "seen": 1797930487.5460696,
+    "ast_hash": "7300f5f8054d17360437c00881ac4f7b",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.14c48940b9.txt": {
+    "mtime": 1797128613.3841147,
+    "seen": 1797930487.5460696,
+    "ast_hash": "683b3fb17c046ebf690308726e8eece6",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.19c0e787e1.txt": {
+    "mtime": 1796581119.8729737,
+    "seen": 1797930487.5460696,
+    "ast_hash": "1a47b0b1e0385e3526e3a88e1c5bc618",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.1a171063f8.txt": {
+    "mtime": 1797095775.1116326,
+    "seen": 1797930487.5460696,
+    "ast_hash": "fbc346b5b4a51b4106d3b2e0a7f6941f",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.1a3830907f.txt": {
+    "mtime": 1796586332.8182724,
+    "seen": 1797930487.5460696,
+    "ast_hash": "b81197eff378a6d7cfdd55de88e3aaa2",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.1c03f300da.txt": {
+    "mtime": 1797064257.9231439,
+    "seen": 1797930487.5460696,
+    "ast_hash": "6c58fa3ec61faa44f9f86ba468971eea",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.1d43ed6466.txt": {
+    "mtime": 1796935500.580335,
+    "seen": 1797930487.5460696,
+    "ast_hash": "710b0760b4498ed939af2a5f268084b9",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.2061ed05ee.txt": {
+    "mtime": 1797075042.7049234,
+    "seen": 1797930487.5460696,
+    "ast_hash": "229640242bf1996e1f006d8bd5c9ab88",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.2320bc24e1.txt": {
+    "mtime": 1797161607.646882,
+    "seen": 1797930487.5460696,
+    "ast_hash": "dc7ad596c76267bf13cc839810617fdb",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.2926d72fb8.txt": {
+    "mtime": 1797071758.8429556,
+    "seen": 1797930487.5460696,
+    "ast_hash": "0dbb54ca46f138589088e9957d227667",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.2c3784c5fc.txt": {
+    "mtime": 1797096678.0919507,
+    "seen": 1797930487.5460696,
+    "ast_hash": "73b6da968a59945c62001e913f2d1def",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.305c8dd508.txt": {
+    "mtime": 1797013756.699731,
+    "seen": 1797930487.5460696,
+    "ast_hash": "0a187ed5f411cb4bd4141dedc5ffc752",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.32fb1b73bc.txt": {
+    "mtime": 1797098657.5747437,
+    "seen": 1797930487.5460696,
+    "ast_hash": "21dcfb41f32efa9c5ed7147565519d91",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.334060a9bc.txt": {
+    "mtime": 1796995850.1012762,
+    "seen": 1797930487.5460696,
+    "ast_hash": "3472683f22f1aeff0f31bb27159fe50a",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.3480e40e10.txt": {
+    "mtime": 1796714602.7948704,
+    "seen": 1797930487.5460696,
+    "ast_hash": "27ac199ede26da18692e4efe9baf37c1",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.35183c4fd7.txt": {
+    "mtime": 1797073195.8686612,
+    "seen": 1797930487.5460696,
+    "ast_hash": "3c25c83b93657fdd4fe65329602f3589",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.36394a6b8a.txt": {
+    "mtime": 1797166052.5663066,
+    "seen": 1797930487.5460696,
+    "ast_hash": "f571676eeda754cf6d27b151a399de31",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.3ce1812e99.txt": {
+    "mtime": 1797168079.3976092,
+    "seen": 1797930487.5460696,
+    "ast_hash": "b2a20c391a6a0e3e640c9443c0950ddc",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.3cfa18d06b.txt": {
+    "mtime": 1797183010.6542106,
+    "seen": 1797930487.5460696,
+    "ast_hash": "40a86c31fd67e6dfa4cfe6705245453b",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.3ff407ffd2.txt": {
+    "mtime": 1794417298.8915973,
+    "seen": 1797930487.5460696,
+    "ast_hash": "5f08db4480eb005984f2ac7e4837e1cf",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.406b5c5415.txt": {
+    "mtime": 1797003564.528064,
+    "seen": 1797930487.5460696,
+    "ast_hash": "8c6eac24f3e80c435f5db807266d5116",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.4139b84773.txt": {
+    "mtime": 1796630073.5316787,
+    "seen": 1797930487.5460696,
+    "ast_hash": "2ab75852012101866717f4fb60a1b0c1",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.42b0963ef6.txt": {
+    "mtime": 1797065246.4140983,
+    "seen": 1797930487.5460696,
+    "ast_hash": "f19255d92648a6740c5b894bdd6d73dc",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.4387259361.txt": {
+    "mtime": 1797126968.3551352,
+    "seen": 1797930487.5460696,
+    "ast_hash": "f44efc894ce3684d2f27c68ff66495e3",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.474f8e52a0.txt": {
+    "mtime": 1797005617.6547112,
+    "seen": 1797930487.5460696,
+    "ast_hash": "4deabe2e79427b9228d9b9b965170b2c",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.507d6b1767.txt": {
+    "mtime": 1796628998.6752272,
+    "seen": 1797930487.5460696,
+    "ast_hash": "f9b11cb74b3e6c8e814249ff244b8a08",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.5137eadd8b.txt": {
+    "mtime": 1796780700.1396174,
+    "seen": 1797930487.5460696,
+    "ast_hash": "34ae3aeef94aaeec74e4a71e4412f4ad",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.57a6e65f90.txt": {
+    "mtime": 1796933650.6371963,
+    "seen": 1797930487.5460696,
+    "ast_hash": "695e47c3835a515085431e7d4896152a",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.59fda473c3.txt": {
+    "mtime": 1796971154.1339297,
+    "seen": 1797930487.5460696,
+    "ast_hash": "0832bc1ceba69e933b69ba2f0627ef3e",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.5e5844a68a.txt": {
+    "mtime": 1796998111.981458,
+    "seen": 1797930487.5460696,
+    "ast_hash": "63f7486ea6f23e5b638d3b79e75a102e",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.618631ef9c.txt": {
+    "mtime": 1797001203.2024095,
+    "seen": 1797930487.5460696,
+    "ast_hash": "cbc1bc62ed5bf75f5190a1fe811a4b52",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.6a4aee9855.txt": {
+    "mtime": 1797131661.29528,
+    "seen": 1797930487.5460696,
+    "ast_hash": "b90818cba5ad10098a525a62c99f127e",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.6ec61dc622.txt": {
+    "mtime": 1797107214.071406,
+    "seen": 1797930487.5460696,
+    "ast_hash": "9d189bdd4819f6a95c09635327ef317a",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.72ade998d1.txt": {
+    "mtime": 1797069431.5442154,
+    "seen": 1797930487.5460696,
+    "ast_hash": "7d2ab8be058e2efbd22cb93daafc3df2",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.7571efc1d0.txt": {
+    "mtime": 1797064837.071555,
+    "seen": 1797930487.5460696,
+    "ast_hash": "3332fad9ce456a7cf897d453f363eb47",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.78a06ec276.txt": {
+    "mtime": 1796988349.2981243,
+    "seen": 1797930487.5460696,
+    "ast_hash": "0163e0f56fa276125dcf69592d45c137",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.7e8c33ab33.txt": {
+    "mtime": 1796582920.5500047,
+    "seen": 1797930487.5460696,
+    "ast_hash": "67c7a0f671efda974bebef4adfe21c25",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.83023aff10.txt": {
+    "mtime": 1797060466.429945,
+    "seen": 1797930487.5460696,
+    "ast_hash": "0d3f4cd19d44fa6f5fe213131d2076b9",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.83efd106f4.txt": {
+    "mtime": 1797035959.0945566,
+    "seen": 1797930487.5460696,
+    "ast_hash": "4852e3b9719bd1d1f4f2af84f73b05b9",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.8777ee20d1.txt": {
+    "mtime": 1797064564.7931216,
+    "seen": 1797930487.5460696,
+    "ast_hash": "04dcb9a17b3b05ab997e5de32420ec5c",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.8b23d4c7a8.txt": {
+    "mtime": 1797080783.108039,
+    "seen": 1797930487.5460696,
+    "ast_hash": "760934e0de951281d1039288c1b3894f",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.8db77c5389.txt": {
+    "mtime": 1797185622.0168047,
+    "seen": 1797930487.5460696,
+    "ast_hash": "9aac6a8362a1b1ba384288e9a8b6819f",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.91140afc08.txt": {
+    "mtime": 1796708827.8828206,
+    "seen": 1797930487.5460696,
+    "ast_hash": "7e833f4a484cb38e7a3beb5a41b70c9c",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.91c47089d0.txt": {
+    "mtime": 1797102453.5959637,
+    "seen": 1797930487.5460696,
+    "ast_hash": "f4d731d8e715576321673edf5a364295",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.92a85fc582.txt": {
+    "mtime": 1796755024.3344288,
+    "seen": 1797930487.5460696,
+    "ast_hash": "340a6aafe89fb6f57fc44a5513949ee7",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.988a7b04c3.txt": {
+    "mtime": 1796753372.976432,
+    "seen": 1797930487.5460696,
+    "ast_hash": "4ab3b1e7007d9fcd386a74d9fbe70f8f",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.98e6e10095.txt": {
+    "mtime": 1796787981.7147982,
+    "seen": 1797930487.5460696,
+    "ast_hash": "0bcf37e15e050fcebb27438537f68768",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.9b0a7586b4.txt": {
+    "mtime": 1796750113.4536595,
+    "seen": 1797930487.5460696,
+    "ast_hash": "091c8248030b3b961ef89705d6f9791a",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.9ed1e9ed37.txt": {
+    "mtime": 1797001459.0774536,
+    "seen": 1797930487.5460696,
+    "ast_hash": "3aec7f257db03af148c37e2d9022c8ec",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.a145ac3436.txt": {
+    "mtime": 1796995054.115311,
+    "seen": 1797930487.5460696,
+    "ast_hash": "2030f2e2d0d19420eca98989f147e221",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.a2d7f41561.txt": {
+    "mtime": 1797055927.2480814,
+    "seen": 1797930487.5460696,
+    "ast_hash": "55921ecea5fa8ae0f93e3be6da83a590",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.a30e1e9cea.txt": {
+    "mtime": 1796704933.0900638,
+    "seen": 1797930487.5460696,
+    "ast_hash": "0f3b0971021e3c919f66554eca394c31",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.a339a50b13.txt": {
+    "mtime": 1797182782.6174514,
+    "seen": 1797930487.5460696,
+    "ast_hash": "90ac2c03fe683b2c4ba929c062dea3df",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.a5f926e115.txt": {
+    "mtime": 1796938406.5373466,
+    "seen": 1797930487.5460696,
+    "ast_hash": "a41759f651e360d74149444033570f3b",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.a631e90bb7.txt": {
+    "mtime": 1797062776.1277947,
+    "seen": 1797930487.5460696,
+    "ast_hash": "574ce6438748460a3bc14abfef95ea08",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.ac57a1332c.txt": {
+    "mtime": 1796990438.819775,
+    "seen": 1797930487.5460696,
+    "ast_hash": "b404c8bd91c7760ca9b2505ff29f7e93",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.ae1e26c716.txt": {
+    "mtime": 1797162292.1179545,
+    "seen": 1797930487.5460696,
+    "ast_hash": "20255e1fa07231f86335ed4354866d68",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.b26b78eb81.txt": {
+    "mtime": 1797100822.755609,
+    "seen": 1797930487.5460696,
+    "ast_hash": "c53a239de470b46d429efbf0132e78d5",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.b473f2427e.txt": {
+    "mtime": 1796590892.9234922,
+    "seen": 1797930487.5460696,
+    "ast_hash": "0f12271cf6412b475a5071fda56630a6",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.b6f127c4a3.txt": {
+    "mtime": 1797006568.5309355,
+    "seen": 1797930487.5460696,
+    "ast_hash": "718bda3df52edd7e6e9a2beb58d5267b",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.bb32d528b0.txt": {
+    "mtime": 1797104864.2700167,
+    "seen": 1797930487.5460696,
+    "ast_hash": "6449bf1bf1b3cb067d1e8d3aeea78ca7",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c181950065.txt": {
+    "mtime": 1797005195.6453319,
+    "seen": 1797930487.5460696,
+    "ast_hash": "3ae173c3b8c806417bed9d214fc3c3a6",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c2d82f1a2f.txt": {
+    "mtime": 1797037485.9964128,
+    "seen": 1797930487.5460696,
+    "ast_hash": "12d84ea18966c4c3f1026faf8dd33fdb",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c3052f8aa0.txt": {
+    "mtime": 1797192110.2814665,
+    "seen": 1797930487.5460696,
+    "ast_hash": "e9c0f9ab723664e382e2e6c50b731cf2",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c51b30e40c.txt": {
+    "mtime": 1797084970.508526,
+    "seen": 1797930487.5460696,
+    "ast_hash": "18b51bd6dfc57d82bc820fc08d5b1c85",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c5f0b79ac1.txt": {
+    "mtime": 1796703333.8908334,
+    "seen": 1797930487.5460696,
+    "ast_hash": "84bd1e2125fb0ddd7d3fcf840458832e",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c6dddf8775.txt": {
+    "mtime": 1797085958.848405,
+    "seen": 1797930487.5460696,
+    "ast_hash": "faa14fdedde631407c31ec72f3eeeb55",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c7948047b2.txt": {
+    "mtime": 1796933263.0504887,
+    "seen": 1797930487.5460696,
+    "ast_hash": "7c895e16e7e9433c15ac113fe57e26f1",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.c915dbf370.txt": {
+    "mtime": 1796735686.3180637,
+    "seen": 1797930487.5460696,
+    "ast_hash": "71abde426140dc11044fd49fe4abb0bc",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.cc1444f1c4.txt": {
+    "mtime": 1797137880.1261127,
+    "seen": 1797930487.5460696,
+    "ast_hash": "92c91f36c86a49d8e63c2c0505a098bb",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.ce9deea066.txt": {
+    "mtime": 1796922587.918814,
+    "seen": 1797930487.5460696,
+    "ast_hash": "d4f0a9c89d8d34f0ed0a5a9126013a89",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.cf9ace6acc.txt": {
+    "mtime": 1796587431.824627,
+    "seen": 1797930487.5460696,
+    "ast_hash": "c7c596caa314dc3ff968a60169180bbf",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.d3640b46bf.txt": {
+    "mtime": 1797170180.3691444,
+    "seen": 1797930487.5460696,
+    "ast_hash": "4cf9ff119720ce3e171b3b11aa569142",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.d615984685.txt": {
+    "mtime": 1796933026.650498,
+    "seen": 1797930487.5460696,
+    "ast_hash": "6c9cc8997b4bc77d59dfd6dc2e1c24d0",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.d81fe3d91b.txt": {
+    "mtime": 1797219743.5415623,
+    "seen": 1797930487.5460696,
+    "ast_hash": "bc7d42b1b67e666d32a76093de05f8fd",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.dcb3ba10cb.txt": {
+    "mtime": 1797100271.6559317,
+    "seen": 1797930487.5460696,
+    "ast_hash": "554ea9a22801bdfc247be16cba541e3f",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.dfa4fe3602.txt": {
+    "mtime": 1797007764.530169,
+    "seen": 1797930487.5460696,
+    "ast_hash": "44620c991f424a585bd4f4f01c55bb6a",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.e6ee2d4bf5.txt": {
+    "mtime": 1796707660.4823658,
+    "seen": 1797930487.5460696,
+    "ast_hash": "ec896e001f0220fa34b08c9cc446b0db",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.ebade9a37e.txt": {
+    "mtime": 1797130996.7519128,
+    "seen": 1797930487.5460696,
+    "ast_hash": "81f8e0d0835e52e1f91cb888c124c6c5",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.ece6dd8b06.txt": {
+    "mtime": 1797077763.8408155,
+    "seen": 1797930487.5460696,
+    "ast_hash": "4eb61dbef3228a58bd2d561436cbd0db",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.f72e707760.txt": {
+    "mtime": 1797012160.1093607,
+    "seen": 1797930487.5460696,
+    "ast_hash": "84adc1060f4dfbe521d8a9b7dab87c7b",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.f73b1904db.txt": {
+    "mtime": 1797102974.2392676,
+    "seen": 1797930487.5460696,
+    "ast_hash": "f76956fac6bcf9720a1033b94977f3a9",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.fa0200ce79.txt": {
+    "mtime": 1797188921.4885328,
+    "seen": 1797930487.5460696,
+    "ast_hash": "6e4d278a259ad87b094c3e4223005e3f",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.fb696876a9.txt": {
+    "mtime": 1797005278.1930273,
+    "seen": 1797930487.5460696,
+    "ast_hash": "99d3f4151f63783d1a114e3985da4f93",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/PublishOutputs.ffd8467ba2.txt": {
+    "mtime": 1797064760.6780415,
+    "seen": 1797930487.5460696,
+    "ast_hash": "8bd26149f4523d19b24fa2e6a2cac419",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Desktop/obj/Release/net8.0-windows/win-x64/StockFlowTallyAgent.Desktop.csproj.FileListAbsolute.txt": {
+    "mtime": 1797182782.5945132,
+    "seen": 1797930487.5460696,
+    "ast_hash": "7bbc3e04798647946b29ff694ca43583",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Debug/net8.0/StockFlowTallyAgent.Infrastructure.csproj.FileListAbsolute.txt": {
+    "mtime": 1797933965.3677194,
+    "seen": 1797934109.5530484,
+    "ast_hash": "e6cd81e09af15ad60452591d6c780dc5",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.Infrastructure/obj/Release/net8.0/StockFlowTallyAgent.Infrastructure.csproj.FileListAbsolute.txt": {
+    "mtime": 1797157412.75935,
+    "seen": 1797930487.5460696,
+    "ast_hash": "be8b755dfdf29f1cb6579856323ed24d",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Debug/net8.0/tally-agent.TestTool.csproj.FileListAbsolute.txt": {
+    "mtime": 1793729447.7800777,
+    "seen": 1797930487.5460696,
+    "ast_hash": "c3d0a76a3863c2bd3b0121d29344215a",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/tally-agent.TestTool.csproj.FileListAbsolute.txt": {
+    "mtime": 1796625994.9050965,
+    "seen": 1797930487.5460696,
+    "ast_hash": "cac5aa4ca66bc871220c79e12c1db339",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/PublishOutputs.23824cbbb7.txt": {
+    "mtime": 1797005284.7242782,
+    "seen": 1797930487.5460696,
+    "ast_hash": "23e11586e55c94abfd646be889575834",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/PublishOutputs.4364d24dac.txt": {
+    "mtime": 1797006573.9743867,
+    "seen": 1797930487.5460696,
+    "ast_hash": "eb553dea3546acd7c7cecf8647746eed",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/PublishOutputs.7049755632.txt": {
+    "mtime": 1797007766.7510445,
+    "seen": 1797930487.5460696,
+    "ast_hash": "0e4319f0aee349e1485483f567729dc7",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/PublishOutputs.c5b0e221b2.txt": {
+    "mtime": 1797003625.6329803,
+    "seen": 1797930487.5460696,
+    "ast_hash": "f18a7b6b0597066214fef678acc90c12",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/PublishOutputs.f119e20126.txt": {
+    "mtime": 1797005620.9745946,
+    "seen": 1797930487.5460696,
+    "ast_hash": "0d966e3349c0675f183abf8098f525ba",
+    "semantic_hash": ""
+  },
+  "tally-agent/src/StockFlowTallyAgent.TestTool/obj/Release/net8.0/win-x64/tally-agent.TestTool.csproj.FileListAbsolute.txt": {
+    "mtime": 1797005280.7565377,
+    "seen": 1797930487.5460696,
+    "ast_hash": "30a01d0e4096bf0932381d67ede752c8",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Debug/net8.0/StockFlowTallyAgent.Tests.csproj.FileListAbsolute.txt": {
+    "mtime": 1797933967.9813485,
+    "seen": 1797934109.5550485,
+    "ast_hash": "5dc2cbf0cc96dc38f6590f9cae471079",
+    "semantic_hash": ""
+  },
+  "tally-agent/tests/StockFlowTallyAgent.Tests/obj/Release/net8.0/StockFlowTallyAgent.Tests.csproj.FileListAbsolute.txt": {
+    "mtime": 1794460479.813805,
+    "seen": 1797930487.5460696,
+    "ast_hash": "6c4acc8622a5fa342dfadc9f34f9b5f1",
+    "semantic_hash": ""
+  },
+  "mobile/lib/core/notifications/push_token_registration.dart": {
+    "mtime": 1797938608.0713184,
+    "seen": 1797939067.9853225,
+    "ast_hash": "98c01db5de78b9407e40f64e5bdac049",
+    "semantic_hash": ""
+  },
+  "mobile/lib/core/router/agent_route_policy.dart": {
+    "mtime": 1797938689.7702112,
+    "seen": 1797939067.9853225,
+    "ast_hash": "9c4ce584d1190bd3d62157f65b33f2b5",
+    "semantic_hash": ""
+  },
+  "mobile/test/push_api_auth_test.dart": {
+    "mtime": 1797938819.0375085,
+    "seen": 1797939068.0103562,
+    "ast_hash": "e7d113cc58de40b83723cdd6fe1d22c9",
+    "semantic_hash": ""
+  },
+  "mobile/test/push_token_registration_test.dart": {
+    "mtime": 1797939151.2248912,
+    "seen": 1797939365.2303262,
+    "ast_hash": "99be2b99da399565ea337446b399a8e1",
     "semantic_hash": ""
   }
 }

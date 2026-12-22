@@ -7,19 +7,37 @@ param(
     [ValidatePattern('^[A-Fa-f0-9]{64}$')][string] $IsolatedTlsPin,
     [switch] $IsolatedProfile,
     [switch] $TestSigning,
+    [switch] $InternalOfficeSigning,
+    [switch] $SetupBundle,
     [ValidatePattern('^[A-Fa-f0-9]{40}$')][string] $PublisherThumbprint,
     [uri] $TimestampUrl,
     [string] $SqlCipherLibrary,
     [ValidatePattern('^[A-Fa-f0-9]{64}$')][string] $SqlCipherSha256,
+    [string] $SqlCipherNotices,
     [string] $SignTool = 'signtool.exe'
 )
 
 $ErrorActionPreference = 'Stop'
+$approvedTimestampUrl = 'http://timestamp.digicert.com/'
+$approvedTimestampCertificate = '51D9ABDA034973D84F4266ACA48248E6B369C439'
 if (!$BackendOrigin.IsAbsoluteUri -or $BackendOrigin.Scheme -ne 'https' -or $BackendOrigin.AbsolutePath -ne '/' -or
     $BackendOrigin.UserInfo -or $BackendOrigin.Query -or $BackendOrigin.Fragment) {
     throw 'Choose the exact HTTPS connector backend.'
 }
+if ($TimestampUrl -and (!$TimestampUrl.IsAbsoluteUri -or $TimestampUrl.AbsoluteUri -ne $approvedTimestampUrl)) {
+    throw 'RFC 3161 timestamping requires the approved DigiCert HTTP endpoint.'
+}
 $origin = $BackendOrigin.GetLeftPart([UriPartial]::Authority)
+if ($InternalOfficeSigning -and ($TestSigning -or $IsolatedProfile -or
+    $origin -ne 'https://backend.xlapparals.in')) {
+    throw 'Office signing is scoped to the XL Apparals internal production backend.'
+}
+if ($SetupBundle -and !$InternalOfficeSigning) {
+    throw 'The signed setup bundle is currently scoped to the internal office release.'
+}
+if ($InternalOfficeSigning -and (!$SqlCipherNotices -or !(Test-Path -LiteralPath $SqlCipherNotices -PathType Leaf))) {
+    throw 'Office packaging requires the approved SQLCipher distribution notices.'
+}
 if (($SqlCipherLibrary -and !$SqlCipherSha256) -or ($SqlCipherSha256 -and !$SqlCipherLibrary) -or
     (!$TestSigning -and !$IsolatedProfile -and !$SqlCipherLibrary)) {
     throw 'Customer packaging requires an approved SQLCipher runtime and its SHA-256.'
@@ -42,34 +60,43 @@ if ($IsolatedProfile) {
         throw 'Publisher signing is only available for the non-fixture connector release.'
     }
 } else {
-    if (!$PublisherThumbprint -or (!$TestSigning -and !$TimestampUrl) -or
-        ($TimestampUrl -and (!$TimestampUrl.IsAbsoluteUri -or $TimestampUrl.Scheme -ne 'https' -or
-            $TimestampUrl.UserInfo -or $TimestampUrl.Fragment))) {
-        throw 'A connector release requires the approved publisher thumbprint and an HTTPS timestamp service.'
+    if (!$PublisherThumbprint -or (!$TestSigning -and !$TimestampUrl)) {
+        throw 'A connector release requires the approved publisher thumbprint and an RFC 3161 timestamp service.'
     }
     $certificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$PublisherThumbprint" -ErrorAction SilentlyContinue
     if (!$certificate -or !$certificate.HasPrivateKey) {
         throw 'The approved connector publisher certificate and private key are unavailable.'
     }
     $selfIssued = $certificate.Subject -eq $certificate.Issuer
-    if ($selfIssued -ne [bool]$TestSigning) {
-        throw 'Self-issued signing certificates require explicit test signing. Customer packages require a trusted publisher.'
+    if ($selfIssued -ne [bool]($TestSigning -or $InternalOfficeSigning)) {
+        throw 'Use the dedicated self-issued certificate only for test or internal office signing. External packages require a trusted external publisher.'
+    }
+    if ($InternalOfficeSigning) {
+        if ($certificate.Subject -ne 'CN=XL Apparals StockFlow Office Publisher' -or
+            $certificate.NotBefore -gt (Get-Date) -or $certificate.NotAfter -le (Get-Date) -or
+            $certificate.EnhancedKeyUsageList.ObjectId -notcontains '1.3.6.1.5.5.7.3.3' -or
+            !(Test-Path -LiteralPath "Cert:\CurrentUser\TrustedPeople\$PublisherThumbprint")) {
+            throw 'Use the dedicated office code-signing certificate and explicitly trust its public leaf on the signing workstation.'
+        }
     }
     $signToolPath = (Get-Command $SignTool -CommandType Application).Source
 }
 
 function Protect-ReleaseFile([string] $Path) {
+    # Windows SignTool rejects https RFC 3161 /tr URLs up front; /tw cryptographically verifies the signed token.
     $timestamp = @(if ($TimestampUrl) { '/tr', $TimestampUrl.AbsoluteUri, '/td', 'SHA256' })
     & $signToolPath sign /sha1 $PublisherThumbprint /s My /fd SHA256 @timestamp $Path
     if ($LASTEXITCODE -ne 0) { throw 'Connector publisher signing failed.' }
-    $timestampCheck = @(if ($TimestampUrl) { '/tw' })
-    & $signToolPath verify /pa /all @timestampCheck $Path
-    if ($LASTEXITCODE -ne 0) { throw 'Connector Authenticode verification failed.' }
+    $verification = (& $signToolPath verify /pa /all /tw $Path 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0 -or ($TimestampUrl -and $verification -notmatch 'RFC3161')) {
+        throw 'Connector Authenticode or RFC 3161 timestamp verification failed.'
+    }
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
     if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode' -or
         $signature.SignerCertificate.Thumbprint -ne $PublisherThumbprint -or
-        ($TimestampUrl -and !$signature.TimeStamperCertificate)) {
-        throw 'The connector signature does not match the approved publisher and trusted timestamp.'
+        ($TimestampUrl -and (!$signature.TimeStamperCertificate -or
+            $signature.TimeStamperCertificate.Thumbprint -ne $approvedTimestampCertificate))) {
+        throw 'The connector signature does not match the approved publisher and trusted DigiCert timestamp.'
     }
 }
 
@@ -136,6 +163,9 @@ foreach ($directory in $payload,$verifierDirectory) {
     }
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-FinancialVerifier.ps1') -Destination $payload
+if ($SqlCipherNotices) {
+    Copy-Item -LiteralPath $SqlCipherNotices -Destination (Join-Path $payload 'SQLCipher-NOTICES.txt')
+}
 $profile = 'StockFlowTallyAgent\agent.db'
 if ($IsolatedProfile -or $TestSigning) {
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -152,17 +182,12 @@ $ownedBinaries = @(Get-ChildItem -LiteralPath $payload -File | Where-Object {
 })
 if (!$IsolatedProfile) {
     foreach ($binary in $ownedBinaries) { Protect-ReleaseFile $binary.FullName }
-    $networkHelper = Join-Path $payload 'TallyNetworkSecurity.ps1'
-    $signing = @{ FilePath = $networkHelper; Certificate = $certificate; HashAlgorithm = 'SHA256' }
-    if ($TimestampUrl) { $signing.TimestampServer = $TimestampUrl.AbsoluteUri }
-    $helperSignature = Set-AuthenticodeSignature @signing
-    if ($helperSignature.Status -ne 'Valid' -or $helperSignature.SignerCertificate.Thumbprint -ne $PublisherThumbprint -or
-        ($TimestampUrl -and !$helperSignature.TimeStamperCertificate)) {
-        throw 'The firewall helper signature does not match the approved publisher.'
-    }
+    Protect-ReleaseFile (Join-Path $payload 'TallyNetworkSecurity.ps1')
 }
 
-$installerName = if ($TestSigning) { 'XL-Apparals-Tally-Connector-Test-Setup.msi' } else { 'XL-Apparals-Tally-Connector-Setup.msi' }
+$installerName = if ($TestSigning) { 'XL-Apparals-Tally-Connector-Test-Setup.msi' }
+    elseif ($InternalOfficeSigning) { 'XL-Apparals-Tally-Connector-Office-Setup.msi' }
+    else { 'XL-Apparals-Tally-Connector-Setup.msi' }
 $installer = Join-Path $outputDirectory $installerName
 $intermediate = Join-Path $outputDirectory ('wix-work-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $intermediate
@@ -176,4 +201,20 @@ if (!$IsolatedProfile) {
 Move-Item -LiteralPath $candidate -Destination $installer -Force
 foreach ($artifact in @($installer) + $ownedBinaries.FullName) {
     Get-FileHash -LiteralPath $artifact -Algorithm SHA256
+}
+if ($SetupBundle) {
+    $bundleName = 'XL-Apparals-Tally-Connector-Office-Setup.exe'
+    $bundle = Join-Path $outputDirectory $bundleName
+    $bundleIntermediate = Join-Path $outputDirectory ('bundle-work-' + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $bundleIntermediate
+    $bundleCandidate = Join-Path $bundleIntermediate $bundleName
+    & $Wix build (Join-Path $PSScriptRoot 'ConnectorSetupBundle.wxs') -arch x64 `
+        -ext WixToolset.BootstrapperApplications.wixext -d "Version=$Version" `
+        -d "MsiPath=$installer" -intermediatefolder $bundleIntermediate -o $bundleCandidate
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $bundleCandidate -PathType Leaf)) {
+        throw 'Windows setup bundle build failed.'
+    }
+    Protect-ReleaseFile $bundleCandidate
+    Move-Item -LiteralPath $bundleCandidate -Destination $bundle -Force
+    Get-FileHash -LiteralPath $bundle -Algorithm SHA256
 }
