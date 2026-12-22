@@ -70,6 +70,14 @@ The Samsung showed the authorized Tally overview and completion feedback, opened
 
 ## Backend cutover and rollback
 
+### Persistent runtime configuration
+
+Use [the environment template](../../backend/.env.example) and [the Compose secrets override](../../backend/docker-compose.secrets.yml). Set `STOCKFLOW_SECRETS_DIRECTORY` to a directory outside the source tree, restricted to the deployment operator and service account. Mount the existing Django, runtime, reviewer and database-owner credentials under the names declared in the override. Use the existing offline issuer secret if it differs from Django's secret. An empty `OFFLINE_SIGNING_SECRET_FILE` preserves the existing issuer derived from `SECRET_KEY`. Where the Compose override expects a file for an unused optional provider, provision an empty placeholder and leave its `_FILE` setting empty. Mount Firebase separately if mobile push is enabled.
+
+Record and back up the secret set separately from PostgreSQL and media. A database restore does not restore the issuer the phones trust. Preserve that issuer across rebuilds. If it is lost, devices need an approved re-enrollment before their protected offline cache can be verified. Never print resolved configuration or include secrets in image layers or Git.
+
+Use Compose with both files for each build and deployment. The web, worker and scheduler run `validate_deployment` before launching when `DEPLOYMENT_PROFILE` is configured. `python manage.py validate_deployment --settings-only` can check configuration before services are reachable. The full check verifies connections, role separation and media access. Company identity, review, PIN, financial readiness and outbound write approval remain separate product gates.
+
 ### Provision database roles after migration
 
 Run this on the authorized deployment database after the owner applies the migrations and before starting the application services. Use the approved PostgreSQL provisioning administrator with role management, grant and session logging permissions. Supply that login’s password through a mounted secret referenced by `DB_PASSWORD_FILE`. Mount the runtime and reviewer passwords from the deployment secret store. Use distinct randomly generated passwords and distinct role names reserved for this database. Keep the owner and provisioning credentials out of the web, worker and scheduler containers.

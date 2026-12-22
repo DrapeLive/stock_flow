@@ -5,6 +5,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../utils/perf.dart';
+
 typedef OfflineTime = ({int boot, int elapsed});
 typedef OfflineSession = ({String family, int generation});
 
@@ -127,7 +129,10 @@ class OfflineEntitlement {
       final keyName =
           'stockflow.offline-issuer.${sha256.convert(utf8.encode(origin))}';
       final key = await _storage.read(key: keyName);
-      if (key != null && key != wire['key']) return null;
+      if (key != null && key != wire['key']) {
+        Perf.log('offline:grant', 'The response issuer differs from the trusted issuer.');
+        return null;
+      }
       if (await _clock.invokeMethod<bool>('verify', wire) != true) return null;
       // This method only receives a live authenticated API response. Pin its
       // verified issuer to the API origin, never to a restored grant envelope.

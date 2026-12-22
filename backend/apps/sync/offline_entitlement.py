@@ -84,7 +84,7 @@ def native_entitlement(request, *, scope, workspace, projection, now, permission
     }
     if authority is not None:
         claims.update(authority)
-    key = _signing_key(settings.SECRET_KEY)
+    key = _signing_key(getattr(settings, "OFFLINE_SIGNING_SECRET", "") or settings.SECRET_KEY)
     payload = json.dumps(claims, separators=(",", ":")).encode()
     signature = key.sign(payload, ec.ECDSA(hashes.SHA256()))
     public_key = key.public_key().public_bytes(serialization.Encoding.DER,

@@ -16,22 +16,36 @@ from pathlib import Path
 
 from celery.schedules import crontab
 from decouple import config
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-def database_password(name, **options):
+def deployment_secret(name, **options):
     secret_file = config(f"{name}_FILE", default="")
     if secret_file:
-        return Path(secret_file).read_text(encoding="utf-8").rstrip("\r\n")
+        try:
+            value = Path(secret_file).read_text(encoding="utf-8").rstrip("\r\n")
+        except (OSError, UnicodeError):
+            raise ImproperlyConfigured(f"Cannot read {name}_FILE.") from None
+        if not value.strip():
+            raise ImproperlyConfigured(f"{name}_FILE is empty.")
+        return value
     return config(name, **options)
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = config("SECRET_KEY")
+SECRET_KEY = deployment_secret("SECRET_KEY")
+# A recovered deployment may retain its previous offline identity separately
+# from the Django session/signing secret. Never generate this at startup.
+OFFLINE_SIGNING_SECRET = deployment_secret("OFFLINE_SIGNING_SECRET", default="")
+DEPLOYMENT_PROFILE = config("DEPLOYMENT_PROFILE", default="")
+DEPLOYMENT_REQUIRE_SMTP = config("DEPLOYMENT_REQUIRE_SMTP", default=False, cast=bool)
+DEPLOYMENT_REQUIRE_WEB_PUSH = config("DEPLOYMENT_REQUIRE_WEB_PUSH", default=False, cast=bool)
+DEPLOYMENT_REQUIRE_FCM = config("DEPLOYMENT_REQUIRE_FCM", default=False, cast=bool)
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = config("DEBUG", cast=bool)
@@ -149,17 +163,17 @@ ASGI_APPLICATION = "config.asgi.application"
 # SMTP Server
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 EMAIL_HOST = config("EMAIL_HOST", default="")
-EMAIL_PORT = config("EMAIL_PORT", default=587)
-EMAIL_USE_TLS = config("EMAIL_USE_TLS", default=True)
+EMAIL_PORT = config("EMAIL_PORT", default=587, cast=int)
+EMAIL_USE_TLS = config("EMAIL_USE_TLS", default=True, cast=bool)
 EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
-EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
+EMAIL_HOST_PASSWORD = deployment_secret("EMAIL_HOST_PASSWORD", default="")
 DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="noreply@example.com")
 # Zero uses the immediate peer. Set a trusted hop count only behind controlled ingress.
 PASSWORD_RECOVERY_PROXY_COUNT = config("PASSWORD_RECOVERY_PROXY_COUNT", default=0, cast=int)
 
 # VAPID
 PUBLIC_VAPID_KEY = config("PUBLIC_VAPID_KEY", "")
-PRIVATE_VAPID_KEY = config("PRIVATE_VAPID_KEY", "")
+PRIVATE_VAPID_KEY = deployment_secret("PRIVATE_VAPID_KEY", default="")
 
 
 # Database
@@ -170,7 +184,7 @@ DATABASES = {
         "ENGINE": "django.db.backends.postgresql",
         "NAME": config("DB_NAME"),
         "USER": config("DB_USER"),
-        "PASSWORD": database_password("DB_PASSWORD"),
+        "PASSWORD": deployment_secret("DB_PASSWORD"),
         "HOST": config("DB_HOST"),
         "PORT": config("DB_PORT", cast=int),
     }
@@ -191,7 +205,7 @@ if TALLY_DURABLE_ONBOARDING_ENABLED:
         DATABASES["tally_authority"] = {
             **DATABASES["default"],
             "USER": config("TALLY_AUTHORITY_DB_USER"),
-            "PASSWORD": database_password("TALLY_AUTHORITY_DB_PASSWORD"),
+            "PASSWORD": deployment_secret("TALLY_AUTHORITY_DB_PASSWORD"),
         }
 
 # CELERY

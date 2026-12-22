@@ -40,6 +40,7 @@ Thumbs.db
 .env.prod
 
 .env.dev
+docker-compose.override.yml
 
 # Firebase service-account (secret — never commit)
 firebase-service-account.json

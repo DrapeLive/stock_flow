@@ -25,4 +25,5 @@ RUN SECRET_KEY=build DEBUG=False ALLOWED_HOSTS=build \
 
 EXPOSE 8000
 
+ENTRYPOINT ["/bin/sh", "/app/scripts/runtime-entrypoint.sh"]
 CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "config.asgi:application"]
