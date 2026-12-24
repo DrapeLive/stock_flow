@@ -70,6 +70,10 @@ TALLY_REPORT_SHARE_INFLIGHT = config("TALLY_REPORT_SHARE_INFLIGHT", default=Fals
 TALLY_OPTIONAL_VOUCHER_ENABLED = config(
     "TALLY_OPTIONAL_VOUCHER_ENABLED", default=False, cast=bool
 )
+# Staged managed Sales Rule read-only verification. Never enables Tally writes.
+TALLY_SIMPLIFIED_INVOICE_FLOW_ENABLED = config(
+    "TALLY_SIMPLIFIED_INVOICE_FLOW_ENABLED", default=False, cast=bool
+)
 TALLY_TEST_COMPANY_IDENTIFIERS = frozenset(
     value.strip().casefold()
     for value in config("TALLY_TEST_COMPANY_IDENTIFIERS", default="").split(",")

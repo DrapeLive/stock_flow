@@ -153,16 +153,63 @@ def available(context):
     return bool(connection and verification_runtime(connection))
 
 
+def _simplified_invoice_flow_enabled():
+    from django.conf import settings
+
+    return getattr(settings, "TALLY_SIMPLIFIED_INVOICE_FLOW_ENABLED", False)
+
+
+def _managed_read_only_scope(connection, scope):
+    """A current, independently enrolled setup may verify a managed rule, but never send an invoice."""
+    from .master_sync import ACTUAL_SETUP
+
+    if (not _simplified_invoice_flow_enabled() or connection.sales_rules is None
+            or not scope or scope.get("profile") != ACTUAL_SETUP
+            or scope.get("brand") != connection.company_id
+            or scope.get("connection") != connection.pk
+            or scope.get("dataset") != connection.dataset_id
+            or scope.get("company_guid") != str(connection.dataset_observed_guid)):
+        return False
+    runtime = scope.get("manual_customer_refresh") or {}
+    return bool(isinstance(runtime, dict) and runtime.get("installation") and runtime.get("data_directory")
+                and runtime.get("provider_version")
+                and runtime["data_directory"] == scope.get("data_directory")
+                and runtime["provider_version"] == scope.get("provider_version"))
+
+
 def verification_runtime(connection):
     from .invoice_class_qualification import approved_runtime
     from .company_onboarding import active_scope, enabled
     from .master_sync import ACTUAL_SETUP
 
-    if _preparation_only() and connection.sales_rules is not None and enabled():
+    preparation_only = _preparation_only()
+    if (preparation_only or _simplified_invoice_flow_enabled()) and connection.sales_rules is not None and enabled():
         scope = active_scope(connection)
-        if scope and scope["profile"] == ACTUAL_SETUP:
+        if scope and scope["profile"] == ACTUAL_SETUP and (
+                preparation_only or _managed_read_only_scope(connection, scope)):
             return scope["manual_customer_refresh"]
-    return installed_optional_runtime(connection) or (_preparation_only() and approved_runtime(connection))
+    # Existing isolated/legacy execution qualification is not broadened by the new flag.
+    return installed_optional_runtime(connection) or (preparation_only and approved_runtime(connection))
+
+
+def _verification_unavailable_message(connection):
+    """Describe why a managed read is unavailable without leaking scope IDs or credentials."""
+    default = "This company has no qualified automatic GST class check. Select a verified setup or contact support."
+    if not _simplified_invoice_flow_enabled():
+        return default
+    from .company_onboarding import active_scope, enabled
+    from .master_sync import ACTUAL_SETUP
+
+    if connection.sales_rules is None:
+        return "Configure Sales Rules in Invoice Setup or select an already verified setup."
+    if not enabled():
+        return "Company invoice verification is not configured on the server. Contact support."
+    scope = active_scope(connection)
+    if not scope:
+        return "Confirm the active Tally company and its enrolled Windows connector, then retry."
+    if scope.get("profile") != ACTUAL_SETUP:
+        return "Complete invoice setup qualification for this company and refresh its accounting masters."
+    return "The current company and connector verification evidence is incomplete or changed. Check the connection and retry."
 
 
 def _config_digest(connection):
@@ -312,31 +359,35 @@ def shipment_preparation_snapshot(order, context, shipment, subtotal, selection,
     from .models import TallyInvoiceSyncJob
     from .services import _outbound_invoice_snapshot
 
-    if not enabled() or not _preparation_only():
+    preparation_only = _preparation_only()
+    if not enabled() or not (preparation_only or _simplified_invoice_flow_enabled()):
         return None
     connections = operational_connections(context.brand_id, context=context)
     connection = (connections.select_for_update(of=("self",)) if lock else connections).first()
     scope = active_scope(connection) if connection else None
-    if not scope:
+    if not scope or (not preparation_only and not _managed_read_only_scope(connection, scope)):
         return None
-    proof = TallyManagementAudit.objects.filter(company_id=context.brand_id, connection=connection,
-        action=SHIPMENT_EVIDENCE, details__onboarding=scope["onboarding_decision"], details__proof__order=order.pk,
-        details__proof__selection=list(selection)).order_by("-pk").values_list("details__proof", flat=True).first()
     automatic = _reusable_shipment_proof(order, context, connection, selection, lock=lock,
                                           allow_saved_setup=allow_saved_setup, sales_rule_id=sales_rule_id)
-    if automatic:
-        proof = automatic
+    proof = automatic
+    if not proof and preparation_only:
+        proof = TallyManagementAudit.objects.filter(company_id=context.brand_id, connection=connection,
+            action=SHIPMENT_EVIDENCE, details__onboarding=scope["onboarding_decision"], details__proof__order=order.pk,
+            details__proof__selection=list(selection)).order_by("-pk").values_list("details__proof", flat=True).first()
+    if not proof:
+        return None
     if connection.sales_rules is not None:
         from .sales_rules import resolve, scoped_config
 
         rule = resolve(connection, order.customer, timezone.localdate(), context=context, rule_id=sales_rule_id,
                        pending_item_rates=True)
-        if not proof or proof.get("sales_rule") != rule or proof.get("rule_config") != scoped_config(connection, rule):
+        if proof.get("sales_rule") != rule or proof.get("rule_config") != scoped_config(connection, rule):
             return None
-    elif not proof or sales_rule_id is not None:
+    elif sales_rule_id is not None:
         return None
     checked_at = parse_datetime(proof["observed_at"])
-    checkpoints = _partial_dispatch_checkpoints(connection, context, components=tuple(proof["checkpoints"]))
+    checkpoints = _partial_dispatch_checkpoints(connection, context, components=tuple(proof["checkpoints"]),
+                                                scope=scope if not preparation_only else None)
     place, code, supply, treatment, errors = validate_customer_gst(order.customer)
     if (scope["workspace_revision"] != context.provenance or proof["config"] != _config_digest(connection)
             or not checked_at or checked_at > timezone.now()
@@ -496,10 +547,11 @@ def new_bill_allocations(snapshot):
              "amount": format(-Decimal(snapshot["total"]), ".2f")}]
 
 
-def _entry(connection):
+def _entry(connection, *, runtime=None):
     from .company_onboarding import enabled
 
-    runtime = verification_runtime(connection)
+    if runtime is None:
+        runtime = verification_runtime(connection)
     state = fleet.state_for(connection) if runtime else None
     if not state or not fleet.current_credential(state):
         raise WorkBlocked("Pair the Windows connector before verifying the invoice setup.")
@@ -566,7 +618,9 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
     from .invoice_stock_allocation import current as current_allocation
     from .models import TallyGstRegistration
 
-    if not _preparation_only():
+    read_only_override = not _preparation_only()
+    if read_only_override and (legacy or scope.get("workspace_revision") != context.provenance
+                               or not _managed_read_only_scope(connection, scope)):
         raise PermissionDenied("The reusable class review authorizes preparation only.")
     from .sales_rules import resolve, scoped_config, selection as rule_selection
 
@@ -574,6 +628,8 @@ def _durable_expectations(order, connection, context, scope, selection, *, legac
     day = voucher_date or timezone.localdate()
     rule = None if legacy else resolve(connection, order.customer, day, context=context, rule_id=sales_rule_id,
                                        pending_item_rates=True)
+    if read_only_override and not rule:
+        raise PermissionDenied("Select a current, enabled Sales Rule for this read-only verification.")
     if rule and selection != rule_selection(rule):
         raise ValidationError("Use the Sales rule selected for the customer’s place of supply and GST treatment.")
     rule_config = scoped_config(connection, rule) if rule else None
@@ -782,13 +838,12 @@ def _expectations(order, connection, context, sales_id, voucher_id, class_name, 
 
 def refresh_status(order, context, connection, selection, *, online, sales_rule_id=None):
     """Describe the existing live check without admitting provider work."""
-    if not verification_runtime(connection):
-        return {"status": "UNSUPPORTED", "message": (
-            "This company has no qualified automatic GST class check. Select a verified setup or contact support."
-        )}
+    runtime = verification_runtime(connection)
+    if not runtime:
+        return {"status": "UNSUPPORTED", "message": _verification_unavailable_message(connection)}
     try:
         _expectations(order, connection, context, *selection, sales_rule_id=sales_rule_id)
-        _entry(connection)
+        _entry(connection, runtime=runtime)
         fleet.prevent_new(connection)
     except PermissionDenied:
         return {"status": "UNSUPPORTED", "message": (
@@ -810,6 +865,12 @@ def queue(order, context, actor, sales_id, voucher_id, class_name, *, legacy=Fal
           sales_rule_id=None, defer_when_busy=False, for_execution=False):
     if order.status not in ("PACKED", "PENDING", "DISPATCHED") or context.mode != "TALLY":
         raise ValidationError("This order cannot be verified in Tally.")
+    # The new managed read path never grants the existing execution-only queue authority.
+    if for_execution and _simplified_invoice_flow_enabled() and not _preparation_only():
+        from .company_onboarding import enabled
+
+        if enabled():
+            raise PermissionDenied("Optional invoice execution requires its existing qualified sending workflow.")
     connection = operational_connections(context.brand_id, context=context).select_for_update(of=("self",)).first()
     if connection is None or not active_request_administrator(actor.pk, context.brand_id):
         raise PermissionDenied("An active Tally workspace administrator is required.")
